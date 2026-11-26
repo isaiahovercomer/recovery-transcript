@@ -13,7 +13,7 @@ import { setupInstall, installButton } from './install.js';
 import { viewTools, localToolList } from './tools.js';
 import { quoteEngine } from './audio.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 const main = () => document.getElementById('main');
 let current = null; // 目前開啟的專案（含 _wholeFile 等執行期資料）
 
@@ -57,7 +57,7 @@ async function viewHome() {
       flowCard('③', '綱目合併', '講者念到某點綱目，就把之後的逐字稿放到那一點之下；綱要黑、經文暗紅、逐字稿深藍。'),
       flowCard('④', '重點標註', '用透明螢光底色標出定義性發表、真理啟示、生命經歷、事例應用。')),
     h('div.row.wrap.sechead', null, h('h2.sec', null, '錄音先處理（檔案不用上傳）'),
-      h('a.btn.primary.sm', { href: '#/tools' }, '🎧 開啟本機降噪與壓縮')),
+      h('a.btn.primary.sm', { href: '#/tools' }, '🎧 一鍵處理錄音')),
     h('p.hint', null, '錄音太吵、檔案太大時，先在自己的手機或電腦上處理，再做逐字稿。下面這些工具都在裝置上處理，不用把檔案傳到網路上。'),
     localToolList(),
     h('h2.sec', null, '我的聚會'),
@@ -166,6 +166,7 @@ function tabAudio(body) {
   let vStage = null, vChunk = 0, vDiff = false;
   const input = h('input', { type: 'file', accept: 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr', hidden: true, onchange: () => pick(input.files[0]) });
   const compress = h('input', { type: 'checkbox', checked: true });
+  const enhance = h('input', { type: 'checkbox', checked: true });
   const engine = h('select.inp.sm', { onchange: () => settings.set({ engine: engine.value }) },
     h('option', { value: 'transcribe', selected: s.engine === 'transcribe' }, '專用語音辨識（' + s.models.transcribe + '）'),
     h('option', { value: 'llm', selected: s.engine === 'llm' }, 'Gemini 聽寫（' + s.models.analyze + '）'));
@@ -175,7 +176,9 @@ function tabAudio(body) {
     if (!p.audio) return;
     const a = p.audio;
     info.append(h('div', null, h('b', null, a.name), `　${fmtBytes(a.size)}・${fmtTime(a.duration)}・${a.chunks.length} 段`,
-      a.mode === 'whole' ? h('span.chip', null, '未壓縮（整檔）') : h('span.chip.ok', null, '已壓縮存在這台裝置')));
+      a.mode === 'whole' ? h('span.chip', null, '未壓縮（整檔）') : h('span.chip.ok', null, '已處理並存在這台裝置')),
+      a.note ? h('div.muted', null, '🎧 ', a.note) : null,
+      a.cutInfo && a.cutInfo.length ? h('div.muted', null, '✂ 切點：', a.cutInfo.join('；')) : null);
   };
   showInfo();
   async function pick(file) {
@@ -183,7 +186,8 @@ function tabAudio(body) {
     if (p.audio && Object.keys(p.stages).length && !await confirmBox('換一個音檔？', '換音檔會清除這場聚會目前的逐字稿結果。', '換')) return;
     const pr = progress(prog); await busyStart();
     try {
-      await prepareAudio(p, file, { compress: compress.checked, onProgress: (v, t) => pr.set(v, t) });
+      const cleaned = window.__pendingCleaned; window.__pendingCleaned = false;
+      await prepareAudio(p, file, { compress: compress.checked, enhance: enhance.checked && !cleaned, onProgress: (v, t) => pr.set(v, t) });
       if (!compress.checked && s.engine === 'transcribe') { settings.set({ engine: 'llm' }); toast('未壓縮整檔只能用「Gemini 聽寫」，已自動切換'); }
       pr.done(`完成：${p.audio.chunks.length} 段，每段約 ${s.chunkMin} 分鐘`); showInfo(); renderStages();
     } catch (e) {
@@ -198,7 +202,8 @@ function tabAudio(body) {
     h('div.card', null,
       h('div.drop', { onclick: () => input.click() }, h('b', null, p.audio ? '換一個音檔' : '選擇錄音檔'), h('span', null, 'mp3、m4a、wav…；2～3 小時、幾百 MB 都可以'), input),
       h('div.opts', null,
-        h('label.tog', null, compress, ' 本機壓縮切段（建議；2 小時的錄音會壓成約 20～30MB，再分段上傳）'),
+        h('label.tog', null, enhance, ' 自動降噪與人聲加強（先擷取約 60 秒判斷強度）'),
+        h('label.tog', null, compress, ' 本機壓縮、切在語句停頓處（建議；2 小時約 20～30MB）'),
         h('label.fld.inline', null, h('span', null, '辨識引擎'), engine)),
       prog, info),
     stagesBox, viewer);
@@ -486,6 +491,12 @@ function viewSettings() {
         h('a.btn.sm', { href: 'https://platform.claude.com/settings/keys', target: '_blank', rel: 'noopener' }, '開啟 Claude Console 金鑰頁 ↗'),
         h('button.btn.sm', { type: 'button', onclick: async e => { e.target.disabled = true; try { const { testClaudeKey } = await import('./claude.js'); await testClaudeKey(); toast('Claude 金鑰可以用'); } catch (er) { toast('金鑰有問題：' + er.message, 'err'); } e.target.disabled = false; } }, '測試')),
       fld('Claude 模型', inp('claudeModel'))),
+    h('div.card', null, h('h2.sec.m0', null, '模型組合'),
+      h('p.hint', null, '一鍵套用；套用後下面的模型名稱也可以個別再改。'),
+      h('div.row.wrap', null,
+        h('button.btn.sm', { type: 'button', onclick: () => applyPreset('best') }, '品質優先（付費：Neon＋專用語音辨識）'),
+        h('button.btn.sm', { type: 'button', onclick: () => applyPreset('free') }, '免費試用（Gemini 3.8 Flash）')),
+      h('p.hint', null, '免費方案不必綁卡，但每分鐘／每天次數有限，長錄音可能要分幾天做；而且送出的內容可能被 Google 用來改進產品，內部交通會議請用付費方案。')),
     h('div.card', null, h('h2.sec.m0', null, '模型（日後 Google 改版可直接改名稱）'),
       fld('綱要 OCR', inp('models.ocr')), fld('語音辨識', inp('models.transcribe'), '專用轉錄模型：每次最多 1 小時（會議分辨發言者時 30 分鐘）'),
       fld('簡單工作（去贅字、分段）', inp('models.light')), fld('困難工作（校正、引用、翻譯、標註、Gemini 聽寫）', inp('models.analyze')),
@@ -507,6 +518,12 @@ function viewSettings() {
       h('button.btn.sm', { type: 'button', onclick: () => { usage.reset(); route(); } }, '歸零')),
   );
 }
+
+const PRESETS = {
+  best: { models: { ocr: 'gemini-4-neon', transcribe: 'gemini-3.5-transcribe', light: 'gemini-4-hydrogen', analyze: 'gemini-4-neon' }, engine: 'transcribe' },
+  free: { models: { ocr: 'gemini-3.8-flash', transcribe: 'gemini-3.5-transcribe', light: 'gemini-3.5-flash-lite', analyze: 'gemini-3.8-flash' }, engine: 'llm', quoteEngine: 'gemini' },
+};
+function applyPreset(k) { settings.set(PRESETS[k]); toast(k === 'free' ? '已套用免費組合' : '已套用品質優先組合'); route(); }
 
 /* ================= 使用說明 ================= */
 function viewHelp() {
@@ -536,7 +553,8 @@ const HELP = `
 <li>錄音品質很差時：先用降噪工具處理再上傳，例如 Adobe Podcast「Enhance Speech」（網頁版，免費額度）、ElevenLabs Voice Isolator、開源的 Inworld Voice Isolator 或 ClearerVoice。只要前幾分鐘辨識結果明顯錯很多，就值得先處理。</li>
 </ul>
 <h3>錄音品質差或檔案太大</h3>
-<p>首頁「錄音先處理」的「本機降噪與壓縮」在你的裝置上處理（AI 語音降噪＋人聲加強＋轉小檔），可以先試聽前 60 秒比較，再處理整個檔案，處理完可直接拿去做逐字稿。</p>
+<p>按首頁「🎧 一鍵處理錄音」選檔案就好：程式先擷取約 60 秒（開頭附近與中段）量出背景噪音、人聲大小、低頻嗡嗡聲，自動決定 AI 降噪強度、加強 3kHz 附近的說話頻段、把忽大忽小的音量拉平，再壓成小檔。處理前後各有 30 秒可試聽。全程在你的裝置上，不上傳。</p>
+<p>做逐字稿時會自動做同樣的處理，並把長錄音切在語句之間的停頓處（找每 25 分鐘附近最長的停頓），不會切在講話中間，所以不需要重疊。只有在附近完全沒有停頓時才硬切，這時下一段會往前重疊 3 秒，轉成文字後程式會自動去掉重複的字。</p>
 <h3>書報原文搜尋</h3>
 <p>Gemini 的 Google 搜尋無法限定網站；若在「設定」填上 Claude API 金鑰，會改用 Claude 只在你指定的網站（lsmchinese.org、bibleread.online、bibletool.online…）搜尋並讀取整頁，逐字抄出原文。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
 <h3>資料與隱私</h3>

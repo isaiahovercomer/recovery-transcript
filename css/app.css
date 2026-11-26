@@ -250,3 +250,4 @@ a.btn { display: inline-block; text-decoration: none; }
   .nav a { padding: 6px 9px; font-size: 14px; }
 }
 .tog input.inp, .tog input[type=checkbox] { width: auto; flex: none; }
+.drop.big { padding: 30px 12px; } .drop.big b { font-size: 21px; } details.adv { margin-top: 12px; font-size: 14px; } details.adv summary { cursor: pointer; color: var(--accent); }

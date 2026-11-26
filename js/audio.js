@@ -2,6 +2,7 @@
 import { settings, projects, blobs } from './store.js';
 import { uploadFile, fileAlive, generate, generateJSON, transcribe } from './gemini.js';
 import { P } from './prompts.js';
+import { analyzeAudio, detectSilences, chooseCuts, dedupeHead } from './dsp.js';
 import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, parseRefs, findHymn,
   splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny } from './text.js';
 
@@ -61,7 +62,7 @@ export async function ffmpeg(onLog) {
  * 準備音檔：壓縮＋切段，存進 IndexedDB（重新整理也能接續）
  * compress=false 時不切檔，改用「整檔＋時間區段」交給 Gemini 聽寫
  */
-export async function prepareAudio(p, file, { compress = true, onProgress = () => {} } = {}) {
+export async function prepareAudio(p, file, { compress = true, enhance = true, onProgress = () => {} } = {}) {
   const s = settings.get();
   const duration = await audioDuration(file);
   const chunkSec = Math.max(5, s.chunkMin) * 60;
@@ -70,28 +71,48 @@ export async function prepareAudio(p, file, { compress = true, onProgress = () =
   p.blobKeys = [];
   if (compress) {
     const ff = await ffmpeg(t => onProgress(0, t));
-    let total = duration || 1;
-    const onP = ({ time }) => { if (time > 0) onProgress(Math.min(0.99, time / 1e6 / total), `本機壓縮中… ${fmtTime(time / 1e6)} / ${fmtTime(total)}`); };
+    const total = duration || 1;
+    let phase = [0, 0.8, '本機處理中'];
+    const onP = ({ time }) => { if (time > 0) onProgress(phase[0] + (phase[1] - phase[0]) * Math.min(1, time / 1e6 / total), `${phase[2]}… ${fmtTime(time / 1e6)} / ${fmtTime(total)}`); };
     ff.on('progress', onP);
     try { await ff.createDir('/in'); } catch {}
     await ff.mount('WORKERFS', { files: [file] }, '/in');
+    let note = '';
     try {
-      await ff.exec(['-i', `/in/${file.name}`, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '20k', '-application', 'voip',
-        '-f', 'segment', '-segment_time', String(chunkSec), '-reset_timestamps', '1', '/seg_%03d.ogg']);
-    } finally { ff.off('progress', onP); try { await ff.unmount('/in'); } catch {} }
-    const names = (await ff.listDir('/')).map(e => e.name).filter(n => /^seg_\d+\.ogg$/.test(n)).sort();
-    if (!names.length) throw new Error('壓縮失敗：沒有產生任何音訊片段（檔案格式可能不支援）。');
+      // 1. 擷取約 60 秒判斷降噪與人聲加強的強度
+      let filters = [];
+      if (enhance) {
+        phase = [0.01, 0.03, '分析錄音品質（擷取約 60 秒）']; onProgress(0.01, '分析錄音品質（擷取約 60 秒）…');
+        const an = await analyzeAudio(ff, `/in/${file.name}`, duration);
+        filters = an.filters; note = an.text; onProgress(0.03, an.text);
+      }
+      // 2. 降噪＋人聲加強＋壓成語音格式（單聲道 16kHz Opus）
+      phase = [0.03, 0.8, enhance ? '降噪與壓縮中' : '壓縮中'];
+      await ff.exec(['-i', `/in/${file.name}`, '-vn', ...(filters.length ? ['-af', filters.join(',')] : []),
+        '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '20k', '-application', 'voip', '-y', '/proc.ogg']);
+    } finally { try { await ff.unmount('/in'); } catch {} }
+    // 3. 找語句之間的停頓，切在停頓中間
+    phase = [0.8, 0.95, '找語句停頓處'];
+    const sil = await detectSilences(ff, '/proc.ogg');
+    ff.off('progress', onP);
+    const cuts = chooseCuts(sil, duration, chunkSec);
+    const bounds = []; let st = 0, ov = 0;
+    for (const c of cuts) { bounds.push({ start: Math.max(0, st - ov), end: c.at, overlap: ov }); st = c.at; ov = c.overlap; }
+    bounds.push({ start: Math.max(0, st - ov), end: duration || 0, overlap: ov });
     const chunks = [];
-    for (let i = 0; i < names.length; i++) {
-      const data = await ff.readFile('/' + names[i]);
-      await ff.deleteFile('/' + names[i]);
+    for (let i = 0; i < bounds.length; i++) {
+      const b = bounds[i];
+      onProgress(0.95 + 0.05 * i / bounds.length, `切段 ${i + 1}/${bounds.length}`);
+      await ff.exec(['-ss', b.start.toFixed(2), ...(i < bounds.length - 1 ? ['-to', b.end.toFixed(2)] : []), '-i', '/proc.ogg', '-c', 'copy', '-y', '/seg.ogg']);
+      const data = await ff.readFile('/seg.ogg'); await ff.deleteFile('/seg.ogg');
       const key = `${p.id}:seg${i}`;
       await blobs.put(key, new Blob([data.buffer], { type: 'audio/ogg' }));
       p.blobKeys.push(key);
-      const start = i * chunkSec;
-      chunks.push({ i, start, dur: Math.min(chunkSec, (duration || (i + 1) * chunkSec) - start), blobKey: key, file: null });
+      chunks.push({ i, start: b.start, dur: (b.end || duration) - b.start, overlap: b.overlap, blobKey: key, file: null });
     }
-    p.audio = { name: file.name, size: file.size, duration, mode: 'chunks', chunks };
+    try { await ff.deleteFile('/proc.ogg'); } catch {}
+    p.audio = { name: file.name, size: file.size, duration, mode: 'chunks', chunks, note,
+      cutInfo: cuts.map(c => c.overlap ? `${fmtTime(c.at)} 硬切（前後重疊 3 秒）` : `${fmtTime(c.at)} 停頓 ${c.pause.toFixed(1)} 秒處`) };
   } else {
     // 不壓縮：整檔上傳一次，之後依時間區段聽寫（僅適用 Gemini 聽寫引擎）
     const n = Math.max(1, Math.ceil((duration || chunkSec) / chunkSec));
@@ -145,7 +166,9 @@ export async function stageRaw(p, i, { onProgress } = {}) {
     text = r.text;
   }
   text = normalizeChinese(text, { wording: false }).replace(/^@(spk_?\d+|speaker_?\d+)[：:]/gim, (m, k) => `@${k.replace(/speaker_?/i, 'spk_')}：`);
-  setStage(p, 'raw', i, text.trim());
+  text = text.trim();
+  if (c.overlap && i > 0 && p.stages.raw && p.stages.raw[i - 1]) text = dedupeHead(p.stages.raw[i - 1], text);
+  setStage(p, 'raw', i, text);
 }
 
 /* ---------- ② 去贅字（便宜模型） ---------- */

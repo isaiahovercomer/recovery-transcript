@@ -1,92 +1,93 @@
 // 本機工具：降噪＋壓縮（檔案只在這台裝置處理，不上傳）
 import { h, toast, progress, busyStart, busyEnd, fmtBytes, modal } from './ui.js';
 import { ffmpeg, audioDuration } from './audio.js';
+import { analyzeAudio, ensureModel } from './dsp.js';
 import { projects } from './store.js';
 import { fmtTime } from './text.js';
 
 const DENOISE = {
+  auto: { name: '自動判斷（建議）', f: null },
   off: { name: '不降噪', f: [] },
   light: { name: '輕（一般冷氣、風扇聲）', f: ['afftdn=nr=12:nf=-40'] },
-  mid: { name: '中（AI 語音降噪，建議）', f: ['arnndn=m=/models/sh.rnnn:mix=0.85'] },
+  mid: { name: '中（AI 語音降噪）', f: ['arnndn=m=/models/sh.rnnn:mix=0.85'] },
   strong: { name: '強（吵雜環境、遠距收音）', f: ['arnndn=m=/models/sh.rnnn', 'afftdn=nr=12:nf=-35'] },
 };
-const VOICE = ['highpass=f=70', 'lowpass=f=7600', 'dynaudnorm=f=200:g=11:p=0.9'];
+const VOICE = ['highpass=f=75', 'equalizer=f=250:t=q:w=1.2:g=-2', 'equalizer=f=3000:t=q:w=1:g=3', 'lowpass=f=7600', 'dynaudnorm=f=200:g=11:p=0.9'];
 const OUT = {
   m4a: { name: 'M4A（手機、電腦都能播，建議）', ext: 'm4a', mime: 'audio/mp4', args: ['-c:a', 'aac', '-b:a', '48k', '-ac', '1', '-ar', '22050'] },
   mp3: { name: 'MP3（最通用）', ext: 'mp3', mime: 'audio/mpeg', args: ['-c:a', 'libmp3lame', '-b:a', '48k', '-ac', '1', '-ar', '22050'] },
   ogg: { name: 'Opus（最小，2 小時約 20MB）', ext: 'ogg', mime: 'audio/ogg', args: ['-c:a', 'libopus', '-b:a', '20k', '-application', 'voip', '-ac', '1', '-ar', '16000'] },
 };
 
-let modelReady = false;
-async function prepare(ff) {
-  if (modelReady) return;
-  const buf = new Uint8Array(await (await fetch('vendor/rnnoise/sh.rnnn')).arrayBuffer());
-  try { await ff.createDir('/models'); } catch {}
-  await ff.writeFile('/models/sh.rnnn', buf);
-  modelReady = true;
-}
-
-/** 處理音檔；seconds 有值時只處理開頭那幾秒（試聽） */
-export async function processAudio(file, { denoise = 'mid', voice = true, out = 'm4a', seconds = 0, onProgress = () => {} } = {}) {
-  const ff = await ffmpeg(t => onProgress(0, t));
-  await prepare(ff);
-  const total = seconds || (await audioDuration(file)) || 1;
+/** 處理音檔。filters 給了就照用；seconds/start 有值時只處理那一段（試聽） */
+async function runFilters(ff, file, filters, { out = 'm4a', start = 0, seconds = 0, total = 1, onProgress = () => {} } = {}) {
   const onP = ({ time }) => { if (time > 0) onProgress(Math.min(0.99, time / 1e6 / total), `處理中… ${fmtTime(time / 1e6)} / ${fmtTime(total)}`); };
   ff.on('progress', onP);
-  const o = OUT[out];
-  const name = `/tool_out.${o.ext}`;
+  const o = OUT[out]; const name = `/tool_out.${o.ext}`;
   try { await ff.createDir('/tin'); } catch {}
   await ff.mount('WORKERFS', { files: [file] }, '/tin');
   try {
-    const filters = [...DENOISE[denoise].f, ...(voice ? VOICE : [])];
-    const args = ['-i', `/tin/${file.name}`, '-vn'];
-    if (seconds) args.push('-t', String(seconds));
+    const args = [];
+    if (seconds) args.push('-ss', String(start), '-t', String(seconds));
+    args.push('-i', `/tin/${file.name}`, '-vn');
     if (filters.length) args.push('-af', filters.join(','));
     args.push(...o.args, '-y', name);
     const code = await ff.exec(args);
     if (code !== 0) throw new Error('處理失敗（代碼 ' + code + '），檔案格式可能不支援。');
-    const data = await ff.readFile(name);
-    await ff.deleteFile(name);
+    const data = await ff.readFile(name); await ff.deleteFile(name);
     const base = file.name.replace(/\.[^.]+$/, '');
     return new File([data.buffer], `${base}${seconds ? '－試聽' : '－已處理'}.${o.ext}`, { type: o.mime });
-  } finally {
-    ff.off('progress', onP);
-    try { await ff.unmount('/tin'); } catch {}
-  }
+  } finally { ff.off('progress', onP); try { await ff.unmount('/tin'); } catch {} }
+}
+async function autoFilters(ff, file, duration) {
+  try { await ff.createDir('/tin'); } catch {}
+  await ff.mount('WORKERFS', { files: [file] }, '/tin');
+  try { return await analyzeAudio(ff, `/tin/${file.name}`, duration); }
+  finally { try { await ff.unmount('/tin'); } catch {} }
 }
 
 /* ---------- 畫面 ---------- */
 export function viewTools(main) {
-  let file = null, result = null;
-  const pick = h('input', { type: 'file', accept: 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr', hidden: true, onchange: () => setFile(pick.files[0]) });
+  let file = null, result = null, duration = 0;
+  const pick = h('input', { type: 'file', accept: 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr', hidden: true, onchange: () => { setFile(pick.files[0]); pick.value = ''; } });
   const info = h('div.ainfo');
-  const den = h('select.inp', null, Object.entries(DENOISE).map(([k, v]) => h('option', { value: k, selected: k === 'mid' }, v.name)));
+  const den = h('select.inp', null, Object.entries(DENOISE).map(([k, v]) => h('option', { value: k, selected: k === 'auto' }, v.name)));
   const voice = h('input', { type: 'checkbox', checked: true });
   const out = h('select.inp', null, Object.entries(OUT).map(([k, v]) => h('option', { value: k }, v.name)));
-  const prog = h('div'); const res = h('div');
-  const opts = () => ({ denoise: den.value, voice: voice.checked, out: out.value });
+  const prog = h('div'); const judge = h('div'); const res = h('div');
 
   async function setFile(f) {
-    if (!f) return; file = f; result = null; res.replaceChildren();
-    const d = await audioDuration(f);
-    info.replaceChildren(h('b', null, f.name), `　${fmtBytes(f.size)}${d ? '・' + fmtTime(d) : ''}`);
+    if (!f) return; file = f; result = null; res.replaceChildren(); judge.replaceChildren();
+    duration = await audioDuration(f);
+    info.replaceChildren(h('b', null, f.name), `　${fmtBytes(f.size)}${duration ? '・' + fmtTime(duration) : ''}`);
+    run();
   }
-  async function run(seconds) {
-    if (!file) return toast('請先選擇音檔', 'err');
+  async function run() {
+    if (!file) return pick.click();
     const pr = progress(prog); await busyStart();
     try {
-      const o = opts();
-      if (seconds) {
-        const [before, after] = [await processAudio(file, { denoise: 'off', voice: false, out: o.out, seconds }), await processAudio(file, { ...o, seconds, onProgress: (v, t) => pr.set(v, t) })];
-        pr.done('試聽檔完成，比較看看');
-        res.replaceChildren(h('div.card', null, h('b', null, `前 ${seconds} 秒試聽`),
-          h('div.ab', null, h('div', null, h('span.muted', null, '處理前'), h('audio.player', { controls: true, src: URL.createObjectURL(before) })),
-            h('div', null, h('span.muted', null, '處理後'), h('audio.player', { controls: true, src: URL.createObjectURL(after) })))));
+      const ff = await ffmpeg(t => pr.set(0, t));
+      await ensureModel(ff);
+      let filters;
+      if (den.value === 'auto') {
+        pr.set(0.01, '擷取約 60 秒，判斷要怎麼處理…');
+        const an = await autoFilters(ff, file, duration);
+        filters = an.filters;
+        judge.replaceChildren(h('div.notice', null, '🎧 ', an.text));
       } else {
-        result = await processAudio(file, { ...o, onProgress: (v, t) => pr.set(v, t) });
-        pr.done(`完成：${fmtBytes(file.size)} → ${fmtBytes(result.size)}`);
-        showResult();
+        filters = [...DENOISE[den.value].f, ...(voice.checked ? VOICE : [])];
+        judge.replaceChildren();
       }
+      // 試聽：同一段 30 秒，處理前後各一份
+      const ps = duration > 120 ? 30 : 0, pl = Math.min(30, duration || 30);
+      const before = await runFilters(ff, file, [], { out: out.value, start: ps, seconds: pl });
+      const after = await runFilters(ff, file, filters, { out: out.value, start: ps, seconds: pl });
+      judge.append(h('div.ab', null,
+        h('div', null, h('span.muted', null, '處理前（試聽 30 秒）'), h('audio.player', { controls: true, src: URL.createObjectURL(before) })),
+        h('div', null, h('span.muted', null, '處理後'), h('audio.player', { controls: true, src: URL.createObjectURL(after) }))));
+      result = await runFilters(ff, file, filters, { out: out.value, total: duration || 1, onProgress: (v, t) => pr.set(v, t) });
+      pr.done(`完成：${fmtBytes(file.size)} → ${fmtBytes(result.size)}`);
+      showResult();
     } catch (e) { console.error(e); pr.fail(e.message + '（手機記憶體不足時，請改用電腦，或先剪短）'); }
     finally { busyEnd(); }
   }
@@ -107,24 +108,22 @@ export function viewTools(main) {
     if (r !== 'ok') return;
     let id = sel.value;
     if (!id) id = (await projects.create({ name: result.name.replace(/\.[^.]+$/, ''), type: 'message' })).id;
-    window.__pendingAudio = result;
+    window.__pendingAudio = result; window.__pendingCleaned = true;
     location.hash = `#/p/${id}/audio`;
   }
 
   main.replaceChildren(
-    h('h1.pagetitle', null, '降噪與壓縮'),
-    h('p.lead', null, '檔案只在這台手機／平板／電腦上處理，不會上傳到任何地方。適合在做逐字稿之前，先把錄音變乾淨、變小。'),
+    h('h1.pagetitle', null, '錄音先處理'),
+    h('p.lead', null, '選好檔案就自動處理：先擷取約 60 秒判斷噪音和人聲大小，再決定降噪強度、加強說話頻段、把音量拉平，最後壓成小檔。檔案只在這台裝置處理，不會上傳。'),
     h('div.card', null,
-      h('div.drop', { onclick: () => pick.click() }, h('b', null, '選擇錄音或影片檔'), h('span', null, 'mp3、m4a、wav、mp4…'), pick),
-      info,
-      h('label.fld', null, h('span', null, '降噪'), den),
-      h('label.tog', null, voice, ' 人聲加強（去低頻嗡嗡聲、高頻嘶聲，音量自動拉平）'),
-      h('label.fld', null, h('span', null, '輸出格式'), out),
-      h('div.row.wrap', null,
-        h('button.btn', { type: 'button', onclick: () => run(60) }, '先試聽前 60 秒'),
-        h('button.btn.primary', { type: 'button', onclick: () => run(0) }, '處理整個檔案')),
-      prog,
-      h('p.hint', null, '第一次使用會下載音訊處理元件（約 31MB）。2 小時的錄音在電腦上約需幾分鐘；手機較慢，處理時請保持畫面開著。')),
+      h('div.drop.big', { onclick: () => pick.click() }, h('b', null, '🎧 一鍵處理錄音'), h('span', null, '選擇錄音或影片檔（mp3、m4a、wav、mp4…）'), pick),
+      info, judge, prog,
+      h('details.adv', null, h('summary', null, '進階（想自己調再打開）'),
+        h('label.fld', null, h('span', null, '降噪'), den),
+        h('label.tog', null, voice, ' 人聲加強（選「自動判斷」時一律會做）'),
+        h('label.fld', null, h('span', null, '輸出格式'), out),
+        h('button.btn.sm', { type: 'button', onclick: run }, '用這些設定重新處理')),
+      h('p.hint', null, '第一次使用會下載音訊處理元件（約 31MB）。2 小時的錄音在電腦上約需幾分鐘；手機較慢，處理時請保持畫面開著。做逐字稿時（② 錄音逐字稿）也會自動做同樣的處理，並切在語句停頓處。')),
     res,
     h('h2.sec', null, '其他也不用上傳的工具'),
     localToolList());
