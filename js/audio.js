@@ -381,7 +381,7 @@ export function meetingInfo(p) {
   const m = p.meeting || {};
   const d = p.date ? new Date(p.date + 'T12:00:00') : null;
   const date = d && !isNaN(d) ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}（${WEEK[d.getDay()]}）` : '（從逐字稿判斷）';
-  return { date, title: `${date.startsWith('（') ? '' : date}${m.name || p.name || '事奉交通'}記要`, time: m.time, place: m.place, chair: m.chair, recorder: m.recorder, attend: m.attend, absent: m.absent };
+  return { date, title: `${date.startsWith('（') ? '' : date}${m.name || p.name || '事奉交通'}記要`, time: m.time, place: m.place, chair: m.chair, recorder: m.recorder, attend: m.attend, absent: m.absent, agenda: (m.agenda || '').trim() };
 }
 export async function makeMinutes(p) {
   const { text } = await generate([{ text: fullText(p) }], { system: P.minutes(meetingInfo(p)), model: settings.get().models.analyze, thinking: 'medium' });

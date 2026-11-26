@@ -493,8 +493,8 @@ function tabMinutes(body) {
   const ta = h('textarea.editor.tall', { value: p.minutes || '', placeholder: '按「產生歸納總結」後會出現在這裏，可以直接修改。' });
   ta.addEventListener('change', async () => { p.minutes = ta.value; await save(); });
   const prog = h('div');
-  const f = (key, label, ph, wide) => {
-    const i = h(wide ? 'textarea.inp' : 'input.inp', { value: p.meeting[key] || '', placeholder: ph, rows: wide ? 2 : undefined });
+  const f = (key, label, ph, wide, rows = 2) => {
+    const i = h(wide ? 'textarea.inp' : 'input.inp', { value: p.meeting[key] || '', placeholder: ph, rows: wide ? rows : undefined });
     i.addEventListener('change', async () => { p.meeting[key] = i.value.trim(); await save(); });
     return h('label.fld' + (wide ? '.wide' : ''), null, h('span', null, label), i);
   };
@@ -507,11 +507,12 @@ function tabMinutes(body) {
   const toBlocks = () => ta.value.split(/\n/).filter(x => x.trim()).map(l => l.startsWith('## ') ? { k: 'heading', runs: [{ t: l.slice(3), bold: true }] } : { k: 'text', runs: [{ t: l }] });
   if (!fullText(p)) return body.append(needStep('還沒有逐字稿。請先完成第 2 步。', 'transcript'));
   body.append(
-    stepCard('會議資料', '已知的先填，標頭會直接用；沒填的會從逐字稿判斷。日期用這場聚會的日期，會自動加上星期。',
+    stepCard('會議資料', '已知的先填，標頭會直接用；沒填的會從逐字稿判斷。日期用這場聚會的日期，會自動加上星期。貼上預定議程的話，會照議程的架構與標題填入記要，沒交通到的點標「未交通」。',
       h('div.mtgrid', null,
         f('name', '會議名稱', '例：照顧者事奉交通'), f('time', '時間', '例：09:30～12:30'), f('place', '地點', '例：中調、信基大樓五樓'),
         f('chair', '主席', '可空白'), f('recorder', '記錄', '例：○○大區 ○○○'),
-        f('attend', '出席', '可空白，會列出發言者', true), f('absent', '請假／休養', '例：○○○弟兄休養', true))),
+        f('attend', '出席', '可空白，會列出發言者', true), f('absent', '請假／休養', '例：○○○弟兄休養', true),
+        f('agenda', '預定議程（選填，貼上純文字）', '例：\n壹 訓練中心\n貳 壯年班\n叁 感恩節特會豫備\n肆 2027國際華語特會豫備\n伍 其他', true, 8))),
     stepCard('產生歸納總結', '用最簡要的文字整理所有該記錄的項目：照會議進行順序分 壹、一、1.、a. 各層；決定的事標【決議】、交辦的事標【待辦：負責人／期限】；長篇交通保留較完整的段落。最後附待辦事項總表、重要日程、下次會議、數字摘要。逐字稿本身不會被改動。',
       h('button.btn.primary.big', { type: 'button', onclick: go }, p.minutes ? '重新產生' : '📝 產生歸納總結'), prog,
       h('div.xlabel', null, '匯出'), exportBar(toBlocks, () => p.name + '－歸納總結')), ta);
