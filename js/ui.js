@@ -1,4 +1,10 @@
 // 小工具：建立元素、提示、對話框、進度、螢幕常亮
+
+// append() 遇到 null／false 時略過，不要在畫面上印出「null」
+for (const P of [Element.prototype, DocumentFragment.prototype]) {
+  const orig = P.append;
+  P.append = function (...xs) { return orig.apply(this, xs.filter(x => x != null && x !== false)); };
+}
 export function h(tag, attrs, ...kids) {
   const [name, ...cls] = tag.split('.');
   const el = document.createElement(name || 'div');

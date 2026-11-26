@@ -3,7 +3,7 @@ import { h, toast, confirmBox } from './ui.js';
 import { api, loadMe, currentUser, googleButton, lineLogin, resumeLineLogin, logout } from './auth.js';
 import { VERSION as APP_VERSION } from './version.js';
 
-const ADMIN_VERSION = '1.0.1';
+const ADMIN_VERSION = '1.0.2';
 const $main = () => document.getElementById('main');
 let S = null; // 後端狀態
 
