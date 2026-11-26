@@ -68,7 +68,7 @@ async function viewHome() {
       h('p.hint', null, '選好錄音後會自動降噪、壓縮、切段，接著一步步帶你做逐字稿、綱要、合併與標註。')),
     h('div.samplebar', null, h('b', null, '第一次用？先看範例：'),
       h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('message')}/merge`; } }, '📖 聚會信息範例'),
-      h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('meeting')}/minutes`; } }, '🗂 交通會議範例'),
+      h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('meeting')}/minutes`; } }, '📝 交通會議範例'),
       h('small.hint', null, '不必登入，每一步的結果與匯出（Word／PDF／TXT）都能先看到。')),
     h('h2.sec', null, '我的聚會'),
     list.length ? h('div.plist', null, list.map(projectCard)) : h('p.hint', null, '還沒有聚會。'),
