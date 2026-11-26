@@ -6,14 +6,14 @@ workers_dev = true
 [vars]
 ALLOWED_ORIGINS = "https://isaiahovercomer.github.io"
 ADMIN_EMAILS = "isaiah.overcomer@gmail.com"
-GOOGLE_CLIENT_ID = ""
-LINE_CHANNEL_ID = ""
-LIFF_ID = ""
+GOOGLE_CLIENT_ID = "352153104447-72k7qok4gl0omq9sh3f2ee142njrc474.apps.googleusercontent.com"
+LINE_CHANNEL_ID = "2012817955"
+LIFF_ID = "2012817955-DEjDgBCd"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "recovery-transcript"
-database_id = "TO_BE_FILLED"
+database_id = "dc07ba89-b70e-47cc-9450-692c7129e4c4"
 
 [triggers]
 crons = ["17 19 * * *"]
