@@ -315,3 +315,4 @@ details.card > summary { cursor: pointer; }
 .installbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 28px 0 8px; padding-top: 18px; border-top: 1px solid var(--line); }
 .mtgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 14px; }
 .mtgrid .fld.wide { grid-column: 1 / -1; }
+.samplebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 18px; padding: 12px 14px; border: 1px dashed var(--edge); border-radius: 14px; background: var(--card); }
