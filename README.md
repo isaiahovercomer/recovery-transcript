@@ -9,7 +9,39 @@
 - `wrangler.toml`：`GOOGLE_CLIENT_ID`、`LINE_CHANNEL_ID`、`LIFF_ID`、`ADMIN_EMAILS`（用這個 Google 帳號登入自動成為管理者）
 - 密鑰：`MASTER_KEY`（`wrangler secret put MASTER_KEY`，加密 API 金鑰用）
 - 資料表：`schema.sql`（D1 `recovery-transcript`）
+- 公開協作的錄音與照片：R2 bucket `recovery-transcript-files`（綁定 `FILES`）
 - 部署：`cd worker && npx wrangler deploy`
+
+## 公開協作、聚會管理、審核通知
+
+建立聚會時可勾選「公開協作」（預設不公開）。勾選後，名稱、日期、類型、備註與共同筆記存在 D1，錄音與照片存在 R2。所有已登入且已核准的使用者都可以查看、修改基本資料與筆記，並上傳錄音、照片。沒有另做成員名單。取消公開協作或刪除整場聚會，只有建立者或管理者可以。沒有登入時，聚會仍只存在自己的瀏覽器。
+
+管理者在 `admin.html` 的「聚會管理」可以搜尋、篩選公開協作、單筆或批次切換、整理標題與備註、刪除個別錄音或照片，以及批次刪除（會一併清掉附件與資料列）。
+
+新使用者第一次成為待核准時，Worker 用 `ctx.waitUntil` 在背景通知管理者（同一人一小時內不重複）。通知失敗不會讓登入失敗。管道可同時使用 LINE 推播、Resend Email、自訂 Webhook；金鑰加密存在 D1，後台只顯示末 4 碼。
+
+### 部署步驟
+
+1. 建立 R2 bucket（只需一次）：
+
+```bash
+cd worker
+npx wrangler r2 bucket create recovery-transcript-files
+```
+
+2. 對已經在用的 D1 執行冪等遷移（可重複執行；新環境直接用 `schema.sql` 即可）：
+
+```bash
+npx wrangler d1 execute recovery-transcript --remote --file=migrations/0002_meetings.sql
+```
+
+3. 部署 Worker：
+
+```bash
+npx wrangler deploy
+```
+
+4. 打開管理後台的「審核通知設定」，填好要使用的管道，按「發送測試通知」。管理後台網址：<https://isaiahovercomer.github.io/recovery-transcript/admin.html>
 
 ## 四個功能
 

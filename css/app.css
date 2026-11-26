@@ -317,6 +317,28 @@ img.avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
 .urow .inp.sm { flex: 1 1 180px; }
 details.card > summary { cursor: pointer; }
 .installbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 28px 0 8px; padding-top: 18px; border-top: 1px solid var(--line); }
+
+/* 公開協作與聚會管理 */
+.collab-field { margin: 4px 0 10px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.tabs a.btn { text-decoration: none; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 10px; margin-top: 8px; }
+.gallery figure { margin: 0; border: 1px solid var(--line); border-radius: 12px; padding: 8px; background: var(--card); }
+.gallery figcaption { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.gallery figcaption b { font-size: 13px; word-break: break-all; }
+.thumbbtn { display: block; width: 100%; padding: 0; border: 0; background: var(--bg2); border-radius: 10px; cursor: pointer; min-height: 96px; color: var(--muted); }
+.thumbbtn img { width: 100%; height: 120px; object-fit: cover; border-radius: 10px; display: block; }
+.lightbox-img { max-width: 100%; max-height: 70vh; display: block; margin: 0 auto; border-radius: 8px; }
+.filelist { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.filerow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
+.tablewrap { overflow-x: auto; }
+.mtable { width: 100%; border-collapse: collapse; font-size: 14px; }
+.mtable th, .mtable td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; vertical-align: top; }
+.mtable input[type=checkbox] { width: auto; }
+.detailbox { margin-top: 8px; }
+.filters { align-items: center; }
+.filters .inp { width: auto; flex: 1 1 220px; }
+.filters select.inp { flex: 0 1 180px; }
 .mtgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 14px; }
 .mtgrid .fld.wide { grid-column: 1 / -1; }
 .samplebar { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 18px; padding: 14px; border: 1px dashed var(--edge); border-radius: 14px; background: var(--card); }

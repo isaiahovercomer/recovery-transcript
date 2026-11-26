@@ -15,6 +15,12 @@ binding = "DB"
 database_name = "recovery-transcript"
 database_id = "dc07ba89-b70e-47cc-9450-692c7129e4c4"
 
+# 公開協作的錄音與照片。部署前先建立一次：
+#   npx wrangler r2 bucket create recovery-transcript-files
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "recovery-transcript-files"
+
 [triggers]
 crons = ["17 19 * * *"]
 

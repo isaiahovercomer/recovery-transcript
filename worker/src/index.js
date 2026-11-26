@@ -2,7 +2,12 @@
 // - Google／LINE 登入，同一人可綁定兩種帳號；管理者核准後才能使用
 // - 金鑰（Gemini、Groq、Claude）只存在這裏，用 MASTER_KEY 加密；前台拿不到
 // - 轉送 API 請求並記錄用量；超過全體每月總上限就暫停
-export const VERSION = '1.1.0';
+import { json, err } from './http.js';
+import { encrypt, decrypt, getSetting, setSetting } from './secrets.js';
+import { handleMeetings, handleAdminMeetings, cleanupUploads } from './meetings.js';
+import { notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
+
+export const VERSION = '1.2.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -32,7 +37,6 @@ const DEFAULT_CONFIG = {
 };
 
 /* ---------------- 共用 ---------------- */
-const enc = new TextEncoder();
 const now = () => Date.now();
 // 以台北時間計算月份
 const monthKey = (t = now()) => new Date(t + 8 * 3600e3).toISOString().slice(0, 7);
@@ -45,42 +49,13 @@ function cors(env, req) {
   return {
     'Access-Control-Allow-Origin': ok ? origin : allow[0] || '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'authorization, content-type, x-goog-upload-protocol, x-goog-upload-command, x-goog-upload-header-content-length, x-goog-upload-header-content-type, x-goog-upload-offset, anthropic-version, anthropic-beta',
+    'Access-Control-Allow-Headers': 'authorization, content-type, x-file-name, x-file-kind, x-goog-upload-protocol, x-goog-upload-command, x-goog-upload-header-content-length, x-goog-upload-header-content-type, x-goog-upload-offset, anthropic-version, anthropic-beta',
     'Access-Control-Expose-Headers': 'x-goog-upload-url, x-goog-upload-status, x-goog-upload-size-received, retry-after',
     'Access-Control-Max-Age': '86400',
     'Vary': 'Origin',
   };
 }
-const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
-const err = (msg, status = 400, extra = {}) => json({ error: { message: msg, ...extra } }, status);
-
-/* ---------------- 加密（AES-GCM） ---------------- */
-async function aesKey(env) {
-  if (!env.MASTER_KEY) throw new Error('後端缺少 MASTER_KEY');
-  const raw = Uint8Array.from(atob(env.MASTER_KEY), c => c.charCodeAt(0));
-  return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
-}
-async function encrypt(env, text) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(env), enc.encode(text)));
-  const all = new Uint8Array(12 + ct.length); all.set(iv); all.set(ct, 12);
-  return btoa(String.fromCharCode(...all));
-}
-async function decrypt(env, b64) {
-  const all = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12) }, await aesKey(env), all.slice(12));
-  return new TextDecoder().decode(pt);
-}
-
 /* ---------------- 設定與金鑰 ---------------- */
-async function getSetting(env, k) {
-  const r = await env.DB.prepare('SELECT v FROM settings WHERE k = ?').bind(k).first();
-  return r ? r.v : null;
-}
-async function setSetting(env, k, v) {
-  if (v == null) return env.DB.prepare('DELETE FROM settings WHERE k = ?').bind(k).run();
-  return env.DB.prepare('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').bind(k, v).run();
-}
 async function getConfig(env) {
   const v = await getSetting(env, 'config');
   const c = v ? JSON.parse(v) : {};
@@ -138,15 +113,24 @@ async function mergeUsers(env, intoId, fromId) {
     env.DB.prepare('UPDATE users SET role = ?, status = ?, note = ?, created_at = MIN(created_at, ?) WHERE id = ?').bind(role, status, note, b.created_at || now(), intoId),
     env.DB.prepare('DELETE FROM users WHERE id = ?').bind(fromId),
   ]);
+  for (const sql of [
+    'UPDATE meetings SET owner_id = ? WHERE owner_id = ?',
+    'UPDATE meeting_files SET uploader_id = ? WHERE uploader_id = ?',
+    'UPDATE meeting_uploads SET uploader_id = ? WHERE uploader_id = ?',
+  ]) {
+    try { await env.DB.prepare(sql).bind(intoId, fromId).run(); }
+    catch (e) { if (!/no such table/i.test(String(e && e.message || e))) throw e; }
+  }
 }
 
-async function login(env, req, body) {
+async function login(env, req, body, ctx) {
   const id = body.provider === 'google' ? await verifyGoogle(env, body.token)
     : body.provider === 'line' ? await verifyLine(env, body.token)
     : (() => { throw new Error('不支援的登入方式'); })();
   const existing = await env.DB.prepare('SELECT user_id FROM identities WHERE provider = ? AND sub = ?').bind(id.provider, id.sub).first();
   const current = body.link ? await sessionUser(env, req) : null;
   let uid;
+  let createdPending = null;
   if (current) {
     // 綁定：把這個登入方式接到目前的使用者
     uid = current.id;
@@ -169,6 +153,7 @@ async function login(env, req, body) {
       env.DB.prepare('INSERT INTO identities (provider, sub, user_id, email, name, picture, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .bind(id.provider, id.sub, uid, id.email, id.name, id.picture, now()),
     ]);
+    if (!admin) createdPending = { uid, name: id.name, email: id.email, provider: id.provider, at: now() };
   }
   // 管理者 email 登入時一律確保是管理者
   if (isAdminEmail(env, id.email)) await env.DB.prepare("UPDATE users SET role = 'admin', status = 'approved' WHERE id = ?").bind(uid).run();
@@ -177,7 +162,9 @@ async function login(env, req, body) {
     token = rid(32);
     await env.DB.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').bind(token, uid, now() + SESSION_DAYS * 864e5).run();
   }
-  return { token, me: await meOf(env, uid) };
+  const result = { token, me: await meOf(env, uid) };
+  if (createdPending) schedulePendingNotice(ctx, env, createdPending);
+  return result;
 }
 
 async function monthCost(env, month = monthKey()) {
@@ -309,6 +296,7 @@ async function adminState(env, url) {
   const perMap = Object.fromEntries(per.map(p => [p.user_id, p]));
   return {
     version: VERSION, month, config: c, keys, total: await monthCost(env, month), byModel, months,
+    notify: await notifyPublicState(env),
     users: users.map(u => ({ ...u, identities: ids.filter(i => i.user_id === u.id), usage: perMap[u.id] || { calls: 0, cost: 0 } })),
   };
 }
@@ -323,7 +311,7 @@ async function testKey(env, name) {
 }
 
 /* ---------------- 路由 ---------------- */
-async function handle(req, env) {
+export async function handle(req, env, ctx) {
   const url = new URL(req.url);
   const path = url.pathname;
 
@@ -331,7 +319,7 @@ async function handle(req, env) {
   if (path === '/public-config') return json({ googleClientId: env.GOOGLE_CLIENT_ID || '', liffId: env.LIFF_ID || '', version: VERSION });
 
   if (path === '/auth/login' && req.method === 'POST') {
-    try { return json(await login(env, req, await req.json())); }
+    try { return json(await login(env, req, await req.json(), ctx)); }
     catch (e) { return err(e.message, 401); }
   }
   if (path === '/auth/logout' && req.method === 'POST') {
@@ -352,11 +340,24 @@ async function handle(req, env) {
     return json(await meOf(env, user.id));
   }
 
+  const meetingRes = await handleMeetings(req, env, user);
+  if (meetingRes) return meetingRes;
+
   /* 管理者 */
   if (path.startsWith('/admin/')) {
     if (user.role !== 'admin') return err('只有管理者可以使用', 403);
     if (path === '/admin/state') return json(await adminState(env, url));
+    const meetingAdmin = await handleAdminMeetings(req, env, url);
+    if (meetingAdmin) return meetingAdmin;
     const b = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
+    if (path === '/admin/notify' && req.method === 'POST') {
+      try { await saveNotifySettings(env, b); return json(await adminState(env, url)); }
+      catch (e) { return err(e.message || '無法儲存', e.status || 400); }
+    }
+    if (path === '/admin/notify-test' && req.method === 'POST') {
+      try { return json(await sendTestNotice(env)); }
+      catch (e) { return err(e.message || '無法送出', e.status || 400); }
+    }
     if (path === '/admin/keys') {
       for (const k of KEY_NAMES) if (k in b) await setSetting(env, 'key:' + k, b[k] ? await encrypt(env, String(b[k]).trim()) : null);
       return json(await adminState(env, url));
@@ -402,15 +403,19 @@ async function handle(req, env) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env, req) });
     let res;
-    try { res = await handle(req, env); }
+    try { res = await handle(req, env, ctx); }
     catch (e) { res = err('後端錯誤：' + (e && e.message || e), 500); }
     const h = new Headers(res.headers);
     for (const [k, v] of Object.entries(cors(env, req))) h.set(k, v);
     return new Response(res.body, { status: res.status, headers: h });
   },
-  // 每天清掉過期的登入
-  async scheduled(_e, env) { await env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now()).run(); },
+  // 每天清掉過期的登入，並中止超過兩天的未完成上傳
+  async scheduled(_e, env) {
+    await env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now()).run();
+    try { await cleanupUploads(env); }
+    catch (e) { console.log(JSON.stringify({ level: 'error', event: 'cleanup_uploads', error: String(e && e.message || e) })); }
+  },
 };

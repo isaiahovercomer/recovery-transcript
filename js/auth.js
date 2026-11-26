@@ -19,6 +19,16 @@ export async function api(path, { method = 'GET', body } = {}) {
   if (!r.ok) { const e = new Error((d.error && d.error.message) || 'HTTP ' + r.status); e.status = r.status; e.code = d.error && d.error.code; throw e; }
   return d;
 }
+/** 上傳或下載檔案。錯誤訊息仍從 JSON 讀，成功時保留原始 Response。 */
+export async function apiRaw(path, { method = 'GET', body, headers = {} } = {}) {
+  const r = await fetch(API + path, { method, headers: { ...authHeader(), ...headers }, body });
+  if (!r.ok) {
+    let msg = 'HTTP ' + r.status, code;
+    try { const d = await r.json(); msg = (d.error && d.error.message) || msg; code = d.error && d.error.code; } catch { /* 非 JSON */ }
+    const e = new Error(msg); e.status = r.status; e.code = code; throw e;
+  }
+  return r;
+}
 
 /* ---------- 目前使用者 ---------- */
 let _me = null, _mePromise = null;
