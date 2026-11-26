@@ -13,7 +13,7 @@ import { setupInstall, installButton } from './install.js';
 import { viewTools } from './tools.js';
 import { quoteEngine } from './audio.js';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.6.0';
 const main = () => document.getElementById('main');
 let current = null; // 目前開啟的專案（含 _wholeFile 等執行期資料）
 
@@ -197,7 +197,8 @@ function tabAudio(body, mode = 'audio') {
   const enhance = h('input', { type: 'checkbox', checked: true });
   const engine = h('select.inp.sm', { onchange: () => settings.set({ engine: engine.value }) },
     h('option', { value: 'transcribe', selected: s.engine === 'transcribe' }, '專用語音辨識（' + s.models.transcribe + '）'),
-    h('option', { value: 'llm', selected: s.engine === 'llm' }, 'Gemini 聽寫（' + s.models.analyze + '）'));
+    h('option', { value: 'llm', selected: s.engine === 'llm' }, 'Gemini 聽寫（' + s.models.analyze + '）'),
+    h('option', { value: 'groq', selected: s.engine === 'groq', disabled: !s.groqKey }, 'Groq 免費辨識（' + (s.groqModel || 'whisper-large-v3') + '）' + (s.groqKey ? '' : '－先到設定貼金鑰')));
   const prog = h('div'); const info = h('div.ainfo');
   const showInfo = () => {
     info.replaceChildren();
@@ -216,7 +217,7 @@ function tabAudio(body, mode = 'audio') {
     try {
       const cleaned = window.__pendingCleaned; window.__pendingCleaned = false;
       await prepareAudio(p, file, { compress: compress.checked, enhance: enhance.checked && !cleaned, onProgress: (v, t) => pr.set(v, t) });
-      if (!compress.checked && s.engine === 'transcribe') { settings.set({ engine: 'llm' }); toast('未壓縮整檔只能用「Gemini 聽寫」，已自動切換'); }
+      if (!compress.checked && s.engine !== 'llm') { settings.set({ engine: 'llm' }); toast('未壓縮整檔只能用「Gemini 聽寫」，已自動切換'); }
       pr.done(`完成：${p.audio.chunks.length} 段。請按下面的「下一步：逐字稿」`); showInfo();
       setTimeout(() => route(), 1500);
     } catch (e) {
@@ -240,7 +241,8 @@ function tabAudio(body, mode = 'audio') {
         h('ul.tl', null,
           h('li', null, '檔案在你的裝置上處理，2 小時約壓成 20～30MB 再上傳；第一次使用會下載音訊處理元件（約 31MB）。'),
           h('li', null, '每 25 分鐘附近找最長的停頓切開，不會切在講話中間；找不到停頓才硬切，並重疊 3 秒、轉文字後自動去掉重複。'),
-          h('li', null, '取消「本機壓縮」會改成整檔上傳，只能用 Gemini 聽寫（手機記憶體不足時才需要）。'))));
+          h('li', null, '取消「本機壓縮」會改成整檔上傳，只能用 Gemini 聽寫（手機記憶體不足時才需要）。'),
+          h('li', null, 'Groq 免費辨識：在設定貼上 Groq 金鑰後可選；速度快、不用錢，但不分辨發言者（交通會議會自動改用 Gemini），額度用完會停下來，稍後按「繼續」接著做。'))));
     return;
   }
   // mode === 'transcript'
@@ -545,6 +547,19 @@ function viewSettings() {
         h('a.btn.sm', { href: 'https://platform.claude.com/settings/keys', target: '_blank', rel: 'noopener' }, '開啟 Claude Console 金鑰頁 ↗'),
         h('button.btn.sm', { type: 'button', onclick: async e => { e.target.disabled = true; try { const { testClaudeKey } = await import('./claude.js'); await testClaudeKey(); toast('Claude 金鑰可以用'); } catch (er) { toast('金鑰有問題：' + er.message, 'err'); } e.target.disabled = false; } }, '測試')),
       fld('Claude 模型', inp('claudeModel'))),
+    h('div.card', null, h('h2.sec.m0', null, 'Groq 免費語音辨識（選填）'),
+      h('p.hint', null, '只負責「逐字辨識」這一步（Whisper large-v3），其他步驟仍用 Gemini。免費、速度快，適合聚會信息；交通會議要分辨發言者，會自動改用 Gemini。'),
+      h('ol.keysteps', null,
+        h('li', null, '按下面的按鈕，用 Google 帳號或 email 登入 GroqCloud（不必綁卡）。'),
+        h('li', null, '在「API Keys」頁按「Create API Key」，取個名字後按「Submit」。'),
+        h('li', null, '金鑰只會顯示一次：馬上按「Copy」，回到這裏貼進下面的欄位，再按「測試」。'),
+        h('li', null, '到「錄音」的進階設定，把辨識引擎選成「Groq 免費辨識」。')),
+      h('div.row.wrap', null,
+        h('a.btn.sm', { href: 'https://console.groq.com/keys', target: '_blank', rel: 'noopener' }, '開啟 Groq 金鑰頁 ↗'),
+        h('button.btn.sm', { type: 'button', onclick: async e => { e.target.disabled = true; try { const { testGroqKey } = await import('./groq.js'); await testGroqKey(); toast('Groq 金鑰可以用'); } catch (er) { toast('金鑰有問題：' + er.message, 'err'); } e.target.disabled = false; } }, '測試')),
+      fld('Groq API 金鑰（gsk_ 開頭）', inp('groqKey', { type: 'password', ph: 'gsk_…' }), '只存在這台裝置的瀏覽器。免費方案每小時、每天可辨識的錄音長度有限，長錄音可能要分次做。'),
+      fld('Groq 模型', inp('groqModel', { options: [['whisper-large-v3', 'whisper-large-v3（較準，建議）'], ['whisper-large-v3-turbo', 'whisper-large-v3-turbo（較快）']] })),
+      fld('逐字辨識引擎', inp('engine', { options: [['transcribe', 'Gemini 專用語音辨識'], ['llm', 'Gemini 聽寫'], ['groq', 'Groq 免費辨識（需上面金鑰）']] }))),
     h('div.card', null, h('h2.sec.m0', null, '模型組合'),
       h('p.hint', null, '一鍵套用；套用後下面的模型名稱也可以個別再改。'),
       h('div.row.wrap', null,
@@ -577,7 +592,11 @@ const PRESETS = {
   best: { models: { ocr: 'gemini-4-neon', transcribe: 'gemini-3.5-transcribe', light: 'gemini-4-hydrogen', analyze: 'gemini-4-neon' }, engine: 'transcribe' },
   free: { models: { ocr: 'gemini-3.8-flash', transcribe: 'gemini-3.5-transcribe', light: 'gemini-3.5-flash-lite', analyze: 'gemini-3.8-flash' }, engine: 'llm', quoteEngine: 'gemini' },
 };
-function applyPreset(k) { settings.set(PRESETS[k]); toast(k === 'free' ? '已套用免費組合' : '已套用品質優先組合'); route(); }
+function applyPreset(k) {
+  const patch = { ...PRESETS[k] };
+  if (k === 'free' && settings.get().groqKey) patch.engine = 'groq'; // 有 Groq 金鑰時，逐字辨識改用免費的 Groq
+  settings.set(patch); toast(k === 'free' ? (patch.engine === 'groq' ? '已套用免費組合（逐字辨識用 Groq）' : '已套用免費組合') : '已套用品質優先組合'); route();
+}
 
 /* ================= 使用說明 ================= */
 function viewHelp() {
@@ -609,11 +628,13 @@ const HELP = `
 <h3>錄音品質差或檔案太大</h3>
 <p>按首頁「🎧 一鍵處理錄音」選檔案就好：程式先擷取約 60 秒（開頭附近與中段）量出背景噪音、人聲大小、低頻嗡嗡聲，自動決定 AI 降噪強度、加強 3kHz 附近的說話頻段、把忽大忽小的音量拉平，再壓成小檔。處理前後各有 30 秒可試聽。全程在你的裝置上，不上傳。</p>
 <p>做逐字稿時會自動做同樣的處理，並把長錄音切在語句之間的停頓處（找每 25 分鐘附近最長的停頓），不會切在講話中間，所以不需要重疊。只有在附近完全沒有停頓時才硬切，這時下一段會往前重疊 3 秒，轉成文字後程式會自動去掉重複的字。</p>
+<h3>免費語音辨識（Groq）</h3>
+<p>在「設定」貼上 Groq API 金鑰（免費、不必綁卡），再把辨識引擎選成「Groq 免費辨識」，逐字辨識這一步就改用 Groq 的 Whisper，不花 Gemini 的費用；去贅字、校正、分段等後面的步驟仍用 Gemini。Groq 不能分辨發言者，所以交通會議會自動改用 Gemini。免費額度用完時會停下來告訴你等多久，之後按「繼續轉成逐字稿」就從沒做完的段落接著做。</p>
 <h3>書報原文搜尋</h3>
 <p>Gemini 的 Google 搜尋無法限定網站；若在「設定」填上 Claude API 金鑰，會改用 Claude 只在你指定的網站（lsmchinese.org、bibleread.online、bibletool.online…）搜尋並讀取整頁，逐字抄出原文。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
 <h3>資料與隱私</h3>
 <ul>
-<li>所有專案存在這台裝置的瀏覽器裏，不會上傳到這個網站。音訊與文字只送到 Google Gemini 處理。</li>
+<li>所有專案存在這台裝置的瀏覽器裏，不會上傳到這個網站。音訊與文字只送到 Google Gemini 處理（選用 Groq 時，逐字辨識的音訊送到 Groq；選用 Claude 時，書報搜尋送到 Anthropic）。</li>
 <li>換手機或清除瀏覽器資料會讓專案消失，重要的稿件請匯出 Word 保存。</li>
 <li>職事書報的內容版權屬於水流職事站與台灣福音書房，產生的稿件請作為個人或召會內部使用。</li>
 </ul>

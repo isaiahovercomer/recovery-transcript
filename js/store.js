@@ -2,6 +2,8 @@
 const DEFAULTS = {
   apiKey: '',
   anthropicKey: '',
+  groqKey: '',                     // 選填：Groq 免費語音辨識（Whisper）
+  groqModel: 'whisper-large-v3',
   claudeModel: 'claude-sonnet-5-5',
   quoteEngine: 'auto',            // auto（有 Claude 金鑰就用 Claude）| claude | gemini
   quoteDomains: 'lsmchinese.org\nbibleread.online\nbibletool.online\nministrybooks.org',
@@ -11,7 +13,7 @@ const DEFAULTS = {
     light: 'gemini-4-hydrogen',    // 簡單工作：去贅字、分段
     analyze: 'gemini-4-neon',      // 難的工作：校正、引用核對、翻譯、標註
   },
-  engine: 'transcribe',            // transcribe | llm
+  engine: 'transcribe',            // transcribe | llm | groq
   chunkMin: 25,
   paper: 'A4',                     // A4 | Letter
   fontBody: '新細明體',

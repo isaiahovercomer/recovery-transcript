@@ -141,6 +141,12 @@ async function ensureUploaded(p, i, onProgress) {
   return c.file;
 }
 
+/** Whisper 的提示：用繁體寫一句開頭＋常用詞，讓輸出偏向繁體與職事用語（只看最後約 224 tokens） */
+function groqPrompt() {
+  const words = glossaryList().slice(0, 40).join('、');
+  return ('以下是召會聚會的繁體中文逐字稿，內容提到：' + words + '。').slice(0, 300);
+}
+
 function glossaryList() {
   const extra = settings.get().vocabExtra.split(/[\n,，、]+/).map(x => x.trim()).filter(Boolean);
   return [...extra, ...MINISTRY_TERMS];
@@ -149,11 +155,30 @@ function glossaryList() {
 /* ---------- ① 逐字辨識 ---------- */
 export async function stageRaw(p, i, { onProgress } = {}) {
   const s = settings.get();
-  const file = await ensureUploaded(p, i, onProgress);
   const c = p.audio.chunks[i];
   let text;
   let useLLM = s.engine === 'llm' || p.audio.mode === 'whole';
-  if (!useLLM) {
+  p.flags = p.flags || {}; p.flags['raw' + i] = '';
+  // Groq（Whisper）：直接送本機切好的段落，不必上傳到 Gemini；交通會議要分辨發言者，仍用 Gemini
+  if (!useLLM && s.engine === 'groq') {
+    if (p.type === 'meeting') p.flags['raw' + i] = 'Groq 不能分辨發言者，交通會議這一段改用 Gemini 專用辨識';
+    else {
+      try {
+        const blob = await blobs.get(c.blobKey);
+        if (!blob) throw new Error(`第 ${i + 1} 段音訊不見了，請重新處理音檔。`);
+        const { groqTranscribe } = await import('./groq.js');
+        text = await groqTranscribe(blob, { name: `${p.audio.name}-${i + 1}.ogg`, prompt: groqPrompt() });
+        if (!text) throw new Error('Groq 沒有回傳文字');
+      } catch (e) {
+        if (e.quota || e.status === 401 || e.status === 403 || !s.apiKey) throw e; // 額度、金鑰問題就停下來說清楚
+        useLLM = true;
+        p.flags['raw' + i] = `這一段改用 ${s.models.analyze} 聽寫（Groq 辨識失敗：${e.message.slice(0, 80)}）`;
+      }
+    }
+  }
+  const needGemini = text == null;
+  const file = needGemini ? await ensureUploaded(p, i, onProgress) : null;
+  if (needGemini && !useLLM) {
     const meeting = p.type === 'meeting';
     try {
       const r = await transcribe(file, { diarize: meeting, smart: false, vocab: meeting ? [] : glossaryList().slice(0, 100).map(t2s) });
@@ -164,10 +189,10 @@ export async function stageRaw(p, i, { onProgress } = {}) {
       if (e.status === 400 && /key/i.test(e.message) || e.status === 401 || e.status === 403) throw e; // 金鑰問題就不要繞過
       // 專用辨識失敗（模型暫時不可用、格式不支援…）：這一段自動改用 Gemini 聽寫，不必重試
       useLLM = true;
-      p.flags = p.flags || {}; p.flags['raw' + i] = `這一段改用 ${s.models.analyze} 聽寫（專用辨識失敗：${e.message.slice(0, 80)}）`;
+      p.flags['raw' + i] = `這一段改用 ${s.models.analyze} 聽寫（專用辨識失敗：${e.message.slice(0, 80)}）`;
     }
   }
-  if (useLLM) {
+  if (needGemini && useLLM) {
     const from = p.audio.mode === 'whole' ? fmtTime(c.start) : '00:00';
     const to = p.audio.mode === 'whole' ? fmtTime(c.start + c.dur) : fmtTime(c.dur);
     const r = await generate([{ file }, { text: P.llmTranscribe(from, to, p.type, glossaryList().slice(0, 150).join('、')) }],

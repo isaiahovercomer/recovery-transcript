@@ -122,9 +122,34 @@ export function bookFromAny(name) {
 
 /* ---------- 恢復本經文（使用 hymn-translation 專案已建的中英對照語料） ---------- */
 const _bookCache = new Map();
+/* 語料與恢復本節數不同之處：把語料裏合在一起的經節拆開，後面的節號往後移。
+ * 已逐章比對全本（以英文標準分節為準，恢復本另有的 約參15、啟十二18 語料已正確；詩篇第 0 節是詩題）。
+ * 格式：{ 書卷: { 章: [[被合併的節, 英文拆點, 中文拆點], …] } } */
+const VERSE_SPLITS = {
+  '2Cor': { 13: [[12, 'All the saints', '眾聖徒']] },   // 林後十三12～14（語料把 12、13 合成一節）
+};
+function fixVersification(osis, book) {
+  const fx = VERSE_SPLITS[osis]; if (!book || !book.c || !fx) return book;
+  for (const [ch, splits] of Object.entries(fx)) {
+    let arr = book.c[ch]; if (!arr) continue;
+    for (const [n, enAt, zhAt] of splits) {
+      const i = arr.findIndex(v => v[0] === n); if (i < 0) continue;
+      const [, en, zh] = arr[i];
+      const ei = en.indexOf(enAt), zi = zh.indexOf(zhAt);
+      if (ei <= 0 || zi <= 0) continue;   // 語料已修正就不動
+      arr = [...arr.slice(0, i).map(v => v),
+        [n, en.slice(0, ei).trim(), zh.slice(0, zi)],
+        [n + 1, en.slice(ei).trim(), zh.slice(zi)],
+        ...arr.slice(i + 1).map(v => [v[0] + 1, v[1], v[2]])];
+    }
+    book.c[ch] = arr;
+  }
+  return book;
+}
 async function loadBook(osis) {
   if (!_bookCache.has(osis)) {
-    _bookCache.set(osis, fetch(`${CORPUS_BASE}bible/${osis}.json`).then(r => r.ok ? r.json() : null).catch(() => null));
+    _bookCache.set(osis, fetch(`${CORPUS_BASE}bible/${osis}.json`).then(r => r.ok ? r.json() : null)
+      .then(b => fixVersification(osis, b)).catch(() => null));
   }
   return _bookCache.get(osis);
 }

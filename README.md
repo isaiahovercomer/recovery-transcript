@@ -9,7 +9,7 @@
 | 步驟 | 做甚麼 | 模型 | 保護原句的方法 |
 |---|---|---|---|
 | ① 綱要 OCR | PDF／照片 → 結構化綱目 → 可編輯標記文字 → LSM 綱目排版；可附恢復本經文 | gemini-4-neon | 逐字照錄、看不清標〔?〕 |
-| ② 錄音逐字稿 | 本機壓縮切段 → 逐字 → 去贅字 → 用字與語料校正 → 分段 → 書報核對 → 翻譯 | gemini-3.5-transcribe／gemini-4-hydrogen／gemini-4-neon | 差異顯示；校正只回傳替換清單；分段只回傳句號並核對全文一字不差 |
+| ② 錄音逐字稿 | 本機壓縮切段 → 逐字 → 去贅字 → 用字與語料校正 → 分段 → 書報核對 → 翻譯 | gemini-3.5-transcribe（或免費的 Groq whisper-large-v3）／gemini-4-hydrogen／gemini-4-neon | 差異顯示；校正只回傳替換清單；分段只回傳句號並核對全文一字不差 |
 | ③ 綱目合併 | 講者念到綱目點（雙字組相似度，門檻 50～90%，預設 70%）就把之後的逐字稿放到該點下；之前為前言 | 本機演算法 | 可「改起點」手動指定 |
 | ④ 重點標註 | 定義性發表、真理啟示、生命經歷、事例應用、勸勉呼召，透明底色 | gemini-4-neon | 模型只回傳句號＋類別 |
 
@@ -31,7 +31,7 @@
 
 ## 已知限制
 
-- 語料庫經文的節數編排有少數與恢復本不同（例：林後十三14 在語料中為 13 節），附經文時可能缺那一節。
+- 語料庫經文已逐章與標準分節比對：唯一不同的林後十三12～14（語料把 12、13 合成一節）由 `js/text.js` 的 `VERSE_SPLITS` 自動拆開；詩篇第 0 節是詩題。
 - 書報原文靠 Gemini 上網搜尋（Google Search grounding），不一定找得到全文；一律由使用者確認後才採用，也可自行貼上。
 - gemini-3.5-transcribe 的中文輸出為簡體，程式會用 OpenCC 轉繁體再套職事用字；會議模式分辨發言者時不能同時用自訂詞彙。
 - PDF 用瀏覽器「列印 → 另存為 PDF」，中文字型最穩定。
@@ -44,6 +44,7 @@ js/app.js      畫面與流程        js/audio.js   錄音各階段
 js/gemini.js   Gemini API        js/merge.js   合併與標註
 js/doc.js      文件模型與排版    js/export.js  TXT／Word／PDF／複製／分享
 js/text.js     繁簡、用字、經節  js/prompts.js 模型指示
+js/groq.js     Groq 語音辨識（選用）  js/claude.js 書報搜尋（選用）
 vendor/        docx、opencc-js、diff-match-patch、@ffmpeg/ffmpeg（各附授權）
 ```
 
