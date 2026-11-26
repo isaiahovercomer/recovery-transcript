@@ -2,7 +2,7 @@
 // - Google／LINE 登入，同一人可綁定兩種帳號；管理者核准後才能使用
 // - 金鑰（Gemini、Groq、Claude）只存在這裏，用 MASTER_KEY 加密；前台拿不到
 // - 轉送 API 請求並記錄用量；超過全體每月總上限就暫停
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -16,6 +16,7 @@ const DEFAULT_CONFIG = {
   claudeModel: 'claude-sonnet-5-5',
   quoteEngine: 'auto',             // auto | claude | gemini
   quoteDomains: 'lsmchinese.org\nbibleread.online\nbibletool.online\nministrybooks.org',
+  sharedVocab: '',                 // 管理者共用詞彙（每行一個），套用到所有使用者
   cap: 30,                         // 全體每月總上限（美元）；0 = 不限制
   // 價格：美元／每百萬 tokens；webSearch：美元／每千次搜尋
   prices: {
@@ -194,7 +195,7 @@ async function meOf(env, uid) {
     const have = {};
     for (const k of KEY_NAMES) have[k] = !!(await getSetting(env, 'key:' + k));
     const spent = await monthCost(env);
-    out.config = { models: c.models, engine: c.engine, groqModel: c.groqModel, claudeModel: c.claudeModel, quoteEngine: c.quoteEngine, quoteDomains: c.quoteDomains, have };
+    out.config = { models: c.models, engine: c.engine, groqModel: c.groqModel, claudeModel: c.claudeModel, quoteEngine: c.quoteEngine, quoteDomains: c.quoteDomains, sharedVocab: c.sharedVocab, have };
     out.quota = { paused: c.cap > 0 && spent >= c.cap, percent: c.cap > 0 ? Math.min(100, Math.round(spent / c.cap * 100)) : 0 };
   }
   return out;
@@ -365,7 +366,7 @@ async function handle(req, env) {
     }
     if (path === '/admin/config') {
       const c = await getConfig(env);
-      const allowed = ['models', 'engine', 'groqModel', 'claudeModel', 'quoteEngine', 'quoteDomains', 'cap', 'prices'];
+      const allowed = ['models', 'engine', 'groqModel', 'claudeModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'cap', 'prices'];
       for (const k of allowed) if (k in b) c[k] = b[k];
       c.cap = Math.max(0, +c.cap || 0);
       await setSetting(env, 'config', JSON.stringify(c));

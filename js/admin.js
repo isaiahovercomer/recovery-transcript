@@ -3,7 +3,7 @@ import { h, toast, confirmBox } from './ui.js';
 import { api, loadMe, currentUser, googleButton, lineLogin, resumeLineLogin, logout } from './auth.js';
 import { VERSION as APP_VERSION } from './version.js';
 
-const ADMIN_VERSION = '1.0.2';
+const ADMIN_VERSION = '1.1.0';
 const $main = () => document.getElementById('main');
 let S = null; // 後端狀態
 
@@ -33,7 +33,7 @@ function render() {
     h('h1.pagetitle', null, '管理後台'),
     h('p.hint', null, '這裏的金鑰與模型會套用到所有使用者；前台不需要貼金鑰、也不能選模型。金鑰加密存在後端，這頁只顯示末 4 碼。'),
     ...(pending ? [h('div.notice.warn', null, `有 ${pending} 位使用者等待核准。`, h('a', { href: '#users' }, '前往 →'))] : []),
-    keysCard(), quotaCard(), modelsCard(), usersCard(), pricesCard());
+    keysCard(), quotaCard(), modelsCard(), vocabCard(), usersCard(), pricesCard());
   document.getElementById('ver').textContent = `前台 v${APP_VERSION}・後台 v${ADMIN_VERSION}・伺服器 v${S.version}`;
 }
 
@@ -100,6 +100,20 @@ function modelsCard() {
     fld('Groq 模型', groqModel), fld('書報原文搜尋', qe), fld('Claude 模型', claudeModel),
     fld('只搜這些網站（每行一個網域）', domains),
     h('button.btn.primary', { type: 'button', onclick: save }, '儲存模型設定'));
+}
+
+/* ---------- 共用詞彙 ---------- */
+function vocabCard() {
+  if (!('sharedVocab' in S.config)) return h('div.card', null, h('h2.sec.m0', null, '共用詞彙（所有使用者）'),
+    h('p.hint', null, '這個功能要等後端更新到 v1.1.0 才能使用（目前伺服器 v' + S.version + '）。前台已內建約 980 個職事常用詞。'));
+  const ta = h('textarea.inp', { rows: 8, value: S.config.sharedVocab || '', placeholder: '每行一個，例如：\n台中市召會\n七會所\n某位弟兄的名字' });
+  const count = () => (ta.value.split(/[\n,，、;；]+/).filter(x => x.trim()).length);
+  const info = h('small.hint', null, `目前 ${count()} 個`);
+  ta.oninput = () => { info.textContent = `目前 ${count()} 個`; };
+  return h('div.card', null, h('h2.sec.m0', null, '共用詞彙（所有使用者）'),
+    h('p.hint', null, '語音辨識與用字校正時會優先參考這些詞：地方召會、會所、人名、地名、書名、特會名稱等容易聽錯的詞。系統已內建約 980 個職事常用詞（取自歷年特會綱目、講臺信息與晨興聖言），這裏不必重複。順序越前面越優先；詞太多時，辨識引擎只會用前面幾百個。'),
+    ta, info,
+    h('button.btn.primary', { type: 'button', onclick: () => post('/admin/config', { sharedVocab: ta.value }) }, '儲存共用詞彙'));
 }
 
 /* ---------- 使用者 ---------- */

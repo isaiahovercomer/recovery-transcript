@@ -2,6 +2,7 @@
 import { settings, projects, blobs } from './store.js';
 import { uploadFile, fileAlive, generate, generateJSON, transcribe } from './gemini.js';
 import { P } from './prompts.js';
+import { CORPUS_TERMS } from './vocab.js';
 import { analyzeAudio, detectSilences, chooseCuts, dedupeHead } from './dsp.js';
 import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, parseRefs, findHymn,
   splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny } from './text.js';
@@ -142,14 +143,26 @@ async function ensureUploaded(p, i, onProgress) {
 }
 
 /** Whisper 的提示：用繁體寫一句開頭＋常用詞，讓輸出偏向繁體與職事用語（只看最後約 224 tokens） */
-function groqPrompt() {
-  const words = glossaryList().slice(0, 40).join('、');
+function groqPrompt(p) {
+  const words = glossaryList(p, 40).join('、');
   return ('以下是召會聚會的繁體中文逐字稿，內容提到：' + words + '。').slice(0, 300);
 }
 
-function glossaryList() {
-  const extra = settings.get().vocabExtra.split(/[\n,，、]+/).map(x => x.trim()).filter(Boolean);
-  return [...extra, ...MINISTRY_TERMS];
+/**
+ * 辨識與校正用的詞彙，依優先順序：個人自訂 → 管理者共用 → 這場綱要裏出現的詞 → 內建職事詞 → 語料庫常用詞
+ * n：取前幾個（各辨識引擎能接受的數量不同）
+ */
+const splitWords = s => (s || '').split(/[\n,，、;；]+/).map(x => x.trim()).filter(x => x && x.length <= 30);
+function glossaryList(p, n = 400) {
+  const s = settings.get();
+  const builtIn = [...MINISTRY_TERMS, ...CORPUS_TERMS];
+  const outline = p && p.outline && p.outline.text ? p.outline.text : '';
+  const inOutline = outline ? builtIn.filter(t => t.length >= 2 && outline.includes(t)) : [];
+  const out = [], seen = new Set();
+  for (const t of [...splitWords(s.vocabExtra), ...splitWords(s.sharedVocab), ...inOutline, ...builtIn]) {
+    if (!seen.has(t)) { seen.add(t); out.push(t); if (out.length >= n) break; }
+  }
+  return out;
 }
 
 /* ---------- ① 逐字辨識 ---------- */
@@ -167,7 +180,7 @@ export async function stageRaw(p, i, { onProgress } = {}) {
         const blob = await blobs.get(c.blobKey);
         if (!blob) throw new Error(`第 ${i + 1} 段音訊不見了，請重新處理音檔。`);
         const { groqTranscribe } = await import('./groq.js');
-        text = await groqTranscribe(blob, { name: `${p.audio.name}-${i + 1}.ogg`, prompt: groqPrompt() });
+        text = await groqTranscribe(blob, { name: `${p.audio.name}-${i + 1}.ogg`, prompt: groqPrompt(p) });
         if (!text) throw new Error('Groq 沒有回傳文字');
       } catch (e) {
         if (e.quota || e.status === 401 || e.status === 403 || !s.apiKey) throw e; // 額度、金鑰問題就停下來說清楚
@@ -181,7 +194,7 @@ export async function stageRaw(p, i, { onProgress } = {}) {
   if (needGemini && !useLLM) {
     const meeting = p.type === 'meeting';
     try {
-      const r = await transcribe(file, { diarize: meeting, smart: false, vocab: meeting ? [] : glossaryList().slice(0, 100).map(t2s) });
+      const r = await transcribe(file, { diarize: meeting, smart: false, vocab: meeting ? [] : glossaryList(p, 500).map(t2s) });
       if (meeting && r.segments.length) text = r.segments.map(sg => `@${sg.speaker}：${sg.text}`).join('\n');
       else text = r.text;
       if (!text || !text.trim()) throw new Error('專用辨識沒有回傳文字');
@@ -195,7 +208,7 @@ export async function stageRaw(p, i, { onProgress } = {}) {
   if (needGemini && useLLM) {
     const from = p.audio.mode === 'whole' ? fmtTime(c.start) : '00:00';
     const to = p.audio.mode === 'whole' ? fmtTime(c.start + c.dur) : fmtTime(c.dur);
-    const r = await generate([{ file }, { text: P.llmTranscribe(from, to, p.type, glossaryList().slice(0, 150).join('、')) }],
+    const r = await generate([{ file }, { text: P.llmTranscribe(from, to, p.type, glossaryList(p, 300).join('、')) }],
       { model: s.models.analyze, temperature: 0.1, thinking: 'low' });
     text = r.text;
   }
@@ -235,7 +248,7 @@ export async function stageCorrect(p, i) {
   let ctx = '';
   if (verses.length) ctx += '\n【恢復本經文】\n' + verses.map(v => `${formatRefZh(v.ref)}　${v.zh}`).join('\n');
   if (hymns.length) ctx += '\n【詩歌原文】\n' + hymns.map(hy => `${hy.zhTitle}\n` + hy.stanzas.map(st => st.zh.join('')).join('\n')).join('\n');
-  ctx += '\n【職事常用詞】' + glossaryList().join('、');
+  ctx += '\n【職事常用詞】' + glossaryList(p, 500).join('、');
   // b. 取得更正清單
   const { data } = await generateJSON([{ text: src }], { system: P.correct(ctx), model: s.models.analyze, thinking: 'low' });
   const edits = (data.edits || []).filter(e => e.from && e.to != null && e.from !== e.to && src.includes(e.from))

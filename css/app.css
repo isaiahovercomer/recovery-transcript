@@ -246,7 +246,10 @@ ins { color: var(--ok); background: rgba(43, 122, 68, .1); text-decoration: none
 .keysteps li { margin: 3px 0; }
 a.btn { display: inline-block; text-decoration: none; }
 @media (max-width: 520px) {
-  .brand span:last-child { display: none; }
+  /* 手機：網站名稱一定顯示，選單換到下一行 */
+  .top { flex-wrap: wrap; row-gap: 4px; }
+  .brand { flex: 1 1 100%; font-size: 15px; }
+  .nav { flex: 1 1 100%; justify-content: space-between; }
   .nav a { padding: 6px 9px; font-size: 14px; }
 }
 .tog input.inp, .tog input[type=checkbox] { width: auto; flex: none; }
