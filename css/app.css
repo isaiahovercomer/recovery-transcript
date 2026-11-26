@@ -35,7 +35,7 @@ small.hint { display: block; margin-top: 2px; }
 .nav a { color: var(--chrome-fg); text-decoration: none; padding: 6px 12px; border-radius: 99px; font-size: 15px; opacity: .85; }
 .nav a.on, .nav a:hover { background: rgba(217, 164, 102, .18); opacity: 1; color: var(--gold); }
 
-.wrap { position: relative; z-index: 1; width: 100%; max-width: 1180px; margin: 0 auto; padding: 18px 16px 40px; flex: 1; }
+.page { position: relative; z-index: 1; width: 100%; max-width: 1180px; margin: 0 auto; padding: 18px 16px 40px; flex: 1; }
 .foot { position: relative; z-index: 1; text-align: center; color: var(--muted); font-size: 13px; padding: 18px 12px calc(18px + var(--safe-b)); border-top: 1px solid var(--line); }
 .foot .ver { display: block; margin-top: 4px; }
 
@@ -251,3 +251,42 @@ a.btn { display: inline-block; text-decoration: none; }
 }
 .tog input.inp, .tog input[type=checkbox] { width: auto; flex: none; }
 .drop.big { padding: 30px 12px; } .drop.big b { font-size: 21px; } details.adv { margin-top: 12px; font-size: 14px; } details.adv summary { cursor: pointer; color: var(--accent); }
+.listhead { justify-content: space-between; margin: 4px 0 14px; }
+.pagetitle.m0 { margin: 0; }
+.fcard.link { display: block; text-align: left; font: inherit; color: inherit; text-decoration: none; cursor: pointer; transition: transform .15s var(--ease), box-shadow .15s, border-color .15s; }
+.fcard.link:hover { transform: translateY(-2px); border-color: var(--accent); box-shadow: 0 6px 20px rgba(47, 51, 67, .1); }
+details.howto { margin-top: 22px; }
+details.howto > summary { cursor: pointer; font: 700 17px var(--serif-zh); margin-bottom: 10px; }
+@media (max-width: 520px) { .nav { gap: 0; } .nav a { padding: 6px 7px; font-size: 13.5px; } }
+
+/* v0.5.0：一步步引導 */
+.btn.big { padding: 13px 22px; font-size: 17px; border-radius: 14px; }
+.lead.sm { font-size: 15px; margin: 2px 0 12px; }
+.startcard { position: relative; padding: 22px 20px; overflow: hidden; }
+.startlogo { position: absolute; right: -30px; top: -30px; width: 190px; height: 190px; opacity: .08; background: var(--accent);
+  -webkit-mask: url(../icons/emblem.svg) center / contain no-repeat; mask: url(../icons/emblem.svg) center / contain no-repeat; pointer-events: none; }
+.startgrid { display: grid; grid-template-columns: 2fr 1fr 1.3fr; gap: 0 12px; margin: 8px 0 6px; }
+@media (max-width: 720px) { .startgrid { grid-template-columns: 1fr; } }
+.pc-next { margin-top: 8px; font-size: 14px; color: var(--accent); font-weight: 600; }
+.phead .ptitle { margin-right: 8px; }
+.stepbar { list-style: none; display: flex; gap: 0; padding: 0; margin: 14px 0 16px; counter-reset: s; overflow-x: auto; scrollbar-width: none; }
+.stepbar li { flex: 1; min-width: 74px; position: relative; text-align: center; }
+.stepbar li::before { content: ''; position: absolute; top: 17px; left: -50%; width: 100%; height: 2px; background: var(--line); z-index: 0; }
+.stepbar li:first-child::before { display: none; }
+.stepbar li.done::before, .stepbar li.on::before { background: var(--accent); }
+.stepbar a { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; text-decoration: none; color: var(--muted); font-size: 14px; font-weight: 600; }
+.stepbar .num { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--card); border: 2px solid var(--line); font: 700 15px var(--ui); }
+.stepbar li.done .num { background: var(--ok); border-color: var(--ok); color: #fff; }
+.stepbar li.on .num { background: var(--chrome); border-color: var(--chrome); color: var(--chrome-fg); box-shadow: 0 0 0 4px rgba(196, 147, 86, .3); }
+.stepbar li.on a { color: var(--fg); }
+.stepcard { border: 1.5px solid var(--accent); box-shadow: 0 4px 18px rgba(138, 100, 49, .1); }
+.steptitle { font: 700 20px var(--serif-zh); margin: 0; }
+.stepnav { display: flex; justify-content: space-between; gap: 10px; margin: 18px 0 4px; flex-wrap: wrap; }
+.helpbox { background: transparent; border-style: dashed; }
+.helpbox > summary { color: var(--fg2); }
+.steps.compact { margin-top: 12px; }
+.steps.compact .step { padding: 6px 0; }
+.stepcard .drop { margin-top: 4px; }
+.stepcard .xlabel { margin-top: 14px; }
+.stepbar .lbl { white-space: nowrap; }
+@media (max-width: 520px) { .stepbar li { min-width: 62px; } .stepbar a { font-size: 12.5px; } .stepbar .num { width: 32px; height: 32px; } .stepbar li::before { top: 15px; } }

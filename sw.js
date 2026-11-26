@@ -1,5 +1,5 @@
 // Service Worker：程式外殼預先快取；語料（經文、詩歌）看過就快取；Gemini 與 ffmpeg 不經過快取
-const VERSION = '0.3.0';
+const VERSION = '0.5.0';
 const SHELL = `shell-${VERSION}`, DATA = 'corpus-v1';
 const FILES = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'favicon.ico',
   'js/app.js', 'js/ui.js', 'js/store.js', 'js/gemini.js', 'js/prompts.js', 'js/doc.js', 'js/export.js', 'js/audio.js', 'js/merge.js', 'js/text.js', 'js/books.js', 'js/install.js', 'js/tools.js', 'js/dsp.js', 'js/claude.js', 'vendor/rnnoise/sh.rnnn',

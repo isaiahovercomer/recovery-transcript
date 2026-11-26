@@ -10,10 +10,10 @@ import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, appl
 import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig } from './merge.js';
 import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
-import { viewTools, localToolList } from './tools.js';
+import { viewTools } from './tools.js';
 import { quoteEngine } from './audio.js';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.5.0';
 const main = () => document.getElementById('main');
 let current = null; // 目前開啟的專案（含 _wholeFile 等執行期資料）
 
@@ -40,68 +40,90 @@ async function viewHome() {
   const list = await projects.list();
   const s = settings.get();
   const el = main(); el.replaceChildren();
-  el.append(
-    h('section.hero', null,
-      h('div.hero-logo', { 'aria-hidden': 'true' }),
-      h('div.hero-txt', null,
-        h('div.kicker', null, '主恢復'),
-        h('h1', null, '信息逐字稿與', h('br'), '會議記錄生成器'),
-        h('p.lead', null, '把綱要照片變成可編輯的特會綱目，把兩三個小時的錄音變成忠於原句的逐字稿，再按綱目點逐點合併。'),
-        h('div.hero-btns', null,
-          h('button.btn.primary', { type: 'button', onclick: newProject }, '＋ 新增一場聚會'),
-          installButton()))),
-    !s.apiKey ? h('div.notice.warn', null, '還沒有設定 Gemini API 金鑰。', h('a', { href: '#/settings' }, '前往設定 →')) : null,
-    h('section.flow', null,
-      flowCard('①', '綱要 OCR', '上傳 PDF 或拍照，辨識成可編輯文字，照特會綱目格式排版（壹、一、1、a）。'),
-      flowCard('②', '錄音逐字稿', '本機壓縮切段後辨識，去贅字、用字與恢復本經文校正、分段、核對宣讀的書報，可中英互譯。'),
-      flowCard('③', '綱目合併', '講者念到某點綱目，就把之後的逐字稿放到那一點之下；綱要黑、經文暗紅、逐字稿深藍。'),
-      flowCard('④', '重點標註', '用透明螢光底色標出定義性發表、真理啟示、生命經歷、事例應用。')),
-    h('div.row.wrap.sechead', null, h('h2.sec', null, '錄音先處理（檔案不用上傳）'),
-      h('a.btn.primary.sm', { href: '#/tools' }, '🎧 一鍵處理錄音')),
-    h('p.hint', null, '錄音太吵、檔案太大時，先在自己的手機或電腦上處理，再做逐字稿。下面這些工具都在裝置上處理，不用把檔案傳到網路上。'),
-    localToolList(),
-    h('h2.sec', null, '我的聚會'),
-    list.length ? h('div.plist', null, list.map(projectCard)) : h('p.hint', null, '還沒有聚會。按「新增一場聚會」開始。'),
-  );
-}
-const flowCard = (n, t, d) => h('div.fcard', null, h('div.fnum', null, n), h('h3', null, t), h('p', null, d));
-function projectCard(p) {
-  const n = p.audio ? p.audio.chunks.length : 0;
-  const done = st => n && (p.stages[st] || []).filter(x => x != null).length === n;
-  const chip = (ok, t) => h('span.chip' + (ok ? '.ok' : ''), null, (ok ? '✓ ' : '') + t);
-  return h('a.pcard', { href: `#/p/${p.id}/outline` },
-    h('div.pc-top', null, h('b', null, p.name), h('span.muted', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}`)),
-    h('div.chips', null, chip(!!p.outline.text, '綱要'), chip(done('raw'), '逐字'), chip(done('para'), '分段'), chip(!!p.analysis, '標註')));
-}
-async function newProject() {
-  const name = h('input.inp', { placeholder: '例：2026 感恩節特會 第一篇', value: '' });
+  // 最上面：開始一場新的整理（名稱、日期、類型、錄音檔）
+  const name = h('input.inp', { placeholder: '例：2026 感恩節特會 第一篇' });
   const date = h('input.inp', { type: 'date', value: new Date().toISOString().slice(0, 10) });
   const type = h('select.inp', null, h('option', { value: 'message' }, '聚會信息（一位講者）'), h('option', { value: 'meeting' }, '交通會議（多人發言）'));
-  const r = await modal('新增一場聚會', h('div.form', null,
-    h('label.fld', null, h('span', null, '名稱'), name), h('label.fld', null, h('span', null, '日期'), date), h('label.fld', null, h('span', null, '類型'), type)),
-    [['取消', null], ['建立', 'ok', 'primary']]);
-  if (r !== 'ok') return;
-  const p = await projects.create({ name: name.value.trim() || '未命名聚會', date: date.value, type: type.value });
-  location.hash = `#/p/${p.id}/${p.type === 'meeting' ? 'audio' : 'outline'}`;
+  const file = h('input', { type: 'file', accept: AUDIO_ACCEPT, hidden: true, onchange: () => start(file.files[0]) });
+  async function start(f) {
+    const p = await projects.create({ name: name.value.trim() || (f ? f.name.replace(/\.[^.]+$/, '') : '未命名聚會'), date: date.value, type: type.value });
+    if (f) window.__pendingAudio = f;
+    location.hash = `#/p/${p.id}/audio`;
+  }
+  el.append(
+    !s.apiKey ? h('div.notice.warn', null, '第一次使用：請先到「設定」貼上 Gemini API 金鑰。', h('a', { href: '#/settings' }, '前往設定 →')) : null,
+    h('section.card.startcard', null,
+      h('div.startlogo', { 'aria-hidden': 'true' }),
+      h('h1.pagetitle.m0', null, '開始整理一場聚會'),
+      h('div.startgrid', null,
+        h('label.fld', null, h('span', null, '名稱'), name),
+        h('label.fld', null, h('span', null, '日期'), date),
+        h('label.fld', null, h('span', null, '類型'), type)),
+      h('div.row.wrap', null,
+        h('button.btn.primary.big', { type: 'button', onclick: () => file.click() }, '🎧 選擇錄音檔，開始'), file,
+        h('button.btn', { type: 'button', onclick: () => start(null) }, '先建立，稍後再上傳'),
+        installButton()),
+      h('p.hint', null, '選好錄音後會自動降噪、壓縮、切段，接著一步步帶你做逐字稿、綱要、合併與標註。')),
+    h('h2.sec', null, '我的聚會'),
+    list.length ? h('div.plist', null, list.map(projectCard)) : h('p.hint', null, '還沒有聚會。'),
+    h('details.howto', null, h('summary', null, '整個流程怎麼走？'),
+      h('section.flow', null,
+        flowCard('1', '錄音', '自動降噪、加強說話聲、壓成小檔，切在語句停頓處。'),
+        flowCard('2', '逐字稿', '逐字辨識→去贅字→用字與恢復本經文校正→分段；可核對宣讀的書報、翻譯。'),
+        flowCard('3', '綱要', '上傳綱要 PDF 或照片，辨識後照特會綱目格式排版。'),
+        flowCard('4', '合併', '逐字稿放進念到的綱目點之下；綱要黑、經文暗紅、逐字稿深藍。'),
+        flowCard('5', '標註與匯出', '透明螢光底色標出重點，匯出 Word／PDF／TXT。')),
+      h('p.hint', null, '交通會議只有 錄音 → 逐字稿 → 會議記錄 三步。只想把錄音降噪、不做逐字稿，可用上方的「錄音降噪」。')));
+}
+const AUDIO_ACCEPT = 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr';
+const flowCard = (n, t, d) => h('div.fcard', null, h('div.fnum', null, n), h('h3', null, t), h('p', null, d));
+function projectCard(p) {
+  const steps = stepsOf(p);
+  const next = steps.find(st => !stepDone(p, st[0])) || steps[steps.length - 1];
+  return h('a.pcard', { href: `#/p/${p.id}/${next[0]}` },
+    h('div.pc-top', null, h('b', null, p.name), h('span.muted', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}`)),
+    h('div.chips', null, steps.map(([id, t], k) => h('span.chip' + (stepDone(p, id) ? '.ok' : ''), null, (stepDone(p, id) ? '✓ ' : (k + 1) + ' ') + t))),
+    h('div.pc-next', null, '接著做：', next[1], ' ›'));
 }
 
-/* ================= 專案頁 ================= */
-const TABS = [['outline', '① 綱要'], ['audio', '② 錄音逐字稿'], ['merge', '③ 合併'], ['analyze', '④ 標註']];
+/* ================= 專案頁：一步步引導 ================= */
+const STEPS_MSG = [['audio', '錄音'], ['transcript', '逐字稿'], ['outline', '綱要'], ['merge', '合併'], ['analyze', '標註匯出']];
+const STEPS_MTG = [['audio', '錄音'], ['transcript', '逐字稿'], ['minutes', '會議記錄']];
+const stepsOf = p => p.type === 'meeting' ? STEPS_MTG : STEPS_MSG;
+function stepDone(p, id) {
+  const n = p.audio ? p.audio.chunks.length : 0;
+  const all = st => n > 0 && (p.stages[st] || []).filter(x => x != null).length === n;
+  return { audio: !!p.audio, transcript: all('para'), outline: !!p.outline.text.trim(), merge: !!p.outline.text.trim() && all('para'),
+    analyze: !!p.analysis, minutes: !!(p.minutes && p.minutes.trim()) }[id];
+}
 function viewProject(tab) {
   const p = current; const el = main(); el.replaceChildren();
-  const tabs = p.type === 'meeting' ? [...TABS, ['minutes', '⑤ 會議記錄']] : TABS;
+  const steps = stepsOf(p);
+  if (tab === 'outline' && p.type === 'meeting') tab = 'audio';
+  const k = Math.max(0, steps.findIndex(st => st[0] === tab));
+  tab = steps[k][0];
+  const prev = steps[k - 1], next = steps[k + 1];
   el.append(
     h('div.phead', null,
       h('a.back', { href: '#/' }, '‹ 我的聚會'),
-      h('h1.ptitle', null, p.name),
-      h('div.pmeta', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}　`,
-        h('button.link', { type: 'button', onclick: renameProject }, '改名'), '　',
-        h('button.link.danger', { type: 'button', onclick: deleteProject }, '刪除'))),
-    h('nav.tabs', null, tabs.map(([id, t]) => h('a' + (id === tab ? '.on' : ''), { href: `#/p/${p.id}/${id}` }, t))),
-    h('div.tabbody'));
+      h('div.row.wrap', null, h('h1.ptitle', null, p.name),
+        h('span.pmeta', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}　`,
+          h('button.link', { type: 'button', onclick: renameProject }, '改名'), '　',
+          h('button.link.danger', { type: 'button', onclick: deleteProject }, '刪除')))),
+    h('ol.stepbar', null, steps.map(([id, t], n) => h('li' + (n === k ? '.on' : '') + (stepDone(p, id) ? '.done' : ''), null,
+      h('a', { href: `#/p/${p.id}/${id}` }, h('span.num', null, stepDone(p, id) && n !== k ? '✓' : n + 1), h('span.lbl', null, t))))),
+    h('div.tabbody'),
+    h('div.stepnav', null,
+      prev ? h('a.btn', { href: `#/p/${p.id}/${prev[0]}` }, '‹ 上一步：' + prev[1]) : h('span'),
+      next ? h('a.btn.primary', { href: `#/p/${p.id}/${next[0]}` }, '下一步：' + next[1] + ' ›') : h('a.btn', { href: '#/' }, '完成，回到我的聚會')));
   const body = el.querySelector('.tabbody');
-  ({ outline: tabOutline, audio: tabAudio, merge: tabMerge, analyze: tabAnalyze, minutes: tabMinutes }[tab] || tabOutline)(body);
+  ({ audio: b => tabAudio(b, 'audio'), transcript: b => tabAudio(b, 'transcript'), outline: tabOutline, merge: tabMerge, analyze: tabAnalyze, minutes: tabMinutes }[tab])(body);
 }
+/** 每一步最上面的主要操作區 */
+const stepCard = (title, lead, ...kids) => h('section.card.stepcard', null, h('h2.steptitle', null, title), lead ? h('p.lead.sm', null, lead) : null, ...kids);
+/** 每一步最下面的說明（收合） */
+const helpBox = (title, ...kids) => h('details.card.helpbox', null, h('summary', null, h('b', null, title)), ...kids);
+const needStep = (msg, id) => h('div.notice', null, msg, ' ', h('a', { href: `#/p/${current.id}/${id}` }, '前往 →'));
 async function renameProject() { const n = await promptBox('改名', '名稱', current.name); if (n) { current.name = n; await save(); route(); } }
 async function deleteProject() {
   if (!await confirmBox('刪除聚會', `確定刪除「${current.name}」？綱要、逐字稿與存在這台裝置的音訊片段都會刪除。`, '刪除')) return;
@@ -124,12 +146,18 @@ function tabOutline(body) {
   withV.addEventListener('change', () => { p.outline.withVerses = withV.checked; save(); refresh(); });
   const prog = h('div');
   body.append(
-    h('div.card', null, drop, prog,
-      h('p.hint', null, '使用模型：', settings.get().models.ocr, '。辨識後請對照原稿檢查一次；看不清楚的字會標成〔?〕。')),
+    stepCard('上傳綱要', '綱要的 PDF 或照片（可一次選多張）。辨識後在左邊修改，右邊即時照特會綱目排版。', drop, prog,
+      h('div.row.wrap', null, h('label.tog', null, withV, ' 附上恢復本經文')),
+      h('div.xlabel', null, '匯出綱要'), exportBar(() => cachedOutline, () => p.name + '－綱要')),
     h('div.split', null,
       h('div.col', null, h('div.colhead', null, h('b', null, '可編輯文字')), ta),
-      h('div.col', null, h('div.colhead', null, h('b', null, '排版預覽'), h('label.tog', null, withV, ' 附經文（恢復本）')), preview)),
-    h('div.card', null, h('div.xlabel', null, '匯出綱要'), exportBar(() => cachedOutline, () => p.name + '－綱要')));
+      h('div.col', null, h('div.colhead', null, h('b', null, '排版預覽')), preview)),
+    helpBox('說明：綱要的格式與注意事項',
+      h('ul.tl', null,
+        h('li', null, '使用模型：', settings.get().models.ocr, '。辨識後請對照原稿檢查；看不清楚的字會標成〔?〕。'),
+        h('li', null, '也可以不上傳，直接把綱要文字貼到左邊。'),
+        h('li', null, '每行開頭：「# 」文件標題、「總題：」、「第一篇」、「## 」篇題、「讀經：」；綱目點以 壹／一／1／a／i 開頭（英文 I. A. 1. a.）。'),
+        h('li', null, '經節出處（如 弗三16～19）會自動標成暗紅色；勾「附上恢復本經文」會把經文附在該點下面。'))));
   let cachedOutline = [];
   const upd = async () => { cachedOutline = await outlineBlocks(ta.value, { withVerses: withV.checked }); };
   ta.addEventListener('input', () => setTimeout(upd, 450)); withV.addEventListener('change', upd); upd();
@@ -161,10 +189,10 @@ function tabOutline(body) {
 }
 
 /* ---------- ② 錄音逐字稿 ---------- */
-function tabAudio(body) {
+function tabAudio(body, mode = 'audio') {
   const p = current; const s = settings.get();
   let vStage = null, vChunk = 0, vDiff = false;
-  const input = h('input', { type: 'file', accept: 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr', hidden: true, onchange: () => pick(input.files[0]) });
+  const input = h('input', { type: 'file', accept: AUDIO_ACCEPT, hidden: true, onchange: () => pick(input.files[0]) });
   const compress = h('input', { type: 'checkbox', checked: true });
   const enhance = h('input', { type: 'checkbox', checked: true });
   const engine = h('select.inp.sm', { onchange: () => settings.set({ engine: engine.value }) },
@@ -189,7 +217,8 @@ function tabAudio(body) {
       const cleaned = window.__pendingCleaned; window.__pendingCleaned = false;
       await prepareAudio(p, file, { compress: compress.checked, enhance: enhance.checked && !cleaned, onProgress: (v, t) => pr.set(v, t) });
       if (!compress.checked && s.engine === 'transcribe') { settings.set({ engine: 'llm' }); toast('未壓縮整檔只能用「Gemini 聽寫」，已自動切換'); }
-      pr.done(`完成：${p.audio.chunks.length} 段，每段約 ${s.chunkMin} 分鐘`); showInfo(); renderStages();
+      pr.done(`完成：${p.audio.chunks.length} 段。請按下面的「下一步：逐字稿」`); showInfo();
+      setTimeout(() => route(), 1500);
     } catch (e) {
       console.error(e);
       pr.fail('本機壓縮失敗：' + e.message + '（可取消勾選「本機壓縮」改傳整檔）');
@@ -197,34 +226,55 @@ function tabAudio(body) {
   }
 
   const stagesBox = h('div.stages'); const viewer = h('div');
-  if (window.__pendingAudio) { const f = window.__pendingAudio; window.__pendingAudio = null; setTimeout(() => pick(f), 50); }
-  body.append(
-    h('div.card', null,
-      h('div.drop', { onclick: () => input.click() }, h('b', null, p.audio ? '換一個音檔' : '選擇錄音檔'), h('span', null, 'mp3、m4a、wav…；2～3 小時、幾百 MB 都可以'), input),
-      h('div.opts', null,
-        h('label.tog', null, enhance, ' 自動降噪與人聲加強（先擷取約 60 秒判斷強度）'),
-        h('label.tog', null, compress, ' 本機壓縮、切在語句停頓處（建議；2 小時約 20～30MB）'),
-        h('label.fld.inline', null, h('span', null, '辨識引擎'), engine)),
-      prog, info),
-    stagesBox, viewer);
+  if (mode === 'audio') {
+    if (window.__pendingAudio) { const f = window.__pendingAudio; window.__pendingAudio = null; setTimeout(() => pick(f), 50); }
+    body.append(
+      stepCard('選擇錄音檔', '選好就自動處理：先擷取約 60 秒判斷噪音，再降噪、加強說話聲、壓成小檔，並切在語句停頓處。',
+        h('div.drop.big', { onclick: () => input.click() }, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, 'mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'), input),
+        prog, info),
+      helpBox('進階設定與說明',
+        h('div.opts', null,
+          h('label.tog', null, enhance, ' 自動降噪與人聲加強'),
+          h('label.tog', null, compress, ' 本機壓縮、切在語句停頓處'),
+          h('label.fld.inline', null, h('span', null, '辨識引擎'), engine)),
+        h('ul.tl', null,
+          h('li', null, '檔案在你的裝置上處理，2 小時約壓成 20～30MB 再上傳；第一次使用會下載音訊處理元件（約 31MB）。'),
+          h('li', null, '每 25 分鐘附近找最長的停頓切開，不會切在講話中間；找不到停頓才硬切，並重疊 3 秒、轉文字後自動去掉重複。'),
+          h('li', null, '取消「本機壓縮」會改成整檔上傳，只能用 Gemini 聽寫（手機記憶體不足時才需要）。'))));
+    return;
+  }
+  // mode === 'transcript'
+  if (!p.audio) { body.append(needStep('還沒有錄音。請先完成第 1 步。', 'audio')); return; }
+  body.append(stagesBox, viewer,
+    helpBox('說明：每一步做甚麼、怎麼保護原句',
+      h('ul.tl', null, STAGES.map(st => h('li', null, h('b', null, st.name), '：', st.desc)),
+        h('li', null, '去贅字會顯示刪了甚麼；校正只列出「哪裏改成甚麼」、每條可取消；分段由程式核對一字不差。'),
+        h('li', null, '處理到一半關掉也沒關係，再按一次會從沒做完的段落接續。'))));
   renderStages();
-
   function renderStages() {
     stagesBox.replaceChildren();
     if (!p.audio) return;
     const n = p.audio.chunks.length;
     const count = st => (p.stages[st] || []).filter(x => x != null).length;
-    const runAllBtn = h('button.btn.primary', { type: 'button', onclick: () => runPipeline(['raw', 'clean', 'correct', 'para']) }, '▶ 一鍵跑完（逐字→去贅字→校正→分段）');
-    stagesBox.append(h('div.card', null, h('div.row', null, h('h2.sec.m0', null, '處理流程'), runAllBtn),
-      h('ol.steps', null, STAGES.map(st => {
-        const c = st.id === 'quote' ? (p.quotes || []).length : count(st.id);
-        const ready = st.id === 'raw' || st.id === 'quote' ? true : count(prevStage(st.id)) > 0;
-        return h('li.step' + (st.id !== 'quote' && c === n ? '.done' : ''), null,
-          h('div.step-main', null, h('b', null, st.name), h('span.muted', null, st.desc)),
-          h('span.step-count', null, st.id === 'quote' ? `${c} 處` : `${c}/${n}`),
-          h('button.btn.sm', { type: 'button', disabled: !ready, onclick: () => st.id === 'quote' ? openQuotes() : runPipeline([st.id]) }, st.id === 'quote' ? '核對' : (c ? '重做' : '執行')));
+    const allDone = count('para') === n;
+    const runAllBtn = h('button.btn.primary.big', { type: 'button', onclick: () => runPipeline(['raw', 'clean', 'correct', 'para']) },
+      allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : count('raw') ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
+    const qn = (p.quotes || []).length;
+    stagesBox.append(stepCard('轉成逐字稿', `共 ${n} 段錄音。按下去會依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。`,
+      runAllBtn, h('div.pp', null),
+      h('ol.steps.compact', null, STAGES.filter(st => st.id !== 'quote').map(st => {
+        const c = count(st.id);
+        const ready = st.id === 'raw' || count(prevStage(st.id)) > 0;
+        return h('li.step' + (c === n ? '.done' : ''), null,
+          h('div.step-main', null, h('b', null, st.name)),
+          h('span.step-count', null, `${c}/${n}`),
+          c ? h('button.link', { type: 'button', disabled: !ready, onclick: () => runPipeline([st.id]) }, '重做') : null);
       })),
-      h('div.pp', null)));
+      count('correct') ? h('div.row.wrap', null,
+        h('button.btn', { type: 'button', onclick: openQuotes }, `📖 核對宣讀的書報（${qn} 處）`),
+        h('span.muted', null, qn ? '換成已出版的原文' : '這次沒有偵測到宣讀書報')) : null,
+      count('raw') ? h('div.xlabel', null, '匯出逐字稿（目前最新的版本）') : null,
+      count('raw') ? exportBar(() => parseTranscript(fullText(p)), () => p.name + '－逐字稿') : null));
     renderViewer();
   }
   function prevStage(id) { return { clean: 'raw', correct: 'clean', para: 'correct' }[id]; }
@@ -275,10 +325,7 @@ function tabAudio(body) {
       vDiff && prevText ? h('div.diff', { html: diffHtml(prevText, text) }) : ta,
       vStage === 'correct' ? correctionsList() : null,
       p.type === 'meeting' ? speakersEditor() : null);
-    viewer.append(card,
-      h('div.card', null, h('div.xlabel', null, '匯出逐字稿（目前最新的版本，全部段落）'),
-        exportBar(() => parseTranscript(fullText(p)), () => p.name + '－逐字稿')),
-      translateCard());
+    viewer.append(card, translateCard());
   }
 
   function correctionsList() {
@@ -357,8 +404,8 @@ function tabAudio(body) {
 /* ---------- ③ 合併 ---------- */
 async function tabMerge(body) {
   const p = current; const s = settings.get();
-  if (!p.outline.text.trim()) return body.append(h('div.notice', null, '還沒有綱要。請先到「① 綱要」上傳或貼上綱要。'));
-  if (!p.audio || !fullText(p)) return body.append(h('div.notice', null, '還沒有逐字稿。請先到「② 錄音逐字稿」處理錄音。'));
+  if (!p.audio || !fullText(p)) return body.append(needStep('還沒有逐字稿。請先完成第 2 步。', 'transcript'));
+  if (!p.outline.text.trim()) return body.append(needStep('還沒有綱要。請先完成第 3 步。', 'outline'));
   const th = h('input', { type: 'range', min: 50, max: 90, step: 5, value: s.matchThreshold });
   const thv = h('b', null, s.matchThreshold + '%');
   th.oninput = () => thv.textContent = th.value + '%';
@@ -366,13 +413,17 @@ async function tabMerge(body) {
   const report = h('div.report'); const preview = h('div.doc.paper.narrow');
   let last = null;
   body.append(
-    h('div.card', null,
-      h('div.row.wrap', null, h('span', null, '比對門檻（講者念的句子和綱要相似到多少才算念到）'), th, thv),
-      h('p.hint', null, '原則：講者念到某點綱目的句子，就把逐字稿從那一句開始放到該點之下，直到念出下一點；第一點之前的內容是前言。對不準的點可以按「改起點」手動指定。')),
+    stepCard('合併綱要與逐字稿', '已自動對齊。左邊看每一點對到哪一句，對不準的按「改起點」；確定後匯出。',
+      h('div.row.wrap', null, h('span', null, '比對門檻'), th, thv, h('span.legend', null, sw('#000', '綱要'), sw(s.colors.verse, '經文'), sw(s.colors.transcript, '逐字稿'))),
+      h('div.xlabel', null, '匯出合併稿（窄邊界）'), exportBar(() => last ? last.blocks : [], () => p.name + '－綱目與逐字稿', { narrow: true })),
     h('div.split', null,
       h('div.col.narrowcol', null, h('div.colhead', null, h('b', null, '對齊結果')), report),
-      h('div.col', null, h('div.colhead', null, h('b', null, '合併預覽'), h('span.legend', null, sw('#000', '綱要'), sw(s.colors.verse, '經文'), sw(s.colors.transcript, '逐字稿'))), preview)),
-    h('div.card', null, h('div.xlabel', null, '匯出合併稿（窄邊界）'), exportBar(() => last ? last.blocks : [], () => p.name + '－綱目與逐字稿', { narrow: true })));
+      h('div.col', null, h('div.colhead', null, h('b', null, '合併預覽')), preview)),
+    helpBox('說明：怎麼對齊',
+      h('ul.tl', null,
+        h('li', null, '講者念到某點綱目的句子（相似度達門檻，預設 70%），就把逐字稿從那一句開始放到該點之下，直到念出下一點。'),
+        h('li', null, '第一點之前的內容是前言，放在標題、讀經之後。'),
+        h('li', null, '對不準時：調低門檻，或在左邊按「改起點」手動指定；也可以設成「這點沒有念到」。'))));
   await redraw();
   async function redraw() {
     last = await buildMerged(p, fullText(p));
@@ -406,7 +457,7 @@ const sw = (c, t) => h('span.sw', null, h('i', { style: { background: c } }), t)
 /* ---------- ④ 標註 ---------- */
 async function tabAnalyze(body) {
   const p = current;
-  if (!p.audio || !fullText(p)) return body.append(h('div.notice', null, '還沒有逐字稿。請先到「② 錄音逐字稿」處理錄音。'));
+  if (!p.audio || !fullText(p)) return body.append(needStep('還沒有逐字稿。請先完成第 2 步。', 'transcript'));
   const text = fullText(p);
   const stale = p.analysis && p.analysis.sig !== sig(text);
   const preview = h('div.doc.paper.narrow'); const prog = h('div');
@@ -421,15 +472,18 @@ async function tabAnalyze(body) {
     catch (e) { pr.fail(e.message); } finally { busyEnd(); }
   };
   body.append(
-    h('div.card', null,
+    stepCard('標註重點並匯出', '按「開始分析」標出重點段落，再匯出 Word／PDF。不想標註也可以直接匯出。',
       h('div.legend.big', null, Object.values(HL).map(x => h('span.hl', { style: { background: x.css } }, x.name))),
-      h('div.row', null,
-        h('button.btn.primary', { type: 'button', onclick: go }, p.analysis ? '重新分析' : '開始分析'),
+      h('div.row.wrap', null,
+        h('button.btn.primary.big', { type: 'button', onclick: go }, p.analysis ? '重新分析' : '✨ 開始分析'),
         p.analysis ? h('button.btn', { type: 'button', onclick: async () => { p.analysis = null; await save(); draw(); } }, '清除標註') : null),
       stale ? h('div.notice.warn', null, '逐字稿在分析後有修改過，標註位置可能錯開，建議重新分析。') : null,
-      h('p.hint', null, 'AI 只回傳「第幾句屬於哪一類」，不會改動任何文字。'), prog),
+      prog,
+      h('div.xlabel', null, '匯出（窄邊界）'), exportBar(() => blocks, () => p.name + '－重點標註', { narrow: true })),
     preview,
-    h('div.card', null, h('div.xlabel', null, '匯出標註稿'), exportBar(() => blocks, () => p.name + '－重點標註', { narrow: true })));
+    helpBox('說明', h('ul.tl', null,
+      h('li', null, 'AI 只回傳「第幾句屬於哪一類」，不會改動任何文字。'),
+      h('li', null, '有綱要時標註在合併稿上；沒有綱要時標註在逐字稿上。'))));
   draw();
 }
 
@@ -445,10 +499,10 @@ function tabMinutes(body) {
     try { await makeMinutes(p); ta.value = p.minutes; await save(); pr.done('完成'); } catch (e) { pr.fail(e.message); } finally { busyEnd(); }
   };
   const toBlocks = () => ta.value.split(/\n/).filter(x => x.trim()).map(l => l.startsWith('## ') ? { k: 'heading', runs: [{ t: l.slice(3), bold: true }] } : { k: 'text', runs: [{ t: l }] });
-  body.append(h('div.card', null,
-    h('p.hint', null, '會議記錄是另外整理的摘要（決議、待辦）；逐字稿本身不會被改動。'),
-    h('button.btn.primary', { type: 'button', onclick: go }, '產生會議記錄'), prog, ta,
-    exportBar(toBlocks, () => p.name + '－會議記錄')));
+  if (!fullText(p)) return body.append(needStep('還沒有逐字稿。請先完成第 2 步。', 'transcript'));
+  body.append(stepCard('產生會議記錄', '依逐字稿整理出交通重點、決議與待辦；可以直接修改後匯出。逐字稿本身不會被改動。',
+    h('button.btn.primary.big', { type: 'button', onclick: go }, p.minutes ? '重新產生' : '📝 產生會議記錄'), prog,
+    h('div.xlabel', null, '匯出'), exportBar(toBlocks, () => p.name + '－會議記錄')), ta);
 }
 
 /* ================= 設定 ================= */
@@ -494,7 +548,7 @@ function viewSettings() {
     h('div.card', null, h('h2.sec.m0', null, '模型組合'),
       h('p.hint', null, '一鍵套用；套用後下面的模型名稱也可以個別再改。'),
       h('div.row.wrap', null,
-        h('button.btn.sm', { type: 'button', onclick: () => applyPreset('best') }, '品質優先（付費：Neon＋專用語音辨識）'),
+        h('button.btn.sm', { type: 'button', onclick: () => applyPreset('best') }, '品質優先（預設、建議）'),
         h('button.btn.sm', { type: 'button', onclick: () => applyPreset('free') }, '免費試用（Gemini 3.8 Flash）')),
       h('p.hint', null, '免費方案不必綁卡，但每分鐘／每天次數有限，長錄音可能要分幾天做；而且送出的內容可能被 Google 用來改進產品，內部交通會議請用付費方案。')),
     h('div.card', null, h('h2.sec.m0', null, '模型（日後 Google 改版可直接改名稱）'),

@@ -152,13 +152,22 @@ export async function stageRaw(p, i, { onProgress } = {}) {
   const file = await ensureUploaded(p, i, onProgress);
   const c = p.audio.chunks[i];
   let text;
-  const useLLM = s.engine === 'llm' || p.audio.mode === 'whole';
+  let useLLM = s.engine === 'llm' || p.audio.mode === 'whole';
   if (!useLLM) {
     const meeting = p.type === 'meeting';
-    const r = await transcribe(file, { diarize: meeting, smart: false, vocab: meeting ? [] : glossaryList().slice(0, 100).map(t2s) });
-    if (meeting && r.segments.length) text = r.segments.map(sg => `@${sg.speaker}：${sg.text}`).join('\n');
-    else text = r.text;
-  } else {
+    try {
+      const r = await transcribe(file, { diarize: meeting, smart: false, vocab: meeting ? [] : glossaryList().slice(0, 100).map(t2s) });
+      if (meeting && r.segments.length) text = r.segments.map(sg => `@${sg.speaker}：${sg.text}`).join('\n');
+      else text = r.text;
+      if (!text || !text.trim()) throw new Error('專用辨識沒有回傳文字');
+    } catch (e) {
+      if (e.status === 400 && /key/i.test(e.message) || e.status === 401 || e.status === 403) throw e; // 金鑰問題就不要繞過
+      // 專用辨識失敗（模型暫時不可用、格式不支援…）：這一段自動改用 Gemini 聽寫，不必重試
+      useLLM = true;
+      p.flags = p.flags || {}; p.flags['raw' + i] = `這一段改用 ${s.models.analyze} 聽寫（專用辨識失敗：${e.message.slice(0, 80)}）`;
+    }
+  }
+  if (useLLM) {
     const from = p.audio.mode === 'whole' ? fmtTime(c.start) : '00:00';
     const to = p.audio.mode === 'whole' ? fmtTime(c.start + c.dur) : fmtTime(c.dur);
     const r = await generate([{ file }, { text: P.llmTranscribe(from, to, p.type, glossaryList().slice(0, 150).join('、')) }],

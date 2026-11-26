@@ -113,7 +113,7 @@ export function viewTools(main) {
   }
 
   main.replaceChildren(
-    h('h1.pagetitle', null, '錄音先處理'),
+    h('h1.pagetitle', null, '錄音降噪（只處理錄音）'),
     h('p.lead', null, '選好檔案就自動處理：先擷取約 60 秒判斷噪音和人聲大小，再決定降噪強度、加強說話頻段、把音量拉平，最後壓成小檔。檔案只在這台裝置處理，不會上傳。'),
     h('div.card', null,
       h('div.drop.big', { onclick: () => pick.click() }, h('b', null, '🎧 一鍵處理錄音'), h('span', null, '選擇錄音或影片檔（mp3、m4a、wav、mp4…）'), pick),
@@ -123,7 +123,7 @@ export function viewTools(main) {
         h('label.tog', null, voice, ' 人聲加強（選「自動判斷」時一律會做）'),
         h('label.fld', null, h('span', null, '輸出格式'), out),
         h('button.btn.sm', { type: 'button', onclick: run }, '用這些設定重新處理')),
-      h('p.hint', null, '第一次使用會下載音訊處理元件（約 31MB）。2 小時的錄音在電腦上約需幾分鐘；手機較慢，處理時請保持畫面開著。做逐字稿時（② 錄音逐字稿）也會自動做同樣的處理，並切在語句停頓處。')),
+      h('p.hint', null, '第一次使用會下載音訊處理元件（約 31MB）。2 小時的錄音在電腦上約需幾分鐘；手機較慢，處理時請保持畫面開著。處理好後也可以按「直接拿去做逐字稿」。在「我的聚會」裏上傳錄音時，會自動做同樣的處理。')),
     res,
     h('h2.sec', null, '其他也不用上傳的工具'),
     localToolList());
