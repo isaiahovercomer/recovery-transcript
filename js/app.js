@@ -74,7 +74,7 @@ async function viewHome() {
         flowCard('3', '綱要', '上傳綱要 PDF 或照片，辨識後照特會綱目格式排版。'),
         flowCard('4', '合併', '逐字稿放進念到的綱目點之下；綱要黑、經文暗紅、逐字稿深藍。'),
         flowCard('5', '標註與匯出', '透明螢光底色標出重點，匯出 Word／PDF／TXT。')),
-      h('p.hint', null, '交通會議只有 錄音 → 逐字稿 → 會議記錄 三步。只想把錄音降噪、不做逐字稿，可用上方的「錄音降噪」。')),
+      h('p.hint', null, '交通會議只有 錄音 → 逐字稿 → 歸納總結 三步。只想把錄音降噪、不做逐字稿，可用上方的「錄音降噪」。')),
     // 最下面：安裝到手機主畫面（已安裝就不顯示）
     (() => { const b = installButton(); return b ? h('div.installbar', null, b, h('small.hint', null, '安裝後像 App 一樣從主畫面打開，離線也能看已完成的稿件。')) : null; })());
 }
@@ -91,7 +91,7 @@ function projectCard(p) {
 
 /* ================= 專案頁：一步步引導 ================= */
 const STEPS_MSG = [['audio', '錄音'], ['transcript', '逐字稿'], ['outline', '綱要'], ['merge', '合併'], ['analyze', '標註匯出']];
-const STEPS_MTG = [['audio', '錄音'], ['transcript', '逐字稿'], ['minutes', '會議記錄']];
+const STEPS_MTG = [['audio', '錄音'], ['transcript', '逐字稿'], ['minutes', '歸納總結']];
 const stepsOf = p => p.type === 'meeting' ? STEPS_MTG : STEPS_MSG;
 function stepDone(p, id) {
   const n = p.audio ? p.audio.chunks.length : 0;
@@ -486,22 +486,35 @@ async function tabAnalyze(body) {
   draw();
 }
 
-/* ---------- ⑤ 會議記錄（會議模式） ---------- */
+/* ---------- ⑤ 歸納總結（會議模式） ---------- */
 function tabMinutes(body) {
   const p = current;
-  const ta = h('textarea.editor.tall', { value: p.minutes || '', placeholder: '按「產生會議記錄」後會出現在這裏，可以直接修改。' });
+  p.meeting = p.meeting || {};
+  const ta = h('textarea.editor.tall', { value: p.minutes || '', placeholder: '按「產生歸納總結」後會出現在這裏，可以直接修改。' });
   ta.addEventListener('change', async () => { p.minutes = ta.value; await save(); });
   const prog = h('div');
+  const f = (key, label, ph, wide) => {
+    const i = h(wide ? 'textarea.inp' : 'input.inp', { value: p.meeting[key] || '', placeholder: ph, rows: wide ? 2 : undefined });
+    i.addEventListener('change', async () => { p.meeting[key] = i.value.trim(); await save(); });
+    return h('label.fld' + (wide ? '.wide' : ''), null, h('span', null, label), i);
+  };
   const go = async () => {
     if (!fullText(p)) return toast('還沒有逐字稿', 'err');
+    if (p.minutes && !await confirmBox('重新產生？', '會蓋掉目前的歸納總結（包含你手動改過的地方）。', '重新產生')) return;
     const pr = progress(prog); await busyStart();
-    try { await makeMinutes(p); ta.value = p.minutes; await save(); pr.done('完成'); } catch (e) { pr.fail(e.message); } finally { busyEnd(); }
+    try { pr.set(0.1, '整理中（長的會議約 1～3 分鐘）…'); await makeMinutes(p); ta.value = p.minutes; await save(); pr.done('完成，請核對後再發布'); } catch (e) { pr.fail(e.message); } finally { busyEnd(); }
   };
   const toBlocks = () => ta.value.split(/\n/).filter(x => x.trim()).map(l => l.startsWith('## ') ? { k: 'heading', runs: [{ t: l.slice(3), bold: true }] } : { k: 'text', runs: [{ t: l }] });
   if (!fullText(p)) return body.append(needStep('還沒有逐字稿。請先完成第 2 步。', 'transcript'));
-  body.append(stepCard('產生會議記錄', '依逐字稿整理出交通重點、決議與待辦；可以直接修改後匯出。逐字稿本身不會被改動。',
-    h('button.btn.primary.big', { type: 'button', onclick: go }, p.minutes ? '重新產生' : '📝 產生會議記錄'), prog,
-    h('div.xlabel', null, '匯出'), exportBar(toBlocks, () => p.name + '－會議記錄')), ta);
+  body.append(
+    stepCard('會議資料', '已知的先填，標頭會直接用；沒填的會從逐字稿判斷。日期用這場聚會的日期，會自動加上星期。',
+      h('div.mtgrid', null,
+        f('name', '會議名稱', '例：照顧者事奉交通'), f('time', '時間', '例：09:30～12:30'), f('place', '地點', '例：中調、信基大樓五樓'),
+        f('chair', '主席', '可空白'), f('recorder', '記錄', '例：○○大區 ○○○'),
+        f('attend', '出席', '可空白，會列出發言者', true), f('absent', '請假／休養', '例：○○○弟兄休養', true))),
+    stepCard('產生歸納總結', '用最簡要的文字整理所有該記錄的項目：照會議進行順序分 壹、一、1.、a. 各層；決定的事標【決議】、交辦的事標【待辦：負責人／期限】；長篇交通保留較完整的段落。最後附待辦事項總表、重要日程、下次會議、數字摘要。逐字稿本身不會被改動。',
+      h('button.btn.primary.big', { type: 'button', onclick: go }, p.minutes ? '重新產生' : '📝 產生歸納總結'), prog,
+      h('div.xlabel', null, '匯出'), exportBar(toBlocks, () => p.name + '－歸納總結')), ta);
 }
 
 /* ================= 登入狀態 ================= */

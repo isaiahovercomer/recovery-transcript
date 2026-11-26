@@ -376,8 +376,15 @@ export async function translateChunk(p, i, dir) {
 }
 
 /* ---------- 會議記錄 ---------- */
+const WEEK = '日一二三四五六';
+export function meetingInfo(p) {
+  const m = p.meeting || {};
+  const d = p.date ? new Date(p.date + 'T12:00:00') : null;
+  const date = d && !isNaN(d) ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}（${WEEK[d.getDay()]}）` : '（從逐字稿判斷）';
+  return { date, title: `${date.startsWith('（') ? '' : date}${m.name || p.name || '事奉交通'}記要`, time: m.time, place: m.place, chair: m.chair, recorder: m.recorder, attend: m.attend, absent: m.absent };
+}
 export async function makeMinutes(p) {
-  const { text } = await generate([{ text: fullText(p) }], { system: P.minutes, model: settings.get().models.analyze, thinking: 'medium' });
+  const { text } = await generate([{ text: fullText(p) }], { system: P.minutes(meetingInfo(p)), model: settings.get().models.analyze, thinking: 'medium' });
   p.minutes = normalizeChinese(text, { wording: settings.get().wording });
 }
 
