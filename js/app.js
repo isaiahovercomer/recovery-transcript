@@ -63,8 +63,7 @@ async function viewHome() {
         h('label.fld', null, h('span', null, '類型'), type)),
       h('div.row.wrap', null,
         h('button.btn.primary.big', { type: 'button', onclick: () => file.click() }, '🎧 選擇錄音檔，開始'), file,
-        h('button.btn', { type: 'button', onclick: () => start(null) }, '先建立，稍後再上傳'),
-        installButton()),
+        h('button.btn', { type: 'button', onclick: () => start(null) }, '先建立，稍後再上傳')),
       h('p.hint', null, '選好錄音後會自動降噪、壓縮、切段，接著一步步帶你做逐字稿、綱要、合併與標註。')),
     h('h2.sec', null, '我的聚會'),
     list.length ? h('div.plist', null, list.map(projectCard)) : h('p.hint', null, '還沒有聚會。'),
@@ -75,7 +74,9 @@ async function viewHome() {
         flowCard('3', '綱要', '上傳綱要 PDF 或照片，辨識後照特會綱目格式排版。'),
         flowCard('4', '合併', '逐字稿放進念到的綱目點之下；綱要黑、經文暗紅、逐字稿深藍。'),
         flowCard('5', '標註與匯出', '透明螢光底色標出重點，匯出 Word／PDF／TXT。')),
-      h('p.hint', null, '交通會議只有 錄音 → 逐字稿 → 會議記錄 三步。只想把錄音降噪、不做逐字稿，可用上方的「錄音降噪」。')));
+      h('p.hint', null, '交通會議只有 錄音 → 逐字稿 → 會議記錄 三步。只想把錄音降噪、不做逐字稿，可用上方的「錄音降噪」。')),
+    // 最下面：安裝到手機主畫面（已安裝就不顯示）
+    (() => { const b = installButton(); return b ? h('div.installbar', null, b, h('small.hint', null, '安裝後像 App 一樣從主畫面打開，離線也能看已完成的稿件。')) : null; })());
 }
 const AUDIO_ACCEPT = 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr';
 const flowCard = (n, t, d) => h('div.fcard', null, h('div.fnum', null, n), h('h3', null, t), h('p', null, d));

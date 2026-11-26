@@ -309,3 +309,4 @@ img.avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
 .urow .muted { font-size: 13px; margin: 4px 0; }
 .urow .inp.sm { flex: 1 1 180px; }
 details.card > summary { cursor: pointer; }
+.installbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 28px 0 8px; padding-top: 18px; border-top: 1px solid var(--line); }
