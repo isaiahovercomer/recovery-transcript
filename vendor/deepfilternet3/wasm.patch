@@ -1,0 +1,49 @@
+diff --git a/libDF/Cargo.toml b/libDF/Cargo.toml
+index c0f3271..d160318 100644
+--- a/libDF/Cargo.toml
++++ b/libDF/Cargo.toml
+@@ -163,3 +163,6 @@ assets = [
+     "644",
+   ],
+ ]
++
++[package.metadata.wasm-pack.profile.release]
++wasm-opt = false
+diff --git a/libDF/src/wasm.rs b/libDF/src/wasm.rs
+index 2e02095..52a9951 100644
+--- a/libDF/src/wasm.rs
++++ b/libDF/src/wasm.rs
+@@ -11,7 +11,11 @@ pub struct DFState(crate::tract::DfTract);
+ #[wasm_bindgen]
+ impl DFState {
+     fn new(model_bytes: &[u8], channels: usize, atten_lim: f32) -> Self {
+-        let r_params = RuntimeParams::default_with_ch(channels).with_atten_lim(atten_lim);
++        // 跟原生 deep-filter 指令的預設一致（瀏覽器版原本的門檻會讓很多語音框跳過模型）
++        let r_params = RuntimeParams::default_with_ch(channels)
++            .with_atten_lim(atten_lim)
++            .with_thresholds(-15., 35., 35.)
++            .with_mask_reduce(ReduceMask::MAX);
+         let df_params = DfParams::from_bytes(model_bytes).expect("Could not load model from path");
+         let m =
+             DfTract::new(df_params, &r_params).expect("Could not initialize DeepFilter runtime.");
+@@ -86,3 +90,20 @@ pub unsafe fn df_process_frame(st: *mut DFState, input: &[f32]) -> js_sys::Float
+     let _lsnr = state.0.process(input, output_view).expect("Failed to process DF frame");
+     js_sys::Float32Array::from(output.as_slice().unwrap())
+ }
++
++/// Processes many frames at once (input length must be a multiple of the frame length).
++/// Cuts JS↔WASM call overhead for offline (whole-file) processing.
++#[wasm_bindgen]
++pub unsafe fn df_process_chunk(st: *mut DFState, input: &[f32]) -> js_sys::Float32Array {
++    let state = st.as_mut().expect("Invalid pointer");
++    let hop = state.0.hop_size;
++    let n = input.len() / hop;
++    let mut out = vec![0f32; n * hop];
++    let mut o = Array2::zeros((1, hop));
++    for i in 0..n {
++        let inp = ArrayView2::from_shape((1, hop), &input[i * hop..(i + 1) * hop]).unwrap();
++        state.0.process(inp, o.view_mut()).expect("Failed to process DF frame");
++        out[i * hop..(i + 1) * hop].copy_from_slice(o.as_slice().unwrap());
++    }
++    js_sys::Float32Array::from(&out[..])
++}

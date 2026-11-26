@@ -2,6 +2,7 @@
 import { h, toast, progress, busyStart, busyEnd, fmtBytes, modal } from './ui.js';
 import { ffmpeg, audioDuration } from './audio.js';
 import { analyzeAudio, ensureModel } from './dsp.js';
+import { dfnRun, dfnSupported } from './dfn.js';
 import { projects } from './store.js';
 import { fmtTime } from './text.js';
 
@@ -9,8 +10,8 @@ const DENOISE = {
   auto: { name: '自動判斷（建議）', f: null },
   off: { name: '不降噪', f: [] },
   light: { name: '輕（一般冷氣、風扇聲）', f: ['afftdn=nr=12:nf=-40'] },
-  mid: { name: '中（AI 語音降噪）', f: ['arnndn=m=/models/sh.rnnn:mix=0.85'] },
-  strong: { name: '強（吵雜環境、遠距收音）', f: ['arnndn=m=/models/sh.rnnn', 'afftdn=nr=12:nf=-35'] },
+  mid: { name: '中（AI 語音降噪）', f: ['arnndn=m=/models/sh.rnnn:mix=0.85'], dfn: 24 },
+  strong: { name: '強（吵雜環境、遠距收音）', f: ['arnndn=m=/models/sh.rnnn', 'afftdn=nr=12:nf=-35'], dfn: 100 },
 };
 const VOICE = ['highpass=f=75', 'equalizer=f=250:t=q:w=1.2:g=-2', 'equalizer=f=3000:t=q:w=1:g=3', 'lowpass=f=7600', 'dynaudnorm=f=200:g=11:p=0.9'];
 const OUT = {
@@ -19,14 +20,25 @@ const OUT = {
   ogg: { name: 'Opus（最小，2 小時約 20MB）', ext: 'ogg', mime: 'audio/ogg', args: ['-c:a', 'libopus', '-b:a', '20k', '-application', 'voip', '-ac', '1', '-ar', '16000'] },
 };
 
-/** 處理音檔。filters 給了就照用；seconds/start 有值時只處理那一段（試聽） */
-async function runFilters(ff, file, filters, { out = 'm4a', start = 0, seconds = 0, total = 1, onProgress = () => {} } = {}) {
+/** 處理音檔。spec = {filters, dfn, pre, post}：dfn 有值且裝置支援就用 DeepFilterNet3，否則照 filters（RNNoise）；seconds/start 有值時只處理那一段（試聽） */
+async function runFilters(ff, file, spec, { out = 'm4a', start = 0, seconds = 0, total = 1, onProgress = () => {} } = {}) {
+  const filters = spec.filters || [];
   const onP = ({ time }) => { if (time > 0) onProgress(Math.min(0.99, time / 1e6 / total), `處理中… ${fmtTime(time / 1e6)} / ${fmtTime(total)}`); };
-  ff.on('progress', onP);
   const o = OUT[out]; const name = `/tool_out.${o.ext}`;
   try { await ff.createDir('/tin'); } catch {}
   await ff.mount('WORKERFS', { files: [file] }, '/tin');
+  const make = data => new File([data.buffer], `${file.name.replace(/\.[^.]+$/, '')}${seconds ? '－試聽' : '－已處理'}.${o.ext}`, { type: o.mime });
   try {
+    const len = seconds || (total > 1 ? total : 0);
+    if (spec.dfn && dfnSupported() && len) {
+      try {
+        await dfnRun(ff, `/tin/${file.name}`, name, { start, seconds: len, pre: spec.pre, post: spec.post, atten: spec.dfn, outArgs: o.args,
+          onLog: t => onProgress(0, t), onProgress });
+        const data = await ff.readFile(name); await ff.deleteFile(name);
+        return make(data);
+      } catch (e) { console.warn('DeepFilterNet3 失敗，改用 RNNoise', e); }
+    }
+    ff.on('progress', onP);
     const args = [];
     if (seconds) args.push('-ss', String(start), '-t', String(seconds));
     args.push('-i', `/tin/${file.name}`, '-vn');
@@ -35,8 +47,7 @@ async function runFilters(ff, file, filters, { out = 'm4a', start = 0, seconds =
     const code = await ff.exec(args);
     if (code !== 0) throw new Error('處理失敗（代碼 ' + code + '），檔案格式可能不支援。');
     const data = await ff.readFile(name); await ff.deleteFile(name);
-    const base = file.name.replace(/\.[^.]+$/, '');
-    return new File([data.buffer], `${base}${seconds ? '－試聽' : '－已處理'}.${o.ext}`, { type: o.mime });
+    return make(data);
   } finally { ff.off('progress', onP); try { await ff.unmount('/tin'); } catch {} }
 }
 async function autoFilters(ff, file, duration) {
@@ -68,24 +79,25 @@ export function viewTools(main) {
     try {
       const ff = await ffmpeg(t => pr.set(0, t));
       await ensureModel(ff);
-      let filters;
+      let spec;
       if (den.value === 'auto') {
         pr.set(0.01, '擷取約 60 秒，判斷要怎麼處理…');
         const an = await autoFilters(ff, file, duration);
-        filters = an.filters;
-        judge.replaceChildren(h('div.notice', null, '🎧 ', an.text));
+        spec = { filters: an.filters, dfn: an.dfn, pre: an.pre, post: an.post };
+        judge.replaceChildren(h('div.notice', null, '🎧 ', an.text, an.dfn ? (dfnSupported() ? '（AI 降噪：DeepFilterNet3）' : '（這個瀏覽器不支援新版 AI 降噪，改用 RNNoise）') : ''));
       } else {
-        filters = [...DENOISE[den.value].f, ...(voice.checked ? VOICE : [])];
+        const d = DENOISE[den.value];
+        spec = { filters: [...d.f, ...(voice.checked ? VOICE : [])], dfn: d.dfn, pre: voice.checked ? VOICE.slice(0, 1) : [], post: voice.checked ? VOICE.slice(1) : [] };
         judge.replaceChildren();
       }
       // 試聽：同一段 30 秒，處理前後各一份
       const ps = duration > 120 ? 30 : 0, pl = Math.min(30, duration || 30);
-      const before = await runFilters(ff, file, [], { out: out.value, start: ps, seconds: pl });
-      const after = await runFilters(ff, file, filters, { out: out.value, start: ps, seconds: pl });
+      const before = await runFilters(ff, file, { filters: [] }, { out: out.value, start: ps, seconds: pl });
+      const after = await runFilters(ff, file, spec, { out: out.value, start: ps, seconds: pl });
       judge.append(h('div.ab', null,
         h('div', null, h('span.muted', null, '處理前（試聽 30 秒）'), h('audio.player', { controls: true, src: URL.createObjectURL(before) })),
         h('div', null, h('span.muted', null, '處理後'), h('audio.player', { controls: true, src: URL.createObjectURL(after) }))));
-      result = await runFilters(ff, file, filters, { out: out.value, total: duration || 1, onProgress: (v, t) => pr.set(v, t) });
+      result = await runFilters(ff, file, spec, { out: out.value, total: duration || 1, onProgress: (v, t) => pr.set(v, t) });
       pr.done(`完成：${fmtBytes(file.size)} → ${fmtBytes(result.size)}`);
       showResult();
     } catch (e) { console.error(e); pr.fail(e.message + '（手機記憶體不足時，請改用電腦，或先剪短）'); }

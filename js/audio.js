@@ -4,6 +4,7 @@ import { uploadFile, fileAlive, generate, generateJSON, transcribe } from './gem
 import { P } from './prompts.js';
 import { CORPUS_TERMS } from './vocab.js';
 import { analyzeAudio, detectSilences, chooseCuts, dedupeHead } from './dsp.js';
+import { dfnRun, dfnSupported } from './dfn.js';
 import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, parseRefs, findHymn,
   splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny } from './text.js';
 
@@ -81,16 +82,29 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
     let note = '';
     try {
       // 1. 擷取約 60 秒判斷降噪與人聲加強的強度
-      let filters = [];
+      let filters = [], an = null;
       if (enhance) {
         phase = [0.01, 0.03, '分析錄音品質（擷取約 60 秒）']; onProgress(0.01, '分析錄音品質（擷取約 60 秒）…');
-        const an = await analyzeAudio(ff, `/in/${file.name}`, duration);
+        an = await analyzeAudio(ff, `/in/${file.name}`, duration);
         filters = an.filters; note = an.text; onProgress(0.03, an.text);
       }
       // 2. 降噪＋人聲加強＋壓成語音格式（單聲道 16kHz Opus）
-      phase = [0.03, 0.8, enhance ? '降噪與壓縮中' : '壓縮中'];
-      await ff.exec(['-i', `/in/${file.name}`, '-vn', ...(filters.length ? ['-af', filters.join(',')] : []),
-        '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '20k', '-application', 'voip', '-y', '/proc.ogg']);
+      const OUT = ['-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '20k', '-application', 'voip'];
+      let viaDfn = false;
+      if (an && an.dfn && dfnSupported() && duration) {
+        // 有背景噪音：DeepFilterNet3（品質比 RNNoise 好很多）；失敗就退回 RNNoise
+        ff.off('progress', onP);
+        try {
+          await dfnRun(ff, `/in/${file.name}`, '/proc.ogg', { seconds: duration, pre: an.pre, post: an.post, atten: an.dfn, outArgs: OUT,
+            onLog: t => onProgress(0.03, t), onProgress: (v, t) => onProgress(0.03 + 0.77 * v, t) });
+          viaDfn = true; note += '（AI 降噪：DeepFilterNet3）';
+        } catch (e) { console.warn('DeepFilterNet3 失敗，改用 RNNoise', e); note += '（這台裝置跑不動新版 AI 降噪，改用 RNNoise）'; }
+        ff.on('progress', onP);
+      } else if (an && an.dfn) note += '（這個瀏覽器不支援新版 AI 降噪，改用 RNNoise）';
+      if (!viaDfn) {
+        phase = [0.03, 0.8, enhance ? '降噪與壓縮中' : '壓縮中'];
+        await ff.exec(['-i', `/in/${file.name}`, '-vn', ...(filters.length ? ['-af', filters.join(',')] : []), ...OUT, '-y', '/proc.ogg']);
+      }
     } finally { try { await ff.unmount('/in'); } catch {} }
     // 3. 找語句之間的停頓，切在停頓中間
     phase = [0.8, 0.95, '找語句停頓處'];
