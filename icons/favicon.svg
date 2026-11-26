@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" width="640" height="640"><rect x="0" y="0" width="640" height="640" rx="0" fill="#2F3343"/>  <!-- rings -->
+  <circle cx="320" cy="320" r="292" fill="none" stroke="#C49356" stroke-width="10"/>
+  <circle cx="320" cy="320" r="262" fill="none" stroke="#C49356" stroke-width="3.5"/>
+  <circle cx="320" cy="320" r="206" fill="none" stroke="#C49356" stroke-width="3.5"/>
+  <!-- side ornaments (dots between rings at left/right) -->
+  <g fill="#C49356">
+    <circle cx="43" cy="320" r="6"/><circle cx="597" cy="320" r="6"/>
+    <path d="M70 300 l8 20 l-8 20 l-8 -20z"/><path d="M570 300 l8 20 l-8 20 l-8 -20z"/>
+  </g>
+  <!-- open book -->
+  <g fill="none" stroke="#C49356" stroke-width="9" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M320 410 C 280 384 222 380 176 392 L 176 250 C 222 238 280 242 320 268 Z"/>
+    <path d="M320 410 C 360 384 418 380 464 392 L 464 250 C 418 238 360 242 320 268 Z"/>
+    <path d="M320 268 L 320 410"/>
+    <path d="M168 404 C 220 392 284 396 320 422 C 356 396 420 392 472 404"/>
+  </g>
+  <!-- waveform (left page) -->
+  <g stroke="#C49356" stroke-width="9" stroke-linecap="round">
+    <path d="M204 318 v14"/><path d="M226 302 v46"/><path d="M248 284 v82"/><path d="M270 300 v50"/><path d="M292 314 v22"/>
+  </g>
+  <!-- text lines (right page) -->
+  <g stroke="#C49356" stroke-width="8" stroke-linecap="round">
+    <path d="M348 288 h88"/><path d="M348 314 h88"/><path d="M348 340 h88"/><path d="M348 366 h56"/>
+  </g>
+  <!-- star of light above the book -->
+  <path fill="#C49356" d="M320 150 L330 196 L376 206 L330 216 L320 262 L310 216 L264 206 L310 196 Z" transform="translate(0 -2)"/>
+</svg>

@@ -1,0 +1,306 @@
+// 錄音處理：本機壓縮切段（ffmpeg.wasm）→ 上傳 → 逐字 → 去贅字 → 語料校正 → 分段 → 書報核對 → 翻譯
+import { settings, projects, blobs } from './store.js';
+import { uploadFile, fileAlive, generate, generateJSON, transcribe } from './gemini.js';
+import { P } from './prompts.js';
+import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, parseRefs, findHymn,
+  splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny } from './text.js';
+
+export const STAGES = [
+  { id: 'raw', name: '逐字辨識', desc: '語音轉文字（原樣保留）' },
+  { id: 'clean', name: '去贅字', desc: '只刪口語贅字與重複，不改原句' },
+  { id: 'correct', name: '用字與語料校正', desc: '繁體、職事用字、恢復本經文、詩歌、專有名詞' },
+  { id: 'para', name: '分段', desc: '只加段落，不動任何字（程式核對）' },
+  { id: 'quote', name: '書報引用核對', desc: '找出宣讀的書報，換成已出版原文' },
+];
+export const latestStage = (p, i) => {
+  for (const s of ['quote', 'para', 'correct', 'clean', 'raw']) if (p.stages[s] && p.stages[s][i] != null) return s;
+  return null;
+};
+export const latestText = (p, i) => { const s = latestStage(p, i); return s ? p.stages[s][i] : ''; };
+export function fullText(p, stage) {
+  const n = p.audio ? p.audio.chunks.length : 0; const out = [];
+  for (let i = 0; i < n; i++) {
+    const t = stage ? (p.stages[stage] || [])[i] : latestText(p, i);
+    if (t) out.push(t.trim());
+  }
+  return applySpeakers(p, out.join('\n\n'));
+}
+export function applySpeakers(p, text) {
+  const map = p.speakers || {};
+  return text.replace(/^@([^：:\n]{1,20})[：:]/gm, (m, k) => `@${map[k] || k}：`);
+}
+
+/* ---------- 讀取長度（不需解碼整個檔案） ---------- */
+export function audioDuration(file) {
+  return new Promise(res => {
+    const a = document.createElement('audio'); a.preload = 'metadata';
+    const url = URL.createObjectURL(file);
+    a.onloadedmetadata = () => { const d = a.duration; URL.revokeObjectURL(url); res(isFinite(d) ? d : 0); };
+    a.onerror = () => { URL.revokeObjectURL(url); res(0); };
+    a.src = url;
+  });
+}
+
+/* ---------- ffmpeg.wasm：轉單聲道 16kHz Opus（2 小時約 20～30MB）並切段 ---------- */
+let _ff = null;
+async function ffmpeg(onLog) {
+  if (_ff) return _ff;
+  const { FFmpeg } = await import('../vendor/ffmpeg/index.js');
+  const { toBlobURL } = await import('../vendor/ffmpeg-util/index.js');
+  const ff = new FFmpeg();
+  const base = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
+  onLog && onLog('第一次使用：下載音訊處理元件（約 31MB，之後會快取）…');
+  await ff.load({
+    coreURL: await toBlobURL(`${base}/ffmpeg-core.js`, 'text/javascript'),
+    wasmURL: await toBlobURL(`${base}/ffmpeg-core.wasm`, 'application/wasm'),
+  });
+  _ff = ff; return ff;
+}
+
+/**
+ * 準備音檔：壓縮＋切段，存進 IndexedDB（重新整理也能接續）
+ * compress=false 時不切檔，改用「整檔＋時間區段」交給 Gemini 聽寫
+ */
+export async function prepareAudio(p, file, { compress = true, onProgress = () => {} } = {}) {
+  const s = settings.get();
+  const duration = await audioDuration(file);
+  const chunkSec = Math.max(5, s.chunkMin) * 60;
+  p.stages = {}; p.corrections = []; p.quotes = []; p.translation = null; p.analysis = null;
+  for (const k of p.blobKeys || []) await blobs.remove(k);
+  p.blobKeys = [];
+  if (compress) {
+    const ff = await ffmpeg(t => onProgress(0, t));
+    let total = duration || 1;
+    ff.on('progress', ({ time }) => { if (time > 0) onProgress(Math.min(0.99, time / 1e6 / total), `本機壓縮中… ${fmtTime(time / 1e6)} / ${fmtTime(total)}`); });
+    try { await ff.createDir('/in'); } catch {}
+    await ff.mount('WORKERFS', { files: [file] }, '/in');
+    try {
+      await ff.exec(['-i', `/in/${file.name}`, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '20k', '-application', 'voip',
+        '-f', 'segment', '-segment_time', String(chunkSec), '-reset_timestamps', '1', '/seg_%03d.ogg']);
+    } finally { try { await ff.unmount('/in'); } catch {} }
+    const names = (await ff.listDir('/')).map(e => e.name).filter(n => /^seg_\d+\.ogg$/.test(n)).sort();
+    if (!names.length) throw new Error('壓縮失敗：沒有產生任何音訊片段（檔案格式可能不支援）。');
+    const chunks = [];
+    for (let i = 0; i < names.length; i++) {
+      const data = await ff.readFile('/' + names[i]);
+      await ff.deleteFile('/' + names[i]);
+      const key = `${p.id}:seg${i}`;
+      await blobs.put(key, new Blob([data.buffer], { type: 'audio/ogg' }));
+      p.blobKeys.push(key);
+      const start = i * chunkSec;
+      chunks.push({ i, start, dur: Math.min(chunkSec, (duration || (i + 1) * chunkSec) - start), blobKey: key, file: null });
+    }
+    p.audio = { name: file.name, size: file.size, duration, mode: 'chunks', chunks };
+  } else {
+    // 不壓縮：整檔上傳一次，之後依時間區段聽寫（僅適用 Gemini 聽寫引擎）
+    const n = Math.max(1, Math.ceil((duration || chunkSec) / chunkSec));
+    p.audio = { name: file.name, size: file.size, duration, mode: 'whole', whole: null,
+      chunks: Array.from({ length: n }, (_, i) => ({ i, start: i * chunkSec, dur: Math.min(chunkSec, (duration || n * chunkSec) - i * chunkSec) })) };
+    p._wholeFile = file; // 只在這次開啟期間有效
+  }
+  onProgress(1, `完成：共 ${p.audio.chunks.length} 段`);
+  await projects.save(p);
+  return p;
+}
+
+async function ensureUploaded(p, i, onProgress) {
+  const a = p.audio;
+  if (a.mode === 'whole') {
+    if (a.whole && await fileAlive(a.whole.name)) return a.whole;
+    if (!p._wholeFile) throw new Error('原始音檔已不在記憶體中：請重新選擇同一個音檔。');
+    a.whole = await uploadFile(p._wholeFile, { name: a.name, onProgress: v => onProgress && onProgress(v * 0.9, `上傳原檔 ${Math.round(v * 100)}%`) });
+    return a.whole;
+  }
+  const c = a.chunks[i];
+  if (c.file && await fileAlive(c.file.name)) return c.file;
+  const blob = await blobs.get(c.blobKey);
+  if (!blob) throw new Error(`第 ${i + 1} 段音訊不見了，請重新處理音檔。`);
+  c.file = await uploadFile(blob, { mime: 'audio/ogg', name: `${a.name}-${i + 1}` });
+  return c.file;
+}
+
+function glossaryList() {
+  const extra = settings.get().vocabExtra.split(/[\n,，、]+/).map(x => x.trim()).filter(Boolean);
+  return [...extra, ...MINISTRY_TERMS];
+}
+
+/* ---------- ① 逐字辨識 ---------- */
+export async function stageRaw(p, i, { onProgress } = {}) {
+  const s = settings.get();
+  const file = await ensureUploaded(p, i, onProgress);
+  const c = p.audio.chunks[i];
+  let text;
+  const useLLM = s.engine === 'llm' || p.audio.mode === 'whole';
+  if (!useLLM) {
+    const meeting = p.type === 'meeting';
+    const r = await transcribe(file, { diarize: meeting, smart: false, vocab: meeting ? [] : glossaryList().slice(0, 100).map(t2s) });
+    if (meeting && r.segments.length) text = r.segments.map(sg => `@${sg.speaker}：${sg.text}`).join('\n');
+    else text = r.text;
+  } else {
+    const from = p.audio.mode === 'whole' ? fmtTime(c.start) : '00:00';
+    const to = p.audio.mode === 'whole' ? fmtTime(c.start + c.dur) : fmtTime(c.dur);
+    const r = await generate([{ file }, { text: P.llmTranscribe(from, to, p.type, glossaryList().slice(0, 150).join('、')) }],
+      { model: s.models.analyze, temperature: 0.1, thinking: 'low' });
+    text = r.text;
+  }
+  text = normalizeChinese(text, { wording: false }).replace(/^@(spk_?\d+|speaker_?\d+)[：:]/gim, (m, k) => `@${k.replace(/speaker_?/i, 'spk_')}：`);
+  setStage(p, 'raw', i, text.trim());
+}
+
+/* ---------- ② 去贅字（便宜模型） ---------- */
+export async function stageClean(p, i) {
+  const src = p.stages.raw[i];
+  const { text } = await generate([{ text: src }], { system: P.clean(p.type), model: settings.get().models.light, temperature: 0.1 });
+  const added = insertedWords(src, text);
+  setStage(p, 'clean', i, text.trim());
+  p.flags = p.flags || {}; p.flags['clean' + i] = added.length > 8 ? `模型可能加了字：「${added.slice(0, 40)}」請檢查綠色部分` : '';
+}
+
+/* ---------- ③ 用字與語料校正（AI 只提出替換清單，程式套用） ---------- */
+export async function stageCorrect(p, i) {
+  const s = settings.get();
+  let src = p.stages.clean ? p.stages.clean[i] : p.stages.raw[i];
+  src = normalizeChinese(src, { wording: s.wording });
+  // a. 偵測經文、詩歌、書報
+  const { data: det } = await generateJSON([{ text: src }], { system: P.detect, model: s.models.analyze, thinking: 'low' });
+  const verses = [];
+  for (const v of (det.verses || []).slice(0, 40)) {
+    const b = bookFromAny(v.osis); if (!b) continue;
+    const ref = { osis: b.osis, ch: +v.ch || 1, from: +v.from || 1, to: +v.to || +v.from || 1 };
+    const vs = await getVerses(ref); if (!vs.length) continue;
+    verses.push({ ref, spoken: v.spoken || '', zh: vs.map(x => x.zh).join(''), en: vs.map(x => x.en).join(' ') });
+  }
+  const hymns = [];
+  for (const hm of (det.hymns || []).slice(0, 6)) {
+    const hy = await findHymn(hm.kind === 'ts' ? 'ts' : 'ch', hm.num); if (hy) hymns.push(hy);
+  }
+  let ctx = '';
+  if (verses.length) ctx += '\n【恢復本經文】\n' + verses.map(v => `${formatRefZh(v.ref)}　${v.zh}`).join('\n');
+  if (hymns.length) ctx += '\n【詩歌原文】\n' + hymns.map(hy => `${hy.zhTitle}\n` + hy.stanzas.map(st => st.zh.join('')).join('\n')).join('\n');
+  ctx += '\n【職事常用詞】' + glossaryList().join('、');
+  // b. 取得更正清單
+  const { data } = await generateJSON([{ text: src }], { system: P.correct(ctx), model: s.models.analyze, thinking: 'low' });
+  const edits = (data.edits || []).filter(e => e.from && e.to != null && e.from !== e.to && src.includes(e.from))
+    .map(e => ({ type: 'word', from: e.from, to: s.wording ? ministryWording(e.to).text : e.to, why: e.why || '', on: true }));
+  // c. 宣讀的經文：整段換成恢復本原文，另成一段（暗紅色）
+  for (const v of verses) {
+    if (!v.spoken || v.spoken.length < 6 || !src.includes(v.spoken)) continue;
+    edits.push({ type: 'verse', from: v.spoken, to: `\n\n~ ${v.zh}（${formatRefZh(v.ref)}）\n\n`, why: `宣讀 ${formatRefZh(v.ref)}，改用恢復本原文`, on: true, ref: v.ref });
+  }
+  p.corrections[i] = { base: src, edits };
+  p.quotes = (p.quotes || []).filter(q => q.chunk !== i).concat((det.books || []).filter(b => b.spoken && b.spoken.length > 10)
+    .map(b => ({ chunk: i, title: b.title || '', hint: b.hint || '', spoken: b.spoken, status: 'todo' })));
+  applyCorrections(p, i);
+}
+export function applyCorrections(p, i) {
+  const c = p.corrections[i]; if (!c) return;
+  let t = c.base;
+  // 長的先換（避免短字串先吃掉長字串的一部分）
+  for (const e of [...c.edits].filter(e => e.on).sort((a, b) => b.from.length - a.from.length)) t = t.split(e.from).join(e.to);
+  setStage(p, 'correct', i, t.replace(/\n{3,}/g, '\n\n').trim());
+}
+
+/* ---------- ④ 分段（模型只回答「哪幾句開新段」，文字由程式保留） ---------- */
+export async function stagePara(p, i) {
+  const src = p.stages.correct ? p.stages.correct[i] : (p.stages.clean || p.stages.raw)[i];
+  const segs = src.split(/\n\s*\n/);
+  const sents = []; const forced = new Set();
+  segs.forEach(seg => {
+    if (/^(~ |> |## )/.test(seg.trim())) { forced.add(sents.length); sents.push({ t: seg.trim(), block: true }); forced.add(sents.length); return; }
+    forced.add(sents.length);
+    const lines = p.type === 'meeting' ? seg.split('\n') : [seg.replace(/\n/g, '')];
+    for (const ln of lines) {
+      if (p.type === 'meeting' && /^@/.test(ln)) forced.add(sents.length);
+      for (const s of splitSentences(ln)) sents.push({ t: s });
+    }
+  });
+  const numbered = sents.map((s, k) => s.block ? `[${k + 1}]（經文或引文，略）` : `[${k + 1}] ${s.t}`).join('\n');
+  const { data } = await generateJSON([{ text: numbered }], { system: P.paragraph(p.type), model: settings.get().models.light, thinking: 'low' });
+  const starts = new Set([...(data.starts || []).map(n => n - 1), ...forced]);
+  let out = '';
+  sents.forEach((s, k) => { out += (k && starts.has(k) ? '\n\n' : '') + s.t; });
+  // 核對：去掉空白後必須和原文一字不差
+  const strip = x => x.replace(/\s+/g, '');
+  if (strip(out) !== strip(src)) throw new Error('分段核對失敗：文字有變動，已放棄這次分段。');
+  setStage(p, 'para', i, out.trim());
+}
+
+/* ---------- ⑤ 書報引用核對（上網找已出版原文；由使用者決定採用） ---------- */
+export async function findQuote(q) {
+  const { text, sources } = await generate([{ text: P.findQuote(q) }], { model: settings.get().models.analyze, search: true, thinking: 'medium' });
+  let d = {};
+  try { d = JSON.parse(text.match(/\{[\s\S]*\}/)[0]); } catch { d = { found: false }; }
+  q.result = { ...d, sources }; q.status = d.found && d.text ? 'found' : 'notfound';
+  return q;
+}
+export function quoteBlock(q, text) {
+  const s = settings.get();
+  const [l, r] = s.quoteMark === '“”' ? ['“', '”'] : ['『', '』'];
+  const title = (q.result && q.result.title) || q.title || '';
+  const t = s.bookMark === '《》' && title ? `《${title.replace(/^《|》$/g, '')}》` : title;
+  const where = q.result && q.result.where ? `（${q.result.where}）` : '';
+  return `\n\n> ${t}${where}${l}${text}${r}\n\n`;
+}
+export function rebuildQuoteStage(p) {
+  const n = p.audio ? p.audio.chunks.length : 0;
+  p.stages.quote = [];
+  for (let i = 0; i < n; i++) {
+    let t = (p.stages.para || [])[i] ?? (p.stages.correct || [])[i];
+    if (t == null) continue;
+    for (const q of (p.quotes || []).filter(q => q.chunk === i && q.status === 'accepted')) {
+      const key = findLoose(t, q.spoken);
+      if (key) t = t.replace(key, quoteBlock(q, q.useText || q.result.text));
+    }
+    p.stages.quote[i] = t.replace(/\n{3,}/g, '\n\n').trim();
+  }
+}
+// 分段後文字可能多了換行，這裏用「忽略空白」的方式找回原片段
+function findLoose(text, frag) {
+  if (text.includes(frag)) return frag;
+  const pat = frag.replace(/\s+/g, '').split('').map(c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
+  const m = text.match(new RegExp(pat)); return m ? m[0] : null;
+}
+
+/* ---------- 翻譯（經文段落直接換成另一語言的恢復本） ---------- */
+export async function translateChunk(p, i, dir) {
+  const s = settings.get();
+  const src = latestText(p, i);
+  const gl = dir === 'zh2en'
+    ? '神聖的經綸＝the divine economy；神聖的分賜＝the divine dispensing；召會＝the church；基督的身體＝the Body of Christ；那靈＝the Spirit；賜生命的靈＝the life-giving Spirit；調和的靈＝the mingled spirit；生機的救恩＝organic salvation；變化＝transformation；新耶路撒冷＝the New Jerusalem；神人＝God-man；職事＝the ministry；恢復本＝the Recovery Version；生命讀經＝Life-study'
+    : 'the divine economy＝神聖的經綸；dispensing＝分賜；the church＝召會；the Body of Christ＝基督的身體；the Spirit＝那靈；the mingled spirit＝調和的靈；organic salvation＝生機的救恩；transformation＝變化；God-man＝神人；Life-study＝生命讀經';
+  const { text } = await generate([{ text: src }], { system: P.translate(dir, gl), model: s.models.analyze, thinking: 'low' });
+  // 經文段：用原文段的出處，換成另一語言恢復本
+  const srcBlocks = src.split(/\n\s*\n/), outBlocks = text.trim().split(/\n\s*\n/);
+  const srcVerses = srcBlocks.filter(b => b.startsWith('~ '));
+  let vi = 0;
+  for (let k = 0; k < outBlocks.length; k++) {
+    if (!outBlocks[k].startsWith('~ ')) continue;
+    const sv = srcVerses[vi++]; if (!sv) continue;
+    const refs = parseRefs((sv.match(/（([^（）]+)）\s*$/) || [])[1] || '');
+    if (!refs.length) continue;
+    const parts = [];
+    for (const r of refs) { const vs = await getVerses(r); parts.push(vs.map(v => dir === 'zh2en' ? v.en : v.zh).join(dir === 'zh2en' ? ' ' : '') + (dir === 'zh2en' ? ` (${formatRefEn(r)})` : `（${formatRefZh(r)}）`)); }
+    outBlocks[k] = '~ ' + parts.join(dir === 'zh2en' ? ' ' : '');
+  }
+  let out = outBlocks.join('\n\n');
+  if (dir === 'en2zh') out = normalizeChinese(out, { wording: s.wording });
+  out = out.replace(/^> (.*)$/gm, (m, t) => `> ${t}${dir === 'zh2en' ? ' [published English text to be verified]' : '（已出版中文原文待核對）'}`);
+  p.translation = p.translation || { dir, chunks: [] };
+  p.translation.dir = dir; p.translation.chunks[i] = out;
+}
+
+/* ---------- 會議記錄 ---------- */
+export async function makeMinutes(p) {
+  const { text } = await generate([{ text: fullText(p) }], { system: P.minutes, model: settings.get().models.analyze, thinking: 'medium' });
+  p.minutes = normalizeChinese(text, { wording: settings.get().wording });
+}
+
+function setStage(p, st, i, text) {
+  p.stages[st] = p.stages[st] || [];
+  p.stages[st][i] = text;
+  // 前面的階段重做時，後面的結果作廢
+  const order = ['raw', 'clean', 'correct', 'para', 'quote'];
+  for (const later of order.slice(order.indexOf(st) + 1)) if (p.stages[later]) p.stages[later][i] = undefined;
+}
+
+export const STAGE_FN = { raw: stageRaw, clean: stageClean, correct: stageCorrect, para: stagePara };

@@ -1,0 +1,157 @@
+// 匯出：TXT、Word（.docx）、PDF（瀏覽器列印另存）、複製（含格式）、分享
+import { blocksToText, blocksToHtml } from './doc.js';
+import { settings } from './store.js';
+import { toast } from './ui.js';
+
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    if (document.querySelector(`script[src="${src}"]`)) return res();
+    const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('載入失敗：' + src));
+    document.head.appendChild(s);
+  });
+}
+
+function download(blob, filename) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+const safe = s => (s || '未命名').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80);
+
+export function exportTxt(blocks, name) {
+  download(new Blob(['﻿' + blocksToText(blocks)], { type: 'text/plain;charset=utf-8' }), safe(name) + '.txt');
+}
+
+/* ---------- Word ---------- */
+export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
+  await loadScript('vendor/docx.iife.js');
+  const D = window.docx;
+  const s = settings.get();
+  const CH = 240; // 12pt 一個中文字＝240 twips
+  const font = (east) => ({ ascii: 'Times New Roman', hAnsi: 'Times New Roman', eastAsia: east, cs: 'Times New Roman' });
+  const hex = c => (c || '#000000').replace('#', '').slice(0, 6).toUpperCase();
+  const runs = (b, extra = {}) => b.runs.map(r => new D.TextRun({
+    text: r.t, color: hex(r.color), italics: !!r.italic, bold: !!r.bold || !!extra.bold, underline: r.u ? {} : undefined,
+    font: font(extra.font || s.fontBody), size: extra.size || 24,
+    shading: r.bgDocx ? { type: D.ShadingType.CLEAR, color: 'auto', fill: r.bgDocx } : undefined,
+  }));
+  const TEXT_START = { 1: 2.3, 2: 3, 3: 4, 4: 5, 5: 6 };
+  const LABEL_W = { 1: 2.3, 2: 2, 3: 2, 4: 2, 5: 2 };
+  const isEn = blocks.some(b => b.k === 'point' && /\./.test(b.label));
+  const spacing = { line: 330, before: 0, after: 0 };
+  const paras = [];
+  for (const b of blocks) {
+    const lv = b.level || 0;
+    switch (b.k) {
+      case 'doctitle': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 120 }, children: runs(b, { font: '微軟正黑體', size: 28, bold: true }) })); break;
+      case 'subject': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 160 }, children: runs(b, { font: s.fontTitle, size: 36 }) })); break;
+      case 'msgno': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, children: runs(b, { font: s.fontTitle, size: 31 }) })); break;
+      case 'msgtitle': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 160 }, children: runs(b, { font: s.fontTitle, size: 31, bold: isEn }) })); break;
+      case 'reading': paras.push(new D.Paragraph({ indent: { left: 2 * CH }, spacing: { after: 160 }, children: runs(b, { size: 22 }) })); break;
+      case 'point': {
+        const ts = isEn ? (lv - 1) * 1.5 + 2 : TEXT_START[lv] || 2;
+        const lw = isEn ? 2 : LABEL_W[lv] || 2;
+        const lab = new D.TextRun({ text: b.label + '\t', font: font(lv === 1 ? s.fontTitle : s.fontBody), size: 24, bold: lv === 1 });
+        paras.push(new D.Paragraph({
+          alignment: D.AlignmentType.JUSTIFIED, spacing: { ...spacing, before: lv === 1 ? 100 : 0 },
+          indent: { left: Math.round(ts * CH), hanging: Math.round(lw * CH) },
+          children: [lab, ...runs(b, { bold: isEn && lv === 1 })],
+        }));
+        break;
+      }
+      case 'verses': {
+        const ts = TEXT_START[lv] || 2;
+        for (const line of b.runs.map(r => r.t).join('').split('\n'))
+          paras.push(new D.Paragraph({ indent: { left: Math.round(ts * CH) }, spacing, children: [new D.TextRun({ text: line, color: hex(s.colors.verse), font: font(s.fontBody), size: 21 })] }));
+        break;
+      }
+      case 'heading': paras.push(new D.Paragraph({ spacing: { before: 160, after: 80 }, indent: { left: Math.round((TEXT_START[lv] || 0) * CH) }, children: runs(b, { bold: true }) })); break;
+      default: {
+        const ts = lv ? TEXT_START[lv] : 0;
+        paras.push(new D.Paragraph({
+          alignment: D.AlignmentType.JUSTIFIED, spacing: { ...spacing, before: 60, after: 60 },
+          indent: { left: Math.round(ts * CH), firstLine: b.k === 'p' || b.k === 'speaker' ? 2 * CH : 0 },
+          children: runs(b),
+        }));
+      }
+    }
+  }
+  const page = s.paper === 'Letter' ? { width: 12240, height: 15840 } : { width: 11906, height: 16838 };
+  const margin = narrow ? { top: 720, bottom: 720, left: 720, right: 720 } : { top: 1134, bottom: 1134, left: 1554, right: 1526 };
+  const doc = new D.Document({
+    creator: '主恢復信息逐字稿與會議記錄生成器', title: name,
+    styles: { default: { document: { run: { font: font(s.fontBody), size: 24 } } } },
+    sections: [{ properties: { page: { size: page, margin } }, children: paras }],
+  });
+  return D.Packer.toBlob(doc);
+}
+export async function exportDocx(blocks, name, opts = {}) {
+  try { download(await buildDocx(blocks, { name, ...opts }), safe(name) + '.docx'); }
+  catch (e) { toast('Word 匯出失敗：' + e.message, 'err'); }
+}
+
+/* ---------- PDF：用列印版面另存 PDF（中文字型最穩定） ---------- */
+export function exportPdf(blocks, name, { narrow = false } = {}) {
+  const s = settings.get();
+  let root = document.getElementById('print-root');
+  if (!root) { root = document.createElement('div'); root.id = 'print-root'; document.body.appendChild(root); }
+  root.innerHTML = `<div class="doc ${narrow ? 'narrow' : ''}">${blocksToHtml(blocks)}</div>`;
+  let st = document.getElementById('print-page');
+  if (!st) { st = document.createElement('style'); st.id = 'print-page'; document.head.appendChild(st); }
+  const m = narrow ? '12.7mm' : '20mm 27mm 20mm 27mm';
+  st.textContent = `@page { size: ${s.paper === 'Letter' ? 'letter' : 'A4'}; margin: ${m}; }`;
+  const old = document.title; document.title = safe(name);
+  document.body.classList.add('printing');
+  const done = () => { document.body.classList.remove('printing'); document.title = old; removeEventListener('afterprint', done); };
+  addEventListener('afterprint', done);
+  setTimeout(() => { window.print(); setTimeout(done, 1500); }, 60);
+  toast('在列印視窗選「另存為 PDF」即可存檔');
+}
+
+/* ---------- 複製（純文字＋含顏色的 HTML，貼到 Word 會保留顏色） ---------- */
+export async function copyBlocks(blocks) {
+  const text = blocksToText(blocks);
+  const html = `<div style="font-family:'${settings.get().fontBody}',serif">${blocksToHtml(blocks)}</div>`;
+  try {
+    if (window.ClipboardItem) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
+    } else await navigator.clipboard.writeText(text);
+    toast('已複製（貼到 Word 會保留顏色）');
+  } catch {
+    try { await navigator.clipboard.writeText(text); toast('已複製純文字'); }
+    catch { toast('無法複製：瀏覽器不允許', 'err'); }
+  }
+}
+
+/* ---------- 分享：手機會跳出分享選單（LINE、郵件…），可帶 Word 檔 ---------- */
+export async function shareBlocks(blocks, name, opts = {}) {
+  const text = blocksToText(blocks);
+  try {
+    if (navigator.canShare) {
+      const blob = await buildDocx(blocks, { name, ...opts });
+      const file = new File([blob], safe(name) + '.docx', { type: blob.type });
+      if (navigator.canShare({ files: [file] })) { await navigator.share({ title: name, files: [file] }); return; }
+    }
+    if (navigator.share) { await navigator.share({ title: name, text: text.slice(0, 60000) }); return; }
+    await copyBlocks(blocks);
+  } catch (e) { if (e.name !== 'AbortError') toast('分享失敗：' + e.message, 'err'); }
+}
+
+/** 一排匯出按鈕 */
+export function exportBar(getBlocks, getName, opts = {}) {
+  const bar = document.createElement('div'); bar.className = 'xbar';
+  const items = [
+    ['TXT', () => exportTxt(getBlocks(), getName())],
+    ['Word', () => exportDocx(getBlocks(), getName(), opts)],
+    ['PDF', () => exportPdf(getBlocks(), getName(), opts)],
+    ['複製', () => copyBlocks(getBlocks())],
+    ['分享', () => shareBlocks(getBlocks(), getName(), opts)],
+  ];
+  for (const [label, fn] of items) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'xbtn'; b.textContent = label;
+    b.onclick = () => { const bl = getBlocks(); if (!bl || !bl.length) return toast('目前沒有內容可以匯出', 'err'); fn(); };
+    bar.appendChild(b);
+  }
+  return bar;
+}

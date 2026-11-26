@@ -1,0 +1,206 @@
+// 文字工具：簡轉繁、職事用字、經節出處解析與格式、恢復本經文查詢、斷句、相似度、差異顯示
+import { BOOKS, BY_OSIS, BY_ABBR, BY_ZH } from './books.js';
+
+const CORPUS_BASE = 'https://isaiahovercomer.github.io/hymn-translation/data/';
+
+/* ---------- 簡轉繁（OpenCC s2t，不做臺灣詞彙在地化） ---------- */
+let _s2t = null, _t2s = null;
+export function s2t(text) {
+  if (!_s2t) _s2t = window.OpenCC ? window.OpenCC.Converter({ from: 'cn', to: 't' }) : (x => x);
+  return _s2t(text);
+}
+export function t2s(text) {
+  if (!_t2s) _t2s = window.OpenCC ? window.OpenCC.Converter({ from: 't', to: 'cn' }) : (x => x);
+  return _t2s(text);
+}
+
+/* ---------- 職事用字（移植自 recovery-library-agent/wording.py v1.2） ---------- */
+const PAIRS = {
+  '借着':'藉着','借著':'藉着','藉著':'藉着','因著':'因着','為著':'為着',
+  '什麼':'甚麼','什麽':'甚麼','什嗎':'甚麼',
+  '啓示錄':'啟示錄','啟示':'啓示',
+  '燈台':'燈臺','大衛':'大衞',
+  '餵養':'餧養','詛咒':'咒詛','嘆息':'歎息',
+  '唯一':'惟一','唯有':'惟有','唯獨':'惟獨','唯恐':'惟恐',
+  '奧秘':'奧祕','秘訣':'祕訣','秘密':'祕密',
+  '夠資格':'彀資格','能夠':'能彀','不夠':'不彀','夠了':'彀了','夠用':'彀用','足夠':'足彀','就夠':'就彀','已夠':'已彀',
+  '生命读经':'生命讀經','教會':'召會',
+  '裡':'裏','預':'豫','軟':'輭','耽':'躭','毀':'譭','群':'羣','衆':'眾',
+  '吃':'喫','做':'作','著':'着','嗎':'麼',
+};
+const DENOMS = ['天主','羅馬','東正','基督','聖公','長老','浸信','衛理','信義','路德'];
+const PROTECTED = ['啟示錄','嗎哪','甚麼嗎','著作','顯著','著名','著稱','做作',
+  '口吃','小吃','吃吃','吃力','吃虧','吃苦','吃香','吃醋','吃重','吃緊','吃素','吃得消',
+  '人才','天才','口才', ...DENOMS.map(d => d + '教會')];
+const _tokens = [...new Set([...Object.keys(PAIRS), ...PROTECTED])].sort((a, b) => b.length - a.length);
+const _re = new RegExp(_tokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
+
+/** 套用職事用字；回傳 {text, changes:[{before,after}], warnings} */
+export function ministryWording(text, { hymn = false } = {}) {
+  const changes = [];
+  const pairs = hymn ? { '裡': '裏', '因著': '因着', '為著': '為着' } : PAIRS;
+  const out = text.replace(_re, m => {
+    if (PROTECTED.includes(m)) return m;
+    const n = pairs[m];
+    if (!n || n === m) return m;
+    changes.push({ before: m, after: n });
+    return n;
+  });
+  const warnings = [];
+  if (!hymn) {
+    if (/才/.test(out)) warnings.push('「才／纔」須依語意人工確認');
+    if (/他/.test(out)) warnings.push('「他／祂／她」須依指涉人工確認');
+  }
+  return { text: out, changes, warnings };
+}
+
+/** 若含簡體字就先轉繁，再套職事用字 */
+export function normalizeChinese(text, { wording = true } = {}) {
+  let t = s2t(text);
+  if (wording) t = ministryWording(t).text;
+  return t;
+}
+
+/* ---------- 中文數字 ---------- */
+const DIG = { '○': 0, '〇': 0, '零': 0, '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9 };
+export function zhNumToInt(s) {
+  if (!s) return NaN;
+  if (/^\d+$/.test(s)) return +s;
+  if (s.includes('十')) {
+    const [a, b] = s.split('十');
+    return (a ? DIG[a] : 1) * 10 + (b ? DIG[b] : 0);
+  }
+  return +[...s].map(c => DIG[c]).join('');
+}
+const ZD = ['○', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+export function intToZhChapter(n) {
+  if (n <= 10) return n === 10 ? '十' : ZD[n];
+  if (n < 20) return '十' + ZD[n - 10];
+  if (n < 100 && n % 10 === 0) return ZD[n / 10] + '十';
+  return String(n).split('').map(d => ZD[+d]).join('');
+}
+
+/* ---------- 經節出處：偵測（上色用）與解析（附經文用） ---------- */
+const ABBRS = BOOKS.map(b => b.abbr).sort((a, b) => b.length - a.length);
+const CH = '[一二三四五六七八九十○]+';
+const VS = '\\d+[上下]?(?:[～~]\\d+[上下]?)?';
+const ONE = `(?:${CH})?${VS}(?:節)?`;
+export const REF_SOURCE = `(?:(?:參)?(?:${ABBRS.join('|')})|(?<=[─—]))${CH}${VS}(?:[，,](?:${ABBRS.join('|')})?${ONE})*`;
+export const REF_RE = new RegExp(REF_SOURCE, 'g');
+
+/** 解析「弗三16～19，四4～6」→ [{osis, ch, from, to}] */
+export function parseRefs(str, defaultBook = null) {
+  const out = [];
+  const re = new RegExp(`(${ABBRS.join('|')})?(${CH})?(\\d+)[上下]?(?:[～~](\\d+)[上下]?)?`, 'g');
+  let book = defaultBook ? BY_OSIS[defaultBook] : null, ch = null, m;
+  const s = str.replace(/^參/, '');
+  while ((m = re.exec(s))) {
+    if (m[1]) { book = BY_ABBR[m[1]]; ch = null; }
+    if (m[2]) ch = zhNumToInt(m[2]);
+    if (!book) continue;
+    if (ch == null) ch = book.ch === 1 ? 1 : null;
+    if (ch == null) continue;
+    out.push({ osis: book.osis, ch, from: +m[3], to: m[4] ? +m[4] : +m[3] });
+  }
+  return out;
+}
+
+/** {osis,ch,from,to} → 「約三16～18」 */
+export function formatRefZh({ osis, ch, from, to }) {
+  const b = BY_OSIS[osis]; if (!b) return '';
+  const c = b.ch === 1 ? '' : intToZhChapter(ch);
+  return `${b.abbr}${c}${from}${to && to !== from ? '～' + to : ''}`;
+}
+export function formatRefEn({ osis, ch, from, to }) {
+  const b = BY_OSIS[osis]; if (!b) return '';
+  return `${b.en} ${b.ch === 1 ? '' : ch + ':'}${from}${to && to !== from ? '-' + to : ''}`;
+}
+export function bookFromAny(name) {
+  if (!name) return null;
+  return BY_OSIS[name] || BY_ABBR[name] || BY_ZH[name] || BOOKS.find(b => b.en.replace('.', '') === name.replace('.', '')) || null;
+}
+
+/* ---------- 恢復本經文（使用 hymn-translation 專案已建的中英對照語料） ---------- */
+const _bookCache = new Map();
+async function loadBook(osis) {
+  if (!_bookCache.has(osis)) {
+    _bookCache.set(osis, fetch(`${CORPUS_BASE}bible/${osis}.json`).then(r => r.ok ? r.json() : null).catch(() => null));
+  }
+  return _bookCache.get(osis);
+}
+/** 回傳 [{n, zh, en}] */
+export async function getVerses({ osis, ch, from, to }) {
+  const book = await loadBook(osis);
+  const arr = book && book.c && book.c[String(ch)];
+  if (!arr) return [];
+  return arr.filter(v => v[0] >= from && v[0] <= (to || from)).map(v => ({ n: v[0], en: v[1], zh: v[2] }));
+}
+export async function verseText(ref, lang = 'zh') {
+  const vs = await getVerses(ref);
+  return vs.map(v => (vs.length > 1 ? (lang === 'zh' ? v.n : v.n) + ' ' : '') + v[lang]).join(lang === 'zh' ? '' : ' ');
+}
+
+/* ---------- 詩歌（hymn-translation 語料：大本 ch／補充本 ts） ---------- */
+let _hymns = null;
+export async function findHymn(kind, num) {
+  if (!_hymns) _hymns = fetch(`${CORPUS_BASE}hymns.json`).then(r => r.json()).catch(() => null);
+  const d = await _hymns; if (!d) return null;
+  const F = Object.fromEntries(d.fields.map((f, i) => [f, i]));
+  const id = `${kind}/${num}`;
+  const row = d.rows.find(r => r[F.zh_id] === id || r[F.en_id] === id);
+  if (!row) return null;
+  const full = await fetch(`${CORPUS_BASE}hymn/${row[F.key]}.json`).then(r => r.json()).catch(() => null);
+  return { key: row[F.key], zhTitle: row[F.zh_title], enTitle: row[F.en_title], stanzas: full ? full.stanzas : [] };
+}
+
+/* ---------- 斷句、正規化、相似度 ---------- */
+export function splitSentences(text) {
+  const out = [];
+  const re = /[^。！？；!?\n]+[。！？；!?」』”]*|\n/g;
+  let m;
+  while ((m = re.exec(text))) { const s = m[0]; if (s.trim()) out.push(s); }
+  return out;
+}
+export function norm(s) {
+  return s.replace(/[\s　，。、；：？！「」『』（）()《》〈〉…─—－\-.,;:!?"'“”‘’~～\[\]【】]/g, '').toLowerCase();
+}
+function bigrams(s) {
+  const a = [];
+  for (let i = 0; i < s.length - 1; i++) a.push(s.slice(i, i + 2));
+  if (s.length === 1) a.push(s);
+  return a;
+}
+/** 綱要句 p 在 w 裏出現的程度（0～1）：p 的雙字組有多少比例出現在 w */
+export function containment(p, w) {
+  const bp = bigrams(norm(p)); if (!bp.length) return 0;
+  const bw = new Map();
+  for (const g of bigrams(norm(w))) bw.set(g, (bw.get(g) || 0) + 1);
+  let hit = 0;
+  for (const g of bp) { const c = bw.get(g); if (c) { hit++; bw.set(g, c - 1); } }
+  return hit / bp.length;
+}
+
+/* ---------- 差異顯示（diff-match-patch） ---------- */
+export function diffHtml(a, b) {
+  const D = window.diff_match_patch; if (!D) return escapeHtml(b);
+  const dmp = new D(); const d = dmp.diff_main(a, b); dmp.diff_cleanupSemantic(d);
+  return d.map(([op, t]) => op === 0 ? escapeHtml(t) : op === -1 ? `<del>${escapeHtml(t)}</del>` : `<ins>${escapeHtml(t)}</ins>`).join('');
+}
+/** 統計插入的實義字（不含標點空白）——用來警示 AI 是否偷加字 */
+export function insertedWords(a, b) {
+  const D = window.diff_match_patch; if (!D) return '';
+  const dmp = new D(); const d = dmp.diff_main(a, b); dmp.diff_cleanupSemantic(d);
+  return d.filter(([op]) => op === 1).map(([, t]) => norm(t)).join('');
+}
+
+export function escapeHtml(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+export function fmtTime(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return (h ? h + ':' : '') + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+}
+
+/* ---------- 職事常用詞（給語音辨識「自訂詞彙」用，最多約 100 個效果最好） ---------- */
+export const MINISTRY_TERMS = `神聖的分賜 神聖的經綸 經綸 分賜 召會 基督的身體 新耶路撒冷 生機的救恩 法理的救贖 變化 模成 榮化 那靈 賜生命的靈 包羅萬有 三一神 經過過程 終極完成 調和 調和的靈 神人 神人生活 神成為人 人在生命和性情上成為神 錫安 得勝者 職事 職事書報 晨興聖言 生命讀經 結晶讀經 李常受 倪柝聲 恢復本 主的恢復 地方召會 一的立場 長老 負責弟兄 全時間訓練 特會 申言 小排 牧養 人的靈 魂 心思 良心 十字架 復活 升天 喫主 享受基督 實際 實化 彰顯 建造 配搭 交通 禱讀 呼求主名 阿們 哈利路亞 以馬內利 七倍加強的靈 金燈臺 至聖所 帳幕 美地 神的國 國度 基督的豐富 內住 生命之律 生命的供應 成全聖徒 身體的實際 水流職事站 台灣福音書房 詩歌 補充本 綱目 篇題 讀經`.split(/\s+/);

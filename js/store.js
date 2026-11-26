@@ -1,0 +1,96 @@
+// 設定（localStorage）與聚會專案（IndexedDB）
+const DEFAULTS = {
+  apiKey: '',
+  models: {
+    ocr: 'gemini-4-neon',          // 綱要 OCR：版面、層級要準
+    transcribe: 'gemini-3.5-transcribe', // 專用語音轉文字
+    light: 'gemini-4-hydrogen',    // 簡單工作：去贅字、分段
+    analyze: 'gemini-4-neon',      // 難的工作：校正、引用核對、翻譯、標註
+  },
+  engine: 'transcribe',            // transcribe | llm
+  chunkMin: 25,
+  paper: 'A4',                     // A4 | Letter
+  fontBody: '新細明體',
+  fontTitle: '標楷體',
+  quoteMark: '『』',               // 『』 | “”
+  bookMark: '《》',                // 《》 | none
+  wording: true,
+  matchThreshold: 70,
+  keepReadingLine: true,
+  vocabExtra: '',
+  colors: { outline: '#000000', verse: '#8B1E1E', transcript: '#1F3A68' },
+  theme: 'warm',
+};
+
+function merge(a, b) {
+  const o = { ...a };
+  for (const k in b) o[k] = (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') ? merge(a[k], b[k]) : b[k];
+  return o;
+}
+
+export const settings = {
+  _c: null,
+  get() {
+    if (!this._c) { try { this._c = merge(DEFAULTS, JSON.parse(localStorage.getItem('rt.settings') || '{}')); } catch { this._c = merge(DEFAULTS, {}); } }
+    return this._c;
+  },
+  set(patch) { this._c = merge(this.get(), patch); try { localStorage.setItem('rt.settings', JSON.stringify(this._c)); } catch {} return this._c; },
+  defaults: DEFAULTS,
+};
+
+/* ---------- IndexedDB ---------- */
+let _db;
+function db() {
+  if (_db) return _db;
+  _db = new Promise((res, rej) => {
+    const r = indexedDB.open('recovery-transcript', 1);
+    r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('projects', { keyPath: 'id' }); d.createObjectStore('blobs'); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  return _db;
+}
+async function tx(store, mode, fn) {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const t = d.transaction(store, mode); const s = t.objectStore(store);
+    const req = fn(s);
+    t.oncomplete = () => res(req && req.result); t.onerror = () => rej(t.error);
+  });
+}
+
+export const projects = {
+  async list() { const a = await tx('projects', 'readonly', s => s.getAll()); return (a || []).sort((x, y) => y.updated - x.updated); },
+  get(id) { return tx('projects', 'readonly', s => s.get(id)); },
+  async save(p) {
+    p.updated = Date.now();
+    const clean = {}; for (const k in p) if (!k.startsWith('_')) clean[k] = p[k];
+    await tx('projects', 'readwrite', s => s.put(clean)); return p;
+  },
+  async remove(id) {
+    const p = await this.get(id);
+    await tx('projects', 'readwrite', s => s.delete(id));
+    for (const k of (p && p.blobKeys) || []) await blobs.remove(k);
+  },
+  create({ name, type = 'message', date = new Date().toISOString().slice(0, 10) }) {
+    return this.save({
+      id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      name, type, date, created: Date.now(), blobKeys: [],
+      outline: { text: '', lang: 'zh', withVerses: false },
+      audio: null,          // {name, size, duration, mode, chunks:[{i,start,dur,blobKey,file,status}]}
+      stages: {},           // raw/clean/correct/para/quote/final: string[] 每段（chunk）一份
+      corrections: [],      // 語料校正建議
+      quotes: [],           // 書報引用核對
+      translation: null,    // {dir, chunks:[]}
+      merge: null,          // {overrides:{pointIdx: sentenceIdx}}
+      analysis: null,       // {tags:{sentenceKey:cat}}
+      speakers: {},         // spk_1 → 名字
+      minutes: '',          // 會議記錄（會議模式）
+    });
+  },
+};
+
+export const blobs = {
+  put(key, blob) { return tx('blobs', 'readwrite', s => s.put(blob, key)); },
+  get(key) { return tx('blobs', 'readonly', s => s.get(key)); },
+  remove(key) { return tx('blobs', 'readwrite', s => s.delete(key)); },
+};

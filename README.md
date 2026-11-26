@@ -1,0 +1,50 @@
+# 主恢復信息逐字稿與會議記錄生成器
+
+線上網址：<https://isaiahovercomer.github.io/recovery-transcript/>（可「安裝到手機主畫面」）
+
+純前端 PWA（GitHub Pages），不需要伺服器：使用者在「設定」貼上自己的 Gemini API 金鑰，金鑰與所有專案只存在自己裝置的瀏覽器（localStorage／IndexedDB）。
+
+## 四個功能
+
+| 步驟 | 做甚麼 | 模型 | 保護原句的方法 |
+|---|---|---|---|
+| ① 綱要 OCR | PDF／照片 → 結構化綱目 → 可編輯標記文字 → LSM 綱目排版；可附恢復本經文 | gemini-4-neon | 逐字照錄、看不清標〔?〕 |
+| ② 錄音逐字稿 | 本機壓縮切段 → 逐字 → 去贅字 → 用字與語料校正 → 分段 → 書報核對 → 翻譯 | gemini-3.5-transcribe／gemini-4-hydrogen／gemini-4-neon | 差異顯示；校正只回傳替換清單；分段只回傳句號並核對全文一字不差 |
+| ③ 綱目合併 | 講者念到綱目點（雙字組相似度，門檻 50～90%，預設 70%）就把之後的逐字稿放到該點下；之前為前言 | 本機演算法 | 可「改起點」手動指定 |
+| ④ 重點標註 | 定義性發表、真理啟示、生命經歷、事例應用、勸勉呼召，透明底色 | gemini-4-neon | 模型只回傳句號＋類別 |
+
+每一步都有 TXT／Word／PDF／複製（含顏色）／分享。合併稿與標註稿用窄邊界（1.27 cm）。
+
+## 長錄音的處理
+
+- ffmpeg.wasm（單執行緒，核心從 unpkg 下載一次約 31MB）用 WORKERFS 直接讀檔，不把幾百 MB 載入記憶體；轉成單聲道 16 kHz Opus 20 kbps，每段 25 分鐘（設定可改），存在 IndexedDB。
+- 每段上傳到 Gemini Files API（可續傳，8MB 一塊；檔案 48 小時後過期會自動重傳）。
+- 每段每一步完成就存檔，關掉再開會從沒做完的段落接續；處理中保持螢幕常亮。
+- 壓縮失敗（舊手機記憶體不足等）時可取消壓縮：整檔上傳一次，改用 Gemini 依時間區段聽寫。
+
+## 語料與規則來源
+
+- 恢復本中英經文、大本詩歌／補充本：`hymn-translation/data/`（同網域讀取，Service Worker 快取）
+- 綱目格式：`recovery-publishing-standards`（LSM 官方 PDF 實測）
+- 職事用字：`recovery-library-agent/職事文字用字規則.md` v1.2（移植自 `wording.py`）
+- 翻譯原則：`hymn-translation-worker` 翻譯手冊（意義第一、不加無根據的意思、職事固定譯法）
+
+## 已知限制
+
+- 語料庫經文的節數編排有少數與恢復本不同（例：林後十三14 在語料中為 13 節），附經文時可能缺那一節。
+- 書報原文靠 Gemini 上網搜尋（Google Search grounding），不一定找得到全文；一律由使用者確認後才採用，也可自行貼上。
+- gemini-3.5-transcribe 的中文輸出為簡體，程式會用 OpenCC 轉繁體再套職事用字；會議模式分辨發言者時不能同時用自訂詞彙。
+- PDF 用瀏覽器「列印 → 另存為 PDF」，中文字型最穩定。
+
+## 檔案
+
+```
+index.html  css/app.css  sw.js  manifest.webmanifest  version.json
+js/app.js      畫面與流程        js/audio.js   錄音各階段
+js/gemini.js   Gemini API        js/merge.js   合併與標註
+js/doc.js      文件模型與排版    js/export.js  TXT／Word／PDF／複製／分享
+js/text.js     繁簡、用字、經節  js/prompts.js 模型指示
+vendor/        docx、opencc-js、diff-match-patch、@ffmpeg/ffmpeg（各附授權）
+```
+
+發新版：同步改 `js/app.js` 的 `VERSION`、`sw.js` 的 `VERSION`、`version.json`、`index.html` 頁尾。
