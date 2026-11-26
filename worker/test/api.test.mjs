@@ -1,0 +1,377 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { handle } from '../src/index.js';
+import { pendingNoticeText, sendPendingNotice, ADMIN_URL, assertWebhook } from '../src/notify.js';
+import { acceptBytes, sniffKind, validatePartSizes } from '../src/meetings.js';
+
+const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
+const migration = readFileSync(new URL('../migrations/0002_meetings.sql', import.meta.url), 'utf8');
+const MASTER_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+
+function d1(db) {
+  const runWith = (sql, args) => ({
+    sql, args,
+    async first() {
+      const row = db.prepare(sql).get(...args);
+      return row || null;
+    },
+    async all() { return { results: db.prepare(sql).all(...args) }; },
+    async run() {
+      const info = db.prepare(sql).run(...args);
+      return { success: true, meta: { changes: info.changes || 0 } };
+    },
+  });
+  return {
+    prepare(sql) {
+      return { ...runWith(sql, []), bind: (...args) => runWith(sql, args) };
+    },
+    async batch(stmts) {
+      db.exec('BEGIN');
+      try {
+        const out = [];
+        for (const s of stmts) out.push(await s.run());
+        db.exec('COMMIT');
+        return out;
+      } catch (e) {
+        try { db.exec('ROLLBACK'); } catch { /* 已經結束 */ }
+        throw e;
+      }
+    },
+  };
+}
+async function toBytes(body) {
+  if (body instanceof Uint8Array) return body;
+  if (body instanceof ArrayBuffer) return new Uint8Array(body);
+  if (body && typeof body.arrayBuffer === 'function') return new Uint8Array(await body.arrayBuffer());
+  return new Uint8Array(await new Response(body).arrayBuffer());
+}
+function fakeR2() {
+  const objects = new Map();
+  const uploads = new Map();
+  return {
+    objects,
+    async put(key, body, opts) { objects.set(key, { bytes: await toBytes(body), type: opts?.httpMetadata?.contentType || '' }); },
+    async get(key) {
+      const o = objects.get(key);
+      if (!o) return null;
+      return {
+        body: new ReadableStream({ start(c) { c.enqueue(o.bytes); c.close(); } }),
+        writeHttpMetadata(h) { if (o.type) h.set('content-type', o.type); },
+      };
+    },
+    async delete(key) { objects.delete(key); },
+    async createMultipartUpload(key, opts) {
+      const uploadId = 'up-' + crypto.randomUUID();
+      uploads.set(uploadId, { key, opts, parts: new Map() });
+      return { key, uploadId };
+    },
+    resumeMultipartUpload(key, uploadId) {
+      const rec = uploads.get(uploadId);
+      return {
+        async uploadPart(n, body) {
+          const bytes = await toBytes(body);
+          rec.parts.set(n, bytes);
+          return { partNumber: n, etag: 'etag-' + n };
+        },
+        async complete(parts) {
+          const chunks = parts.map(p => rec.parts.get(p.partNumber));
+          const size = chunks.reduce((n, c) => n + c.byteLength, 0);
+          const all = new Uint8Array(size);
+          let o = 0;
+          for (const c of chunks) { all.set(c, o); o += c.byteLength; }
+          objects.set(key, { bytes: all, type: rec.opts?.httpMetadata?.contentType || '' });
+          uploads.delete(uploadId);
+        },
+        async abort() { uploads.delete(uploadId); },
+      };
+    },
+  };
+}
+function envOf(db, files = fakeR2()) {
+  return {
+    DB: d1(db), FILES: files, MASTER_KEY,
+    ALLOWED_ORIGINS: 'https://example.com',
+    ADMIN_EMAILS: 'admin@example.com',
+    GOOGLE_CLIENT_ID: 'test-client',
+    LINE_CHANNEL_ID: 'line-channel',
+    LIFF_ID: 'liff',
+  };
+}
+function fresh() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(schema);
+  db.exec(migration);
+  db.exec(migration);
+  return db;
+}
+function req(path, { method = 'GET', token, body, headers, raw } = {}) {
+  const h = new Headers(headers || {});
+  if (token) h.set('authorization', 'Bearer ' + token);
+  let payload;
+  if (raw != null) payload = raw;
+  else if (body != null) { h.set('content-type', 'application/json'); payload = JSON.stringify(body); }
+  return new Request('https://api.test' + path, { method, headers: h, body: payload });
+}
+async function read(res) {
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  return { status: res.status, data, text, headers: res.headers };
+}
+function user(db, { id, name, status, role, token }) {
+  const now = Date.now();
+  db.prepare('INSERT INTO users (id, name, picture, status, role, note, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, name, '', status, role, '', now, now);
+  db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(token, id, now + 864e5);
+}
+const PNG = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+test('遷移可以重複執行', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(migration);
+  db.exec(migration);
+  db.exec(schema);
+  const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'meeting%'").all().map(r => r.name).sort();
+  assert.deepEqual(names, ['meeting_files', 'meeting_uploads', 'meetings']);
+});
+
+test('檔案類型判斷', () => {
+  assert.equal(sniffKind(PNG), 'png');
+  assert.equal(acceptBytes('photo', 'png'), true);
+  assert.equal(acceptBytes('audio', 'png'), false);
+  assert.equal(sniffKind(new TextEncoder().encode('<!doctype html><script>alert(1)</script>')), 'reject');
+  assert.equal(acceptBytes('audio', 'reject'), false);
+  assert.throws(() => validatePartSizes([{ partNumber: 1, size: 100 }, { partNumber: 2, size: 100 }]), /片段太小/);
+  assert.equal(validatePartSizes([{ partNumber: 1, size: 10 }]).length, 1);
+});
+
+test('待核准通知文案', () => {
+  const text = pendingNoticeText({ name: '王小明', email: 'wang@example.com', provider: 'google', at: Date.parse('2026-11-26T12:00:00Z') });
+  assert.match(text, /名稱：王小明/);
+  assert.match(text, /Email：wang@example.com/);
+  assert.match(text, /登入方式：Google/);
+  assert.match(text, /台北時間/);
+  assert.ok(text.includes(ADMIN_URL));
+  assert.match(pendingNoticeText({ provider: 'line' }), /登入方式：LINE/);
+  assert.throws(() => assertWebhook('http://127.0.0.1/hook'), /https/);
+  assert.throws(() => assertWebhook('https://169.254.169.254/'), /https/);
+});
+
+test('公開協作權限、上傳與後台管理', async () => {
+  const db = fresh();
+  const files = fakeR2();
+  const env = envOf(db, files);
+  user(db, { id: 'ownerownerownerowner', name: '建立者', status: 'approved', role: 'user', token: 'owner-token' });
+  user(db, { id: 'peerpeerpeerpeerpeer', name: '同伴', status: 'approved', role: 'user', token: 'peer-token' });
+  user(db, { id: 'pendpendpendpendpend', name: '待核准', status: 'pending', role: 'user', token: 'pend-token' });
+  user(db, { id: 'adminadminadminadmin', name: '管理者', status: 'approved', role: 'admin', token: 'admin-token' });
+
+  assert.equal((await read(await handle(req('/meetings'), env))).status, 401);
+  assert.equal((await read(await handle(req('/meetings', { method: 'POST', token: 'pend-token', body: { title: '不行', public: true } }), env))).status, 403);
+  assert.equal((await read(await handle(req('/admin/meetings', { token: 'peer-token' }), env))).status, 403);
+
+  const created = await read(await handle(req('/meetings', {
+    method: 'POST', token: 'owner-token',
+    body: { title: '週三禱告', note: '備註', date: '2026-11-26', type: 'message', public: false },
+  }), env));
+  assert.equal(created.status, 201);
+  const id = created.data.id;
+  assert.equal(created.data.public, false);
+  assert.equal(created.data.mine, true);
+
+  const hidden = await read(await handle(req('/meetings/' + id, { token: 'peer-token' }), env));
+  assert.equal(hidden.status, 403);
+  const pubList = await read(await handle(req('/meetings/public', { token: 'peer-token' }), env));
+  assert.equal(pubList.data.meetings.length, 0);
+
+  const opened = await read(await handle(req('/meetings/' + id, {
+    method: 'PATCH', token: 'owner-token', body: { public: true },
+  }), env));
+  assert.equal(opened.data.public, true);
+
+  const deniedVis = await read(await handle(req('/meetings/' + id, {
+    method: 'PATCH', token: 'peer-token', body: { public: false },
+  }), env));
+  assert.equal(deniedVis.status, 403);
+  const deniedDel = await read(await handle(req('/meetings/' + id, { method: 'DELETE', token: 'peer-token' }), env));
+  assert.equal(deniedDel.status, 403);
+
+  const edited = await read(await handle(req('/meetings/' + id, {
+    method: 'PATCH', token: 'peer-token', body: { title: '週三禱告 100%_共同', content: '一起記的筆記' },
+  }), env));
+  assert.equal(edited.status, 200);
+  assert.equal(edited.data.title, '週三禱告 100%_共同');
+  assert.equal(edited.data.content, '一起記的筆記');
+  assert.equal(edited.data.public, true);
+
+  const bad = await read(await handle(req('/meetings/' + id + '/files', {
+    method: 'POST', token: 'peer-token', raw: new TextEncoder().encode('<!doctype html><script>alert(1)</script>'),
+    headers: { 'content-type': 'audio/mpeg', 'x-file-kind': 'audio', 'x-file-name': encodeURIComponent('壞檔.mp3') },
+  }), env));
+  assert.equal(bad.status, 400);
+
+  const photo = await read(await handle(req('/meetings/' + id + '/files', {
+    method: 'POST', token: 'peer-token', raw: PNG,
+    headers: { 'content-type': 'image/png', 'x-file-kind': 'photo', 'x-file-name': encodeURIComponent('板書.png') },
+  }), env));
+  assert.equal(photo.status, 201);
+  assert.equal(photo.data.uploaderName, '同伴');
+  assert.equal(photo.data.name, '板書.png');
+
+  const audio = new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4]);
+  const started = await read(await handle(req('/meetings/' + id + '/uploads', {
+    method: 'POST', token: 'owner-token', body: { kind: 'audio', name: '第一段.mp3', mime: 'audio/mpeg', size: audio.byteLength },
+  }), env));
+  assert.equal(started.status, 201);
+  const part = await read(await handle(req('/meetings/' + id + '/uploads/' + started.data.uploadId + '?part=1', {
+    method: 'PUT', token: 'owner-token', raw: audio,
+  }), env));
+  assert.equal(part.status, 200);
+  const done = await read(await handle(req('/meetings/' + id + '/uploads/' + started.data.uploadId + '/complete', {
+    method: 'POST', token: 'owner-token', body: {},
+  }), env));
+  assert.equal(done.status, 201);
+  assert.equal(done.data.uploaderName, '建立者');
+
+  const detail = await read(await handle(req('/meetings/' + id, { token: 'peer-token' }), env));
+  assert.equal(detail.data.audioCount, 1);
+  assert.equal(detail.data.photoCount, 1);
+  const fileRes = await handle(req('/meetings/' + id + '/files/' + photo.data.id, { token: 'peer-token' }), env);
+  assert.equal(fileRes.status, 200);
+  assert.equal(fileRes.headers.get('x-content-type-options'), 'nosniff');
+  const bytes = new Uint8Array(await fileRes.arrayBuffer());
+  assert.equal(bytes[0], 0x89);
+  assert.match(fileRes.headers.get('content-disposition'), /filename\*=UTF-8''/);
+
+  const listed = await read(await handle(req('/meetings/public', { token: 'peer-token' }), env));
+  assert.equal(listed.data.meetings.length, 1);
+  assert.equal(listed.data.meetings[0].title, '週三禱告 100%_共同');
+
+  const found = await read(await handle(req('/admin/meetings?q=' + encodeURIComponent('100%') + '&pub=1', { token: 'admin-token' }), env));
+  assert.equal(found.data.meetings.length, 1);
+  assert.equal(found.data.meetings[0].ownerName, '建立者');
+  const adminDetail = await read(await handle(req('/admin/meetings/' + id, { token: 'admin-token' }), env));
+  assert.equal(adminDetail.data.files.length, 2);
+
+  const toggled = await read(await handle(req('/admin/meetings/visibility', {
+    method: 'POST', token: 'admin-token', body: { ids: [id], public: false },
+  }), env));
+  assert.equal(toggled.data.meetings[0].public, false);
+  assert.equal((await read(await handle(req('/meetings/' + id, { token: 'peer-token' }), env))).status, 403);
+
+  await handle(req('/admin/meetings/visibility', { method: 'POST', token: 'admin-token', body: { ids: [id], public: true } }), env);
+  const removed = await read(await handle(req('/admin/meetings/files/delete', {
+    method: 'POST', token: 'admin-token', body: { meetingId: id, fileIds: [photo.data.id] },
+  }), env));
+  assert.equal(removed.data.photoCount, 0);
+  assert.equal(files.objects.has('m/' + id + '/' + photo.data.id), false);
+
+  const gone = await read(await handle(req('/admin/meetings/delete', {
+    method: 'POST', token: 'admin-token', body: { ids: [id] },
+  }), env));
+  assert.equal(gone.data.meetings.length, 0);
+  assert.equal(files.objects.size, 0);
+  assert.equal((await read(await handle(req('/meetings/' + id, { token: 'owner-token' }), env))).status, 404);
+});
+
+test('審核通知：加密、不擋登入、不重複寄', async () => {
+  const db = fresh();
+  const env = envOf(db);
+  user(db, { id: 'adminadminadminadmin', name: '管理者', status: 'approved', role: 'admin', token: 'admin-token' });
+  const lineToken = 'LINESECRETTOKEN1234567890abcd';
+  const saved = await read(await handle(req('/admin/notify', {
+    method: 'POST', token: 'admin-token',
+    body: {
+      lineToken, lineUserId: 'Uadmin',
+      resendKey: 're_test_secret_key_9999', from: '通知 <notify@example.com>', to: 'admin@example.com',
+      webhookUrl: 'https://hooks.example.com/pending', webhookSecret: 'hook-secret-xyz',
+    },
+  }), env));
+  assert.equal(saved.status, 200);
+  const packed = JSON.stringify(saved.data);
+  assert.equal(packed.includes(lineToken), false);
+  assert.equal(packed.includes('re_test_secret_key_9999'), false);
+  assert.equal(packed.includes('hook-secret-xyz'), false);
+  assert.equal(saved.data.notify.lineToken, '••••abcd');
+  assert.equal(saved.data.notify.lineUserId, 'Uadmin');
+
+  const blocked = await read(await handle(req('/admin/notify', {
+    method: 'POST', token: 'admin-token', body: { webhookUrl: 'http://127.0.0.1/hook' },
+  }), env));
+  assert.equal(blocked.status, 400);
+
+  const calls = [];
+  const orig = global.fetch;
+  global.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.includes('oauth2.googleapis.com/tokeninfo')) {
+      const sub = new URL(u).searchParams.get('id_token');
+      const email = sub === 'admin-login' ? 'admin@example.com' : 'new@example.com';
+      return new Response(JSON.stringify({ aud: 'test-client', sub, email, email_verified: 'true', name: sub === 'admin-login' ? '管理者' : '新朋友' }), { status: 200 });
+    }
+    if (u.includes('api.line.me') || u.includes('api.resend.com') || u.includes('hooks.example.com')) {
+      await new Promise(r => setTimeout(r, 800));
+      calls.push({ url: u, body: opts.body, auth: opts.headers.authorization || opts.headers.Authorization || '' });
+      return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return orig(url, opts);
+  };
+  try {
+    const jobs = [];
+    const ctx = { waitUntil(p) { jobs.push(p); } };
+    const pending = handle(req('/auth/login', { method: 'POST', body: { provider: 'google', token: 'new-user' } }), env, ctx);
+    const res = await Promise.race([
+      pending,
+      new Promise((_, rej) => setTimeout(() => rej(new Error('登入被通知擋住')), 400)),
+    ]);
+    const body = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(body.me.status, 'pending');
+    await Promise.all(jobs);
+    assert.equal(calls.length, 3);
+    const line = calls.find(c => c.url.includes('api.line.me'));
+    const mail = calls.find(c => c.url.includes('api.resend.com'));
+    const hook = calls.find(c => c.url.includes('hooks.example.com'));
+    assert.match(line.body, /新朋友/);
+    assert.match(line.body, /登入方式：Google/);
+    assert.match(line.body, /admin\.html/);
+    assert.equal(line.auth, 'Bearer ' + lineToken);
+    assert.match(mail.body, /admin@example.com/);
+    const hookBody = JSON.parse(hook.body);
+    assert.equal(hookBody.type, 'pending_user');
+    assert.equal(hookBody.applicant.email, 'new@example.com');
+    assert.equal(hook.auth, 'Bearer hook-secret-xyz');
+
+    calls.length = 0;
+    const again = [];
+    await handle(req('/auth/login', { method: 'POST', body: { provider: 'google', token: 'new-user' } }), env, { waitUntil(p) { again.push(p); } });
+    await Promise.all(again);
+    assert.equal(calls.length, 0);
+
+    const adminJobs = [];
+    const adminRes = await handle(req('/auth/login', { method: 'POST', body: { provider: 'google', token: 'admin-login' } }), env, { waitUntil(p) { adminJobs.push(p); } });
+    assert.equal((await adminRes.json()).me.role, 'admin');
+    await Promise.all(adminJobs);
+    assert.equal(calls.length, 0);
+
+    const direct = await sendPendingNotice(env, { uid: body.me.id, name: '新朋友', email: 'new@example.com', provider: 'google', at: Date.now() });
+    assert.equal(direct.skipped, true);
+
+    const tested = await read(await handle(req('/admin/notify-test', { method: 'POST', token: 'admin-token', body: {} }), env));
+    assert.equal(tested.status, 200);
+    assert.equal(tested.data.results.length, 3);
+  } finally {
+    global.fetch = orig;
+  }
+});
+
+test('畫面文案使用公開協作，且沒有十字架符號', () => {
+  const files = ['../../js/collab.js', '../../js/app.js', '../../js/admin.js', '../../admin.html', '../../index.html', '../../css/app.css'];
+  const text = files.map(f => readFileSync(new URL(f, import.meta.url), 'utf8')).join('\n');
+  assert.match(text, /公開協作/);
+  assert.equal(text.includes('借著'), false);
+  assert.equal(text.includes('借着'), false);
+  assert.equal(/[✝✞✟†⛪]/.test(text), false);
+});

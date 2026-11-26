@@ -96,10 +96,11 @@ export const projects = {
     for (const k of (p && p.blobKeys) || []) await blobs.remove(k);
     if (p && p.recording) await blobs.remove(p.recording.key); // 網頁錄的原始錄音
   },
-  create({ name, type = 'message', date = todayLocal() }) {
+  create({ name, type = 'message', date = todayLocal(), note = '', content = '' }) {
     return this.save({
       id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       name, type, date, created: Date.now(), blobKeys: [],
+      note, content, collab: false, serverId: null,
       outline: { text: '', lang: 'zh', withVerses: false },
       audio: null,          // {name, size, duration, mode, chunks:[{i,start,dur,blobKey,file,status}]}
       stages: {},           // raw/clean/correct/para/quote/final: string[] 每段（chunk）一份

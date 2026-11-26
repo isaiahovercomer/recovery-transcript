@@ -15,6 +15,7 @@ import { openSample } from './samples.js';
 import { quoteEngine } from './audio.js';
 import { startRecording, recording, unfinished, discardRecording, assemble, supported as recSupported } from './recorder.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink } from './auth.js';
+import { collabField, requireCollabUser, syncPublic, publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls } from './collab.js';
 
 import { VERSION } from './version.js';
 export { VERSION };
@@ -23,12 +24,14 @@ let current = null; // 目前開啟的專案（含 _wholeFile 等執行期資料
 
 /* ================= 路由 ================= */
 async function route() {
+  revokeCollabUrls();
   const [, a, b, c] = (location.hash || '#/').split('/');
   window.scrollTo(0, 0);
   document.querySelectorAll('.nav a').forEach(x => x.classList.toggle('on', x.getAttribute('href') === '#/' + (a || '')));
   if (a === 'settings') return viewSettings();
   if (a === 'help') return viewHelp();
   if (a === 'tools') return viewTools(main());
+  if (a === 'c' && b) return viewCollab(decodeURIComponent(b), main());
   if (a === 'p' && b) {
     if (!current || current.id !== b) current = await projects.get(b);
     if (!current) { location.hash = '#/'; return; }
@@ -65,21 +68,36 @@ async function viewHome() {
   const name = h('input.inp', { placeholder: '例：2026 感恩節特會 第一篇' });
   const date = h('input.inp', { type: 'date', value: todayLocal() });
   const type = h('select.inp', null, h('option', { value: 'message' }, '聚會信息（一位講者）'), h('option', { value: 'meeting' }, '交通會議（多人發言）'));
+  const collab = collabField();
   const file = h('input', { type: 'file', accept: AUDIO_ACCEPT, hidden: true, onchange: () => start(file.files[0]) });
   async function start(f) {
+    if (collab.input.checked && !await requireCollabUser()) return;
     const p = await projects.create({ name: name.value.trim() || (f ? f.name.replace(/\.[^.]+$/, '') : '未命名聚會'), date: date.value, type: type.value });
+    if (collab.input.checked) {
+      try { await syncPublic(p, true); }
+      catch (e) { toast('聚會已建立在這台裝置，但公開協作同步失敗：' + e.message, 'err'); }
+    }
     if (f) window.__pendingAudio = f;
     location.hash = `#/p/${p.id}/audio`;
   }
   // 直接在網頁錄音：先建立聚會，錄完自動降噪、處理
   async function startRec() {
     if (recording()) { toast('已經在錄音中，按畫面下方的「結束並處理」'); return; }
+    if (collab.input.checked && !await requireCollabUser()) return;
     const hm = new Date().toTimeString().slice(0, 5);
     const p = await projects.create({ name: name.value.trim() || `錄音 ${date.value} ${hm}`, date: date.value, type: type.value });
+    if (collab.input.checked) {
+      try { await syncPublic(p, true); }
+      catch (e) { toast('聚會已建立在這台裝置，但公開協作同步失敗：' + e.message, 'err'); }
+    }
     if (await recordInto(p)) location.hash = `#/p/${p.id}/audio`;
-    else await projects.remove(p.id);
+    else {
+      if (p.serverId && p.serverMine !== false) { try { await deleteBackend(p.serverId); } catch { /* 錄音沒開始，後端聚會一併清掉；失敗時管理者仍可刪 */ } }
+      await projects.remove(p.id);
+    }
   }
   const left = unfinished();
+  const shared = await publicSection();
   el.append(
     ...[accountNotice()].filter(Boolean),
     left ? h('section.card.notice', null, h('b', null, `上次的錄音「${left.name}」沒有正常結束（約 ${fmtTime(left.acc)}）。`), ' 錄到的部分都還在這台裝置上。',
@@ -93,6 +111,7 @@ async function viewHome() {
         h('label.fld', null, h('span', null, '名稱'), name),
         h('label.fld', null, h('span', null, '日期'), date),
         h('label.fld', null, h('span', null, '類型'), type)),
+      collab.box,
       h('div.row.wrap', null,
         recSupported() ? h('button.btn.primary.big.recbtn', { type: 'button', onclick: startRec }, '🎙 直接錄音') : null,
         h('button.btn.primary.big', { type: 'button', onclick: () => file.click() }, '🎧 選擇錄音檔，開始'), file,
@@ -103,7 +122,9 @@ async function viewHome() {
       h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('meeting')}/minutes`; } }, '📝 交通會議範例'),
       h('small.hint', null, '不必登入，每一步的結果與匯出（Word／PDF／TXT）都能先看到。')),
     h('h2.sec', null, '我的聚會'),
+    h('p.hint', null, '這裡是這台裝置上的聚會。沒有勾選公開協作的，只存在這台瀏覽器。'),
     list.length ? h('div.plist', null, list.map(projectCard)) : h('p.hint', null, '還沒有聚會。'),
+    shared,
     h('details.howto', null, h('summary', null, '整個流程怎麼走？'),
       h('section.flow', null,
         flowCard('1', '錄音', '自動降噪、加強說話聲、壓成小檔，切在語句停頓處。'),
@@ -122,7 +143,7 @@ function projectCard(p) {
   const next = steps.find(st => !stepDone(p, st[0])) || steps[steps.length - 1];
   return h('a.pcard', { href: `#/p/${p.id}/${next[0]}` },
     h('div.pc-top', null, h('b', null, p.name), h('span.muted', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}`)),
-    h('div.chips', null, steps.map(([id, t], k) => h('span.chip' + (stepDone(p, id) ? '.ok' : ''), null, (stepDone(p, id) ? '✓ ' : (k + 1) + ' ') + t))),
+    h('div.chips', null, p.collab ? h('span.chip.ok', null, '公開協作') : null, steps.map(([id, t], k) => h('span.chip' + (stepDone(p, id) ? '.ok' : ''), null, (stepDone(p, id) ? '✓ ' : (k + 1) + ' ') + t))),
     h('div.pc-next', null, '接著做：', next[1], ' ›'));
 }
 
@@ -136,8 +157,10 @@ function stepDone(p, id) {
   return { audio: !!p.audio, transcript: all('para'), outline: !!p.outline.text.trim(), merge: !!p.outline.text.trim() && all('para'),
     analyze: !!p.analysis, minutes: !!(p.minutes && p.minutes.trim()) }[id];
 }
-function viewProject(tab) {
-  const p = current; const el = main(); el.replaceChildren();
+async function viewProject(tab) {
+  const p = current;
+  if (!p.sample && p.serverId) await pullMeta(p);
+  const el = main(); el.replaceChildren();
   const steps = stepsOf(p);
   if (tab === 'outline' && p.type === 'meeting') tab = 'audio';
   const k = Math.max(0, steps.findIndex(st => st[0] === tab));
@@ -150,7 +173,7 @@ function viewProject(tab) {
         h('span.pmeta', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}　`,
           h('button.link', { type: 'button', onclick: renameProject }, '改名'), '　',
           h('button.link.danger', { type: 'button', onclick: deleteProject }, '刪除')))),
-    p.sample ? h('div.notice', null, '這是範例（內容為示範用），每一步的結果與匯出都可以點開來看。範例的錄音只有文字、沒有聲音；要處理自己的錄音，請回首頁建立新的一場。範例不會列在「我的聚會」，隨時可以從首頁的「先看範例」再打開。') : null,
+    p.sample ? h('div.notice', null, '這是範例（內容為示範用），每一步的結果與匯出都可以點開來看。範例的錄音只有文字、沒有聲音；要處理自己的錄音，請回首頁建立新的一場。範例不會列在「我的聚會」，隨時可以從首頁的「先看範例」再打開。') : projectCollabCard(p),
     h('ol.stepbar', null, steps.map(([id, t], n) => h('li' + (n === k ? '.on' : '') + (stepDone(p, id) ? '.done' : ''), null,
       h('a', { href: `#/p/${p.id}/${id}` }, h('span.num', null, stepDone(p, id) && n !== k ? '✓' : n + 1), h('span.lbl', null, t))))),
     h('div.tabbody'),
@@ -182,9 +205,21 @@ const stepCard = (title, lead, ...kids) => h('section.card.stepcard', null, h('h
 /** 每一步最下面的說明（收合） */
 const helpBox = (title, ...kids) => h('details.card.helpbox', null, h('summary', null, h('b', null, title)), ...kids);
 const needStep = (msg, id) => h('div.notice', null, msg, ' ', h('a', { href: `#/p/${current.id}/${id}` }, '前往 →'));
-async function renameProject() { const n = await promptBox('改名', '名稱', current.name); if (n) { current.name = n; await save(); route(); } }
+async function renameProject() {
+  const n = await promptBox('改名', '名稱', current.name);
+  if (!n) return;
+  current.name = n;
+  await save();
+  if (current.serverId) { try { await pushMeta(current); } catch (e) { toast('名稱已存在這台裝置，但公開協作更新失敗：' + e.message, 'err'); } }
+  route();
+}
 async function deleteProject() {
-  if (!await confirmBox('刪除聚會', `確定刪除「${current.name}」？綱要、逐字稿與存在這台裝置的音訊片段都會刪除。`, '刪除')) return;
+  const remote = current.serverId && current.serverMine !== false;
+  const msg = remote
+    ? h('p', null, '確定刪除「', current.name, '」？這台裝置上的逐字稿會刪除，後端的錄音、照片與聚會資料也會一併刪除。')
+    : h('p', null, '確定刪除「', current.name, '」？綱要、逐字稿與存在這台裝置的音訊片段都會刪除。');
+  if (!await modal('刪除聚會', msg, [['取消', false], ['刪除', true, 'primary']])) return;
+  if (remote) { try { await deleteBackend(current.serverId); } catch (e) { toast('後端刪除失敗：' + e.message, 'err'); return; } }
   await projects.remove(current.id); current = null; location.hash = '#/';
 }
 
@@ -287,6 +322,9 @@ function tabAudio(body, mode = 'audio') {
     try {
       const cleaned = window.__pendingCleaned; window.__pendingCleaned = false;
       await prepareAudio(p, file, { compress: compress.checked, enhance: enhance.checked && !cleaned, onProgress: (v, t) => pr.set(v, t) });
+      const extra = window.__pendingAudioNote;
+      window.__pendingAudioNote = '';
+      if (extra && p.audio) { p.audio.note = [extra, p.audio.note].filter(Boolean).join(' '); await save(); }
       pr.done(`完成：${p.audio.chunks.length} 段。請按下面的「下一步：逐字稿」`); showInfo();
       setTimeout(() => route(), 1500);
     } catch (e) {
@@ -725,7 +763,8 @@ const HELP = `
 <p>Gemini 的 Google 搜尋無法限定網站；管理者設定了 Claude 金鑰時，會改用 Claude 只在你指定的網站（lsmchinese.org、bibleread.online、bibletool.online…）搜尋並讀取整頁，逐字抄出原文。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
 <h3>資料與隱私</h3>
 <ul>
-<li>所有專案存在這台裝置的瀏覽器裏，不會上傳到這個網站。音訊與文字只送到 Google Gemini 處理（選用 Groq 時，逐字辨識的音訊送到 Groq；選用 Claude 時，書報搜尋送到 Anthropic）。</li>
+<li>沒有勾選公開協作的聚會，仍只存在這台裝置的瀏覽器裏。勾選公開協作後，名稱、備註、共同筆記、錄音與照片會存到後端，所有已登入且已核准的使用者都能查看並一起編輯。逐字稿整理結果仍先存在這台裝置。</li>
+<li>送到 AI 的音訊與文字只交給 Google Gemini 處理（選用 Groq 時，逐字辨識的音訊送到 Groq；選用 Claude 時，書報搜尋送到 Anthropic）。</li>
 <li>換手機或清除瀏覽器資料會讓專案消失，重要的稿件請匯出 Word 保存。</li>
 <li>職事書報的內容版權屬於水流職事站與台灣福音書房，產生的稿件請作為個人或召會內部使用。</li>
 </ul>
