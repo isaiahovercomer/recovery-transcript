@@ -65,7 +65,7 @@ export async function ffmpeg(onLog) {
  */
 export async function prepareAudio(p, file, { compress = true, enhance = true, onProgress = () => {} } = {}) {
   const s = settings.get();
-  const duration = await audioDuration(file);
+  const duration = (await audioDuration(file)) || file._duration || 0; // 網頁錄的 webm 讀不到長度，用錄音時間
   const chunkSec = Math.max(5, s.chunkMin) * 60;
   p.stages = {}; p.corrections = []; p.quotes = []; p.translation = null; p.analysis = null;
   for (const k of p.blobKeys || []) await blobs.remove(k);

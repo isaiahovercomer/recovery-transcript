@@ -13,6 +13,7 @@ import { setupInstall, installButton } from './install.js';
 import { viewTools } from './tools.js';
 import { openSample } from './samples.js';
 import { quoteEngine } from './audio.js';
+import { startRecording, recording, unfinished, discardRecording, assemble, supported as recSupported } from './recorder.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink } from './auth.js';
 
 import { VERSION } from './version.js';
@@ -38,6 +39,23 @@ async function route() {
 addEventListener('hashchange', route);
 const save = () => current && projects.save(current);
 
+/* ================= 網頁錄音 ================= */
+/** 開始錄到某場聚會；錄完自動進入降噪處理 */
+function recordInto(p) {
+  return startRecording({ pid: p.id, name: p.name, onStop: (f, m) => finishRecording(f, m) });
+}
+async function finishRecording(file, m) {
+  const p = (current && current.id === m.pid) ? current : await projects.get(m.pid);
+  if (!p) { toast('找不到這場聚會，錄音已存成新的聚會', 'err'); }
+  const q = p || await projects.create({ name: m.name, date: todayLocal() });
+  q.recording = { key: file._recKey, name: file.name, size: file.size, duration: m.acc, gaps: (m.gaps || []).filter(g => g < m.acc - 2) }; // 最後一刻的「中斷」是關掉頁面，不算缺口
+  await projects.save(q);
+  if (current && current.id === q.id) current.recording = q.recording;
+  window.__pendingAudio = file;
+  const to = `#/p/${q.id}/audio`;
+  if (location.hash === to) route(); else location.hash = to;
+}
+
 /* ================= 首頁 ================= */
 async function viewHome() {
   const list = (await projects.list()).filter(p => !p.sample); // 範例只從上方按鈕打開，不列在「我的聚會」
@@ -53,8 +71,21 @@ async function viewHome() {
     if (f) window.__pendingAudio = f;
     location.hash = `#/p/${p.id}/audio`;
   }
+  // 直接在網頁錄音：先建立聚會，錄完自動降噪、處理
+  async function startRec() {
+    if (recording()) { toast('已經在錄音中，按畫面下方的「結束並處理」'); return; }
+    const hm = new Date().toTimeString().slice(0, 5);
+    const p = await projects.create({ name: name.value.trim() || `錄音 ${date.value} ${hm}`, date: date.value, type: type.value });
+    if (await recordInto(p)) location.hash = `#/p/${p.id}/audio`;
+    else await projects.remove(p.id);
+  }
+  const left = unfinished();
   el.append(
     ...[accountNotice()].filter(Boolean),
+    left ? h('section.card.notice', null, h('b', null, `上次的錄音「${left.name}」沒有正常結束（約 ${fmtTime(left.acc)}）。`), ' 錄到的部分都還在這台裝置上。',
+      h('div.row.wrap', null,
+        h('button.btn.primary', { type: 'button', onclick: async e => { e.target.disabled = true; try { await finishRecording(await assemble(left, t => toast(t)), left); } catch (err) { toast('整理失敗：' + err.message, 'err'); e.target.disabled = false; } } }, '整理這段錄音'),
+        h('button.btn', { type: 'button', onclick: async () => { if (await confirmBox('捨棄錄音？', '這段錄音會從這台裝置刪除，無法復原。', '捨棄')) { await discardRecording(left); route(); } } }, '捨棄'))) : null,
     h('section.card.startcard', null,
       h('div.startlogo', { 'aria-hidden': 'true' }),
       h('h1.pagetitle.m0', null, '開始整理一場聚會'),
@@ -63,9 +94,10 @@ async function viewHome() {
         h('label.fld', null, h('span', null, '日期'), date),
         h('label.fld', null, h('span', null, '類型'), type)),
       h('div.row.wrap', null,
+        recSupported() ? h('button.btn.primary.big.recbtn', { type: 'button', onclick: startRec }, '🎙 直接錄音') : null,
         h('button.btn.primary.big', { type: 'button', onclick: () => file.click() }, '🎧 選擇錄音檔，開始'), file,
         h('button.btn', { type: 'button', onclick: () => start(null) }, '先建立，稍後再上傳')),
-      h('p.hint', null, '選好錄音後會自動降噪、壓縮、切段，接著一步步帶你做逐字稿、綱要、合併與標註。')),
+      h('p.hint', null, '在聚會現場可直接按「直接錄音」，錄完自動降噪、加強說話聲、壓縮切段；錄音時可以換頁或切到別的 App。已有錄音檔就按「選擇錄音檔」。接著一步步帶你做逐字稿、綱要、合併與標註。')),
     h('div.samplebar', null, h('b', null, '第一次用？先看範例：'),
       h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('message')}/merge`; } }, '📖 聚會信息範例'),
       h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('meeting')}/minutes`; } }, '📝 交通會議範例'),
@@ -231,6 +263,22 @@ function tabAudio(body, mode = 'audio') {
       a.note ? h('div.muted', null, '🎧 ', a.note) : null,
       a.cutInfo && a.cutInfo.length ? h('div.muted', null, '✂ 切點：', a.cutInfo.join('；')) : null);
   };
+  // 網頁錄的原始錄音：可下載、可重新處理
+  const recInfo = () => {
+    const r = p.recording; if (!r) return null;
+    return h('div.recinfo', null,
+      h('span', null, '🎙 網頁錄音：', h('b', null, r.name), `　${fmtBytes(r.size)}・${fmtTime(r.duration)}`,
+        r.gaps && r.gaps.length ? h('span.muted', null, `（在 ${r.gaps.map(fmtTime).join('、')} 曾被系統中斷，中間沒錄到）`) : null),
+      h('span.row.wrap', null,
+        h('button.btn.sm', { type: 'button', onclick: async () => {
+          const b = await blobs.get(r.key); if (!b) return toast('原始錄音已不在這台裝置', 'err');
+          const a = h('a', { href: URL.createObjectURL(b), download: r.name }); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+        } }, '⬇ 下載原始錄音'),
+        h('button.btn.sm', { type: 'button', onclick: async () => {
+          const b = await blobs.get(r.key); if (!b) return toast('原始錄音已不在這台裝置', 'err');
+          const f = new File([b], r.name, { type: b.type }); f._duration = r.duration; pick(f);
+        } }, p.audio ? '↻ 重新處理錄音' : '▶ 處理這段錄音')));
+  };
   showInfo();
   async function pick(file) {
     if (!file || !await canRun({ ai: false })) return;
@@ -250,16 +298,26 @@ function tabAudio(body, mode = 'audio') {
   const stagesBox = h('div.stages'); const viewer = h('div');
   if (mode === 'audio') {
     if (window.__pendingAudio) { const f = window.__pendingAudio; window.__pendingAudio = null; setTimeout(() => pick(f), 50); }
+    const rec = recording();
+    const recHere = rec && rec.pid === p.id;
     body.append(
-      stepCard('選擇錄音檔', '選好就自動處理：先擷取約 60 秒判斷噪音，再降噪、加強說話聲、壓成小檔，並切在語句停頓處。',
-        h('div.drop.big', { onclick: () => input.click() }, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, 'mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'), input),
-        prog, info),
+      recHere ? stepCard('🎙 錄音中', '畫面下方的錄音列會一直顯示。可以換頁、切到別的 App；按「結束並處理」後，自動降噪、加強說話聲、壓成小檔並切段。')
+      : stepCard('錄音', '直接在網頁錄音，或選擇已有的錄音檔。完成後自動處理：先擷取約 60 秒判斷噪音，再 AI 降噪、加強說話聲、壓成小檔，並切在語句停頓處。',
+        h('div.recpick', null,
+          recSupported() ? h('button.drop.big.recdrop', { type: 'button', disabled: !!rec, onclick: async () => {
+            if (p.audio && Object.keys(p.stages).length && !await confirmBox('重新錄音？', '錄完會取代目前的錄音，並清除這場聚會目前的逐字稿結果。', '錄音')) return;
+            if (await canRun({ ai: false }) && await recordInto(p)) route();
+          } }, h('b', null, '🎙 直接錄音'), h('span', null, rec ? '另一場聚會正在錄音' : '用這台裝置的麥克風錄；錄完自動降噪')) : null,
+          h('div.drop.big', { onclick: () => input.click() }, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, 'mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'), input)),
+        recInfo(), prog, info),
       helpBox('進階設定與說明',
         h('div.opts', null,
           h('label.tog', null, enhance, ' 自動降噪與人聲加強'),
           h('label.tog', null, compress, ' 本機壓縮、切在語句停頓處')),
         h('ul.tl', null,
           h('li', null, '檔案在你的裝置上處理，2 小時約壓成 20～30MB 再上傳；第一次使用會下載音訊處理元件（約 31MB）。'),
+          h('li', null, '直接錄音：錄的是麥克風原音（不套手機通話的降噪，免得吃掉小聲的話和詩歌），每 5 秒存一次；錄完才依整段錄音的噪音程度決定 AI 降噪強度，效果比邊錄邊降噪好，也保留原始錄音可下載。手機放在講台附近、別放口袋，收音最好。'),
+          h('li', null, 'Android 用 Chrome 錄音時可以切到別的 App。iPhone 請用 Safari 開本網站錄音；從主畫面圖示打開的版本，切到別的 App 時系統會停掉麥克風，回來會自動接續，但中間那段沒錄到。'),
           h('li', null, '每 25 分鐘附近找最長的停頓切開，不會切在講話中間；找不到停頓才硬切，並重疊 3 秒、轉文字後自動去掉重複。'),
           h('li', null, '取消「本機壓縮」會改成整檔上傳，只能用 Gemini 聽寫（手機記憶體不足時才需要）。'),
           h('li', null, '語音辨識用哪個模型由管理者設定；交通會議一律用能分辨發言者的模型。'))));
@@ -637,7 +695,7 @@ const HELP = `
 <p>先登入（Google 或 LINE），第一次登入要等管理者核准。第一次用可以先看首頁的「先看範例」，不必登入。</p>
 <p><b>聚會信息</b>（一位講者）共五步：</p>
 <ol>
-<li><b>錄音</b>：首頁填名稱、選類型，按「🎧 選擇錄音檔，開始」。程式會在你的裝置上自動降噪、加強說話聲、壓成小檔，並切在語句停頓處。</li>
+<li><b>錄音</b>：首頁填名稱、選類型，在現場按「🎙 直接錄音」，或按「🎧 選擇錄音檔，開始」。錄音時畫面下方有錄音列，可以換頁、切到別的 App（iPhone 請用 Safari 開本網站，從主畫面圖示打開的版本切走會停錄）；錄音每 5 秒存在這台裝置，當掉或被關掉，回首頁可以整理已錄到的部分。錄完或選好檔案，程式會在你的裝置上自動 AI 降噪、加強說話聲、壓成小檔，並切在語句停頓處；網頁錄的原始錄音可以下載。</li>
 <li><b>逐字稿</b>：按「▶ 開始轉成逐字稿」，依序做逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。每一步都能檢視、對照上一步的差異、邊聽錄音邊修改；宣讀的書報可「上網查原文」核對。</li>
 <li><b>綱要</b>：上傳綱要 PDF 或照片（也可直接貼文字）→ 檢查修正 → 即時照特會綱目排版（壹、一、1、a、i；經節出處暗紅色）。可勾「附上恢復本經文」。</li>
 <li><b>合併</b>：自動把逐字稿放到念到的綱目點之下；對不準的點按「改起點」。綱要黑、經文暗紅、逐字稿深藍。</li>

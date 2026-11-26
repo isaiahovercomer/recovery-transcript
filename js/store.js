@@ -94,6 +94,7 @@ export const projects = {
     const p = await this.get(id);
     await tx('projects', 'readwrite', s => s.delete(id));
     for (const k of (p && p.blobKeys) || []) await blobs.remove(k);
+    if (p && p.recording) await blobs.remove(p.recording.key); // 網頁錄的原始錄音
   },
   create({ name, type = 'message', date = todayLocal() }) {
     return this.save({

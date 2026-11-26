@@ -323,3 +323,29 @@ details.card > summary { cursor: pointer; }
 .samplebar > b, .samplebar > small { grid-column: 1 / -1; }
 .samplebar > .btn { width: 100%; padding: 10px 8px; white-space: nowrap; }
 .samplebar > small { margin: 0; }
+
+/* 網頁錄音 */
+.btn.recbtn { background: #A3342B; border-color: #A3342B; color: #fff; }
+.btn.recbtn:hover { background: #8C2B23; }
+.recpick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 560px) { .recpick { grid-template-columns: 1fr; } }
+button.drop { font: inherit; color: inherit; }
+.drop.recdrop { border-color: #A3342B; }
+.drop.recdrop b { color: #A3342B; }
+.drop.recdrop:disabled { opacity: .5; cursor: not-allowed; }
+.recinfo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--bg2); font-size: 14px; }
+body:has(.recbar) { padding-bottom: 120px; }
+.recbar { position: fixed; z-index: 50; left: 50%; transform: translateX(-50%); bottom: calc(10px + var(--safe-b)); width: min(640px, calc(100% - 20px));
+  display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 6px 10px; padding: 10px 14px; border-radius: 16px;
+  background: var(--chrome); color: var(--chrome-fg); box-shadow: 0 8px 28px rgba(0, 0, 0, .28); }
+.recbar .rec-dot { width: 12px; height: 12px; border-radius: 50%; background: #E5493D; animation: recblink 1.2s infinite; }
+.recbar .rec-dot.off { background: #9A968E; animation: none; }
+@keyframes recblink { 50% { opacity: .3; } }
+.recbar .rec-state { font-weight: 600; font-size: 14px; }
+.recbar .rec-time { font: 700 18px ui-monospace, Menlo, Consolas, monospace; }
+.recbar .rec-lvl { grid-column: 1 / -1; order: 9; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .15); overflow: hidden; }
+.recbar .rec-lvl i { display: block; height: 100%; width: 0; background: var(--gold); transition: width .2s; }
+.recbar .rec-btns { display: flex; gap: 6px; justify-content: flex-end; grid-column: 3 / 5; }
+.recbar .rec-btns .btn { background: transparent; color: var(--chrome-fg); border-color: rgba(255, 255, 255, .45); }
+.recbar .rec-btns .btn.primary { background: #E5493D; border-color: #E5493D; color: #fff; }
+.recbar .rec-tip { grid-column: 1 / -1; order: 10; opacity: .75; font-size: 12px; }
