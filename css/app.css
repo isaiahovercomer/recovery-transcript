@@ -206,6 +206,10 @@ ins { color: var(--ok); background: rgba(43, 122, 68, .1); text-decoration: none
 .ind1 { padding-left: 2.3em; } .ind2 { padding-left: 3em; } .ind3 { padding-left: 4em; } .ind4 { padding-left: 5em; } .ind5 { padding-left: 6em; }
 .d-quote { padding-right: 1em; }
 .d-text { margin: .3em 0; }
+.d-table { border-collapse: collapse; width: 100%; margin: .4em 0 .8em; font-size: .92em; line-height: 1.45; }
+.d-table th, .d-table td { border: 1px solid #999; padding: .25em .5em; text-align: left; vertical-align: top; }
+.d-table th { background: #ededed; font-weight: 700; white-space: nowrap; }
+.d-table tr { break-inside: avoid; }
 
 /* 對話框與提示 */
 .modal-back { position: fixed; inset: 0; z-index: 100; background: rgba(16, 18, 28, .5); display: flex; align-items: center; justify-content: center; padding: 16px; animation: fade .2s; }

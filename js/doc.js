@@ -146,21 +146,48 @@ function minuteRuns(text) {
   if (i < text.length) out.push(...refRuns(text.slice(i)));
   return out;
 }
+// 附錄表格的表頭（照 prompts.js 規定的欄位）
+const TABLE_HEADS = [
+  [/待辦/, ['負責人', '事項', '期限']],
+  [/日程/, ['日期時間', '事項', '地點']],
+  [/數字/, ['項目', '數字', '說明']],
+];
+const splitCells = line => line.replace(/^｜|｜$/g, '').split('｜').map(x => x.trim());
 export function minutesBlocks(src) {
-  const blocks = []; let first = true;
+  const blocks = []; let first = true, heading = '', table = null;
   for (const raw of String(src || '').split('\n')) {
-    if (!raw.trim()) continue;
+    if (!raw.trim()) { table = null; continue; }
     if (raw.startsWith('## ')) {
-      blocks.push(first ? { k: 'doctitle', runs: [{ t: raw.slice(3).trim() }] } : { k: 'heading', runs: [{ t: raw.slice(3).trim(), bold: true }] });
+      heading = raw.slice(3).trim(); table = null;
+      blocks.push(first ? { k: 'doctitle', runs: [{ t: heading }] } : { k: 'heading', runs: [{ t: heading, bold: true }] });
       first = false; continue;
     }
     first = false;
     const depth = (raw.match(/^[　 ]*/)[0].replace(/ {2}/g, '　').replace(/ /g, '').length);
     const line = raw.trim();
     const m = line.match(MIN_LABEL);
-    if (m) { blocks.push({ k: 'point', level: Math.min(5, depth + 1), label: m[1].trim(), runs: minuteRuns(line.slice(m[0].length)) }); continue; }
-    if (line.includes('｜')) { blocks.push({ k: 'text', runs: [{ t: line.split('｜').map(x => x.trim()).filter(Boolean).join('　｜　') }] }); continue; }
+    if (m) { table = null; blocks.push({ k: 'point', level: Math.min(5, depth + 1), label: m[1].trim(), runs: minuteRuns(line.slice(m[0].length)) }); continue; }
+    if (line.includes('｜')) {
+      // 連續的「A｜B｜C」行合成一個表格
+      if (!table) {
+        const hd = TABLE_HEADS.find(([re]) => re.test(heading));
+        table = { k: 'table', head: hd ? hd[1] : null, rows: [], runs: [] };
+        blocks.push(table);
+      }
+      const cells = splitCells(line);
+      table.rows.push(cells.map(c => minuteRuns(c)));
+      table.runs.push({ t: (table.runs.length ? '\n' : '') + cells.join('｜') });
+      continue;
+    }
+    table = null;
     blocks.push({ k: 'text', runs: minuteRuns(line) });
+  }
+  // 欄數補齊（表頭或最寬的一列為準）
+  for (const b of blocks) if (b.k === 'table') {
+    const n = Math.max(b.head ? b.head.length : 0, ...b.rows.map(r => r.length));
+    b.cols = n;
+    for (const r of b.rows) while (r.length < n) r.push([]);
+    if (b.head) while (b.head.length < n) b.head = [...b.head, ''];
   }
   return blocks;
 }
@@ -178,8 +205,13 @@ export function blocksToHtml(blocks, { highlight = null } = {}) {
     return st.length ? `<span style="${st.join(';')}">${h}</span>` : h;
   };
   return suppliedBlocks(blocks).map((b, i) => {
-    const inner = b.runs.map(run).join('');
     const data = ` data-i="${i}"`;
+    if (b.k === 'table') {
+      const head = b.head ? `<thead><tr>${b.head.map(c => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead>` : '';
+      const body = b.rows.map(r => `<tr>${r.map(c => `<td>${c.map(run).join('')}</td>`).join('')}</tr>`).join('');
+      return `<table class="d-table"${data}>${head}<tbody>${body}</tbody></table>`;
+    }
+    const inner = b.runs.map(run).join('');
     switch (b.k) {
       case 'doctitle': return `<h1 class="d-doctitle"${data}>${inner}</h1>`;
       case 'subject': return `<div class="d-subject"${data}>${inner}</div>`;
@@ -200,7 +232,7 @@ export function blocksToHtml(blocks, { highlight = null } = {}) {
 
 /* ---------- 輸出：純文字 ---------- */
 export function blocksToText(blocks) {
-  const tight = new Set(['point', 'verses', 'doctitle', 'subject', 'msgno', 'msgtitle', 'reading', 'text']);
+  const tight = new Set(['point', 'verses', 'doctitle', 'subject', 'msgno', 'msgtitle', 'reading', 'text', 'table']);
   let out = '', prev = null;
   for (const b of suppliedBlocks(blocks)) {
     const t = b.runs.map(r => r.t).join('');

@@ -40,6 +40,7 @@ export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
   const LABEL_W = { 1: 2.3, 2: 2, 3: 2, 4: 2, 5: 2 };
   const isEn = blocks.some(b => b.k === 'point' && /\./.test(b.label));
   const spacing = { line: 330, before: 0, after: 0 };
+  const page = s.paper === 'Letter' ? { width: 12240, height: 15840 } : { width: 11906, height: 16838 };
   const paras = [];
   for (const b of suppliedBlocks(blocks)) {
     const lv = b.level || 0;
@@ -69,6 +70,24 @@ export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
           paras.push(new D.Paragraph({ indent: { left: Math.round(ts * CH) }, spacing, children: line.map(r => new D.TextRun({ text: r.t, italics: !!r.italic, color: hex(s.colors.verse), font: font(s.fontBody), size: 21 })) }));
         break;
       }
+      case 'table': {
+        const border = { style: D.BorderStyle.SINGLE, size: 4, color: '999999' };
+        const borders = { top: border, bottom: border, left: border, right: border, insideHorizontal: border, insideVertical: border };
+        const pct = b.cols === 3 ? [25, 50, 25] : Array(b.cols).fill(100 / b.cols);
+        const cell = (rs, head, j) => new D.TableCell({
+          width: { size: pct[j], type: D.WidthType.PERCENTAGE },
+          shading: head ? { type: D.ShadingType.CLEAR, color: 'auto', fill: 'EDEDED' } : undefined,
+          margins: { top: 40, bottom: 40, left: 80, right: 80 },
+          children: [new D.Paragraph({ children: runs({ runs: rs.length ? rs : [{ t: '' }] }, { bold: head, size: 22 }) })],
+        });
+        const rows = [];
+        if (b.head) rows.push(new D.TableRow({ tableHeader: true, children: b.head.map((t, j) => cell([{ t }], true, j)) }));
+        for (const r of b.rows) rows.push(new D.TableRow({ children: r.map((c, j) => cell(c, false, j)) }));
+        const tw = (narrow ? page.width - 1440 : page.width - 3080);
+        paras.push(new D.Table({ width: { size: 100, type: D.WidthType.PERCENTAGE }, columnWidths: pct.map(x => Math.round(tw * x / 100)), borders, rows }));
+        paras.push(new D.Paragraph({ spacing, children: [] }));
+        break;
+      }
       case 'heading': paras.push(new D.Paragraph({ spacing: { before: 160, after: 80 }, indent: { left: Math.round((TEXT_START[lv] || 0) * CH) }, children: runs(b, { bold: true }) })); break;
       default: {
         const ts = lv ? TEXT_START[lv] : 0;
@@ -80,7 +99,6 @@ export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
       }
     }
   }
-  const page = s.paper === 'Letter' ? { width: 12240, height: 15840 } : { width: 11906, height: 16838 };
   const margin = narrow ? { top: 720, bottom: 720, left: 720, right: 720 } : { top: 1134, bottom: 1134, left: 1554, right: 1526 };
   const doc = new D.Document({
     creator: '主恢復信息逐字稿與會議記錄生成器', title: name,
