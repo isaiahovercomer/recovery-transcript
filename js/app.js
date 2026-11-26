@@ -40,7 +40,7 @@ const save = () => current && projects.save(current);
 
 /* ================= 首頁 ================= */
 async function viewHome() {
-  const list = await projects.list();
+  const list = (await projects.list()).filter(p => !p.sample); // 範例只從上方按鈕打開，不列在「我的聚會」
   const s = settings.get();
   const el = main(); el.replaceChildren();
   // 最上面：開始一場新的整理（名稱、日期、類型、錄音檔）
@@ -118,7 +118,7 @@ function viewProject(tab) {
         h('span.pmeta', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}　`,
           h('button.link', { type: 'button', onclick: renameProject }, '改名'), '　',
           h('button.link.danger', { type: 'button', onclick: deleteProject }, '刪除')))),
-    p.sample ? h('div.notice', null, '這是範例（內容為示範用），每一步的結果與匯出都可以點開來看。範例的錄音只有文字、沒有聲音；要處理自己的錄音，請回到「我的聚會」建立新的一場。刪除範例後，可以在首頁再打開一次。') : null,
+    p.sample ? h('div.notice', null, '這是範例（內容為示範用），每一步的結果與匯出都可以點開來看。範例的錄音只有文字、沒有聲音；要處理自己的錄音，請回首頁建立新的一場。範例不會列在「我的聚會」，隨時可以從首頁的「先看範例」再打開。') : null,
     h('ol.stepbar', null, steps.map(([id, t], n) => h('li' + (n === k ? '.on' : '') + (stepDone(p, id) ? '.done' : ''), null,
       h('a', { href: `#/p/${p.id}/${id}` }, h('span.num', null, stepDone(p, id) && n !== k ? '✓' : n + 1), h('span.lbl', null, t))))),
     h('div.tabbody'),
