@@ -8,6 +8,7 @@ import { acceptBytes, sniffKind, validatePartSizes } from '../src/meetings.js';
 
 const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
 const migration = readFileSync(new URL('../migrations/0002_meetings.sql', import.meta.url), 'utf8');
+const migration3 = readFileSync(new URL('../migrations/0003_public_pages.sql', import.meta.url), 'utf8');
 const MASTER_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
 
 function d1(db) {
@@ -132,9 +133,11 @@ test('遷移可以重複執行', () => {
   const db = new DatabaseSync(':memory:');
   db.exec(migration);
   db.exec(migration);
+  db.exec(migration3);
+  db.exec(migration3);
   db.exec(schema);
-  const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'meeting%'").all().map(r => r.name).sort();
-  assert.deepEqual(names, ['meeting_files', 'meeting_uploads', 'meetings']);
+  const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'meeting%' OR name = 'public_pages'").all().map(r => r.name).sort();
+  assert.deepEqual(names, ['meeting_files', 'meeting_uploads', 'meetings', 'public_pages']);
 });
 
 test('檔案類型判斷', () => {
@@ -367,8 +370,86 @@ test('審核通知：加密、不擋登入、不重複寄', async () => {
   }
 });
 
+test('免登入公開頁只露出已發佈內容', async () => {
+  const db = fresh();
+  const files = fakeR2();
+  const env = envOf(db, files);
+  user(db, { id: 'ownerownerownerowner', name: '建立者', status: 'approved', role: 'user', token: 'owner-token' });
+  user(db, { id: 'peerpeerpeerpeerpeer', name: '同伴', status: 'approved', role: 'user', token: 'peer-token' });
+  user(db, { id: 'adminadminadminadmin', name: '管理者', status: 'approved', role: 'admin', token: 'admin-token' });
+  db.prepare('INSERT INTO identities (provider, sub, user_id, email, name, picture, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run('google', 'owner-sub', 'ownerownerownerowner', 'owner@example.com', '建立者', '', Date.now());
+
+  const created = await read(await handle(req('/meetings', {
+    method: 'POST', token: 'owner-token',
+    body: { title: '私密草稿', note: '只有自己', date: '2026-11-20', type: 'message', public: false, content: '草稿正文' },
+  }), env));
+  const id = created.data.id;
+  const empty = await read(await handle(req('/public/pages'), env));
+  assert.equal(empty.status, 200);
+  assert.equal(empty.data.pages.length, 0);
+  assert.equal((await read(await handle(req('/public/pages/' + id), env))).status, 404);
+  assert.equal((await read(await handle(req('/meetings/' + id + '/page', { method: 'PUT', body: { title: '不行', blocks: [{ k: 'p', runs: [{ t: '不該公開' }] }] } }), env))).status, 401);
+  assert.equal((await read(await handle(req('/meetings/' + id + '/page', {
+    method: 'PUT', token: 'peer-token', body: { title: '不行', blocks: [{ k: 'p', runs: [{ t: '不該公開' }] }] },
+  }), env))).status, 403);
+
+  const photo = await read(await handle(req('/meetings/' + id + '/files', {
+    method: 'POST', token: 'owner-token', raw: PNG,
+    headers: { 'content-type': 'image/png', 'x-file-kind': 'photo', 'x-file-name': encodeURIComponent('現場.png') },
+  }), env));
+  const blocks = [
+    { k: 'doctitle', runs: [{ t: '週三信息' }] },
+    { k: 'p', runs: [{ t: '我們是藉著那靈而活。', color: 'red;}</style><script>' }] },
+    { k: 'point', level: 1, label: '壹', runs: [{ t: '生命' }] },
+  ];
+  const published = await read(await handle(req('/meetings/' + id + '/page', {
+    method: 'PUT', token: 'owner-token',
+    body: { title: '週三信息', date: '2026-11-20', kind: 'transcript', blocks, showPhotos: true },
+  }), env));
+  assert.equal(published.status, 200);
+  assert.equal(published.data.published, true);
+
+  const list = await read(await handle(req('/public/pages?kind=transcript&q=' + encodeURIComponent('那靈')), env));
+  assert.equal(list.data.pages.length, 1);
+  assert.equal(list.data.pages[0].title, '週三信息');
+  const detail = await read(await handle(req('/public/pages/' + id), env));
+  const packed = JSON.stringify(detail.data);
+  assert.equal(detail.status, 200);
+  assert.match(packed, /藉著那靈而活/);
+  assert.equal(packed.includes('owner@example.com'), false);
+  assert.equal(packed.includes('owner-token'), false);
+  assert.equal(packed.includes('只有自己'), false);
+  assert.equal(packed.includes('草稿正文'), false);
+  assert.equal(packed.includes('<script>'), false);
+  assert.equal(packed.includes('uploader'), false);
+  assert.equal(detail.data.photos.length, 1);
+  assert.equal(detail.data.photos[0].name, '現場.png');
+  const img = await handle(req('/public/pages/' + id + '/photos/' + photo.data.id), env);
+  assert.equal(img.status, 200);
+  assert.match(img.headers.get('content-type'), /image\/png/);
+  assert.equal((await read(await handle(req('/public/pages?kind=minutes'), env))).data.pages.length, 0);
+
+  const down = await read(await handle(req('/meetings/' + id + '/page', { method: 'DELETE', token: 'owner-token' }), env));
+  assert.equal(down.data.published, false);
+  assert.equal((await read(await handle(req('/public/pages/' + id), env))).status, 404);
+  assert.equal((await read(await handle(req('/public/pages'), env))).data.pages.length, 0);
+  assert.equal((await read(await handle(req('/public/pages/' + id + '/photos/' + photo.data.id), env))).status, 404);
+
+  const again = await read(await handle(req('/admin/meetings/page', {
+    method: 'POST', token: 'admin-token', body: { ids: [id], published: true },
+  }), env));
+  assert.equal(again.status, 200);
+  assert.equal((await read(await handle(req('/public/pages/' + id), env))).status, 200);
+  const hidden = await read(await handle(req('/admin/meetings?web=1', { token: 'admin-token' }), env));
+  assert.equal(hidden.data.meetings[0].webPublished, true);
+  await handle(req('/admin/meetings/delete', { method: 'POST', token: 'admin-token', body: { ids: [id] } }), env);
+  assert.equal((await read(await handle(req('/public/pages/' + id), env))).status, 404);
+  assert.equal(db.prepare('SELECT COUNT(*) AS c FROM public_pages').get().c, 0);
+});
+
 test('畫面文案使用公開協作，且沒有十字架符號', () => {
-  const files = ['../../js/collab.js', '../../js/app.js', '../../js/admin.js', '../../admin.html', '../../index.html', '../../css/app.css'];
+  const files = ['../../js/collab.js', '../../js/app.js', '../../js/admin.js', '../../js/public.js', '../../js/publish.js', '../../js/source.js', '../../js/page.js', '../../page.html', '../../admin.html', '../../index.html', '../../css/app.css'];
   const text = files.map(f => readFileSync(new URL(f, import.meta.url), 'utf8')).join('\n');
   assert.match(text, /公開協作/);
   assert.equal(text.includes('借著'), false);

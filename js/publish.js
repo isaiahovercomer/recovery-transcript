@@ -1,0 +1,84 @@
+// 把目前這份稿發佈成免登入閱讀頁，或取得分享連結。
+import { h, toast, modal } from './ui.js';
+import { projects } from './store.js';
+import { suppliedBlocks } from './doc.js';
+import { api, currentUser } from './auth.js';
+import { ensureMeeting } from './collab.js';
+
+let projectOf = () => null;
+export function bindProject(fn) { projectOf = fn; }
+
+export function pageLink(id) {
+  return new URL('page.html?id=' + encodeURIComponent(id), location.href).href;
+}
+function packRun(r) {
+  const o = { t: String(r.t || '') };
+  if (r.color) o.color = r.color;
+  if (r.bg) o.bg = r.bg;
+  if (r.italic) o.italic = true;
+  if (r.bold) o.bold = true;
+  if (r.u) o.u = true;
+  return o;
+}
+export function packBlocks(blocks) {
+  return suppliedBlocks(blocks || []).map(b => {
+    if (b.k === 'table') {
+      return {
+        k: 'table', cols: b.cols || 0, head: b.head || null,
+        rows: (b.rows || []).map(row => (row || []).map(cell => (cell || []).map(packRun))),
+      };
+    }
+    return { k: b.k, level: b.level || 0, label: b.label || '', runs: (b.runs || []).map(packRun) };
+  }).filter(b => b.k === 'table' || (b.runs && b.runs.some(r => r.t)));
+}
+
+async function requireUser() {
+  const u = currentUser();
+  if (!u) {
+    if (await modal('需要先登入', '發佈公開網頁要先用 Google 或 LINE 登入，並等管理者核准。', [['取消', false], ['前往登入', true, 'primary']])) location.hash = '#/settings';
+    return false;
+  }
+  if (u.status !== 'approved') {
+    await modal(u.status === 'disabled' ? '帳號已停用' : '等待核准', u.status === 'disabled' ? '你的帳號已被停用，請聯絡管理者。' : '已收到你的申請，管理者核准後才能發佈公開網頁。');
+    return false;
+  }
+  return true;
+}
+
+export async function publishBlocks(blocks, _name, opts = {}) {
+  const p = projectOf();
+  if (!p) return toast('請先打開一場聚會', 'err');
+  if (p.sample) return toast('範例不能發佈成公開網頁', 'err');
+  const packed = packBlocks(blocks);
+  if (!packed.length) return toast('目前沒有內容可以發佈', 'err');
+  if (p.serverId && p.serverMine === false) return toast('只有建立者或管理者可以發佈這場聚會的公開網頁', 'err');
+  if (!await requireUser()) return;
+  const photos = (p._files || []).filter(f => f.kind === 'photo');
+  const show = h('input', { type: 'checkbox' });
+  const kind = opts.kind || (p.type === 'meeting' ? 'minutes' : 'transcript');
+  const ok = await modal('發佈為網頁', h('div', null,
+    h('p', null, '把目前這份內容發佈成免登入就能閱讀的網頁，並出現在「公開信息與記錄」。同一場聚會再發佈會更新同一頁。'),
+    h('p', null, '標題：', p.name || '未命名聚會'),
+    h('p', null, '類別：', kind === 'minutes' ? '會議記錄' : '聚會信息逐字稿'),
+    photos.length ? h('label.tog', null, show, ' 一併顯示已上傳的照片（不含錄音）') : h('p.hint', null, '這場聚會還沒有可公開的照片。錄音不會出現在免登入頁面。')),
+  [['取消', false], ['發佈', true, 'primary']]);
+  if (!ok) return;
+  try {
+    await ensureMeeting(p, { public: !!p.collab });
+    const data = await api('/meetings/' + encodeURIComponent(p.serverId) + '/page', {
+      method: 'PUT',
+      body: { title: p.name, date: p.date || '', kind, blocks: packed, showPhotos: !!show.checked },
+    });
+    p.webPublished = true;
+    p.webIntent = true;
+    await projects.save(p);
+    const link = pageLink(data.id);
+    const input = h('input.inp', { value: link, readOnly: true });
+    await modal('已發佈', h('div', null,
+      h('p', null, '這頁不需要登入就能閱讀，可以把連結分享出去。'),
+      input,
+      h('div.row.wrap', null,
+        h('button.btn', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(link); toast('已複製連結'); } catch { toast('無法複製', 'err'); } } }, '複製連結'),
+        h('a.btn.primary', { href: link, target: '_blank', rel: 'noopener' }, '開啟閱讀頁'))));
+  } catch (e) { toast(e.message || '發佈失敗', 'err'); }
+}

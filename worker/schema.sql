@@ -83,3 +83,17 @@ CREATE TABLE IF NOT EXISTS meeting_uploads (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_meeting_uploads_meeting ON meeting_uploads(meeting_id);
+
+-- 免登入公開閱讀頁。只有 published = 1 的列會出現在公開 API。
+CREATE TABLE IF NOT EXISTS public_pages (
+  meeting_id TEXT PRIMARY KEY,
+  title TEXT NOT NULL DEFAULT '',
+  meet_date TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'transcript',
+  body_json TEXT NOT NULL DEFAULT '[]',
+  body_text TEXT NOT NULL DEFAULT '',
+  show_photos INTEGER NOT NULL DEFAULT 0,
+  published INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_public_pages_pub ON public_pages(published, meet_date, updated_at);

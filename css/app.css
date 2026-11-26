@@ -371,3 +371,31 @@ body:has(.recbar) { padding-bottom: 120px; }
 .recbar .rec-btns .btn { background: transparent; color: var(--chrome-fg); border-color: rgba(255, 255, 255, .45); }
 .recbar .rec-btns .btn.primary { background: #E5493D; border-color: #E5493D; color: #fff; }
 .recbar .rec-tip { grid-column: 1 / -1; order: 10; opacity: .75; font-size: 12px; }
+
+/* 公開閱讀頁、分享方式、網址載入 */
+.choice { border: 1px solid var(--line); border-radius: 12px; margin: 8px 0 12px; padding: 8px 12px 12px; }
+.choice legend { font-weight: 700; padding: 0 6px; }
+.choice label { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; }
+.choice [hidden] { display: none; }
+.choice label.on { border-color: var(--accent); background: var(--accent-soft); }
+.choice label input { margin-top: 4px; }
+.choice small.hint { font-weight: 400; }
+.urlbox { margin-top: 12px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.kindbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.reader { max-width: 860px; }
+.reader-title { font: 700 clamp(26px, 4vw, 34px)/1.35 var(--serif-zh); margin: 8px 0 0; }
+.reader-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); }
+.reader-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.reader-article { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 22px 18px 32px; }
+.reader-photos { margin-top: 18px; }
+.reader-photos img { width: 100%; border-radius: 10px; }
+@media (min-width: 720px) { .reader-article { padding: 36px 48px 48px; } }
+@media (max-width: 520px) {
+  .nav { justify-content: flex-start; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .nav a { flex: none; white-space: nowrap; }
+}
+@media print {
+  body.reader .top, body.reader .foot, body.reader .reader-tools, body.reader .watermark, body.reader .back { display: none !important; }
+  body.reader { background: #fff; }
+  body.reader .reader-article { border: 0; box-shadow: none; padding: 0; }
+}

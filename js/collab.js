@@ -20,12 +20,29 @@ export function fmtStamp(t) {
 }
 const kindLabel = k => k === 'photo' ? '照片' : '錄音';
 
-export function collabField() {
-  const input = h('input', { type: 'checkbox' });
-  const box = h('div.collab-field', null,
-    h('label.tog', null, input, ' 公開協作'),
-    h('small.hint', null, '預設不公開。勾選後，這場聚會會存到後端，所有已登入且已核准的使用者都可以查看、修改基本資料與筆記，並一起上傳錄音與照片。'));
-  return { box, input };
+export function shareField(initial = { mode: 'private', alsoCollab: false }) {
+  let mode = initial.mode || 'private';
+  const group = 'share-' + Math.random().toString(36).slice(2, 7);
+  const also = h('input', { type: 'checkbox', checked: !!initial.alsoCollab });
+  const alsoRow = h('label.tog', { hidden: mode !== 'web' }, also, ' 同時開放公開協作（已登入成員可編輯、上傳；免登入訪客只讀閱讀頁，看不到錄音）');
+  const opts = [
+    ['private', '只給自己參看（私密）', '不對外公開，只有你看得到。不會出現在免登入的公開列表。'],
+    ['collab', '公開協作（需登入）', '已登入且已核准的成員可以一起編輯、上傳錄音與照片。訪客免登入看不到。'],
+    ['web', '公開發佈為網頁（免登入可閱覽）', '整理好的內容會出現在「公開信息與記錄」。任何人不用登入就能閱讀。內容準備好後，在匯出區按「發佈為網頁」。'],
+  ];
+  const labels = opts.map(([id, title, hint]) => {
+    const input = h('input', { type: 'radio', name: group, value: id, checked: id === mode });
+    return h('label' + (id === mode ? '.on' : ''), null, input, h('span', null, h('b', null, title), h('small.hint', null, hint)));
+  });
+  labels.forEach(label => {
+    label.querySelector('input').addEventListener('change', () => {
+      mode = label.querySelector('input').value;
+      alsoRow.hidden = mode !== 'web';
+      labels.forEach(el => el.classList.toggle('on', el.querySelector('input').checked));
+    });
+  });
+  const box = h('fieldset.choice', null, h('legend', null, '誰可以看見'), ...labels, alsoRow);
+  return { box, get() { return { mode, alsoCollab: mode === 'web' && also.checked }; } };
 }
 
 export async function requireCollabUser() {
@@ -48,6 +65,9 @@ function applyMeeting(p, m) {
   p.note = m.note || '';
   p.content = m.content || '';
   p.collab = !!m.public;
+  p.webPublished = !!m.webPublished;
+  p.webKind = m.webKind || '';
+  if (p.webPublished) p.webIntent = true;
   p.serverMine = !!m.mine;
   p._ownerName = m.ownerName || '';
   p._files = m.files || [];
@@ -91,6 +111,51 @@ export async function syncPublic(p, on) {
   applyMeeting(p, m);
   await projects.save(p);
   return m;
+}
+export async function ensureMeeting(p, { public: isPublic = false } = {}) {
+  const body = {
+    title: p.name || '未命名聚會', note: p.note || '', content: p.content || '',
+    date: p.date || '', type: p.type || 'message', localId: p.id,
+  };
+  if (!p.serverId || p.serverMine !== false) body.public = !!isPublic;
+  const m = p.serverId
+    ? await api('/meetings/' + encodeURIComponent(p.serverId), { method: 'PATCH', body })
+    : await api('/meetings', { method: 'POST', body });
+  p.serverId = m.id;
+  applyMeeting(p, m);
+  await projects.save(p);
+  return m;
+}
+export async function unpublishPage(p) {
+  if (!p || !p.serverId) { if (p) { p.webPublished = false; await projects.save(p); } return; }
+  await api('/meetings/' + encodeURIComponent(p.serverId) + '/page', { method: 'DELETE' });
+  p.webPublished = false;
+  await projects.save(p);
+}
+/** mode: private | collab | web。web 可另開 alsoCollab。 */
+export async function applyShareMode(p, { mode = 'private', alsoCollab = false } = {}) {
+  if (mode === 'private') {
+    if ((p.serverId || p.collab || p.webPublished) && !await requireCollabUser()) return false;
+    if (p.serverId && p.serverMine !== false && p.collab) await syncPublic(p, false);
+    if (p.serverId && p.webPublished) await unpublishPage(p);
+    p.collab = false;
+    p.webPublished = false;
+    p.webIntent = false;
+    await projects.save(p);
+    return true;
+  }
+  if (!await requireCollabUser()) return false;
+  if (mode === 'collab') {
+    await syncPublic(p, true);
+    if (p.webPublished) await unpublishPage(p);
+    p.webIntent = false;
+    await projects.save(p);
+    return true;
+  }
+  await ensureMeeting(p, { public: !!alsoCollab });
+  p.webIntent = true;
+  await projects.save(p);
+  return true;
 }
 export async function deleteBackend(id) {
   await api('/meetings/' + encodeURIComponent(id), { method: 'DELETE' });
@@ -236,7 +301,8 @@ function fileLists(m, { onChange } = {}) {
 
 export function projectCollabCard(p) {
   const ownerToggle = !p.serverId || p.serverMine !== false;
-  const input = h('input', { type: 'checkbox', checked: !!p.collab, disabled: !ownerToggle });
+  const mode = p.webPublished || p.webIntent ? 'web' : p.collab ? 'collab' : 'private';
+  const share = ownerToggle ? shareField({ mode, alsoCollab: !!(mode === 'web' && p.collab) }) : null;
   const note = h('textarea.inp', { rows: 2, value: p.note || '', placeholder: '給一起配搭的人看的備註' });
   const content = h('textarea.inp', { rows: 4, value: p.content || '', placeholder: '共同筆記。已核准的使用者都可以改。' });
   const files = h('div');
@@ -244,18 +310,24 @@ export function projectCollabCard(p) {
     p.note = note.value.trim();
     p.content = content.value.trim();
     await projects.save(p);
-    if (p.serverId) { await pushMeta(p); toast('已儲存到公開協作'); }
+    if (p.serverId) { await pushMeta(p); toast('已儲存'); }
     else toast('已存在這台裝置');
   };
-  input.onchange = async () => {
-    const on = input.checked;
-    if (on && !await requireCollabUser()) { input.checked = false; return; }
-    if (!on && p.serverId) {
-      const ok = await modal('取消公開協作', '取消後，其他使用者將看不到這場聚會。已上傳的錄音與照片會保留，只有你和管理者看得到。', [['返回', false], ['取消公開協作', true, 'primary']]);
-      if (!ok) { input.checked = true; return; }
+  const apply = async () => {
+    const next = share.get();
+    if (next.mode === 'private' && (p.collab || p.webPublished)) {
+      const ok = await modal('改為只給自己參看', '免登入的公開頁會下架。若目前有公開協作，其他使用者也會看不到。已上傳的檔案仍保留給你和管理者。', [['返回', false], ['只給自己', true, 'primary']]);
+      if (!ok) return;
+    } else if (next.mode === 'collab' && p.webPublished) {
+      const ok = await modal('改為公開協作', '免登入的公開閱讀頁會下架。已登入且已核准的成員仍可一起編輯。', [['返回', false], ['改為公開協作', true, 'primary']]);
+      if (!ok) return;
     }
-    try { await syncPublic(p, on); toast(on ? '已開啟公開協作' : '已取消公開協作'); window.dispatchEvent(new HashChangeEvent('hashchange')); }
-    catch (e) { input.checked = !!p.collab; toast(e.message, 'err'); }
+    try {
+      const ok = await applyShareMode(p, next);
+      if (!ok) return;
+      toast('已更新分享方式');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    } catch (e) { toast(e.message, 'err'); }
   };
   const reloadFiles = () => { if (p.serverId) fill(p.serverId); };
   function fill(id) {
@@ -266,17 +338,22 @@ export function projectCollabCard(p) {
     }).catch(e => files.replaceChildren(h('p.hint', null, e.message)));
   }
   if (p.serverId && currentUser() && currentUser().status === 'approved') fill(p.serverId);
+  const link = p.webPublished && p.serverId ? ('page.html?id=' + encodeURIComponent(p.serverId)) : '';
   return h('section.card', null,
-    h('h2.sec.m0', null, '公開協作'),
-    ownerToggle
-      ? h('label.tog', null, input, ' 公開協作')
-      : h('p', null, h('span.chip.ok', null, '公開協作'), ' 這場聚會由 ', p._ownerName || '建立者', ' 開放，你可以直接一起編輯。'),
-    h('p.hint', null, ownerToggle
-      ? '預設不公開。開啟後會存到後端，所有已登入且已核准的使用者都可以查看、修改基本資料與筆記，並上傳錄音與照片。只有你或管理者可以取消公開協作，或刪除整場聚會。'
-      : '錄音與照片會顯示上傳者與時間。用某段錄音整理時，會在這台裝置走原本的逐字稿流程。'),
+    h('h2.sec.m0', null, '誰可以看見'),
+    ownerToggle ? share.box : h('p', null, h('span.chip.ok', null, '公開協作'), ' 這場聚會由 ', p._ownerName || '建立者', ' 開放，你可以直接一起編輯。'),
+    link ? h('p', null, h('a', { href: link, target: '_blank', rel: 'noopener' }, '開啟公開閱讀頁')) : (p.webIntent ? h('p.hint', null, '已選擇公開發佈。內容整理好後，在下面匯出區按「發佈為網頁」，就會出現在公開列表。') : null),
+    h('div.row.wrap', null,
+      ownerToggle ? h('button.btn.sm.primary', { type: 'button', onclick: apply }, '套用分享方式') : null,
+      link && ownerToggle ? h('button.btn.sm', { type: 'button', onclick: async () => {
+        const ok = await modal('取消發佈', '下架後，免登入的訪客看不到這頁。若公開協作仍開啟，已登入的成員還是可以一起編輯。', [['返回', false], ['下架', true, 'primary']]);
+        if (!ok) return;
+        try { await unpublishPage(p); p.webIntent = false; await projects.save(p); toast('已下架公開網頁'); window.dispatchEvent(new HashChangeEvent('hashchange')); }
+        catch (e) { toast(e.message, 'err'); }
+      } }, '取消發佈') : null),
     h('label.fld', null, h('span', null, '備註'), note),
     h('label.fld', null, h('span', null, '共同筆記'), content),
-    h('div.row.wrap', null, h('button.btn.sm', { type: 'button', onclick: () => saveText().catch(e => toast(e.message, 'err')) }, p.serverId ? '儲存到公開協作' : '儲存備註')),
+    h('div.row.wrap', null, h('button.btn.sm', { type: 'button', onclick: () => saveText().catch(e => toast(e.message, 'err')) }, p.serverId ? '儲存備註與筆記' : '儲存備註')),
     p.serverId ? files : null);
 }
 
@@ -347,9 +424,21 @@ export async function viewCollab(id, el) {
     h('div.phead', null, h('h1.ptitle', null, m.title || '未命名聚會'),
       h('span.pmeta', null, `${m.date || '未填日期'}・${m.type === 'meeting' ? '交通會議' : '聚會信息'}・`, m.mine ? '我建立的' : (m.ownerName || '其他使用者'))),
     h('section.card', null,
-      h('h2.sec.m0', null, '公開協作'),
-      h('p', null, m.public ? h('span.chip.ok', null, '公開協作') : h('span.chip', null, '未公開')),
-      m.mine ? h('label.tog', null, pub, ' 公開協作') : h('p.hint', null, '這場聚會已開放公開協作。你可以修改基本資料、筆記，並上傳錄音與照片。取消公開協作或刪除整場聚會，由建立者或管理者處理。'),
+      h('h2.sec.m0', null, '誰可以看見'),
+      h('p', null,
+        m.public ? h('span.chip.ok', null, '公開協作') : h('span.chip', null, '未開協作'),
+        m.webPublished ? h('span.chip.ok', null, '公開發佈頁面') : h('span.chip', null, '未發佈網頁')),
+      m.webPublished ? h('p', null, h('a', { href: 'page.html?id=' + encodeURIComponent(m.id), target: '_blank', rel: 'noopener' }, '開啟公開閱讀頁')) : h('p.hint', null, '免登入閱讀頁要在這台裝置打開聚會，於匯出區按「發佈為網頁」。'),
+      m.mine ? h('label.tog', null, pub, ' 公開協作（需登入）') : h('p.hint', null, '這場聚會已開放公開協作。你可以修改基本資料、筆記，並上傳錄音與照片。取消公開協作、下架或刪除整場聚會，由建立者或管理者處理。'),
+      m.mine && m.webPublished ? h('button.btn.sm', { type: 'button', onclick: async () => {
+        const ok = await modal('取消發佈', '下架後，免登入的訪客看不到這頁。公開協作不會因此關閉。', [['返回', false], ['下架', true, 'primary']]);
+        if (!ok) return;
+        try {
+          await api('/meetings/' + encodeURIComponent(m.id) + '/page', { method: 'DELETE' });
+          toast('已下架');
+          window.dispatchEvent(new HashChangeEvent('hashchange'));
+        } catch (e) { toast(e.message, 'err'); }
+      } }, '取消發佈網頁') : null,
       h('div.startgrid', null,
         h('label.fld', null, h('span', null, '名稱'), title),
         h('label.fld', null, h('span', null, '日期'), date),
