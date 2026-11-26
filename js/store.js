@@ -1,3 +1,4 @@
+import { todayLocal } from './ui.js';
 // 設定（localStorage）與聚會專案（IndexedDB）
 const DEFAULTS = {
   apiKey: '',
@@ -94,7 +95,7 @@ export const projects = {
     await tx('projects', 'readwrite', s => s.delete(id));
     for (const k of (p && p.blobKeys) || []) await blobs.remove(k);
   },
-  create({ name, type = 'message', date = new Date().toISOString().slice(0, 10) }) {
+  create({ name, type = 'message', date = todayLocal() }) {
     return this.save({
       id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       name, type, date, created: Date.now(), blobKeys: [],

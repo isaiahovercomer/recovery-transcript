@@ -1,9 +1,9 @@
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
-import { h, toast, modal, confirmBox, promptBox, progress, busyStart, busyEnd, fmtBytes, fileToBase64 } from './ui.js';
+import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, busyStart, busyEnd, fmtBytes, fileToBase64 } from './ui.js';
 import { settings, projects, blobs } from './store.js';
 import { generateJSON, uploadFile } from './gemini.js';
 import { P } from './prompts.js';
-import { outlineToMarkup, blocksToHtml, parseTranscript, HL } from './doc.js';
+import { outlineToMarkup, blocksToHtml, parseTranscript, minutesBlocks, HL } from './doc.js';
 import { exportBar } from './export.js';
 import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, applyCorrections, findQuote,
   rebuildQuoteStage, translateChunk, makeMinutes, applySpeakers } from './audio.js';
@@ -13,7 +13,7 @@ import { setupInstall, installButton } from './install.js';
 import { viewTools } from './tools.js';
 import { openSample } from './samples.js';
 import { quoteEngine } from './audio.js';
-import { loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink } from './auth.js';
+import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink } from './auth.js';
 
 import { VERSION } from './version.js';
 export { VERSION };
@@ -45,7 +45,7 @@ async function viewHome() {
   const el = main(); el.replaceChildren();
   // 最上面：開始一場新的整理（名稱、日期、類型、錄音檔）
   const name = h('input.inp', { placeholder: '例：2026 感恩節特會 第一篇' });
-  const date = h('input.inp', { type: 'date', value: new Date().toISOString().slice(0, 10) });
+  const date = h('input.inp', { type: 'date', value: todayLocal() });
   const type = h('select.inp', null, h('option', { value: 'message' }, '聚會信息（一位講者）'), h('option', { value: 'meeting' }, '交通會議（多人發言）'));
   const file = h('input', { type: 'file', accept: AUDIO_ACCEPT, hidden: true, onchange: () => start(file.files[0]) });
   async function start(f) {
@@ -128,6 +128,23 @@ function viewProject(tab) {
   const body = el.querySelector('.tabbody');
   ({ audio: b => tabAudio(b, 'audio'), transcript: b => tabAudio(b, 'transcript'), outline: tabOutline, merge: tabMerge, analyze: tabAnalyze, minutes: tabMinutes }[tab])(body);
 }
+/** 要用 AI 處理前先確認：不是範例、已登入且核准、額度還有 */
+async function canRun({ ai = true } = {}) {
+  if (current && current.sample) {
+    await modal('這是範例', '範例的每一步都已經做好，可以直接看結果、匯出。要處理自己的錄音，請回首頁按「選擇錄音檔，開始」。');
+    return false;
+  }
+  if (!ai) return true;
+  const u = currentUser();
+  if (!u) {
+    if (session.get()) return true; // 有登入但暫時連不上後端：讓後端回覆實際原因
+    if (await confirmBox('需要先登入', '這一步要用 AI 處理。請先用 Google 或 LINE 登入；第一次登入要等管理者核准。', '前往登入')) location.hash = '#/settings';
+    return false;
+  }
+  if (u.status !== 'approved') { await modal(u.status === 'disabled' ? '帳號已停用' : '等待核准', u.status === 'disabled' ? '你的帳號已被停用，請聯絡管理者。' : '已收到你的申請，管理者核准後就能使用。'); return false; }
+  if (u.quota && u.quota.paused) { await modal('本月額度已用完', '本月的總額度已用完，請聯絡管理者。'); return false; }
+  return true;
+}
 /** 每一步最上面的主要操作區 */
 const stepCard = (title, lead, ...kids) => h('section.card.stepcard', null, h('h2.steptitle', null, title), lead ? h('p.lead.sm', null, lead) : null, ...kids);
 /** 每一步最下面的說明（收合） */
@@ -155,7 +172,7 @@ function tabOutline(body) {
   withV.addEventListener('change', () => { p.outline.withVerses = withV.checked; save(); refresh(); });
   const prog = h('div');
   body.append(
-    stepCard('上傳綱要', '綱要的 PDF 或照片（可一次選多張）。辨識後在左邊修改，右邊即時照特會綱目排版。', drop, prog,
+    stepCard('上傳綱要', '綱要的 PDF 或照片（可一次選多張）。辨識後可在「可編輯文字」修改，「排版預覽」會即時照特會綱目排版。', drop, prog,
       h('div.row.wrap', null, h('label.tog', null, withV, ' 附上恢復本經文')),
       h('div.xlabel', null, '匯出綱要'), exportBar(() => cachedOutline, () => p.name + '－綱要')),
     h('div.split', null,
@@ -164,7 +181,7 @@ function tabOutline(body) {
     helpBox('說明：綱要的格式與注意事項',
       h('ul.tl', null,
         h('li', null, '使用模型：', settings.get().models.ocr, '。辨識後請對照原稿檢查；看不清楚的字會標成〔?〕。'),
-        h('li', null, '也可以不上傳，直接把綱要文字貼到左邊。'),
+        h('li', null, '也可以不上傳，直接把綱要文字貼到「可編輯文字」。'),
         h('li', null, '每行開頭：「# 」文件標題、「總題：」、「第一篇」、「## 」篇題、「讀經：」；綱目點以 壹／一／1／a／i 開頭（英文 I. A. 1. a.）。'),
         h('li', null, '經節出處（如 弗三16～19）會自動標成暗紅色；勾「附上恢復本經文」會把經文附在該點下面。'))));
   let cachedOutline = [];
@@ -173,7 +190,7 @@ function tabOutline(body) {
   refresh();
 
   async function runOcr(files) {
-    if (!files.length) return;
+    if (!files.length || !await canRun()) return;
     files.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }));
     const pr = progress(prog); await busyStart();
     try {
@@ -216,7 +233,7 @@ function tabAudio(body, mode = 'audio') {
   };
   showInfo();
   async function pick(file) {
-    if (!file) return;
+    if (!file || !await canRun({ ai: false })) return;
     if (p.audio && Object.keys(p.stages).length && !await confirmBox('換一個音檔？', '換音檔會清除這場聚會目前的逐字稿結果。', '換')) return;
     const pr = progress(prog); await busyStart();
     try {
@@ -285,6 +302,7 @@ function tabAudio(body, mode = 'audio') {
   function prevStage(id) { return { clean: 'raw', correct: 'clean', para: 'correct' }[id]; }
 
   async function runPipeline(list) {
+    if (!await canRun()) return;
     const box = stagesBox.querySelector('.pp'); const pr = progress(box); await busyStart();
     const n = p.audio.chunks.length;
     try {
@@ -325,7 +343,7 @@ function tabAudio(body, mode = 'audio') {
     const flag = p.flags && p.flags[vStage + vChunk];
     const card = h('div.card', null,
       h('div.row.wrap', null, h('h2.sec.m0', null, '檢視與校對'), stageSel, chunkSel, prevText ? h('label.tog', null, diffT, ' 顯示和上一步的差異') : null),
-      player,
+      p.sample ? h('p.hint', null, '（範例沒有聲音；自己的聚會在這裏可以邊聽錄音邊校對）') : player,
       flag ? h('div.notice.warn', null, flag) : null,
       vDiff && prevText ? h('div.diff', { html: diffHtml(prevText, text) }) : ta,
       vStage === 'correct' ? correctionsList() : null,
@@ -339,7 +357,7 @@ function tabAudio(body, mode = 'audio') {
     return h('details.corr', { open: true }, h('summary', null, `校正建議 ${c.edits.length} 條（取消勾選＝不採用）`),
       h('ul', null, c.edits.map(e => h('li' + (e.type === 'verse' ? '.verse' : ''), null,
         h('label', null, h('input', { type: 'checkbox', checked: e.on, onchange: async ev => { e.on = ev.target.checked; applyCorrections(p, vChunk); await save(); renderViewer(); } }),
-          h('del', null, e.from.length > 60 ? e.from.slice(0, 60) + '…' : e.from), ' → ', h('ins', null, e.to.replace(/\n/g, ' ').trim().slice(0, 80)),
+          h('del', null, e.from.length > 60 ? e.from.slice(0, 60) + '…' : e.from), ' → ', h('ins', null, e.to.replace(/\n/g, ' ').replace(/\[([^\[\]\n]{1,40})\]/g, '$1').trim().slice(0, 80)),
           h('span.muted', null, '　' + e.why))))));
   }
   function speakersEditor() {
@@ -391,6 +409,7 @@ function tabAudio(body, mode = 'audio') {
     const draw = () => { out.innerHTML = getText() ? blocksToHtml(parseTranscript(getText())) : '<p class="hint">（翻譯結果）</p>'; };
     draw();
     const go = async () => {
+      if (!await canRun()) return;
       const pr = progress(card); await busyStart();
       try {
         const n = p.audio.chunks.length;
@@ -418,7 +437,7 @@ async function tabMerge(body) {
   const report = h('div.report'); const preview = h('div.doc.paper.narrow');
   let last = null;
   body.append(
-    stepCard('合併綱要與逐字稿', '已自動對齊。左邊看每一點對到哪一句，對不準的按「改起點」；確定後匯出。',
+    stepCard('合併綱要與逐字稿', '已自動對齊。在「對齊結果」看每一點對到哪一句，對不準的按「改起點」；確定後匯出。',
       h('div.row.wrap', null, h('span', null, '比對門檻'), th, thv, h('span.legend', null, sw('#000', '綱要'), sw(s.colors.verse, '經文'), sw(s.colors.transcript, '逐字稿'))),
       h('div.xlabel', null, '匯出合併稿（窄邊界）'), exportBar(() => last ? last.blocks : [], () => p.name + '－綱目與逐字稿', { narrow: true })),
     h('div.split', null,
@@ -428,7 +447,7 @@ async function tabMerge(body) {
       h('ul.tl', null,
         h('li', null, '講者念到某點綱目的句子（相似度達門檻，預設 70%），就把逐字稿從那一句開始放到該點之下，直到念出下一點。'),
         h('li', null, '第一點之前的內容是前言，放在標題、讀經之後。'),
-        h('li', null, '對不準時：調低門檻，或在左邊按「改起點」手動指定；也可以設成「這點沒有念到」。'))));
+        h('li', null, '對不準時：調低門檻，或在「對齊結果」按「改起點」手動指定；也可以設成「這點沒有念到」。'))));
   await redraw();
   async function redraw() {
     last = await buildMerged(p, fullText(p));
@@ -472,6 +491,7 @@ async function tabAnalyze(body) {
     preview.innerHTML = blocksToHtml(blocks);
   };
   const go = async () => {
+    if (!await canRun()) return;
     const pr = progress(prog); await busyStart();
     try { await analyze(p, text, (v, t) => pr.set(v, t)); await save(); pr.done(`完成：標註 ${Object.keys(p.analysis.tags).length} 句`); await draw(); }
     catch (e) { pr.fail(e.message); } finally { busyEnd(); }
@@ -497,7 +517,11 @@ function tabMinutes(body) {
   const p = current;
   p.meeting = p.meeting || {};
   const ta = h('textarea.editor.tall', { value: p.minutes || '', placeholder: '按「產生歸納總結」後會出現在這裏，可以直接修改。' });
-  ta.addEventListener('change', async () => { p.minutes = ta.value; await save(); });
+  const preview = h('div.doc.paper.narrow');
+  const drawMin = () => { preview.innerHTML = ta.value.trim() ? blocksToHtml(minutesBlocks(ta.value)) : '<p class="hint">（產生後會在這裏照記要格式排版）</p>'; };
+  let tmr = 0;
+  ta.addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(drawMin, 400); });
+  ta.addEventListener('change', async () => { p.minutes = ta.value; await save(); drawMin(); });
   const prog = h('div');
   const f = (key, label, ph, wide, rows = 2) => {
     const i = h(wide ? 'textarea.inp' : 'input.inp', { value: p.meeting[key] || '', placeholder: ph, rows: wide ? rows : undefined });
@@ -506,11 +530,12 @@ function tabMinutes(body) {
   };
   const go = async () => {
     if (!fullText(p)) return toast('還沒有逐字稿', 'err');
+    if (!await canRun()) return;
     if (p.minutes && !await confirmBox('重新產生？', '會蓋掉目前的歸納總結（包含你手動改過的地方）。', '重新產生')) return;
     const pr = progress(prog); await busyStart();
-    try { pr.set(0.1, '整理中（長的會議約 1～3 分鐘）…'); await makeMinutes(p); ta.value = p.minutes; await save(); pr.done('完成，請核對後再發布'); } catch (e) { pr.fail(e.message); } finally { busyEnd(); }
+    try { pr.set(0.1, '整理中（長的會議約 1～3 分鐘）…'); await makeMinutes(p); ta.value = p.minutes; await save(); drawMin(); pr.done('完成，請核對後再發布'); } catch (e) { pr.fail(e.message); } finally { busyEnd(); }
   };
-  const toBlocks = () => ta.value.split(/\n/).filter(x => x.trim()).map(l => l.startsWith('## ') ? { k: 'heading', runs: [{ t: l.slice(3), bold: true }] } : { k: 'text', runs: [{ t: l }] });
+  const toBlocks = () => minutesBlocks(ta.value);
   if (!fullText(p)) return body.append(needStep('還沒有逐字稿。請先完成第 2 步。', 'transcript'));
   body.append(
     stepCard('會議資料', '已知的先填，標頭會直接用；沒填的會從逐字稿判斷。日期用這場聚會的日期，會自動加上星期。貼上預定議程的話，會照議程的架構與標題填入記要，沒交通到的點標「未交通」。',
@@ -521,7 +546,11 @@ function tabMinutes(body) {
         f('agenda', '預定議程（選填，貼上純文字）', '例：\n壹 訓練中心\n貳 壯年班\n叁 感恩節特會豫備\n肆 2027國際華語特會豫備\n伍 其他', true, 8))),
     stepCard('產生歸納總結', '用最簡要的文字整理所有該記錄的項目：照會議進行順序分 壹、一、1.、a. 各層；決定的事標【決議】、交辦的事標【待辦：負責人／期限】；長篇交通保留較完整的段落。最後附待辦事項總表、重要日程、下次會議、數字摘要。逐字稿本身不會被改動。',
       h('button.btn.primary.big', { type: 'button', onclick: go }, p.minutes ? '重新產生' : '📝 產生歸納總結'), prog,
-      h('div.xlabel', null, '匯出'), exportBar(toBlocks, () => p.name + '－歸納總結')), ta);
+      h('div.xlabel', null, '匯出'), exportBar(toBlocks, () => p.name + '－歸納總結')),
+    h('h3.sec', null, '排版預覽'), preview,
+    h('details.card.helpbox', null, h('summary', null, h('b', null, '修改文字（改完會自動更新預覽與匯出）')),
+      h('p.hint', null, '「## 」開頭是小標；行首全形空白代表層級；表格的欄用「｜」分開。'), ta));
+  drawMin();
 }
 
 /* ================= 登入狀態 ================= */
@@ -605,13 +634,16 @@ function viewHelp() {
 }
 const HELP = `
 <h3>流程</h3>
+<p>先登入（Google 或 LINE），第一次登入要等管理者核准。第一次用可以先看首頁的「先看範例」，不必登入。</p>
+<p><b>聚會信息</b>（一位講者）共五步：</p>
 <ol>
-<li><b>新增一場聚會</b>：選「聚會信息」（一位講者）或「交通會議」（多人）。</li>
-<li><b>① 綱要</b>：上傳 PDF 或照片 → 辨識成文字 → 檢查修正 → 右邊即時排版（壹、一、1、a、i；經節出處暗紅色）。可勾「附經文」自動附上恢復本經文。</li>
-<li><b>② 錄音逐字稿</b>：選音檔（建議勾「本機壓縮切段」）→「一鍵跑完」。每一步都能檢視、對照上一步的差異、邊聽錄音邊修改。</li>
-<li><b>③ 合併</b>：自動把逐字稿放到念到的綱目點之下；對不準的點按「改起點」。</li>
-<li><b>④ 標註</b>：用透明螢光底色標出不同性質的段落。</li>
+<li><b>錄音</b>：首頁填名稱、選類型，按「🎧 選擇錄音檔，開始」。程式會在你的裝置上自動降噪、加強說話聲、壓成小檔，並切在語句停頓處。</li>
+<li><b>逐字稿</b>：按「▶ 開始轉成逐字稿」，依序做逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。每一步都能檢視、對照上一步的差異、邊聽錄音邊修改；宣讀的書報可「上網查原文」核對。</li>
+<li><b>綱要</b>：上傳綱要 PDF 或照片（也可直接貼文字）→ 檢查修正 → 即時照特會綱目排版（壹、一、1、a、i；經節出處暗紅色）。可勾「附上恢復本經文」。</li>
+<li><b>合併</b>：自動把逐字稿放到念到的綱目點之下；對不準的點按「改起點」。綱要黑、經文暗紅、逐字稿深藍。</li>
+<li><b>標註匯出</b>：用透明螢光底色標出重點，匯出 Word／PDF／TXT，或複製、分享。</li>
 </ol>
+<p><b>交通會議</b>（多人發言）共三步：錄音 → 逐字稿（自動分辨發言者，可改成真名）→ 歸納總結。歸納總結前可先填會議資料、貼上預定議程；產生後照 壹、一、1.、a. 分層，標出【決議】與【待辦：負責人／期限】，最後附待辦事項總表、重要日程、下次會議、數字摘要。下方有排版預覽，可直接修改文字。</p>
 <h3>為甚麼不會改掉講者的原句</h3>
 <ul>
 <li>去贅字：會顯示刪了甚麼（紅色刪除線），模型若多加了字會用綠色標出並提醒。</li>
@@ -621,12 +653,12 @@ const HELP = `
 </ul>
 <h3>長錄音</h3>
 <ul>
-<li>勾「本機壓縮切段」時，音檔在你的裝置上轉成語音專用格式（2 小時約 20～30MB）並切成每段約 25 分鐘，再上傳。處理到一半關掉也沒關係，再開會從沒做完的段落接續。</li>
+<li>勾「本機壓縮、切在語句停頓處」（預設已勾）時，音檔在你的裝置上轉成語音專用格式（2 小時約 20～30MB）並切成每段約 25 分鐘，再上傳。處理到一半關掉也沒關係，再開會從沒做完的段落接續。</li>
 <li>處理中請保持畫面開著（程式會盡量讓螢幕不關）。手機記憶體不足時，可改用電腦處理，或取消壓縮改傳整檔。</li>
 <li>錄音品質很差時：先用降噪工具處理再上傳，例如 Adobe Podcast「Enhance Speech」（網頁版，免費額度）、ElevenLabs Voice Isolator、開源的 Inworld Voice Isolator 或 ClearerVoice。只要前幾分鐘辨識結果明顯錯很多，就值得先處理。</li>
 </ul>
 <h3>錄音品質差或檔案太大</h3>
-<p>按首頁「🎧 一鍵處理錄音」選檔案就好：程式先擷取約 60 秒（開頭附近與中段）量出背景噪音、人聲大小、低頻嗡嗡聲，自動決定 AI 降噪強度、加強 3kHz 附近的說話頻段、把忽大忽小的音量拉平，再壓成小檔。處理前後各有 30 秒可試聽。全程在你的裝置上，不上傳。</p>
+<p>只想把錄音降噪、不做逐字稿：按上方「錄音降噪」→「🎧 一鍵處理錄音」選檔案就好：程式先擷取約 60 秒（開頭附近與中段）量出背景噪音、人聲大小、低頻嗡嗡聲，自動決定 AI 降噪強度、加強 3kHz 附近的說話頻段、把忽大忽小的音量拉平，再壓成小檔。處理前後各有 30 秒可試聽。全程在你的裝置上，不上傳。</p>
 <p>做逐字稿時會自動做同樣的處理，並把長錄音切在語句之間的停頓處（找每 25 分鐘附近最長的停頓），不會切在講話中間，所以不需要重疊。只有在附近完全沒有停頓時才硬切，這時下一段會往前重疊 3 秒，轉成文字後程式會自動去掉重複的字。</p>
 <h3>免費語音辨識（Groq）</h3>
 <p>管理者可以在後台把逐字辨識改用 Groq 的 Whisper（免費），去贅字、校正、分段等後面的步驟仍用 Gemini。Groq 不能分辨發言者，所以交通會議會自動改用 Gemini。Groq 免費額度用完時會停下來告訴你等多久，之後按「繼續轉成逐字稿」就從沒做完的段落接著做。</p>

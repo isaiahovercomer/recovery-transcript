@@ -6,16 +6,17 @@ const BASE = API + '/gemini';
 
 function auth() {
   const t = session.get();
-  if (!t) throw new Error('請先登入（右上角「帳號」）。');
+  if (!t) throw new Error('請先登入（右上角「登入」）。');
   return { Authorization: 'Bearer ' + t };
 }
 
 async function call(url, opts = {}, { retries = 3 } = {}) {
   let last;
+  const headers = { ...auth(), ...(opts.headers || {}) }; // 沒登入就立刻告知，不要當成網路錯誤重試
   for (let i = 0; i <= retries; i++) {
     let r;
     try {
-      r = await fetch(url, { ...opts, headers: { ...auth(), ...(opts.headers || {}) } });
+      r = await fetch(url, { ...opts, headers });
     } catch (e) { last = e; await sleep(1500 * (i + 1)); continue; }
     if (r.ok) return r;
     const body = await r.text().catch(() => '');

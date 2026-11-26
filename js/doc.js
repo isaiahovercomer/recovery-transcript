@@ -25,6 +25,27 @@ export function refRuns(text, base = {}) {
   return out;
 }
 
+/** 恢復本的補字（原文沒有、譯者補上的字）語料裏用 [ ] 標出；
+ *  顯示與匯出時去掉括號、改成斜體（純文字只去括號）。只處理經文段。 */
+const SUPPLIED_RE = /\[([^\[\]\n]{1,40})\]/g;
+const VERSE_KINDS = new Set(['verse', 'verses']);
+export function suppliedBlocks(blocks) {
+  return blocks.map(b => {
+    if (!VERSE_KINDS.has(b.k) || !b.runs.some(r => r.t.includes('['))) return b;
+    const runs = [];
+    for (const r of b.runs) {
+      let i = 0, m; SUPPLIED_RE.lastIndex = 0;
+      while ((m = SUPPLIED_RE.exec(r.t))) {
+        if (m.index > i) runs.push({ ...r, t: r.t.slice(i, m.index) });
+        runs.push({ ...r, t: m[1], italic: true });
+        i = m.index + m[0].length;
+      }
+      if (i < r.t.length || !runs.length) runs.push({ ...r, t: r.t.slice(i) });
+    }
+    return { ...b, runs };
+  });
+}
+
 /* ---------- 綱要標記文字 ⇄ blocks ---------- */
 const ZH_L1 = /^(拾?[壹貳參肆伍陸柒捌玖拾])[ 　]+/;
 const ZH_L2 = /^([一二三四五六七八九十]{1,3})[ 　]+/;
@@ -111,6 +132,39 @@ function quoteRuns(t, col) {
   return [{ t: m[1], color: col }, { t: m[2], color: col, italic: true }, { t: m[3], color: col }];
 }
 
+/* ---------- 會議歸納總結（純文字）→ blocks ---------- */
+// 「## 」＝小標；行首全形空白數＝層級；壹、／一、／1.／a. 當成標號；【決議】【待辦：…】上色；「A｜B｜C」＝表格列
+const MIN_LABEL = /^(拾?[壹貳參叁肆伍陸柒捌玖拾]{1,2}、|[一二三四五六七八九十]{1,3}、|\d{1,2}[.．]|[a-zａ-ｚ][.．])\s*/;
+const MIN_TAG = /【(決議|待辦[^】]*)】/g;
+function minuteRuns(text) {
+  const out = []; let i = 0, m; MIN_TAG.lastIndex = 0;
+  while ((m = MIN_TAG.exec(text))) {
+    if (m.index > i) out.push(...refRuns(text.slice(i, m.index)));
+    out.push({ t: m[0], bold: true, color: m[1] === '決議' ? '#8b1a1a' : '#9a5b00' });
+    i = m.index + m[0].length;
+  }
+  if (i < text.length) out.push(...refRuns(text.slice(i)));
+  return out;
+}
+export function minutesBlocks(src) {
+  const blocks = []; let first = true;
+  for (const raw of String(src || '').split('\n')) {
+    if (!raw.trim()) continue;
+    if (raw.startsWith('## ')) {
+      blocks.push(first ? { k: 'doctitle', runs: [{ t: raw.slice(3).trim() }] } : { k: 'heading', runs: [{ t: raw.slice(3).trim(), bold: true }] });
+      first = false; continue;
+    }
+    first = false;
+    const depth = (raw.match(/^[　 ]*/)[0].replace(/ {2}/g, '　').replace(/ /g, '').length);
+    const line = raw.trim();
+    const m = line.match(MIN_LABEL);
+    if (m) { blocks.push({ k: 'point', level: Math.min(5, depth + 1), label: m[1].trim(), runs: minuteRuns(line.slice(m[0].length)) }); continue; }
+    if (line.includes('｜')) { blocks.push({ k: 'text', runs: [{ t: line.split('｜').map(x => x.trim()).filter(Boolean).join('　｜　') }] }); continue; }
+    blocks.push({ k: 'text', runs: minuteRuns(line) });
+  }
+  return blocks;
+}
+
 /* ---------- 輸出：HTML ---------- */
 export function blocksToHtml(blocks, { highlight = null } = {}) {
   const run = r => {
@@ -123,7 +177,7 @@ export function blocksToHtml(blocks, { highlight = null } = {}) {
     if (r.u) h = `<u>${h}</u>`;
     return st.length ? `<span style="${st.join(';')}">${h}</span>` : h;
   };
-  return blocks.map((b, i) => {
+  return suppliedBlocks(blocks).map((b, i) => {
     const inner = b.runs.map(run).join('');
     const data = ` data-i="${i}"`;
     switch (b.k) {
@@ -148,10 +202,10 @@ export function blocksToHtml(blocks, { highlight = null } = {}) {
 export function blocksToText(blocks) {
   const tight = new Set(['point', 'verses', 'doctitle', 'subject', 'msgno', 'msgtitle', 'reading', 'text']);
   let out = '', prev = null;
-  for (const b of blocks) {
+  for (const b of suppliedBlocks(blocks)) {
     const t = b.runs.map(r => r.t).join('');
     let s;
-    if (b.k === 'point') s = '　'.repeat(b.level - 1) + b.label + (/[A-Za-z(]/.test(b.label) ? ' ' : '　') + t;
+    if (b.k === 'point') s = '　'.repeat(b.level - 1) + b.label + (/、$/.test(b.label) ? '' : /[A-Za-z(]/.test(b.label) ? ' ' : '　') + t;
     else if (b.k === 'verses') s = t.split('\n').map(x => '　'.repeat(b.level || 0) + x).join('\n');
     else if (['p', 'verse', 'quote', 'speaker'].includes(b.k)) s = '　'.repeat(b.level || 0) + t;
     else s = t;

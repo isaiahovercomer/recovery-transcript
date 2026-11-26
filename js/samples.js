@@ -1,8 +1,13 @@
+import { todayLocal } from './ui.js';
 // 「看範例」：兩場示範聚會（聚會信息、交通會議），內容為示範用的自擬文字，讓使用者先看到每一步與匯出的樣子
 // 經文取自恢復本（約十10、西三4、約六57、弗三17、加二20）
 import { projects } from './store.js';
+import { fullText } from './audio.js';
+import { transcriptUnits, sig } from './merge.js';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const SAMPLE_REV = 2; // 範例內容改了就加一，舊裝置上的範例會自動更新
+
+const today = () => todayLocal();
 
 const MSG_OUTLINE = `總題：範例特會
 第一篇
@@ -17,7 +22,7 @@ const MSG_OUTLINE = `總題：範例特會
 參　享受基督的結果，是活基督並彰顯祂—加二20。`;
 
 const V = {
-  j1010: '賊來了，無非是要偷竊、殺害、毀壞；我來了，是要叫羊得生命，並且得的更豐盛。（約十10）',
+  j1010: '賊來了，無非是要偷竊、殺害、毀壞；我來了，是要叫[羊]得生命，並且得的更豐盛。（約十10）',
   c34: '基督是我們的生命，祂顯現的時候，你們也要與祂一同顯現在榮耀裏。（西三4）',
   j657: '活的父怎樣差我來，我又因父活著，照樣，那喫我的人，也要因我活著。（約六57）',
   e317: '使基督藉著信，安家在你們心裏，叫你們在愛裏生根立基，（弗三17）',
@@ -114,15 +119,21 @@ const MTG_MINUTES = `## 範例照顧者事奉交通記要
 /** 建立（或打開已建立的）範例聚會，回傳 id */
 export async function openSample(kind) {
   const existing = (await projects.list()).find(p => p.sample === kind);
-  if (existing) return existing.id;
+  if (existing && existing.sampleRev === SAMPLE_REV) return existing.id;
   const isMsg = kind === 'message';
-  const p = await projects.create({ name: isMsg ? '範例：享受基督作我們的生命（聚會信息）' : '範例：照顧者事奉交通（交通會議）', type: kind, date: today() });
-  p.sample = kind;
+  const p = existing || await projects.create({ name: '', type: kind, date: today() });
+  p.name = isMsg ? '範例：享受基督作我們的生命（聚會信息）' : '範例：照顧者事奉交通（交通會議）';
+  p.sample = kind; p.sampleRev = SAMPLE_REV;
   if (isMsg) {
     p.outline = { text: MSG_OUTLINE, lang: 'zh', withVerses: true };
     p.audio = { name: '範例錄音.mp3', size: 14 * 1048576, duration: 1500, mode: 'chunks', note: '（範例）背景噪音低，已輕度降噪與加強人聲',
       cutInfo: ['12:31 停頓 1.4 秒處'], chunks: [{ i: 0, start: 0, dur: 751, overlap: 0, blobKey: null, file: null }, { i: 1, start: 751, dur: 749, overlap: 0, blobKey: null, file: null }] };
     p.stages = { raw: MSG_RAW, clean: MSG_CLEAN, correct: MSG_CORRECT, para: MSG_PARA };
+    // 第 5 步的示範標註（五種顏色各一處）
+    const pick = { '神永遠的經綸': 'def', '那靈就進到我們的靈裏': 'rev', '讓基督安家在我們心裏': 'exp', '就好像喫早餐一樣': 'app', '我們要天天享受祂': 'exh' };
+    const text = fullText(p); const tags = {};
+    for (const u of transcriptUnits(text)) if (!u.block) for (const [k, c] of Object.entries(pick)) if (u.t.includes(k) && !Object.values(tags).includes(c)) tags[u.sid] = c;
+    p.analysis = { tags, sig: sig(text), at: Date.now() };
   } else {
     p.audio = { name: '範例會議錄音.m4a', size: 9 * 1048576, duration: 900, mode: 'chunks', note: '（範例）', cutInfo: [], chunks: [{ i: 0, start: 0, dur: 900, overlap: 0, blobKey: null, file: null }] };
     p.stages = { raw: MTG_RAW, clean: MTG_PARA, correct: MTG_PARA, para: MTG_PARA };

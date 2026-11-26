@@ -85,3 +85,6 @@ export function fmtBytes(n) {
 export function fileToBase64(file) {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
 }
+
+/** 今天（本機時區）YYYY-MM-DD；toISOString 是國際標準時間，台灣半夜會變成前一天 */
+export const todayLocal = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };

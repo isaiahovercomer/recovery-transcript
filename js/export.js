@@ -1,5 +1,5 @@
 // 匯出：TXT、Word（.docx）、PDF（瀏覽器列印另存）、複製（含格式）、分享
-import { blocksToText, blocksToHtml } from './doc.js';
+import { blocksToText, blocksToHtml, suppliedBlocks } from './doc.js';
 import { settings } from './store.js';
 import { toast } from './ui.js';
 
@@ -41,7 +41,7 @@ export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
   const isEn = blocks.some(b => b.k === 'point' && /\./.test(b.label));
   const spacing = { line: 330, before: 0, after: 0 };
   const paras = [];
-  for (const b of blocks) {
+  for (const b of suppliedBlocks(blocks)) {
     const lv = b.level || 0;
     switch (b.k) {
       case 'doctitle': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 120 }, children: runs(b, { font: '微軟正黑體', size: 28, bold: true }) })); break;
@@ -62,8 +62,11 @@ export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
       }
       case 'verses': {
         const ts = TEXT_START[lv] || 2;
-        for (const line of b.runs.map(r => r.t).join('').split('\n'))
-          paras.push(new D.Paragraph({ indent: { left: Math.round(ts * CH) }, spacing, children: [new D.TextRun({ text: line, color: hex(s.colors.verse), font: font(s.fontBody), size: 21 })] }));
+        // 一行一節；補字（斜體）要保留，所以逐 run 切行
+        const lines = [[]];
+        for (const r of b.runs) r.t.split('\n').forEach((part, k) => { if (k) lines.push([]); if (part) lines[lines.length - 1].push({ ...r, t: part }); });
+        for (const line of lines)
+          paras.push(new D.Paragraph({ indent: { left: Math.round(ts * CH) }, spacing, children: line.map(r => new D.TextRun({ text: r.t, italics: !!r.italic, color: hex(s.colors.verse), font: font(s.fontBody), size: 21 })) }));
         break;
       }
       case 'heading': paras.push(new D.Paragraph({ spacing: { before: 160, after: 80 }, indent: { left: Math.round((TEXT_START[lv] || 0) * CH) }, children: runs(b, { bold: true }) })); break;
