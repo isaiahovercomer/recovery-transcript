@@ -2,7 +2,14 @@
 
 線上網址：<https://isaiahovercomer.github.io/recovery-transcript/>（可「安裝到手機主畫面」）
 
-純前端 PWA（GitHub Pages），不需要伺服器：使用者在「設定」貼上自己的 Gemini API 金鑰，金鑰與所有專案只存在自己裝置的瀏覽器（localStorage／IndexedDB）。
+前端是 PWA（GitHub Pages）；後端是 Cloudflare Worker（`worker/`）。使用者用 Google 或 LINE 登入（同一人可綁兩種），管理者在 `admin.html` 核准後才能用。Gemini／Groq／Claude 金鑰與模型都由管理者在後台設定，加密存在後端，前台拿不到；後端轉送 API 並依價格表估算費用，超過全體每月總上限就暫停。專案資料仍只存在使用者自己的瀏覽器（IndexedDB）。
+
+## 後端（worker/）
+
+- `wrangler.toml`：`GOOGLE_CLIENT_ID`、`LINE_CHANNEL_ID`、`LIFF_ID`、`ADMIN_EMAILS`（用這個 Google 帳號登入自動成為管理者）
+- 密鑰：`MASTER_KEY`（`wrangler secret put MASTER_KEY`，加密 API 金鑰用）
+- 資料表：`schema.sql`（D1 `recovery-transcript`）
+- 部署：`cd worker && npx wrangler deploy`
 
 ## 四個功能
 
@@ -48,4 +55,4 @@ js/groq.js     Groq 語音辨識（選用）  js/claude.js 書報搜尋（選用
 vendor/        docx、opencc-js、diff-match-patch、@ffmpeg/ffmpeg（各附授權）
 ```
 
-發新版：同步改 `js/app.js` 的 `VERSION`、`sw.js` 的 `VERSION`、`version.json`、`index.html` 頁尾。
+發新版：同步改 `js/version.js` 的 `VERSION`、`sw.js` 的 `VERSION`、`version.json`、`index.html` 頁尾。

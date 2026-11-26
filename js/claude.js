@@ -1,15 +1,16 @@
 // Claude API（書報原文搜尋）：只在指定網站搜尋（allowed_domains），並能讀取整頁內容（web_fetch）
 import { settings } from './store.js';
+import { API, session } from './auth.js';
 
-const URL_ = 'https://api.anthropic.com/v1/messages';
+const URL_ = API + '/claude/v1/messages'; // 經後端轉送，金鑰在後端
 const headers = () => {
-  const k = settings.get().anthropicKey;
-  if (!k) throw new Error('還沒有設定 Claude API 金鑰：請到「設定」貼上，或把書報搜尋改回 Gemini。');
-  return { 'x-api-key': k, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'anthropic-dangerous-direct-browser-access': 'true' };
+  if (!settings.get().anthropicKey) throw new Error('管理者還沒有設定 Claude 金鑰，書報搜尋會改用 Gemini。');
+  const t = session.get(); if (!t) throw new Error('請先登入。');
+  return { Authorization: 'Bearer ' + t, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' };
 };
 
 export async function testClaudeKey() {
-  const r = await fetch('https://api.anthropic.com/v1/models?limit=1', { headers: headers() });
+  const r = await fetch(API + '/claude/v1/models', { headers: headers() });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error?.message || 'HTTP ' + r.status);
   return true;
 }

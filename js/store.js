@@ -34,13 +34,30 @@ function merge(a, b) {
   return o;
 }
 
+// 金鑰與模型由管理者在後台設定；登入後從後端取得，蓋過本機設定（不存進 localStorage）
+const SERVER_KEYS = ['models', 'engine', 'groqModel', 'claudeModel', 'quoteEngine', 'quoteDomains'];
 export const settings = {
-  _c: null,
-  get() {
+  _c: null, _srv: null,
+  _local() {
     if (!this._c) { try { this._c = merge(DEFAULTS, JSON.parse(localStorage.getItem('rt.settings') || '{}')); } catch { this._c = merge(DEFAULTS, {}); } }
     return this._c;
   },
-  set(patch) { this._c = merge(this.get(), patch); try { localStorage.setItem('rt.settings', JSON.stringify(this._c)); } catch {} return this._c; },
+  get() {
+    const c = this._local();
+    if (!this._srv) return { ...c, apiKey: '', anthropicKey: '', groqKey: '' };
+    const o = { ...c };
+    for (const k of SERVER_KEYS) if (this._srv[k] != null) o[k] = this._srv[k];
+    const have = this._srv.have || {};
+    // 這三個欄位只表示「後端有沒有設定」，真正的金鑰不會到前台
+    o.apiKey = have.gemini ? 'server' : ''; o.anthropicKey = have.anthropic ? 'server' : ''; o.groqKey = have.groq ? 'server' : '';
+    if (o.engine === 'groq' && !have.groq) o.engine = 'transcribe';
+    return o;
+  },
+  applyServer(cfg) { this._srv = cfg || null; },
+  set(patch) {
+    const p = { ...patch }; for (const k of SERVER_KEYS) delete p[k];
+    this._c = merge(this._local(), p); try { localStorage.setItem('rt.settings', JSON.stringify(this._c)); } catch {} return this.get();
+  },
   defaults: DEFAULTS,
 };
 

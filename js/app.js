@@ -1,7 +1,7 @@
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
 import { h, toast, modal, confirmBox, promptBox, progress, busyStart, busyEnd, fmtBytes, fileToBase64 } from './ui.js';
 import { settings, projects, blobs } from './store.js';
-import { generateJSON, uploadFile, usage, testGeminiKey } from './gemini.js';
+import { generateJSON, uploadFile } from './gemini.js';
 import { P } from './prompts.js';
 import { outlineToMarkup, blocksToHtml, parseTranscript, HL } from './doc.js';
 import { exportBar } from './export.js';
@@ -12,8 +12,10 @@ import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
 import { viewTools } from './tools.js';
 import { quoteEngine } from './audio.js';
+import { loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink } from './auth.js';
 
-export const VERSION = '0.6.0';
+import { VERSION } from './version.js';
+export { VERSION };
 const main = () => document.getElementById('main');
 let current = null; // 目前開啟的專案（含 _wholeFile 等執行期資料）
 
@@ -51,7 +53,7 @@ async function viewHome() {
     location.hash = `#/p/${p.id}/audio`;
   }
   el.append(
-    !s.apiKey ? h('div.notice.warn', null, '第一次使用：請先到「設定」貼上 Gemini API 金鑰。', h('a', { href: '#/settings' }, '前往設定 →')) : null,
+    accountNotice(),
     h('section.card.startcard', null,
       h('div.startlogo', { 'aria-hidden': 'true' }),
       h('h1.pagetitle.m0', null, '開始整理一場聚會'),
@@ -195,10 +197,6 @@ function tabAudio(body, mode = 'audio') {
   const input = h('input', { type: 'file', accept: AUDIO_ACCEPT, hidden: true, onchange: () => pick(input.files[0]) });
   const compress = h('input', { type: 'checkbox', checked: true });
   const enhance = h('input', { type: 'checkbox', checked: true });
-  const engine = h('select.inp.sm', { onchange: () => settings.set({ engine: engine.value }) },
-    h('option', { value: 'transcribe', selected: s.engine === 'transcribe' }, '專用語音辨識（' + s.models.transcribe + '）'),
-    h('option', { value: 'llm', selected: s.engine === 'llm' }, 'Gemini 聽寫（' + s.models.analyze + '）'),
-    h('option', { value: 'groq', selected: s.engine === 'groq', disabled: !s.groqKey }, 'Groq 免費辨識（' + (s.groqModel || 'whisper-large-v3') + '）' + (s.groqKey ? '' : '－先到設定貼金鑰')));
   const prog = h('div'); const info = h('div.ainfo');
   const showInfo = () => {
     info.replaceChildren();
@@ -217,7 +215,6 @@ function tabAudio(body, mode = 'audio') {
     try {
       const cleaned = window.__pendingCleaned; window.__pendingCleaned = false;
       await prepareAudio(p, file, { compress: compress.checked, enhance: enhance.checked && !cleaned, onProgress: (v, t) => pr.set(v, t) });
-      if (!compress.checked && s.engine !== 'llm') { settings.set({ engine: 'llm' }); toast('未壓縮整檔只能用「Gemini 聽寫」，已自動切換'); }
       pr.done(`完成：${p.audio.chunks.length} 段。請按下面的「下一步：逐字稿」`); showInfo();
       setTimeout(() => route(), 1500);
     } catch (e) {
@@ -236,13 +233,12 @@ function tabAudio(body, mode = 'audio') {
       helpBox('進階設定與說明',
         h('div.opts', null,
           h('label.tog', null, enhance, ' 自動降噪與人聲加強'),
-          h('label.tog', null, compress, ' 本機壓縮、切在語句停頓處'),
-          h('label.fld.inline', null, h('span', null, '辨識引擎'), engine)),
+          h('label.tog', null, compress, ' 本機壓縮、切在語句停頓處')),
         h('ul.tl', null,
           h('li', null, '檔案在你的裝置上處理，2 小時約壓成 20～30MB 再上傳；第一次使用會下載音訊處理元件（約 31MB）。'),
           h('li', null, '每 25 分鐘附近找最長的停頓切開，不會切在講話中間；找不到停頓才硬切，並重疊 3 秒、轉文字後自動去掉重複。'),
           h('li', null, '取消「本機壓縮」會改成整檔上傳，只能用 Gemini 聽寫（手機記憶體不足時才需要）。'),
-          h('li', null, 'Groq 免費辨識：在設定貼上 Groq 金鑰後可選；速度快、不用錢，但不分辨發言者（交通會議會自動改用 Gemini），額度用完會停下來，稍後按「繼續」接著做。'))));
+          h('li', null, '語音辨識用哪個模型由管理者設定；交通會議一律用能分辨發言者的模型。'))));
     return;
   }
   // mode === 'transcript'
@@ -355,7 +351,7 @@ function tabAudio(body, mode = 'audio') {
     const draw = () => { wrap.replaceChildren(...qs.map((q, k) => quoteCard(q, k, draw))); };
     draw();
     await modal(`書報引用核對（${qs.length} 處）`, h('div', null,
-      h('p.hint', null, `AI 會在指定網站找已出版的原文（目前用 ${quoteEngine() === 'claude' ? 'Claude，只搜指定網站' : 'Gemini 的 Google 搜尋'}；可在「設定」更換）。找到後請對照，按「採用」才會放進逐字稿（書名用《》、內文『』斜體）。找不到時可以自己貼上原文。`), wrap));
+      h('p.hint', null, `AI 會在指定網站找已出版的原文（目前用 ${quoteEngine() === 'claude' ? 'Claude，只搜指定網站' : 'Gemini 的 Google 搜尋'}）。找到後請對照，按「採用」才會放進逐字稿（書名用《》、內文『』斜體）。找不到時可以自己貼上原文。`), wrap));
     rebuildQuoteStage(p); await save(); renderStages();
   }
   function quoteCard(q, k, redraw) {
@@ -507,6 +503,45 @@ function tabMinutes(body) {
     h('div.xlabel', null, '匯出'), exportBar(toBlocks, () => p.name + '－會議記錄')), ta);
 }
 
+/* ================= 登入狀態 ================= */
+const PROVIDER_NAME = { google: 'Google', line: 'LINE' };
+/** 首頁最上面：沒登入、待核准、停用、額度用完時的提示 */
+function accountNotice() {
+  const u = currentUser();
+  if (!u) return h('div.notice.warn', null, '請先登入（Google 或 LINE），管理者核准後就能使用。', h('a', { href: '#/settings' }, '登入 →'));
+  if (u.status === 'pending') return h('div.notice.warn', null, `${u.name}，已收到你的申請，等待管理者核准後就能使用。`, h('a', { href: '#/settings', onclick: e => { e.preventDefault(); loadMe(true).then(route); } }, '重新檢查'));
+  if (u.status === 'disabled') return h('div.notice.warn', null, '你的帳號已被停用，請聯絡管理者。');
+  if (u.quota && u.quota.paused) return h('div.notice.warn', null, '本月的總額度已用完，暫時不能處理新的錄音與綱要，請聯絡管理者。');
+  return null;
+}
+function loginButtons({ link = false } = {}) {
+  const gBox = h('div.gbtn');
+  const done = me => { toast(link ? '已綁定' : `歡迎，${me.name}`); route(); };
+  const fail = e => toast((link ? '綁定' : '登入') + '失敗：' + e.message, 'err');
+  googleButton(gBox, { link, text: link ? 'continue_with' : 'signin_with', onDone: done, onError: fail }).catch(fail);
+  const lineBtn = h('button.btn.line', { type: 'button', onclick: async () => { try { const me = await lineLogin({ link }); if (me) done(me); } catch (e) { fail(e); } } }, link ? '綁定 LINE 帳號' : '用 LINE 登入');
+  return h('div.loginrow', null, gBox, lineBtn);
+}
+function accountCard() {
+  const u = currentUser();
+  if (!u) return h('div.card', null, h('h2.sec.m0', null, '登入'),
+    h('p.hint', null, '用 Google 或 LINE 登入。第一次登入後要等管理者核准；之後在任何裝置登入同一個帳號都能用，不必貼金鑰、也不必選模型。'),
+    loginButtons());
+  const st = { approved: h('span.chip.ok', null, '已核准'), pending: h('span.chip', null, '等待核准'), disabled: h('span.chip', null, '已停用') }[u.status];
+  const linked = new Set(u.identities.map(i => i.provider));
+  const missing = ['google', 'line'].filter(p => !linked.has(p));
+  return h('div.card', null, h('h2.sec.m0', null, '我的帳號'),
+    h('div.row.wrap', null, u.picture ? h('img.avatar', { src: u.picture, alt: '', referrerpolicy: 'no-referrer' }) : null, h('b', null, u.name), st, u.role === 'admin' ? h('span.chip.ok', null, '管理者') : null),
+    h('ul.tl', null, u.identities.map(i => h('li', null, `${PROVIDER_NAME[i.provider] || i.provider}：${i.name || ''}${i.email ? '（' + i.email + '）' : ''}　`,
+      u.identities.length > 1 ? h('button.link', { type: 'button', onclick: async () => { if (await confirmBox('解除綁定？', `之後就不能用 ${PROVIDER_NAME[i.provider]} 登入這個帳號。`, '解除')) { try { await unlink(i.provider); route(); } catch (e) { toast(e.message, 'err'); } } } }, '解除綁定') : null))),
+    missing.length ? h('div', null, h('p.hint', null, `把 ${missing.map(p => PROVIDER_NAME[p]).join('、')} 帳號也綁上來，之後用哪一個登入都是同一個人：`), loginButtons({ link: true })) : null,
+    u.status === 'pending' ? h('p.hint', null, '已送出申請，管理者核准後就能使用。', h('button.link', { type: 'button', onclick: () => loadMe(true).then(route) }, '重新檢查')) : null,
+    u.quota && u.status === 'approved' ? h('p.hint', null, `本月全體額度已用 ${u.quota.percent}%`) : null,
+    h('div.row.wrap', null,
+      u.role === 'admin' ? h('a.btn.primary', { href: 'admin.html' }, '開啟管理後台') : null,
+      h('button.btn.sm', { type: 'button', onclick: async () => { await logout(); route(); } }, '登出')));
+}
+
 /* ================= 設定 ================= */
 function viewSettings() {
   const s = settings.get(); const el = main(); el.replaceChildren();
@@ -524,51 +559,10 @@ function viewSettings() {
     if (opts.type === 'checkbox') e.checked = get();
     return e;
   };
-  const key = inp('apiKey', { type: 'password', ph: 'AIza…' });
-  const u = usage.get();
   el.append(
     h('h1.pagetitle', null, '設定'),
-    h('div.card', null, h('h2.sec.m0', null, 'Gemini API 金鑰（必填）'),
-      h('ol.keysteps', null,
-        h('li', null, '按下面的按鈕，用你的 Google 帳號登入 Google AI Studio。'),
-        h('li', null, '在「API 金鑰（API keys）」頁按「建立 API 金鑰（Create API key）」，選一個專案（沒有就讓它自動建立）。'),
-        h('li', null, '要用 Gemini 4 Neon，同一頁按「設定帳單（Set up billing）」綁定付款方式。'),
-        h('li', null, '在金鑰旁按「複製」，回到這裏貼進下面的欄位，再按「測試」。')),
-      h('a.btn.sm', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, '開啟 Google AI Studio 金鑰頁 ↗'),
-      fld('金鑰', key, '只存在這台裝置的瀏覽器，不會傳到這個網站或任何人。每台裝置要各貼一次。'),
-      h('button.btn.sm', { type: 'button', onclick: async e => { e.target.disabled = true; try { await testGeminiKey(); toast('Gemini 金鑰可以用'); } catch (er) { toast('金鑰有問題：' + er.message, 'err'); } e.target.disabled = false; } }, '測試'),
-      h('p.hint', null, '付費方案的資料不會被拿去訓練模型；交通會議等內部錄音請用付費金鑰。')),
-    h('div.card', null, h('h2.sec.m0', null, '書報原文搜尋'),
-      fld('用哪個模型搜尋', inp('quoteEngine', { options: [['auto', '自動（有 Claude 金鑰就用 Claude）'], ['claude', 'Claude：只在下列網站搜尋並讀整頁（建議）'], ['gemini', 'Gemini：Google 搜尋（無法限定網站）']] })),
-      fld('只搜這些網站（每行一個網域）', (() => { const t = h('textarea.inp', { rows: 4, value: s.quoteDomains }); t.onchange = () => { settings.set({ quoteDomains: t.value }); toast('已儲存'); }; return t; })()),
-      fld('Claude API 金鑰（選填，sk-ant- 開頭）', inp('anthropicKey', { type: 'password', ph: 'sk-ant-…' }),
-        'Claude 網頁版的訂閱不含 API，需要在 Claude Console 另外儲值。'),
-      h('div.row.wrap', null,
-        h('a.btn.sm', { href: 'https://platform.claude.com/settings/keys', target: '_blank', rel: 'noopener' }, '開啟 Claude Console 金鑰頁 ↗'),
-        h('button.btn.sm', { type: 'button', onclick: async e => { e.target.disabled = true; try { const { testClaudeKey } = await import('./claude.js'); await testClaudeKey(); toast('Claude 金鑰可以用'); } catch (er) { toast('金鑰有問題：' + er.message, 'err'); } e.target.disabled = false; } }, '測試')),
-      fld('Claude 模型', inp('claudeModel'))),
-    h('div.card', null, h('h2.sec.m0', null, 'Groq 免費語音辨識（選填）'),
-      h('p.hint', null, '只負責「逐字辨識」這一步（Whisper large-v3），其他步驟仍用 Gemini。免費、速度快，適合聚會信息；交通會議要分辨發言者，會自動改用 Gemini。'),
-      h('ol.keysteps', null,
-        h('li', null, '按下面的按鈕，用 Google 帳號或 email 登入 GroqCloud（不必綁卡）。'),
-        h('li', null, '在「API Keys」頁按「Create API Key」，取個名字後按「Submit」。'),
-        h('li', null, '金鑰只會顯示一次：馬上按「Copy」，回到這裏貼進下面的欄位，再按「測試」。'),
-        h('li', null, '到「錄音」的進階設定，把辨識引擎選成「Groq 免費辨識」。')),
-      h('div.row.wrap', null,
-        h('a.btn.sm', { href: 'https://console.groq.com/keys', target: '_blank', rel: 'noopener' }, '開啟 Groq 金鑰頁 ↗'),
-        h('button.btn.sm', { type: 'button', onclick: async e => { e.target.disabled = true; try { const { testGroqKey } = await import('./groq.js'); await testGroqKey(); toast('Groq 金鑰可以用'); } catch (er) { toast('金鑰有問題：' + er.message, 'err'); } e.target.disabled = false; } }, '測試')),
-      fld('Groq API 金鑰（gsk_ 開頭）', inp('groqKey', { type: 'password', ph: 'gsk_…' }), '只存在這台裝置的瀏覽器。免費方案每小時、每天可辨識的錄音長度有限，長錄音可能要分次做。'),
-      fld('Groq 模型', inp('groqModel', { options: [['whisper-large-v3', 'whisper-large-v3（較準，建議）'], ['whisper-large-v3-turbo', 'whisper-large-v3-turbo（較快）']] })),
-      fld('逐字辨識引擎', inp('engine', { options: [['transcribe', 'Gemini 專用語音辨識'], ['llm', 'Gemini 聽寫'], ['groq', 'Groq 免費辨識（需上面金鑰）']] }))),
-    h('div.card', null, h('h2.sec.m0', null, '模型組合'),
-      h('p.hint', null, '一鍵套用；套用後下面的模型名稱也可以個別再改。'),
-      h('div.row.wrap', null,
-        h('button.btn.sm', { type: 'button', onclick: () => applyPreset('best') }, '品質優先（預設、建議）'),
-        h('button.btn.sm', { type: 'button', onclick: () => applyPreset('free') }, '免費試用（Gemini 3.8 Flash）')),
-      h('p.hint', null, '免費方案不必綁卡，但每分鐘／每天次數有限，長錄音可能要分幾天做；而且送出的內容可能被 Google 用來改進產品，內部交通會議請用付費方案。')),
-    h('div.card', null, h('h2.sec.m0', null, '模型（日後 Google 改版可直接改名稱）'),
-      fld('綱要 OCR', inp('models.ocr')), fld('語音辨識', inp('models.transcribe'), '專用轉錄模型：每次最多 1 小時（會議分辨發言者時 30 分鐘）'),
-      fld('簡單工作（去贅字、分段）', inp('models.light')), fld('困難工作（校正、引用、翻譯、標註、Gemini 聽寫）', inp('models.analyze')),
+    accountCard(),
+    h('div.card', null, h('h2.sec.m0', null, '錄音'),
       fld('每段長度（分鐘）', inp('chunkMin', { type: 'number' }), '會議模式建議 ≤ 25 分鐘'),
       fld('自訂詞彙（人名、地名、書名，每行一個）', (() => { const t = h('textarea.inp', { rows: 3, value: s.vocabExtra }); t.onchange = () => { settings.set({ vocabExtra: t.value }); toast('已儲存'); }; return t; })())),
     h('div.card', null, h('h2.sec.m0', null, '用字與格式'),
@@ -579,23 +573,7 @@ function viewSettings() {
       fld('內文中文字型（Word）', inp('fontBody'), '官方綱目用華康中明體；沒有安裝時 Word 會自動替代'),
       fld('標題字型（Word）', inp('fontTitle')),
       fld('逐字稿顏色', inp('colors.transcript', { type: 'color' })), fld('經文顏色', inp('colors.verse', { type: 'color' }))),
-    h('div.card', null, h('h2.sec.m0', null, '這台裝置的用量（估算）'),
-      Object.keys(u).length ? h('table.tbl', null, h('tr', null, h('th', null, '模型'), h('th', null, '呼叫'), h('th', null, '輸入 tokens'), h('th', null, '輸出 tokens')),
-        Object.entries(u).map(([m, v]) => h('tr', null, h('td', null, m), h('td', null, v.calls), h('td', null, v.in.toLocaleString()), h('td', null, v.out.toLocaleString()))))
-        : h('p.hint', null, '還沒有用量。'),
-      h('p.hint', null, '參考：音訊約每秒 32 tokens，2 小時錄音約 23 萬 tokens 輸入。實際費用以 Google 帳單為準。'),
-      h('button.btn.sm', { type: 'button', onclick: () => { usage.reset(); route(); } }, '歸零')),
   );
-}
-
-const PRESETS = {
-  best: { models: { ocr: 'gemini-4-neon', transcribe: 'gemini-3.5-transcribe', light: 'gemini-4-hydrogen', analyze: 'gemini-4-neon' }, engine: 'transcribe' },
-  free: { models: { ocr: 'gemini-3.8-flash', transcribe: 'gemini-3.5-transcribe', light: 'gemini-3.5-flash-lite', analyze: 'gemini-3.8-flash' }, engine: 'llm', quoteEngine: 'gemini' },
-};
-function applyPreset(k) {
-  const patch = { ...PRESETS[k] };
-  if (k === 'free' && settings.get().groqKey) patch.engine = 'groq'; // 有 Groq 金鑰時，逐字辨識改用免費的 Groq
-  settings.set(patch); toast(k === 'free' ? (patch.engine === 'groq' ? '已套用免費組合（逐字辨識用 Groq）' : '已套用免費組合') : '已套用品質優先組合'); route();
 }
 
 /* ================= 使用說明 ================= */
@@ -629,9 +607,9 @@ const HELP = `
 <p>按首頁「🎧 一鍵處理錄音」選檔案就好：程式先擷取約 60 秒（開頭附近與中段）量出背景噪音、人聲大小、低頻嗡嗡聲，自動決定 AI 降噪強度、加強 3kHz 附近的說話頻段、把忽大忽小的音量拉平，再壓成小檔。處理前後各有 30 秒可試聽。全程在你的裝置上，不上傳。</p>
 <p>做逐字稿時會自動做同樣的處理，並把長錄音切在語句之間的停頓處（找每 25 分鐘附近最長的停頓），不會切在講話中間，所以不需要重疊。只有在附近完全沒有停頓時才硬切，這時下一段會往前重疊 3 秒，轉成文字後程式會自動去掉重複的字。</p>
 <h3>免費語音辨識（Groq）</h3>
-<p>在「設定」貼上 Groq API 金鑰（免費、不必綁卡），再把辨識引擎選成「Groq 免費辨識」，逐字辨識這一步就改用 Groq 的 Whisper，不花 Gemini 的費用；去贅字、校正、分段等後面的步驟仍用 Gemini。Groq 不能分辨發言者，所以交通會議會自動改用 Gemini。免費額度用完時會停下來告訴你等多久，之後按「繼續轉成逐字稿」就從沒做完的段落接著做。</p>
+<p>管理者可以在後台把逐字辨識改用 Groq 的 Whisper（免費），去贅字、校正、分段等後面的步驟仍用 Gemini。Groq 不能分辨發言者，所以交通會議會自動改用 Gemini。Groq 免費額度用完時會停下來告訴你等多久，之後按「繼續轉成逐字稿」就從沒做完的段落接著做。</p>
 <h3>書報原文搜尋</h3>
-<p>Gemini 的 Google 搜尋無法限定網站；若在「設定」填上 Claude API 金鑰，會改用 Claude 只在你指定的網站（lsmchinese.org、bibleread.online、bibletool.online…）搜尋並讀取整頁，逐字抄出原文。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
+<p>Gemini 的 Google 搜尋無法限定網站；管理者設定了 Claude 金鑰時，會改用 Claude 只在你指定的網站（lsmchinese.org、bibleread.online、bibletool.online…）搜尋並讀取整頁，逐字抄出原文。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
 <h3>資料與隱私</h3>
 <ul>
 <li>所有專案存在這台裝置的瀏覽器裏，不會上傳到這個網站。音訊與文字只送到 Google Gemini 處理（選用 Groq 時，逐字辨識的音訊送到 Groq；選用 Claude 時，書報搜尋送到 Anthropic）。</li>
@@ -644,7 +622,12 @@ const HELP = `
 /* ================= 啟動 ================= */
 setupInstall();
 document.getElementById('ver').textContent = 'v' + VERSION;
-route();
+onAuthChange(() => { const a = document.getElementById('navAccount'); if (a) { const u = currentUser(); a.textContent = u ? (u.status === 'approved' ? '設定' : '設定（待核准）') : '登入'; } });
+(async () => {
+  try { await resumeLineLogin(); } catch (e) { toast('LINE 登入失敗：' + e.message, 'err'); }
+  try { await loadMe(); } catch (e) { toast('連不上伺服器：' + e.message, 'err'); }
+  route();
+})();
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then(reg => {
     reg.addEventListener('updatefound', () => {

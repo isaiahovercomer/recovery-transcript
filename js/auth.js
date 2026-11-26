@@ -1,0 +1,113 @@
+// 登入（Google／LINE）與後端呼叫；金鑰與模型都在後端，由管理者設定
+import { settings } from './store.js';
+
+export const API = 'https://recovery-transcript-api.isaiah-overcomer.workers.dev';
+const SKEY = 'rt.session';
+
+export const session = {
+  get() { try { return localStorage.getItem(SKEY) || ''; } catch { return ''; } },
+  set(t) { try { t ? localStorage.setItem(SKEY, t) : localStorage.removeItem(SKEY); } catch {} },
+};
+export const authHeader = () => { const t = session.get(); return t ? { Authorization: 'Bearer ' + t } : {}; };
+
+export async function api(path, { method = 'GET', body } = {}) {
+  const r = await fetch(API + path, {
+    method, headers: { ...authHeader(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error((d.error && d.error.message) || 'HTTP ' + r.status); e.status = r.status; e.code = d.error && d.error.code; throw e; }
+  return d;
+}
+
+/* ---------- 目前使用者 ---------- */
+let _me = null, _mePromise = null;
+const listeners = new Set();
+export const onAuthChange = fn => listeners.add(fn);
+function setMe(me) {
+  _me = me;
+  settings.applyServer(me && me.config ? me.config : null);
+  listeners.forEach(fn => { try { fn(me); } catch {} });
+}
+export const currentUser = () => _me;
+export async function loadMe(force = false) {
+  if (!session.get()) { setMe(null); return null; }
+  if (_mePromise && !force) return _mePromise;
+  _mePromise = api('/me').then(me => { setMe(me); return me; }).catch(e => {
+    if (e.status === 401) { session.set(''); setMe(null); return null; }
+    throw e;
+  }).finally(() => { setTimeout(() => { _mePromise = null; }, 0); });
+  return _mePromise;
+}
+
+let _pub = null;
+export const publicConfig = () => (_pub = _pub || fetch(API + '/public-config').then(r => r.json()));
+
+async function exchange(provider, token, link) {
+  const d = await api('/auth/login', { method: 'POST', body: { provider, token, link: !!link } });
+  if (d.token) session.set(d.token);
+  setMe(d.me);
+  return d.me;
+}
+
+export async function logout() {
+  try { await api('/auth/logout', { method: 'POST' }); } catch {}
+  session.set(''); setMe(null);
+}
+export async function unlink(provider) { setMe(await api('/me/unlink', { method: 'POST', body: { provider } })); }
+
+/* ---------- Google（Google Identity Services） ---------- */
+let _gis = null;
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = true; s.onload = res; s.onerror = () => rej(new Error('載入失敗：' + src)); document.head.appendChild(s); });
+}
+/** 在 el 裏放 Google 登入按鈕；link=true 表示綁定到目前帳號 */
+export async function googleButton(el, { link = false, text = 'signin_with', onDone, onError } = {}) {
+  const { googleClientId } = await publicConfig();
+  if (!googleClientId) { el.textContent = '（Google 登入尚未設定）'; return; }
+  _gis = _gis || loadScript('https://accounts.google.com/gsi/client');
+  await _gis;
+  google.accounts.id.initialize({
+    client_id: googleClientId, ux_mode: 'popup', auto_select: false,
+    callback: async r => { try { const me = await exchange('google', r.credential, link); onDone && onDone(me); } catch (e) { onError && onError(e); } },
+  });
+  google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', text, locale: 'zh-TW', width: 260 });
+}
+
+/* ---------- LINE（LIFF，可在一般瀏覽器用） ---------- */
+const LKEY = 'rt.lineIntent';
+let _liff = null;
+async function liffReady() {
+  const { liffId } = await publicConfig();
+  if (!liffId) throw new Error('LINE 登入尚未設定');
+  _liff = _liff || loadScript('https://static.line-scdn.net/liff/edge/2/sdk.js').then(() => liff.init({ liffId }));
+  await _liff;
+  return liff;
+}
+export async function lineLogin({ link = false } = {}) {
+  try { sessionStorage.setItem(LKEY, JSON.stringify({ link, back: location.hash || '#/' })); } catch {}
+  const L = await liffReady();
+  if (!L.isLoggedIn()) { L.login({ redirectUri: location.origin + location.pathname }); return null; } // 會離開頁面，回來後由 resumeLineLogin 接續
+  return finishLine(L, link);
+}
+async function finishLine(L, link) {
+  const token = L.getIDToken();
+  if (!token) throw new Error('LINE 沒有回傳身分（請確認 LIFF 有 openid 權限）');
+  try { sessionStorage.removeItem(LKEY); } catch {}
+  return exchange('line', token, link);
+}
+/** 頁面載入時呼叫：LINE 登入後跳回來就接著完成登入 */
+export async function resumeLineLogin() {
+  let intent = null;
+  try { intent = JSON.parse(sessionStorage.getItem(LKEY) || 'null'); } catch {}
+  const inLine = /Line\//i.test(navigator.userAgent);
+  const fromLiff = /[?&](code|liff\.state|liffClientId)=/.test(location.search);
+  if (!intent && !fromLiff && !(inLine && !session.get())) return null;
+  try {
+    const L = await liffReady();
+    if (!L.isLoggedIn()) return null;
+    const me = await finishLine(L, intent ? intent.link : false);
+    if (location.search) history.replaceState(null, '', location.pathname + (intent && intent.back || location.hash || ''));
+    return me;
+  } catch (e) { try { sessionStorage.removeItem(LKEY); } catch {} throw e; }
+}

@@ -1,12 +1,13 @@
-// Gemini API（瀏覽器直接呼叫；金鑰只存在本機）
+// Gemini API：經後端轉送（金鑰只在後端，由管理者設定）
 import { settings } from './store.js';
+import { API, session } from './auth.js';
 
-const BASE = 'https://generativelanguage.googleapis.com';
+const BASE = API + '/gemini';
 
-function key() {
-  const k = settings.get().apiKey;
-  if (!k) throw new Error('還沒有設定 Gemini API 金鑰：請到「設定」貼上金鑰。');
-  return k;
+function auth() {
+  const t = session.get();
+  if (!t) throw new Error('請先登入（右上角「帳號」）。');
+  return { Authorization: 'Bearer ' + t };
 }
 
 async function call(url, opts = {}, { retries = 3 } = {}) {
@@ -14,13 +15,13 @@ async function call(url, opts = {}, { retries = 3 } = {}) {
   for (let i = 0; i <= retries; i++) {
     let r;
     try {
-      r = await fetch(url, { ...opts, headers: { 'x-goog-api-key': key(), ...(opts.headers || {}) } });
+      r = await fetch(url, { ...opts, headers: { ...auth(), ...(opts.headers || {}) } });
     } catch (e) { last = e; await sleep(1500 * (i + 1)); continue; }
     if (r.ok) return r;
     const body = await r.text().catch(() => '');
     let msg = body;
     try { msg = JSON.parse(body).error.message; } catch {}
-    last = new Error(`Gemini ${r.status}：${msg.slice(0, 400)}`);
+    last = new Error(r.status === 401 || r.status === 402 || r.status === 403 ? msg.slice(0, 300) : `Gemini ${r.status}：${msg.slice(0, 400)}`);
     last.status = r.status;
     if (r.status === 429 || r.status >= 500) { await sleep(4000 * (i + 1)); continue; }
     throw last;

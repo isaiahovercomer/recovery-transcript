@@ -1,0 +1,22 @@
+name = "recovery-transcript-api"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGINS = "https://isaiahovercomer.github.io"
+ADMIN_EMAILS = "isaiah.overcomer@gmail.com"
+GOOGLE_CLIENT_ID = ""
+LINE_CHANNEL_ID = ""
+LIFF_ID = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "recovery-transcript"
+database_id = "TO_BE_FILLED"
+
+[triggers]
+crons = ["17 19 * * *"]
+
+# 密鑰（不放在這裏）：MASTER_KEY（加密金鑰用，wrangler secret put MASTER_KEY）
+# Gemini／Groq／Claude 金鑰由管理後台貼上，加密存在 D1

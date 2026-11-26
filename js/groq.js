@@ -1,13 +1,14 @@
 // Groq 語音辨識（Whisper，OpenAI 相容端點）：免費金鑰即可使用，速度快；不分辨發言者
 import { settings } from './store.js';
+import { API, session } from './auth.js';
 
-const BASE = 'https://api.groq.com/openai/v1';
+const BASE = API + '/groq'; // 經後端轉送，金鑰在後端
 export const GROQ_MAX_BYTES = 25 * 1024 * 1024; // 免費方案每個檔案上限 25MB（壓縮後 25 分鐘約 4MB）
 
 function key() {
-  const k = settings.get().groqKey;
-  if (!k) throw new Error('還沒有設定 Groq API 金鑰：請到「設定」貼上，或把辨識引擎改回 Gemini。');
-  return k;
+  if (!settings.get().groqKey) throw new Error('管理者還沒有設定 Groq 金鑰。');
+  const t = session.get(); if (!t) throw new Error('請先登入。');
+  return t;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
