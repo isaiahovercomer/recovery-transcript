@@ -66,6 +66,11 @@ export async function uploadFile(blob, { mime, name = 'upload', onProgress, sign
   return { uri: file.uri, name: file.name, mime: file.mimeType || mime, expires: file.expirationTime };
 }
 
+export async function testGeminiKey() {
+  await call(`${BASE}/v1beta/models?pageSize=1`, {}, { retries: 0 });
+  return true;
+}
+
 export async function fileAlive(name) {
   try { const f = await (await call(`${BASE}/v1beta/${name}`, {}, { retries: 0 })).json(); return f.state === 'ACTIVE'; }
   catch { return false; }

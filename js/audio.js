@@ -43,7 +43,7 @@ export function audioDuration(file) {
 
 /* ---------- ffmpeg.wasm：轉單聲道 16kHz Opus（2 小時約 20～30MB）並切段 ---------- */
 let _ff = null;
-async function ffmpeg(onLog) {
+export async function ffmpeg(onLog) {
   if (_ff) return _ff;
   const { FFmpeg } = await import('../vendor/ffmpeg/index.js');
   const { toBlobURL } = await import('../vendor/ffmpeg-util/index.js');
@@ -71,13 +71,14 @@ export async function prepareAudio(p, file, { compress = true, onProgress = () =
   if (compress) {
     const ff = await ffmpeg(t => onProgress(0, t));
     let total = duration || 1;
-    ff.on('progress', ({ time }) => { if (time > 0) onProgress(Math.min(0.99, time / 1e6 / total), `本機壓縮中… ${fmtTime(time / 1e6)} / ${fmtTime(total)}`); });
+    const onP = ({ time }) => { if (time > 0) onProgress(Math.min(0.99, time / 1e6 / total), `本機壓縮中… ${fmtTime(time / 1e6)} / ${fmtTime(total)}`); };
+    ff.on('progress', onP);
     try { await ff.createDir('/in'); } catch {}
     await ff.mount('WORKERFS', { files: [file] }, '/in');
     try {
       await ff.exec(['-i', `/in/${file.name}`, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '20k', '-application', 'voip',
         '-f', 'segment', '-segment_time', String(chunkSec), '-reset_timestamps', '1', '/seg_%03d.ogg']);
-    } finally { try { await ff.unmount('/in'); } catch {} }
+    } finally { ff.off('progress', onP); try { await ff.unmount('/in'); } catch {} }
     const names = (await ff.listDir('/')).map(e => e.name).filter(n => /^seg_\d+\.ogg$/.test(n)).sort();
     if (!names.length) throw new Error('壓縮失敗：沒有產生任何音訊片段（檔案格式可能不支援）。');
     const chunks = [];
@@ -226,11 +227,26 @@ export async function stagePara(p, i) {
 }
 
 /* ---------- ⑤ 書報引用核對（上網找已出版原文；由使用者決定採用） ---------- */
+export const quoteDomains = () => settings.get().quoteDomains.split(/[\s,，、]+/).map(x => x.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean);
+export const quoteEngine = () => { const s = settings.get(); return s.quoteEngine === 'auto' ? (s.anthropicKey ? 'claude' : 'gemini') : s.quoteEngine; };
 export async function findQuote(q) {
-  const { text, sources } = await generate([{ text: P.findQuote(q) }], { model: settings.get().models.analyze, search: true, thinking: 'medium' });
+  const domains = quoteDomains();
+  const engine = quoteEngine();
+  let text, sources;
+  if (engine === 'claude') {
+    const { claudeSearch } = await import('./claude.js');
+    ({ text, sources } = await claudeSearch(P.findQuote(q, domains), { domains }));
+  } else {
+    ({ text, sources } = await generate([{ text: P.findQuote(q, domains) }], { model: settings.get().models.analyze, search: true, thinking: 'medium' }));
+  }
   let d = {};
   try { d = JSON.parse(text.match(/\{[\s\S]*\}/)[0]); } catch { d = { found: false }; }
-  q.result = { ...d, sources }; q.status = d.found && d.text ? 'found' : 'notfound';
+  // 來源不在指定網站：降低可信度並提醒
+  const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+  const okHost = u => domains.some(dm => host(u) === dm || host(u).endsWith('.' + dm));
+  if (d.url && !/vertexaisearch/.test(d.url) && !okHost(d.url)) { d.offsite = true; d.confidence = Math.min(d.confidence ?? 0.5, 0.4); }
+  q.result = { ...d, engine, sources: (sources || []).filter(s => engine === 'claude' || okHost(s.uri) || domains.some(dm => (s.title || '').includes(dm))) };
+  q.status = d.found && d.text ? 'found' : 'notfound';
   return q;
 }
 export function quoteBlock(q, text) {

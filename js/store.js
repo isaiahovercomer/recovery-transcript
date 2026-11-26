@@ -1,6 +1,10 @@
 // 設定（localStorage）與聚會專案（IndexedDB）
 const DEFAULTS = {
   apiKey: '',
+  anthropicKey: '',
+  claudeModel: 'claude-sonnet-5-5',
+  quoteEngine: 'auto',            // auto（有 Claude 金鑰就用 Claude）| claude | gemini
+  quoteDomains: 'lsmchinese.org\nbibleread.online\nbibletool.online\nministrybooks.org',
   models: {
     ocr: 'gemini-4-neon',          // 綱要 OCR：版面、層級要準
     transcribe: 'gemini-3.5-transcribe', // 專用語音轉文字

@@ -233,3 +233,20 @@ ins { color: var(--ok); background: rgba(43, 122, 68, .1); text-decoration: none
   #print-root .d-pt, #print-root .d-p { break-inside: avoid-page; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* v0.2.0：本機工具、金鑰步驟 */
+.sechead { justify-content: space-between; margin: 26px 0 4px; }
+.sechead .sec { margin: 0; }
+.fcard.tool h3 { margin-bottom: 6px; }
+.tl { margin: 0; padding-left: 18px; font-size: 14px; color: var(--fg2); }
+.tl li { margin: 4px 0; }
+.ab { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+@media (max-width: 640px) { .ab { grid-template-columns: 1fr; } }
+.keysteps { margin: 8px 0 10px; padding-left: 22px; font-size: 15px; }
+.keysteps li { margin: 3px 0; }
+a.btn { display: inline-block; text-decoration: none; }
+@media (max-width: 520px) {
+  .brand span:last-child { display: none; }
+  .nav a { padding: 6px 9px; font-size: 14px; }
+}
+.tog input.inp, .tog input[type=checkbox] { width: auto; flex: none; }

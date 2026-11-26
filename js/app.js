@@ -1,7 +1,7 @@
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
 import { h, toast, modal, confirmBox, promptBox, progress, busyStart, busyEnd, fmtBytes, fileToBase64 } from './ui.js';
 import { settings, projects, blobs } from './store.js';
-import { generateJSON, uploadFile, usage } from './gemini.js';
+import { generateJSON, uploadFile, usage, testGeminiKey } from './gemini.js';
 import { P } from './prompts.js';
 import { outlineToMarkup, blocksToHtml, parseTranscript, HL } from './doc.js';
 import { exportBar } from './export.js';
@@ -10,8 +10,10 @@ import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, appl
 import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig } from './merge.js';
 import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
+import { viewTools, localToolList } from './tools.js';
+import { quoteEngine } from './audio.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 const main = () => document.getElementById('main');
 let current = null; // 目前開啟的專案（含 _wholeFile 等執行期資料）
 
@@ -22,6 +24,7 @@ async function route() {
   document.querySelectorAll('.nav a').forEach(x => x.classList.toggle('on', x.getAttribute('href') === '#/' + (a || '')));
   if (a === 'settings') return viewSettings();
   if (a === 'help') return viewHelp();
+  if (a === 'tools') return viewTools(main());
   if (a === 'p' && b) {
     if (!current || current.id !== b) current = await projects.get(b);
     if (!current) { location.hash = '#/'; return; }
@@ -53,6 +56,10 @@ async function viewHome() {
       flowCard('②', '錄音逐字稿', '本機壓縮切段後辨識，去贅字、用字與恢復本經文校正、分段、核對宣讀的書報，可中英互譯。'),
       flowCard('③', '綱目合併', '講者念到某點綱目，就把之後的逐字稿放到那一點之下；綱要黑、經文暗紅、逐字稿深藍。'),
       flowCard('④', '重點標註', '用透明螢光底色標出定義性發表、真理啟示、生命經歷、事例應用。')),
+    h('div.row.wrap.sechead', null, h('h2.sec', null, '錄音先處理（檔案不用上傳）'),
+      h('a.btn.primary.sm', { href: '#/tools' }, '🎧 開啟本機降噪與壓縮')),
+    h('p.hint', null, '錄音太吵、檔案太大時，先在自己的手機或電腦上處理，再做逐字稿。下面這些工具都在裝置上處理，不用把檔案傳到網路上。'),
+    localToolList(),
     h('h2.sec', null, '我的聚會'),
     list.length ? h('div.plist', null, list.map(projectCard)) : h('p.hint', null, '還沒有聚會。按「新增一場聚會」開始。'),
   );
@@ -186,6 +193,7 @@ function tabAudio(body) {
   }
 
   const stagesBox = h('div.stages'); const viewer = h('div');
+  if (window.__pendingAudio) { const f = window.__pendingAudio; window.__pendingAudio = null; setTimeout(() => pick(f), 50); }
   body.append(
     h('div.card', null,
       h('div.drop', { onclick: () => input.click() }, h('b', null, p.audio ? '換一個音檔' : '選擇錄音檔'), h('span', null, 'mp3、m4a、wav…；2～3 小時、幾百 MB 都可以'), input),
@@ -293,7 +301,7 @@ function tabAudio(body) {
     const draw = () => { wrap.replaceChildren(...qs.map((q, k) => quoteCard(q, k, draw))); };
     draw();
     await modal(`書報引用核對（${qs.length} 處）`, h('div', null,
-      h('p.hint', null, 'AI 會上網找已出版的原文；找到後請對照，按「採用」才會放進逐字稿（書名用《》、內文『』斜體）。找不到時可以自己貼上原文。'), wrap));
+      h('p.hint', null, `AI 會在指定網站找已出版的原文（目前用 ${quoteEngine() === 'claude' ? 'Claude，只搜指定網站' : 'Gemini 的 Google 搜尋'}；可在「設定」更換）。找到後請對照，按「採用」才會放進逐字稿（書名用《》、內文『』斜體）。找不到時可以自己貼上原文。`), wrap));
     rebuildQuoteStage(p); await save(); renderStages();
   }
   function quoteCard(q, k, redraw) {
@@ -307,6 +315,7 @@ function tabAudio(body) {
     return h('div.qcard.' + q.status, null,
       h('div.row', null, h('b', null, `${k + 1}. ${q.title || '（未說書名）'}`), h('span.chip' + (q.status === 'accepted' ? '.ok' : ''), null, { todo: '未查', found: '找到候選', notfound: '沒找到', accepted: '已採用', rejected: '保留口述' }[q.status])),
       h('div.muted', null, '講者念的：', q.spoken.slice(0, 160) + (q.spoken.length > 160 ? '…' : '')),
+      r.engine ? h('div.muted', null, '搜尋：', r.engine === 'claude' ? 'Claude（只搜指定網站）' : 'Gemini（Google 搜尋）', r.offsite ? h('b', { style: { color: 'var(--danger)' } }, '　⚠ 來源不在指定網站，請特別核對') : '') : null,
       r.found ? h('div.muted', null, '找到：', r.title || '', r.where ? `（${r.where}）` : '', r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, ' 來源') : '', r.confidence != null ? `　可信度 ${Math.round(r.confidence * 100)}%` : '') : null,
       r.text ? h('div.diff.small', { html: diffHtml(q.spoken, r.text) }) : null,
       own, links,
@@ -458,10 +467,25 @@ function viewSettings() {
   const u = usage.get();
   el.append(
     h('h1.pagetitle', null, '設定'),
-    h('div.card', null, h('h2.sec.m0', null, 'Gemini API 金鑰'),
-      fld('金鑰', key, '只存在這台裝置的瀏覽器，不會上傳到任何伺服器。到 Google AI Studio 建立：'),
-      h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, 'aistudio.google.com/apikey →'),
-      h('p.hint', null, 'Gemini 4 Neon 需要付費方案的金鑰。付費方案的資料不會被拿去訓練模型；免費方案可能會，交通會議等內部錄音請用付費金鑰。')),
+    h('div.card', null, h('h2.sec.m0', null, 'Gemini API 金鑰（必填）'),
+      h('ol.keysteps', null,
+        h('li', null, '按下面的按鈕，用你的 Google 帳號登入 Google AI Studio。'),
+        h('li', null, '在「API 金鑰（API keys）」頁按「建立 API 金鑰（Create API key）」，選一個專案（沒有就讓它自動建立）。'),
+        h('li', null, '要用 Gemini 4 Neon，同一頁按「設定帳單（Set up billing）」綁定付款方式。'),
+        h('li', null, '在金鑰旁按「複製」，回到這裏貼進下面的欄位，再按「測試」。')),
+      h('a.btn.sm', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, '開啟 Google AI Studio 金鑰頁 ↗'),
+      fld('金鑰', key, '只存在這台裝置的瀏覽器，不會傳到這個網站或任何人。每台裝置要各貼一次。'),
+      h('button.btn.sm', { type: 'button', onclick: async e => { e.target.disabled = true; try { await testGeminiKey(); toast('Gemini 金鑰可以用'); } catch (er) { toast('金鑰有問題：' + er.message, 'err'); } e.target.disabled = false; } }, '測試'),
+      h('p.hint', null, '付費方案的資料不會被拿去訓練模型；交通會議等內部錄音請用付費金鑰。')),
+    h('div.card', null, h('h2.sec.m0', null, '書報原文搜尋'),
+      fld('用哪個模型搜尋', inp('quoteEngine', { options: [['auto', '自動（有 Claude 金鑰就用 Claude）'], ['claude', 'Claude：只在下列網站搜尋並讀整頁（建議）'], ['gemini', 'Gemini：Google 搜尋（無法限定網站）']] })),
+      fld('只搜這些網站（每行一個網域）', (() => { const t = h('textarea.inp', { rows: 4, value: s.quoteDomains }); t.onchange = () => { settings.set({ quoteDomains: t.value }); toast('已儲存'); }; return t; })()),
+      fld('Claude API 金鑰（選填，sk-ant- 開頭）', inp('anthropicKey', { type: 'password', ph: 'sk-ant-…' }),
+        'Claude 網頁版的訂閱不含 API，需要在 Claude Console 另外儲值。'),
+      h('div.row.wrap', null,
+        h('a.btn.sm', { href: 'https://platform.claude.com/settings/keys', target: '_blank', rel: 'noopener' }, '開啟 Claude Console 金鑰頁 ↗'),
+        h('button.btn.sm', { type: 'button', onclick: async e => { e.target.disabled = true; try { const { testClaudeKey } = await import('./claude.js'); await testClaudeKey(); toast('Claude 金鑰可以用'); } catch (er) { toast('金鑰有問題：' + er.message, 'err'); } e.target.disabled = false; } }, '測試')),
+      fld('Claude 模型', inp('claudeModel'))),
     h('div.card', null, h('h2.sec.m0', null, '模型（日後 Google 改版可直接改名稱）'),
       fld('綱要 OCR', inp('models.ocr')), fld('語音辨識', inp('models.transcribe'), '專用轉錄模型：每次最多 1 小時（會議分辨發言者時 30 分鐘）'),
       fld('簡單工作（去贅字、分段）', inp('models.light')), fld('困難工作（校正、引用、翻譯、標註、Gemini 聽寫）', inp('models.analyze')),
@@ -511,6 +535,10 @@ const HELP = `
 <li>處理中請保持畫面開著（程式會盡量讓螢幕不關）。手機記憶體不足時，可改用電腦處理，或取消壓縮改傳整檔。</li>
 <li>錄音品質很差時：先用降噪工具處理再上傳，例如 Adobe Podcast「Enhance Speech」（網頁版，免費額度）、ElevenLabs Voice Isolator、開源的 Inworld Voice Isolator 或 ClearerVoice。只要前幾分鐘辨識結果明顯錯很多，就值得先處理。</li>
 </ul>
+<h3>錄音品質差或檔案太大</h3>
+<p>首頁「錄音先處理」的「本機降噪與壓縮」在你的裝置上處理（AI 語音降噪＋人聲加強＋轉小檔），可以先試聽前 60 秒比較，再處理整個檔案，處理完可直接拿去做逐字稿。</p>
+<h3>書報原文搜尋</h3>
+<p>Gemini 的 Google 搜尋無法限定網站；若在「設定」填上 Claude API 金鑰，會改用 Claude 只在你指定的網站（lsmchinese.org、bibleread.online、bibletool.online…）搜尋並讀取整頁，逐字抄出原文。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
 <h3>資料與隱私</h3>
 <ul>
 <li>所有專案存在這台裝置的瀏覽器裏，不會上傳到這個網站。音訊與文字只送到 Google Gemini 處理。</li>
