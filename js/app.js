@@ -53,7 +53,7 @@ async function viewHome() {
     location.hash = `#/p/${p.id}/audio`;
   }
   el.append(
-    accountNotice(),
+    ...[accountNotice()].filter(Boolean),
     h('section.card.startcard', null,
       h('div.startlogo', { 'aria-hidden': 'true' }),
       h('h1.pagetitle.m0', null, '開始整理一場聚會'),

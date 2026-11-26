@@ -3,7 +3,7 @@ import { h, toast, confirmBox } from './ui.js';
 import { api, loadMe, currentUser, googleButton, lineLogin, resumeLineLogin, logout } from './auth.js';
 import { VERSION as APP_VERSION } from './version.js';
 
-const ADMIN_VERSION = '1.0.0';
+const ADMIN_VERSION = '1.0.1';
 const $main = () => document.getElementById('main');
 let S = null; // 後端狀態
 
@@ -32,7 +32,7 @@ function render() {
   el.append(
     h('h1.pagetitle', null, '管理後台'),
     h('p.hint', null, '這裏的金鑰與模型會套用到所有使用者；前台不需要貼金鑰、也不能選模型。金鑰加密存在後端，這頁只顯示末 4 碼。'),
-    pending ? h('div.notice.warn', null, `有 ${pending} 位使用者等待核准。`, h('a', { href: '#users' }, '前往 →')) : null,
+    ...(pending ? [h('div.notice.warn', null, `有 ${pending} 位使用者等待核准。`, h('a', { href: '#users' }, '前往 →'))] : []),
     keysCard(), quotaCard(), modelsCard(), usersCard(), pricesCard());
   document.getElementById('ver').textContent = `前台 v${APP_VERSION}・後台 v${ADMIN_VERSION}・伺服器 v${S.version}`;
 }
