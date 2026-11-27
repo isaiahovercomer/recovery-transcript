@@ -28,7 +28,7 @@ async function call(url, opts = {}, { retries = 3 } = {}) {
     try { msg = JSON.parse(body).error.message; } catch {}
     last = new Error(r.status === 401 || r.status === 402 || r.status === 403 ? msg.slice(0, 300) : `Gemini ${r.status}：${msg.slice(0, 400)}`);
     last.status = r.status;
-    if (r.status === 429 && isQuotaError('gemini', 429, msg) && /quota|RESOURCE_EXHAUSTED|billing/i.test(msg)) throw Object.assign(last, { quota: true, provider: 'gemini' }); // 額度用完：重試也沒用，直接問要不要換別家
+    if (r.status === 429 && isQuotaError('gemini', 429, msg) && /quota|RESOURCE_EXHAUSTED|billing/i.test(msg)) throw Object.assign(last, { quota: true, provider: 'gemini' }); // 額度用完：重試也沒用，直接丟出去讓上層換別家
     if (r.status === 429 || r.status >= 500) { await sleep(4000 * (i + 1)); continue; }
     throw last;
   }
@@ -151,21 +151,28 @@ async function generateGemini(parts, opts = {}) {
   return { text, sources, finish };
 }
 
-/* ---------- 文字工作：照管理者設定的順序用 Claude → Gemini → Groq；額度不足時問要不要換下一家 ---------- */
+/* ---------- 文字工作：照管理者設定的順序用 Claude → Gemini → Groq；額度不足時自動換下一家並跳出提醒（不用等使用者按） ---------- */
 const skipped = new Set();          // 這次開啟期間已經換掉的（額度不足）
-const asking = new Map();           // 同一家同時有好幾個請求失敗時，只問一次
+const shown = new Set();            // 已經提醒過的（同一家同時有好幾個請求失敗時，只提醒一次）
+export const isSkipped = p => skipped.has(p);
+export const markSkipped = p => { skipped.add(p); };
 function chain() {
   const s = settings.get();
   const have = { claude: !!s.anthropicKey, gemini: !!s.apiKey, groq: !!s.groqKey };
   return textOrder(s.textOrder).filter(x => have[x] && !skipped.has(x));
 }
-async function askSwitch(from, to, why) {
-  if (!asking.has(from)) {
-    asking.set(from, modal(`${PROVIDER_ZH[from]} 的額度不足`,
-      `<p>${PROVIDER_ZH[from]} 回報額度不足或用量已達上限，這一步沒辦法用 ${PROVIDER_ZH[from]} 做。</p><p>要改用 <b>${PROVIDER_ZH[to]}</b> 繼續嗎？（這次開啟網頁期間都會改用；重新整理後會再先試 ${PROVIDER_ZH[from]}）</p><p class="muted">原因：${String(why || '').replace(/[<>&]/g, '').slice(0, 200)}</p>`,
-      [['停止', false], [`改用 ${PROVIDER_ZH[to]}`, true, 'primary']]).then(ok => { if (ok) skipped.add(from); return ok; }).finally(() => setTimeout(() => asking.delete(from), 500)));
-  }
-  return asking.get(from);
+const esc = s => String(s || '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+/** 醒目提醒視窗：不等使用者按，呼叫後馬上回來，工作立刻用下一家接著做 */
+export function notifyQuotaSwitch(from, to, why, { toLabel = PROVIDER_ZH[to], note = '', key = from + '>' + to } = {}) {
+  if (shown.has(key)) return; shown.add(key);
+  modal('額度不足，已自動切換',
+    `<p><b>${PROVIDER_ZH[from]} 額度不足，已自動切換為 ${esc(toLabel)} 繼續處理。</b></p>${note}<p>不用再按任何東西，工作已經接著做了。這次開啟網頁期間都會改用 ${PROVIDER_ZH[to]}；重新整理後會再先試 ${PROVIDER_ZH[from]}。</p><p class="muted">原因：${esc(String(why || '').slice(0, 120))}</p>`,
+    [['知道了', true, 'primary']], { cls: 'alert' });
+}
+/** 沒有備援可換：清楚告知（不等使用者，錯誤本身仍會丟出去） */
+export function notifyNoBackup(msg) {
+  if (shown.has(msg)) return; shown.add(msg); setTimeout(() => shown.delete(msg), 4000);
+  modal('額度不足，沒有可以改用的 AI', `<p><b>${esc(msg)}</b></p>`, [['關閉', true, 'primary']], { cls: 'alert' });
 }
 async function postJSON(path, body, extraHeaders = {}) {
   let r;
@@ -205,8 +212,9 @@ export async function generate(parts, opts = {}) {
       const quota = e.quota || isQuotaError(prov, e.status, e.message);
       if (!quota) throw e;
       const next = list.slice(k + 1).find(x => !skipped.has(x));
-      if (!next) throw new Error(`${PROVIDER_ZH[prov]} 額度不足，也沒有其他可以改用的 AI（請聯絡管理者加值或設定其他金鑰）。`);
-      if (!await askSwitch(prov, next, e.message)) throw new Error(`${PROVIDER_ZH[prov]} 額度不足，已停止。`);
+      if (!next) { const m = `${PROVIDER_ZH[prov]} 額度不足，也沒有其他可以改用的 AI（請聯絡管理者加值或設定其他金鑰）。`; notifyNoBackup(m); throw new Error(m); }
+      skipped.add(prov); // 這次開啟期間不再撞同一家的額度牆
+      notifyQuotaSwitch(prov, next, e.message); // 不 await：提醒歸提醒，下一圈立刻用下一家接著做
     }
   }
   throw new Error('沒有可以用的 AI');

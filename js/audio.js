@@ -1,7 +1,8 @@
 // 錄音處理：本機壓縮切段（ffmpeg.wasm）→ 上傳 → 逐字 → 去贅字 → 語料校正 → 分段 → 書報核對 → 翻譯
 import { settings, projects, blobs } from './store.js';
 import { fetchBlobWithProgress } from './ui.js';
-import { uploadFile, fileAlive, generate, generateJSON, transcribe, transcribeBody, buildBody } from './gemini.js';
+import { uploadFile, fileAlive, generate, generateJSON, transcribe, transcribeBody, buildBody, isSkipped, markSkipped, notifyQuotaSwitch, notifyNoBackup } from './gemini.js';
+import { isQuotaError } from './ai-chain.js';
 import { submitJob, getJob, retryJob, deleteJob, jobText, pipelineApi } from './jobs.js';
 import { P } from './prompts.js';
 import { CORPUS_TERMS } from './vocab.js';
@@ -454,16 +455,37 @@ export { applyCorrections, setStage, finishRaw };
 
 /* ---------- ⑤ 書報引用核對（上網找已出版原文；由使用者決定採用） ---------- */
 export const quoteDomains = () => settings.get().quoteDomains.split(/[\s,，、]+/).map(x => x.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean);
-export const quoteEngine = () => { const s = settings.get(); return s.quoteEngine === 'auto' ? (s.anthropicKey ? 'claude' : 'gemini') : s.quoteEngine; };
+const quoteEngineCfg = () => { const s = settings.get(); return s.quoteEngine === 'auto' ? (s.anthropicKey ? 'claude' : 'gemini') : s.quoteEngine; };
+// 實際會用哪一家：設定是 Claude，但這次已因額度不足換掉 Claude 又有 Gemini 金鑰時，就是 Gemini（Groq 不能上網搜尋，查原文不會用）
+export const quoteEngine = () => { const e = quoteEngineCfg(); return e === 'claude' && isSkipped('claude') && settings.get().apiKey ? 'gemini' : e; };
 export async function findQuote(q) {
   const domains = quoteDomains();
-  const engine = quoteEngine();
+  const prompt = P.findQuote(q, domains);
+  let engine = quoteEngine(), switched = engine !== quoteEngineCfg() ? 'skip' : '';
   let text, sources;
   if (engine === 'claude') {
-    const { claudeSearch } = await import('./claude.js');
-    ({ text, sources } = await claudeSearch(P.findQuote(q, domains), { domains }));
-  } else {
-    ({ text, sources } = await generate([{ text: P.findQuote(q, domains) }], { model: settings.get().models.analyze, search: true, thinking: 'medium' }));
+    try {
+      const { claudeSearch } = await import('./claude.js');
+      ({ text, sources } = await claudeSearch(prompt, { domains }));
+    } catch (e) {
+      if (!(e.quota || isQuotaError('claude', e.status, e.message))) throw e;
+      // Claude 額度不足：有 Gemini 金鑰就自動改用 Gemini 的 Google 搜尋（Groq 不能上網搜尋，不考慮）
+      if (!settings.get().apiKey) { const m = 'Claude 額度不足，查原文也沒有其他可以改用的 AI：Gemini 沒有設定金鑰，Groq 不能上網搜尋（請聯絡管理者加值或設定 Gemini 金鑰）。'; notifyNoBackup(m); throw new Error(m); }
+      markSkipped('claude'); engine = 'gemini'; switched = e.message;
+    }
+  }
+  if (engine === 'gemini') {
+    try {
+      ({ text, sources } = await generate([{ text: prompt }], { model: settings.get().models.analyze, search: true, thinking: 'medium' }));
+    } catch (e) {
+      if (!(e.quota || isQuotaError('gemini', e.status, e.message))) throw e;
+      const m = switched ? 'Claude 與 Gemini 的額度都不足，查原文沒有其他可以改用的 AI（Groq 不能上網搜尋）。請聯絡管理者加值。'
+        : 'Gemini 額度不足，查原文只能用 Gemini 的 Google 搜尋，沒有其他可以改用的 AI（Groq 不能上網搜尋）。請聯絡管理者加值。';
+      notifyNoBackup(m); throw new Error(m);
+    }
+    if (switched) notifyQuotaSwitch('claude', 'gemini', switched === 'skip' ? '這次開啟網頁期間 Claude 額度已不足' : switched, {
+      toLabel: 'Gemini 的 Google 搜尋', key: 'quote:claude>gemini',
+      note: '<p>這次查原文改用的是 <b>Gemini 的 Google 搜尋</b>，不再限於指定網站，請特別核對來源。</p>' });
   }
   let d = {};
   try { d = JSON.parse(text.match(/\{[\s\S]*\}/)[0]); } catch { d = { found: false }; }

@@ -1068,7 +1068,7 @@ function tabAudio(body, mode = 'audio') {
     const draw = () => { wrap.replaceChildren(...qs.map((q, k) => quoteCard(q, k, draw))); };
     draw();
     await modal(`書報引用核對（${qs.length} 處）`, h('div', null,
-      h('p.hint', null, `AI 會在指定網站找已出版的原文（目前用 ${quoteEngine() === 'claude' ? 'Claude，只搜指定網站' : 'Gemini 的 Google 搜尋'}）。找到後請對照，按「採用」才會放進逐字稿（書名用《》、內文『』斜體）。找不到時可以自己貼上原文。`), wrap));
+      h('p.hint', null, `AI 會在指定網站找已出版的原文（目前用 ${quoteEngine() === 'claude' ? 'Claude，只搜指定網站；Claude 額度不足時會自動改用 Gemini 的 Google 搜尋並跳出提醒，那時不再限於指定網站' : 'Gemini 的 Google 搜尋，無法限定網站'}）。找到後請對照，按「採用」才會放進逐字稿（書名用《》、內文『』斜體）。找不到時可以自己貼上原文。`), wrap));
     rebuildQuoteStage(p); await save(); renderStages();
   }
   function quoteCard(q, k, redraw) {

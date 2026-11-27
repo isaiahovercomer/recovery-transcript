@@ -1,47 +1,26 @@
-# 交接報告：部署後端 1.7.0（2026-11-27）
+# 交接報告（2026-11-27，前台 0.22.1／後端 1.7.0）
 
-給接手部署的人（例如 Grok）。**前台 v0.22.0 已經上線**（GitHub Pages，main 分支會自動發佈）；**後端 Cloudflare Worker 還是舊版 1.5.3，要部署成 1.7.0**。前台在後端沒更新前會自動改用舊做法，不會壞，但新功能要等後端部署後才生效。
+**前台 v0.22.1、後端 Cloudflare Worker 1.7.0 都已經是新版**（線上 `/health` 回 `"version":"1.7.0"`；`/pipelines` 未登入回 401，代表路由已上線）。前台 0.22.1 這一版改的是前台，**沒有改 `worker/`，後端版本不動**；前台是 GitHub Pages，main 分支會自動發佈。
 
-## 現況（交接時）
+## 現況
 
 | 項目 | 狀態 |
 |---|---|
 | 程式 | GitHub `isaiahovercomer/recovery-transcript`，分支 `main` |
-| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.0**（已上線） |
-| 後端 | https://recovery-transcript-api.isaiah-overcomer.workers.dev/health 目前回 `"version":"1.5.3"`，要變成 **`1.7.0`** |
-| 後端測試 | `cd worker && npm ci && npm test` → 23 項全過（交接時已驗證） |
-| 部署憑證 | 使用者已建立 Cloudflare API Token「Workers D1 Edit」（Edit Cloudflare Workers 範本全部權限＋D1 Edit；帳號 Isaiah.overcomer@gmail.com's Account）。**Token 不在這個 repo 裏，向使用者索取，只放在環境變數，不要寫進任何檔案或 commit。** |
+| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.1** |
+| 後端 | https://recovery-transcript-api.isaiah-overcomer.workers.dev/health 回 `"version":"1.7.0"`（已部署，不用再部署） |
+| 後端測試 | `cd worker && npm ci && npm test` → 23 項全過 |
+| 部署憑證 | 要再部署後端時才需要 Cloudflare API Token。**Token 不在這個 repo 裏，向使用者索取，只放在環境變數，不要寫進任何檔案或 commit。** |
 
-## 部署步驟
+## 0.22.1 這一版改了甚麼（前台）
 
-需要 Node.js 20 以上（建議 22）。
+1. **自動換 API 改成「自動切換＋醒目提醒」**（`js/gemini.js` 的 `generate()`）：文字 AI 鏈（去贅字、校正、分段、歸納、翻譯）某一家回額度不足／429／quota／RESOURCE_EXHAUSTED／credit（`isQuotaError`，排除「本月的總額度已用完」）時，**立刻自動改用下一家繼續做，不再先問**；同時跳出提醒視窗「○○ 額度不足，已自動切換為 △△ 繼續處理」（`notifyQuotaSwitch`，不 await，不擋後續處理）。換掉的那家記在 `skipped`，這次開啟網頁期間不再試。所有備援都用完才報錯：「○○ 額度不足，也沒有其他可以改用的 AI（請聯絡管理者加值或設定其他金鑰）。」（提醒視窗＋丟錯誤）。
+2. **查原文（`js/audio.js` 的 `findQuote()`）**：Claude 額度不足時（`js/claude.js` 的 `claudeSearch()` 現在會用 `isQuotaError` 丟出 `QuotaError`、帶 status），有 Gemini 金鑰就自動改用 Gemini 的 Google 搜尋，並跳出提醒說明「不再限於指定網站」；之後這次開啟期間查原文都直接用 Gemini。Groq 不能上網搜尋，查原文不會換 Groq。Claude 與 Gemini 都不能查就清楚提示。`openQuotes()` 提示與後台說明文案已同步（不再寫「會先詢問」）。
+3. **手機版視窗版面**（`css/app.css`，所有 `modal()` 共用）：`.modal` 改 flex 直排、`overflow:hidden`、`max-height` 用 `100dvh`（保留 `100vh` 後備）扣掉間距與 safe-area；標題與按鈕列固定，只有中間 `.modal-body` 自己捲動；按鈕列置中。新的換 API 提醒用 `modal(..., { cls: 'alert' })`，z-index 120 高於一般視窗（100），關掉後回到原來的「書報引用核對」。
+4. 後端 `worker/src/pipeline.js` 原本就會自動換並寫進 LINE 通知，這次沒改。
 
-```bash
-git clone https://github.com/isaiahovercomer/recovery-transcript
-cd recovery-transcript/worker
-npm ci
-npm test                                   # 23 項要全過；沒過就不要部署
-export CLOUDFLARE_API_TOKEN='（使用者給的 token）'   # Windows PowerShell：$env:CLOUDFLARE_API_TOKEN='…'
-npx wrangler whoami                        # 確認看得到 Isaiah.overcomer@gmail.com's Account
-npx wrangler deploy
-```
-
-- 不需要跑 D1 migration：新的資料表（`pipelines`、`pipeline_chunks`）和欄位（`meeting_files.duration`）程式第一次用到時會自動建立。`migrations/0006_file_duration.sql` 只是備查。
-- 不需要新增 Durable Object migration：後端自動處理沿用現有的 `JobRunner`（id 以 `p` 開頭的就是處理流程）。
-- 不需要設定新的密鑰：`MASTER_KEY` 已經在線上；各家 AI 金鑰由管理後台貼上、加密存在 D1。
-- 若 `wrangler deploy` 說有多個帳號，加上 `export CLOUDFLARE_ACCOUNT_ID=…`（`wrangler whoami` 會列出）。
-- 打包後約 2.4MB（gzip 約 630KB），在 Workers 上限內（內含簡轉繁的 OpenCC）。
-
-## 部署後驗證
-
-```bash
-curl https://recovery-transcript-api.isaiah-overcomer.workers.dev/health
-# 要看到 "version":"1.7.0"
-curl -i -X POST https://recovery-transcript-api.isaiah-overcomer.workers.dev/pipelines
-# 沒登入要回 401（不是 404），代表 /pipelines 路由已上線
-```
-
-再請使用者在手機實測（見下方「待實測」）。
+## 下一輪待做（這次沒做）
+- **上傳中斷線自動續傳**（上傳中開關飛航模式能接著傳）。
 
 ## 這一版改了甚麼
 
@@ -58,7 +37,7 @@ curl -i -X POST https://recovery-transcript-api.isaiah-overcomer.workers.dev/pip
 
 ### 3. 文字 AI 額度不足時切換（Claude → Gemini → Groq）
 - `js/ai-chain.js`（前後台共用）：純文字工作（去贅字、校正、分段、歸納、翻譯）照管理後台「文字工作先用哪一家 AI」的順序（預設 `claude,gemini,groq`）。
-- 前台：某一家額度不足會跳出詢問「要改用 ○○ 嗎？」；後端背景處理沒人可問，自動改用並寫進 LINE 通知。
+- 前台（0.22.1 起）：某一家額度不足會自動改用下一家並跳出醒目提醒，不再先問；後端背景處理自動改用並寫進 LINE 通知。
 - 錄音辨識、綱要 OCR、上網搜尋仍只用 Gemini。
 - Groq 文字走新的 `/groq/chat/completions` 轉送（**要新後端才有**），模型預設 `openai/gpt-oss-120b`（管理後台可改）。
 
@@ -68,14 +47,15 @@ curl -i -X POST https://recovery-transcript-api.isaiah-overcomer.workers.dev/pip
 - 錄音清單顯示總長度（`meeting_files.duration`，要新後端才會記）。
 - 下載／上傳大檔案時右下角進度圈；網頁錄音讀不到總長的錯誤（顯示「/ 00:01」、整段變一段）已修正；逐字稿完整度檢查；處理中鎖住按鈕、進度列「✕」停止。
 
-## 待使用者實測（部署後）
-1. 長錄音交給後端後關掉螢幕 → 收到 LINE 通知 → 回來打開自動取回、各段都有逐字稿。
-2. Claude 額度不足時跳出詢問視窗，改用 Gemini 能繼續。
-3. 電腦上打開公開閱讀頁，內容置中、不再只剩左邊一條。
-4. 之前那場 1:33:54 的錄音是舊版處理的（切段錯、只聽寫一部分），要回第 1 步按「重新處理錄音」。
+## 待使用者實測
+1. **自動換 API 提醒**：讓 Claude（或排在前面的那家）額度不足，做去贅字／校正等，確認自動改用下一家、不用按確認就繼續，且跳出「○○ 額度不足，已自動切換為 △△」醒目視窗；所有備援都不能用時有清楚錯誤。
+2. **查原文**：Claude 額度不足時自動改用 Gemini 的 Google 搜尋，提醒視窗說明不再限於指定網站。
+3. **手機版視窗**：Android Brave 打開「書報引用核對」，標題、說明不被截掉，上下不貼齊螢幕邊緣，「關閉」置中；換 API 提醒蓋在它上面，關掉後回到原視窗。
+4. 長錄音交給後端後關掉螢幕 → 收到 LINE 通知 → 回來打開自動取回（後端 1.7.0 已上線，可繼續驗證）。
+5. 之前那場 1:33:54 的錄音是舊版處理的（切段錯、只聽寫一部分），要回第 1 步按「重新處理錄音」。
 
 ## 舊待辦
-- 12 頁以上 PDF 分頁辨識；上傳中開關飛航模式自動續傳；高品質降噪中途關頁再接續；錄完備份下載（Android／iPhone）
+- 12 頁以上 PDF 分頁辨識；高品質降噪中途關頁再接續；錄完備份下載（Android／iPhone）
 - 手機降噪失敗原因（等截圖）；LINE 登入不再 IdToken expired；後台貼金鑰後實測會議模式歸納總結
 
 ## 版本號規則

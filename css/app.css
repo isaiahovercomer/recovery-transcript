@@ -212,10 +212,14 @@ ins { color: var(--ok); background: rgba(43, 122, 68, .1); text-decoration: none
 .d-table tr { break-inside: avoid; }
 
 /* 對話框與提示 */
-.modal-back { position: fixed; inset: 0; z-index: 100; background: rgba(16, 18, 28, .5); display: flex; align-items: center; justify-content: center; padding: 16px; animation: fade .2s; }
-.modal { width: min(640px, 100%); max-height: 90vh; overflow: auto; background: var(--card); border-radius: 18px; padding: 20px; box-shadow: 0 12px 40px rgba(0, 0, 0, .25); animation: up .25s var(--ease); }
-.modal h3 { font: 700 19px var(--serif-zh); margin: 0 0 10px; }
-.modal-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.modal-back { position: fixed; inset: 0; z-index: 100; background: rgba(16, 18, 28, .5); display: flex; align-items: center; justify-content: center; padding: calc(var(--safe-t) + 16px) 16px calc(var(--safe-b) + 16px); animation: fade .2s; }
+.modal-back.alert { z-index: 120; } /* 換 API 等醒目提醒：蓋在「書報引用核對」等視窗上面，關掉後回到原來的視窗 */
+/* 手機：標題與按鈕固定在視窗內，只有中間內容自己捲動（不被瀏覽器工具列截掉） */
+.modal { display: flex; flex-direction: column; overflow: hidden; width: min(640px, 100%); max-height: calc(100vh - 32px - var(--safe-t) - var(--safe-b)); max-height: calc(100dvh - 32px - var(--safe-t) - var(--safe-b)); background: var(--card); border-radius: 18px; padding: 20px; box-shadow: 0 12px 40px rgba(0, 0, 0, .25); animation: up .25s var(--ease); }
+.modal.alert { border-top: 6px solid var(--danger); }
+.modal h3 { flex: 0 0 auto; font: 700 19px var(--serif-zh); margin: 0 0 10px; }
+.modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.modal-btns { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
 .inst { text-align: center; } .inst img { border-radius: 16px; }
 .isteps { text-align: left; background: var(--bg2); border-radius: 12px; padding: 10px 14px 10px 32px; line-height: 1.9; }
 .toast { position: fixed; z-index: 200; left: 50%; bottom: calc(24px + var(--safe-b)); transform: translate(-50%, 30px); opacity: 0; background: var(--chrome); color: var(--chrome-fg); padding: 10px 18px; border-radius: 12px; font-size: 15px; transition: .25s var(--ease); pointer-events: none; max-width: 90vw; }

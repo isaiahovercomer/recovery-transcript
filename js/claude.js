@@ -1,6 +1,7 @@
 // Claude API（書報原文搜尋）：只在指定網站搜尋（allowed_domains），並能讀取整頁內容（web_fetch）
 import { settings } from './store.js';
 import { API, session } from './auth.js';
+import { isQuotaError, QuotaError } from './ai-chain.js';
 
 const URL_ = API + '/claude/v1/messages'; // 經後端轉送，金鑰在後端
 const headers = () => {
@@ -28,7 +29,8 @@ export async function claudeSearch(prompt, { domains = [], useFetch = true } = {
     if (!r.ok) {
       const msg = d.error?.message || 'HTTP ' + r.status;
       if (useFetch && /web_fetch/i.test(msg)) return claudeSearch(prompt, { domains, useFetch: false }); // 這個模型不支援讀整頁就只用搜尋
-      throw new Error('Claude：' + msg);
+      if (isQuotaError('claude', r.status, msg)) throw Object.assign(new QuotaError('claude', msg), { status: r.status }); // 額度不足：讓上層改用 Gemini
+      throw Object.assign(new Error('Claude：' + msg), { status: r.status });
     }
     all = all.concat(d.content || []);
     if (d.stop_reason !== 'pause_turn') break; // 搜尋還沒做完就接著做

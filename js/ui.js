@@ -29,10 +29,11 @@ export function toast(msg, kind = '') {
   clearTimeout(toastT); toastT = setTimeout(() => t.className = 'toast', kind === 'err' ? 6000 : 2800);
 }
 
-export function modal(title, body, buttons = [['關閉', null]]) {
+// opts.cls：加在外框與視窗上的 class（例如 'alert' 會比一般視窗更前面、上緣有醒目色條）
+export function modal(title, body, buttons = [['關閉', null]], opts = {}) {
   return new Promise(res => {
-    const back = h('div.modal-back');
-    const box = h('div.modal', { role: 'dialog', 'aria-modal': 'true' },
+    const back = h('div.modal-back' + (opts.cls ? '.' + opts.cls : ''));
+    const box = h('div.modal' + (opts.cls ? '.' + opts.cls : ''), { role: 'dialog', 'aria-modal': 'true' },
       h('h3', null, title), typeof body === 'string' ? h('div.modal-body', { html: body }) : h('div.modal-body', null, body),
       h('div.modal-btns', null, buttons.map(([label, val, cls]) => h('button.btn' + (cls ? '.' + cls : ''), { type: 'button', onclick: () => { back.remove(); res(val); } }, label))));
     back.appendChild(box); back.addEventListener('click', e => { if (e.target === back) { back.remove(); res(null); } });

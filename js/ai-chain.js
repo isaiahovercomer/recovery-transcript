@@ -1,5 +1,5 @@
 // 文字類 AI 工作（去贅字、校正、分段、歸納、翻譯…）可以用三家：Claude → Gemini → Groq（順序由管理者設定）。
-// 某一家額度不足時：前台跳出詢問要不要改用下一家；後端背景處理沒人可問，就照順序自動改用。
+// 某一家額度不足時：前台與後端都會照順序自動改用下一家（前台同時跳出醒目提醒、不等使用者按）。
 // 前台與後端共用（不能用到瀏覽器專屬的東西）。
 export const PROVIDER_ZH = { claude: 'Claude', gemini: 'Gemini', groq: 'Groq' };
 export const DEFAULT_TEXT_ORDER = ['claude', 'gemini', 'groq'];
