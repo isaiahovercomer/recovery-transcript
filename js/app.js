@@ -5,6 +5,10 @@ import { generateJSON, uploadFile } from './gemini.js';
 import { P } from './prompts.js';
 import { outlineToMarkup, blocksToHtml, parseTranscript, minutesBlocks, HL } from './doc.js';
 import { exportBar } from './export.js';
+import { bindProject } from './publish.js';
+import { viewPublicList, viewPublicRead } from './public.js';
+import { urlField, importUrlInto, piecesFromOutline, createProjectsFromPieces } from './source.js';
+import { splitMessages } from './split.js';
 import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, applyCorrections, findQuote,
   rebuildQuoteStage, translateChunk, makeMinutes, applySpeakers } from './audio.js';
 import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig } from './merge.js';
@@ -15,19 +19,24 @@ import { openSample } from './samples.js';
 import { quoteEngine } from './audio.js';
 import { startRecording, recording, unfinished, discardRecording, assemble, supported as recSupported } from './recorder.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink } from './auth.js';
-import { collabField, requireCollabUser, syncPublic, publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls } from './collab.js';
+import { shareField, requireCollabUser, publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, applyShareMode } from './collab.js';
 
 import { VERSION } from './version.js';
 export { VERSION };
 const main = () => document.getElementById('main');
 let current = null; // 目前開啟的專案（含 _wholeFile 等執行期資料）
+bindProject(() => current);
 
 /* ================= 路由 ================= */
 async function route() {
   revokeCollabUrls();
   const [, a, b, c] = (location.hash || '#/').split('/');
   window.scrollTo(0, 0);
-  document.querySelectorAll('.nav a').forEach(x => x.classList.toggle('on', x.getAttribute('href') === '#/' + (a || '')));
+  const navKey = a === 'read' ? 'pages' : (a || '');
+  document.querySelectorAll('.nav a').forEach(x => x.classList.toggle('on', x.getAttribute('href') === '#/' + navKey));
+  document.body.classList.toggle('reader', a === 'read');
+  if (a === 'pages') return viewPublicList(main());
+  if (a === 'read' && b) return viewPublicRead(main(), decodeURIComponent(b));
   if (a === 'settings') return viewSettings();
   if (a === 'help') return viewHelp();
   if (a === 'tools') return viewTools(main());
@@ -68,28 +77,30 @@ async function viewHome() {
   const name = h('input.inp', { placeholder: '例：2026 感恩節特會 第一篇' });
   const date = h('input.inp', { type: 'date', value: todayLocal() });
   const type = h('select.inp', null, h('option', { value: 'message' }, '聚會信息（一位講者）'), h('option', { value: 'meeting' }, '交通會議（多人發言）'));
-  const collab = collabField();
+  const share = shareField();
   const file = h('input', { type: 'file', accept: AUDIO_ACCEPT, hidden: true, onchange: () => start(file.files[0]) });
+  async function applyNewShare(p) {
+    const chosen = share.get();
+    if (chosen.mode === 'private') { await projects.save(p); return; }
+    try { await applyShareMode(p, chosen); }
+    catch (e) { toast('聚會已建立在這台裝置，但分享設定同步失敗：' + e.message, 'err'); }
+  }
   async function start(f) {
-    if (collab.input.checked && !await requireCollabUser()) return;
+    const chosen = share.get();
+    if (chosen.mode !== 'private' && !await requireCollabUser()) return;
     const p = await projects.create({ name: name.value.trim() || (f ? f.name.replace(/\.[^.]+$/, '') : '未命名聚會'), date: date.value, type: type.value });
-    if (collab.input.checked) {
-      try { await syncPublic(p, true); }
-      catch (e) { toast('聚會已建立在這台裝置，但公開協作同步失敗：' + e.message, 'err'); }
-    }
+    await applyNewShare(p);
     if (f) window.__pendingAudio = f;
     location.hash = `#/p/${p.id}/audio`;
   }
   // 直接在網頁錄音：先建立聚會，錄完自動降噪、處理
   async function startRec() {
     if (recording()) { toast('已經在錄音中，按畫面下方的「結束並處理」'); return; }
-    if (collab.input.checked && !await requireCollabUser()) return;
+    const chosen = share.get();
+    if (chosen.mode !== 'private' && !await requireCollabUser()) return;
     const hm = new Date().toTimeString().slice(0, 5);
     const p = await projects.create({ name: name.value.trim() || `錄音 ${date.value} ${hm}`, date: date.value, type: type.value });
-    if (collab.input.checked) {
-      try { await syncPublic(p, true); }
-      catch (e) { toast('聚會已建立在這台裝置，但公開協作同步失敗：' + e.message, 'err'); }
-    }
+    await applyNewShare(p);
     if (await recordInto(p)) location.hash = `#/p/${p.id}/audio`;
     else {
       if (p.serverId && p.serverMine !== false) { try { await deleteBackend(p.serverId); } catch { /* 錄音沒開始，後端聚會一併清掉；失敗時管理者仍可刪 */ } }
@@ -111,7 +122,23 @@ async function viewHome() {
         h('label.fld', null, h('span', null, '名稱'), name),
         h('label.fld', null, h('span', null, '日期'), date),
         h('label.fld', null, h('span', null, '類型'), type)),
-      collab.box,
+      share.box,
+      urlField({ placeholder: 'YouTube、PDF、文字檔或網頁網址', onSubmit: async url => {
+        const box = h('div');
+        el.querySelector('.startcard').append(box);
+        const pr = progress(box);
+        await busyStart();
+        try {
+          const r = await importUrlInto({
+            url, prefer: 'auto', share: share.get(), name: name.value.trim(), date: date.value, type: type.value,
+            onProgress: (v, t) => pr.set(v, t),
+          });
+          if (r.cancelled) { pr.remove(); return; }
+          if (r.many) { route(); return; }
+          if (r.opened) location.hash = `#/p/${r.opened.id}/${r.target === 'transcript' ? 'transcript' : 'outline'}`;
+        } catch (e) { pr.fail(e.message); }
+        finally { busyEnd(); }
+      } }),
       h('div.row.wrap', null,
         recSupported() ? h('button.btn.primary.big.recbtn', { type: 'button', onclick: startRec }, '🎙 直接錄音') : null,
         h('button.btn.primary.big', { type: 'button', onclick: () => file.click() }, '🎧 選擇錄音檔，開始'), file,
@@ -122,7 +149,7 @@ async function viewHome() {
       h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('meeting')}/minutes`; } }, '📝 交通會議範例'),
       h('small.hint', null, '不必登入，每一步的結果與匯出（Word／PDF／TXT）都能先看到。')),
     h('h2.sec', null, '我的聚會'),
-    h('p.hint', null, '這裡是這台裝置上的聚會。沒有勾選公開協作的，只存在這台瀏覽器。'),
+    h('p.hint', null, '這裡是這台裝置上的聚會。選擇「只給自己參看」的，只存在這台瀏覽器，不會出現在免登入的公開列表。'),
     list.length ? h('div.plist', null, list.map(projectCard)) : h('p.hint', null, '還沒有聚會。'),
     shared,
     h('details.howto', null, h('summary', null, '整個流程怎麼走？'),
@@ -143,7 +170,9 @@ function projectCard(p) {
   const next = steps.find(st => !stepDone(p, st[0])) || steps[steps.length - 1];
   return h('a.pcard', { href: `#/p/${p.id}/${next[0]}` },
     h('div.pc-top', null, h('b', null, p.name), h('span.muted', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}`)),
-    h('div.chips', null, p.collab ? h('span.chip.ok', null, '公開協作') : null, steps.map(([id, t], k) => h('span.chip' + (stepDone(p, id) ? '.ok' : ''), null, (stepDone(p, id) ? '✓ ' : (k + 1) + ' ') + t))),
+    h('div.chips', null,
+      p.webPublished ? h('span.chip.ok', null, '公開網頁') : p.collab ? h('span.chip.ok', null, '公開協作') : null,
+      steps.map(([id, t], k) => h('span.chip' + (stepDone(p, id) ? '.ok' : ''), null, (stepDone(p, id) ? '✓ ' : (k + 1) + ' ') + t))),
     h('div.pc-next', null, '接著做：', next[1], ' ›'));
 }
 
@@ -230,6 +259,7 @@ function tabOutline(body) {
   const drop = h('div.drop', { onclick: () => input.click(), ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
     ondrop: e => { e.preventDefault(); drop.classList.remove('over'); runOcr([...e.dataTransfer.files]); } },
     h('b', null, '上傳綱要 PDF 或照片'), h('span', null, '可一次選多張（依檔名順序）；手機可直接拍照'), input);
+  const url = urlField({ placeholder: '綱要 PDF、文字檔或網頁網址', onSubmit: loadOutlineUrl });
   const ta = h('textarea.editor', { spellcheck: false, value: p.outline.text, placeholder: '辨識完成後會出現在這裏，也可以直接貼上綱要文字。\n\n格式：\n# 文件標題\n總題：…\n第一篇\n## 篇題\n讀經：…\n壹　…\n　一　…\n　　1　…\n　　　a　…' });
   const preview = h('div.doc.paper');
   const withV = h('input', { type: 'checkbox', checked: p.outline.withVerses });
@@ -239,7 +269,7 @@ function tabOutline(body) {
   withV.addEventListener('change', () => { p.outline.withVerses = withV.checked; save(); refresh(); });
   const prog = h('div');
   body.append(
-    stepCard('上傳綱要', '綱要的 PDF 或照片（可一次選多張）。辨識後可在「可編輯文字」修改，「排版預覽」會即時照特會綱目排版。', drop, prog,
+    stepCard('上傳綱要', '綱要的 PDF 或照片（可一次選多張），或貼上 PDF、文字檔、網頁網址。辨識後可在「可編輯文字」修改，「排版預覽」會即時照特會綱目排版。', drop, url, prog,
       h('div.row.wrap', null, h('label.tog', null, withV, ' 附上恢復本經文')),
       h('div.xlabel', null, '匯出綱要'), exportBar(() => cachedOutline, () => p.name + '－綱要')),
     h('div.split', null,
@@ -272,12 +302,39 @@ function tabOutline(body) {
       const { data } = await generateJSON([...parts, { text: '請辨識這份綱要。' }], { system: P.ocr, model: settings.get().models.ocr, thinking: 'medium' });
       let md = outlineToMarkup(data);
       if (data.lang !== 'en') md = normalizeChinese(md, { wording: false });
+      const pieces = piecesFromOutline(data) || splitMessages(md);
+      if (pieces && pieces.length > 1) {
+        const choice = await modal('這份檔案有多篇信息', h('div', null,
+          h('p', null, `偵測到 ${pieces.length} 篇。可以一鍵建立成多場聚會，並沿用這場的公開或私密設定。`),
+          ...pieces.map(x => h('p', null, h('b', null, x.title || '未命名信息'), `　${x.chars} 字`))),
+        [['取消', null], ['全部留在這場', 'one'], ['一鍵建立多個聚會', 'many', 'primary']]);
+        if (choice === 'many') {
+          const made = await createProjectsFromPieces(pieces, { current: p, target: 'outline' });
+          toast('已依各篇建立 ' + made.length + ' 場聚會');
+          location.hash = '#/';
+          return;
+        }
+        if (choice !== 'one') return;
+      }
       if (p.outline.text.trim() && !await confirmBox('取代現有綱要？', '已經有綱要文字。要用這次辨識結果取代嗎？（取消＝接在後面）', '取代')) md = p.outline.text.trim() + '\n\n' + md;
       p.outline.text = md; p.outline.lang = data.lang || 'zh'; await save();
       ta.value = md; await upd(); await refresh();
       pr.done('辨識完成，請檢查一次');
     } catch (e) { pr.fail(e.message); }
     finally { busyEnd(); input.value = ''; }
+  }
+  async function loadOutlineUrl(url) {
+    const pr = progress(prog);
+    await busyStart();
+    try {
+      const r = await importUrlInto({ url, prefer: 'outline', current: p, onProgress: (v, t) => pr.set(v, t) });
+      if (r.cancelled) { pr.remove(); return; }
+      if (r.many) { location.hash = '#/'; return; }
+      ta.value = p.outline.text;
+      await upd(); await refresh();
+      pr.done('已載入');
+    } catch (e) { pr.fail(e.message); }
+    finally { busyEnd(); }
   }
 }
 
@@ -294,7 +351,7 @@ function tabAudio(body, mode = 'audio') {
     if (!p.audio) return;
     const a = p.audio;
     info.append(h('div', null, h('b', null, a.name), `　${fmtBytes(a.size)}・${fmtTime(a.duration)}・${a.chunks.length} 段`,
-      a.mode === 'whole' ? h('span.chip', null, '未壓縮（整檔）') : h('span.chip.ok', null, '已處理並存在這台裝置')),
+      a.mode === 'text' ? h('span.chip.ok', null, '來自網址') : a.mode === 'whole' ? h('span.chip', null, '未壓縮（整檔）') : h('span.chip.ok', null, '已處理並存在這台裝置')),
       a.note ? h('div.muted', null, '🎧 ', a.note) : null,
       a.cutInfo && a.cutInfo.length ? h('div.muted', null, '✂ 切點：', a.cutInfo.join('；')) : null);
   };
@@ -347,6 +404,17 @@ function tabAudio(body, mode = 'audio') {
             if (await canRun({ ai: false }) && await recordInto(p)) route();
           } }, h('b', null, '🎙 直接錄音'), h('span', null, rec ? '另一場聚會正在錄音' : '用這台裝置的麥克風錄；錄完自動降噪')) : null,
           h('div.drop.big', { onclick: () => input.click() }, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, 'mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'), input)),
+        urlField({ placeholder: 'YouTube 影片網址，或其他文字、PDF、網頁網址', onSubmit: async url => {
+          const pr = progress(prog); await busyStart();
+          try {
+            const r = await importUrlInto({ url, prefer: 'transcript', current: p, onProgress: (v, t) => pr.set(v, t) });
+            if (r.cancelled) { pr.remove(); return; }
+            if (r.many) { location.hash = '#/'; return; }
+            pr.done('已載入');
+            location.hash = `#/p/${(r.opened || p).id}/${r.target === 'outline' ? 'outline' : 'transcript'}`;
+          } catch (e) { pr.fail(e.message); }
+          finally { busyEnd(); }
+        } }),
         recInfo(), prog, info),
       helpBox('進階設定與說明',
         h('div.opts', null,
@@ -373,6 +441,14 @@ function tabAudio(body, mode = 'audio') {
   function renderStages() {
     stagesBox.replaceChildren();
     if (!p.audio) return;
+    if (p.audio.mode === 'text') {
+      stagesBox.append(stepCard('逐字稿（來自網址）', '這份文字來自 YouTube 字幕、網頁或文字檔，沒有對應的錄音。可以直接校對、匯出，或發佈為免登入網頁。',
+        p.audio.sourceUrl ? h('p.hint', null, '來源：', p.audio.sourceUrl) : null,
+        h('div.xlabel', null, '匯出逐字稿'),
+        exportBar(() => parseTranscript(fullText(p)), () => p.name + '－逐字稿')));
+      renderViewer();
+      return;
+    }
     const n = p.audio.chunks.length;
     const count = st => (p.stages[st] || []).filter(x => x != null).length;
     const allDone = count('para') === n;
@@ -440,7 +516,7 @@ function tabAudio(body, mode = 'audio') {
     const flag = p.flags && p.flags[vStage + vChunk];
     const card = h('div.card', null,
       h('div.row.wrap', null, h('h2.sec.m0', null, '檢視與校對'), stageSel, chunkSel, prevText ? h('label.tog', null, diffT, ' 顯示和上一步的差異') : null),
-      p.sample ? h('p.hint', null, '（範例沒有聲音；自己的聚會在這裏可以邊聽錄音邊校對）') : player,
+      p.sample || p.audio.mode === 'text' ? h('p.hint', null, p.audio.mode === 'text' ? '這份逐字稿來自網址，沒有錄音可播放。' : '（範例沒有聲音；自己的聚會在這裏可以邊聽錄音邊校對）') : player,
       flag ? h('div.notice.warn', null, flag) : null,
       vDiff && prevText ? h('div.diff', { html: diffHtml(prevText, text) }) : ta,
       vStage === 'correct' ? correctionsList() : null,
@@ -763,7 +839,11 @@ const HELP = `
 <p>Gemini 的 Google 搜尋無法限定網站；管理者設定了 Claude 金鑰時，會改用 Claude 只在你指定的網站（lsmchinese.org、bibleread.online、bibletool.online…）搜尋並讀取整頁，逐字抄出原文。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
 <h3>資料與隱私</h3>
 <ul>
-<li>沒有勾選公開協作的聚會，仍只存在這台裝置的瀏覽器裏。勾選公開協作後，名稱、備註、共同筆記、錄音與照片會存到後端，所有已登入且已核准的使用者都能查看並一起編輯。逐字稿整理結果仍先存在這台裝置。</li>
+<li>建立聚會時可以選「只給自己參看」「公開協作（需登入）」或「公開發佈為網頁（免登入可閱覽）」。只給自己參看的聚會與草稿不會出現在公開列表。</li>
+<li>匯出區的「發佈為網頁」會把目前這份稿發佈成獨立閱讀頁，連結可分享。同一場可以再發佈更新，也可以隨時下架。</li>
+<li>上方「公開信息與記錄」不必登入，可依類別與關鍵字閱讀已發佈的聚會信息逐字稿與會議記錄。</li>
+<li>錄音旁可貼 YouTube、PDF、文字檔或網頁網址。YouTube 會先取公開字幕（繁體優先），沒有字幕時才用 Gemini 整理。PDF 會先擷取文字，掃描頁再做 OCR。一份檔案若有多篇信息，會先讓你確認再拆成多場聚會。</li>
+<li>公開協作開啟後，名稱、備註、共同筆記、錄音與照片會存到後端，已登入且已核准的使用者可以一起編輯。免登入訪客看不到錄音。逐字稿整理結果仍先存在這台裝置，要公開閱讀需再按「發佈為網頁」。</li>
 <li>送到 AI 的音訊與文字只交給 Google Gemini 處理（選用 Groq 時，逐字辨識的音訊送到 Groq；選用 Claude 時，書報搜尋送到 Anthropic）。</li>
 <li>換手機或清除瀏覽器資料會讓專案消失，重要的稿件請匯出 Word 保存。</li>
 <li>職事書報的內容版權屬於水流職事站與台灣福音書房，產生的稿件請作為個人或召會內部使用。</li>

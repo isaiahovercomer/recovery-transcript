@@ -3,7 +3,7 @@ import { h, toast, confirmBox, modal } from './ui.js';
 import { api, apiRaw, loadMe, currentUser, googleButton, lineLogin, resumeLineLogin, logout } from './auth.js';
 import { VERSION as APP_VERSION } from './version.js';
 
-const ADMIN_VERSION = '1.2.0';
+const ADMIN_VERSION = '1.3.0';
 const $main = () => document.getElementById('main');
 let S = null; // 後端狀態
 
@@ -19,7 +19,7 @@ const PRESETS = {
 const usd = n => '$' + (+n || 0).toFixed(2);
 const fmtDate = t => t ? new Date(t).toLocaleDateString('zh-TW') : '';
 const fmtStamp = t => t ? new Date(t).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false }) : '';
-let meetState = { q: '', pub: 'all' };
+let meetState = { q: '', pub: 'all', web: 'all' };
 const PNAME = { google: 'Google', line: 'LINE' };
 
 async function load() { S = await api('/admin/state'); render(); }
@@ -173,35 +173,42 @@ function notifyCard() {
 function meetingsPanel() {
   const q = h('input.inp', { value: meetState.q, placeholder: '搜尋標題、建立者、備註' });
   const pub = h('select.inp', null,
-    h('option', { value: 'all', selected: meetState.pub === 'all' }, '全部'),
+    h('option', { value: 'all', selected: meetState.pub === 'all' }, '協作：全部'),
     h('option', { value: '1', selected: meetState.pub === '1' }, '公開協作'),
-    h('option', { value: '0', selected: meetState.pub === '0' }, '未公開'));
+    h('option', { value: '0', selected: meetState.pub === '0' }, '未開協作'));
+  const web = h('select.inp', null,
+    h('option', { value: 'all', selected: meetState.web === 'all' }, '網頁：全部'),
+    h('option', { value: '1', selected: meetState.web === '1' }, '已發佈網頁'),
+    h('option', { value: '0', selected: meetState.web === '0' }, '未發佈網頁'));
   const table = h('div');
   const detail = h('div.detailbox');
   const selected = new Set();
   async function reload() {
-    meetState = { q: q.value.trim(), pub: pub.value };
+    meetState = { q: q.value.trim(), pub: pub.value, web: web.value };
     table.replaceChildren(h('p.hint', null, '載入中…'));
     detail.replaceChildren();
     try {
-      const d = await api('/admin/meetings?q=' + encodeURIComponent(meetState.q) + '&pub=' + encodeURIComponent(meetState.pub));
+      const d = await api('/admin/meetings?q=' + encodeURIComponent(meetState.q) + '&pub=' + encodeURIComponent(meetState.pub) + '&web=' + encodeURIComponent(meetState.web));
       selected.clear();
       table.replaceChildren(meetingTable(d.meetings || [], selected, { reload, detail, truncated: !!d.truncated }));
     } catch (e) { table.replaceChildren(h('div.notice.warn', null, e.message)); }
   }
   async function run(path, body, msg) {
-    await api(path, { method: 'POST', body: { ...body, q: meetState.q, pub: meetState.pub } });
+    await api(path, { method: 'POST', body: { ...body, q: meetState.q, pub: meetState.pub, web: meetState.web } });
     toast(msg);
     await reload();
   }
   q.addEventListener('change', reload);
   pub.addEventListener('change', reload);
+  web.addEventListener('change', reload);
   const box = h('div', null,
     h('h1.pagetitle', null, '聚會管理'),
-    h('p.hint', null, '列出存在後端的聚會。可以搜尋、切換公開協作、修改標題與備註，以及刪除個別錄音、照片或整場聚會。刪除會一併清掉關聯的檔案與資料列。'),
-    h('div.row.wrap.filters', null, q, pub, h('button.btn.sm.primary', { type: 'button', onclick: reload }, '搜尋'),
+    h('p.hint', null, '列出存在後端的聚會。可以搜尋、切換公開協作、上架或下架免登入閱讀頁、修改標題與備註，以及刪除個別錄音、照片或整場聚會。刪除會一併清掉關聯的檔案與資料列。只給自己參看、尚未發佈的聚會不會出現在公開列表。'),
+    h('div.row.wrap.filters', null, q, pub, web, h('button.btn.sm.primary', { type: 'button', onclick: reload }, '搜尋'),
       h('button.btn.sm', { type: 'button', onclick: () => batchVis(true) }, '設為公開協作'),
       h('button.btn.sm', { type: 'button', onclick: () => batchVis(false) }, '取消公開協作'),
+      h('button.btn.sm', { type: 'button', onclick: () => batchPage(true) }, '上架公開網頁'),
+      h('button.btn.sm', { type: 'button', onclick: () => batchPage(false) }, '下架公開網頁'),
       h('button.btn.sm', { type: 'button', onclick: batchDelete }, '刪除選取')),
     table, detail);
   async function batchVis(on) {
@@ -211,6 +218,24 @@ function meetingsPanel() {
     if (!ok) return;
     try { await run('/admin/meetings/visibility', { ids, public: on }, on ? '已設為公開協作' : '已取消公開協作'); }
     catch (e) { toast(e.message, 'err'); }
+  }
+  async function batchOnePage(m) {
+    const on = !m.webPublished;
+    const r = await api('/admin/meetings/page', { method: 'POST', body: { ids: [m.id], published: on } });
+    toast(on ? '已上架公開網頁' : '已下架公開網頁');
+    if (on && r.skipped && r.skipped.length) toast('這場還沒有可上架的內容，請先由匯出區發佈為網頁', 'err');
+    await reload();
+  }
+  async function batchPage(on) {
+    const ids = [...selected];
+    if (!ids.length) return toast('請先勾選聚會', 'err');
+    const ok = await modal(on ? '上架公開網頁' : '下架公開網頁', h('p', null, on ? `把選取的 ${ids.length} 場裡，已經有內容的公開頁上架？還沒發佈過內容的會略過。` : `下架選取的 ${ids.length} 場公開網頁？訪客將無法再免登入閱讀。`), [['取消', false], ['確定', true, 'primary']]);
+    if (!ok) return;
+    try {
+      const r = await api('/admin/meetings/page', { method: 'POST', body: { ids, published: on, q: meetState.q, pub: meetState.pub, web: meetState.web } });
+      toast(on ? (r.skipped && r.skipped.length ? `已上架 ${r.published} 場，${r.skipped.length} 場還沒有內容` : '已上架公開網頁') : '已下架公開網頁');
+      await reload();
+    } catch (e) { toast(e.message, 'err'); }
   }
   async function batchDelete() {
     const ids = [...selected];
@@ -241,16 +266,19 @@ function meetingsPanel() {
         h('td', null, fmtStamp(m.createdAt)),
         h('td', null, fmtStamp(m.updatedAt)),
         h('td', null, m.public ? h('span.chip.ok', null, '公開協作') : h('span.chip', null, '未公開')),
+        h('td', null, m.webPublished ? h('span.chip.ok', null, '已發佈') : h('span.chip', null, '未發佈')),
         h('td', null, String(m.audioCount || 0)),
         h('td', null, String(m.photoCount || 0)),
         h('td', null, h('div.row.wrap', null,
           h('button.btn.sm', { type: 'button', onclick: () => openMeeting(m.id) }, '整理'),
-          h('button.btn.sm', { type: 'button', onclick: async () => { try { await run('/admin/meetings/visibility', { ids: [m.id], public: !m.public }, m.public ? '已取消公開協作' : '已設為公開協作'); } catch (e) { toast(e.message, 'err'); } } }, m.public ? '取消公開協作' : '設為公開協作'))));
+          m.webPublished ? h('a.btn.sm', { href: 'page.html?id=' + encodeURIComponent(m.id), target: '_blank', rel: 'noopener' }, '開啟公開頁') : null,
+          h('button.btn.sm', { type: 'button', onclick: async () => { try { await run('/admin/meetings/visibility', { ids: [m.id], public: !m.public }, m.public ? '已取消公開協作' : '已設為公開協作'); } catch (e) { toast(e.message, 'err'); } } }, m.public ? '取消公開協作' : '設為公開協作'),
+          h('button.btn.sm', { type: 'button', onclick: async () => { try { await batchOnePage(m); } catch (e) { toast(e.message, 'err'); } } }, m.webPublished ? '下架網頁' : '上架網頁'))));
     });
     return h('div', null,
       ctx.truncated ? h('p.hint', null, '只顯示前 200 場，請用搜尋縮小範圍。') : null,
       rows.length ? h('div.tablewrap', null, h('table.mtable', null,
-        h('thead', null, h('tr', null, h('th', null, all), ['標題', '建立者', '建立時間', '更新時間', '公開協作', '錄音', '照片', '操作'].map(t => h('th', null, t)))),
+        h('thead', null, h('tr', null, h('th', null, all), ['標題', '建立者', '建立時間', '更新時間', '公開協作', '公開網頁', '錄音', '照片', '操作'].map(t => h('th', null, t)))),
         h('tbody', null, body))) : h('p.hint', null, '沒有符合的聚會。'));
   }
   async function openMeeting(id) {
@@ -280,7 +308,8 @@ function meetingsPanel() {
     const files = m.files || [];
     return h('section.card', null,
       h('h2.sec.m0', null, '整理聚會'),
-      h('p.hint', null, '建立者：', m.ownerName || '（未知）', '　', m.public ? h('span.chip.ok', null, '公開協作') : h('span.chip', null, '未公開')),
+      h('p.hint', null, '建立者：', m.ownerName || '（未知）', '　', m.public ? h('span.chip.ok', null, '公開協作') : h('span.chip', null, '未公開'), '　', m.webPublished ? h('span.chip.ok', null, '公開發佈頁面') : h('span.chip', null, '未發佈網頁'),
+        m.webPublished ? h('a', { href: 'page.html?id=' + encodeURIComponent(m.id), target: '_blank', rel: 'noopener' }, '　開啟公開頁') : null),
       h('label.fld', null, h('span', null, '標題'), title),
       h('div.row.wrap', null, h('label.fld', null, h('span', null, '日期'), date), h('label.fld', null, h('span', null, '類型'), type)),
       h('label.fld', null, h('span', null, '備註'), note),

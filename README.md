@@ -2,7 +2,7 @@
 
 線上網址：<https://isaiahovercomer.github.io/recovery-transcript/>（可「安裝到手機主畫面」）
 
-前端是 PWA（GitHub Pages）；後端是 Cloudflare Worker（`worker/`）。使用者用 Google 或 LINE 登入（同一人可綁兩種），管理者在 `admin.html` 核准後才能用。Gemini／Groq／Claude 金鑰與模型都由管理者在後台設定，加密存在後端，前台拿不到；後端轉送 API 並依價格表估算費用，超過全體每月總上限就暫停。專案資料仍只存在使用者自己的瀏覽器（IndexedDB）。
+前端是 PWA（GitHub Pages）；後端是 Cloudflare Worker（`worker/`）。使用者用 Google 或 LINE 登入（同一人可綁兩種），管理者在 `admin.html` 核准後才能用。Gemini／Groq／Claude 金鑰與模型都由管理者在後台設定，加密存在後端，前台拿不到；後端轉送 API 並依價格表估算費用，超過全體每月總上限就暫停。沒有發佈的聚會資料仍只存在使用者自己的瀏覽器（IndexedDB）。已發佈的閱讀頁可以免登入公開閱讀。
 
 ## 後端（worker/）
 
@@ -42,6 +42,22 @@ npx wrangler deploy
 ```
 
 4. 打開管理後台的「審核通知設定」，填好要使用的管道，按「發送測試通知」。管理後台網址：<https://isaiahovercomer.github.io/recovery-transcript/admin.html>
+
+## 公開閱讀頁與網址載入（v0.15）
+
+建立或編輯聚會時可選：只給自己參看、公開協作（需登入），或公開發佈為網頁（免登入可閱覽，可同時開放公開協作）。匯出區的「發佈為網頁」會把目前這份稿發佈到 `page.html?id=<聚會 id>`。上方「公開信息與記錄」不必登入，可依「全部／聚會信息逐字稿／會議記錄」與關鍵字閱讀。只給自己參看的聚會與草稿不會進公開 API。
+
+錄音或綱要旁可貼 YouTube、PDF、文字檔或網頁網址。Worker 只抓公開的 http／https，並擋下內網、localhost 與中繼資料位址。YouTube 優先取繁體字幕，其次簡體（前台再轉繁體），沒有字幕且後台有 Gemini 金鑰時，才用 Gemini 的 YouTube 網址產生逐字稿。PDF 先在瀏覽器擷取文字，掃描頁再走 OCR。若內容有多篇信息，會先列出標題與字數，確認後拆成多場聚會，並沿用當時的公開或私密設定。
+
+已有資料庫請再執行一次冪等遷移後部署：
+
+```bash
+cd worker
+npx wrangler d1 execute recovery-transcript --remote --file=migrations/0003_public_pages.sql
+npx wrangler deploy
+```
+
+公開閱讀頁：<https://isaiahovercomer.github.io/recovery-transcript/#/pages>
 
 ## 四個功能
 

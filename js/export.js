@@ -2,6 +2,7 @@
 import { blocksToText, blocksToHtml, suppliedBlocks } from './doc.js';
 import { settings } from './store.js';
 import { toast } from './ui.js';
+import { publishBlocks } from './publish.js';
 
 function loadScript(src) {
   return new Promise((res, rej) => {
@@ -168,6 +169,7 @@ export function exportBar(getBlocks, getName, opts = {}) {
     ['PDF', () => exportPdf(getBlocks(), getName(), opts)],
     ['複製', () => copyBlocks(getBlocks())],
     ['分享', () => shareBlocks(getBlocks(), getName(), opts)],
+    ['發佈為網頁', () => publishBlocks(getBlocks(), getName(), opts)],
   ];
   for (const [label, fn] of items) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'xbtn'; b.textContent = label;

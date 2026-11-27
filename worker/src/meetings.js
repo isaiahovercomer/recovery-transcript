@@ -2,6 +2,7 @@
 // 公開之後，所有已登入且已核准的使用者都可以查看、修改基本資料與筆記、上傳或刪除錄音／照片。
 // 沒有成員名單。更改「公開協作」與刪除整場聚會，只有建立者或管理者可以。
 import { err, json } from './http.js';
+import { decoratePages } from './pages.js';
 
 const ID = /^[a-f0-9]{16,64}$/;
 export const LIMITS = {
@@ -146,6 +147,8 @@ function present(row, user, { files, withContent = true } = {}) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     audioCount, photoCount,
+    webPublished: !!row.web_published,
+    webKind: row.web_kind === 'minutes' ? 'minutes' : (row.web_kind || ''),
   };
   if (withContent) out.content = row.content || '';
   if (files) out.files = files.map(presentFile);
@@ -168,7 +171,9 @@ const LIST_SQL = `SELECT m.*, u.name AS owner_name,
 
 async function getMeeting(env, id) {
   if (!ID.test(id || '')) return null;
-  return first(env, `SELECT m.*, u.name AS owner_name FROM meetings m LEFT JOIN users u ON u.id = m.owner_id WHERE m.id = ?`, id);
+  const row = await first(env, `SELECT m.*, u.name AS owner_name FROM meetings m LEFT JOIN users u ON u.id = m.owner_id WHERE m.id = ?`, id);
+  if (row) await decoratePages(env, [row]);
+  return row;
 }
 async function filesOf(env, id) {
   return all(env, 'SELECT * FROM meeting_files WHERE meeting_id = ? ORDER BY created_at, id', id);
@@ -254,6 +259,8 @@ export async function deleteMeetings(env, ids) {
     env.DB.prepare(`DELETE FROM meeting_uploads WHERE meeting_id IN (${marks})`).bind(...clean),
     env.DB.prepare(`DELETE FROM meetings WHERE id IN (${marks})`).bind(...clean),
   ]);
+  try { await env.DB.prepare(`DELETE FROM public_pages WHERE meeting_id IN (${marks})`).bind(...clean).run(); }
+  catch (e) { if (!/no such table/i.test(String(e && e.message || e))) throw e; }
   return { deleted: clean.length };
 }
 
@@ -282,7 +289,7 @@ function idsOf(body) {
   return raw.map(x => String(x));
 }
 
-async function adminQuery(env, { q = '', pub = 'all' } = {}) {
+async function adminQuery(env, { q = '', pub = 'all', web = 'all' } = {}) {
   const where = [];
   const args = [];
   const query = String(q || '').trim().slice(0, 80);
@@ -292,8 +299,11 @@ async function adminQuery(env, { q = '', pub = 'all' } = {}) {
     args.push(like, like, like);
   }
   if (pub === '1' || pub === '0') { where.push('m.is_public = ?'); args.push(Number(pub)); }
+  if (web === '1') where.push(`EXISTS (SELECT 1 FROM public_pages pg WHERE pg.meeting_id = m.id AND pg.published = 1)`);
+  if (web === '0') where.push(`NOT EXISTS (SELECT 1 FROM public_pages pg WHERE pg.meeting_id = m.id AND pg.published = 1)`);
   const sql = `${LIST_SQL} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY m.updated_at DESC LIMIT 200`;
   const rows = await all(env, sql, ...args);
+  await decoratePages(env, rows);
   return { meetings: rows.map(r => present(r, null, { withContent: false })), truncated: rows.length >= 200 };
 }
 
@@ -343,10 +353,12 @@ export async function handleMeetings(req, env, user) {
 
   if (bits.length === 1 && req.method === 'GET') {
     const rows = await all(env, `${LIST_SQL} WHERE m.owner_id = ? ORDER BY m.updated_at DESC LIMIT 200`, user.id);
+    await decoratePages(env, rows);
     return json({ meetings: rows.map(r => present(r, user, { withContent: false })) });
   }
   if (bits.length === 2 && bits[1] === 'public' && req.method === 'GET') {
     const rows = await all(env, `${LIST_SQL} WHERE m.is_public = 1 ORDER BY m.updated_at DESC LIMIT 200`);
+    await decoratePages(env, rows);
     return json({ meetings: rows.map(r => present(r, user, { withContent: false })) });
   }
   if (bits.length === 1 && req.method === 'POST') {
@@ -540,12 +552,12 @@ export async function handleAdminMeetings(req, env, url) {
     const flag = b.public ? 1 : 0;
     const marks = ids.map(() => '?').join(',');
     await env.DB.prepare(`UPDATE meetings SET is_public = ?, updated_at = ? WHERE id IN (${marks})`).bind(flag, ts(), ...ids).run();
-    return json({ ok: true, ...(await adminQuery(env, { q: b.q || '', pub: b.pub || 'all' })) });
+    return json({ ok: true, ...(await adminQuery(env, { q: b.q || '', pub: b.pub || 'all', web: b.web || 'all' })) });
   }
   if (path === '/admin/meetings/delete') {
     try { await deleteMeetings(env, idsOf(b)); }
     catch (e) { return err(e.message || '刪除失敗', e.status || 500); }
-    return json({ ok: true, ...(await adminQuery(env, { q: b.q || '', pub: b.pub || 'all' })) });
+    return json({ ok: true, ...(await adminQuery(env, { q: b.q || '', pub: b.pub || 'all', web: b.web || 'all' })) });
   }
   if (path === '/admin/meetings/update') {
     const row = await getMeeting(env, String(b.id || ''));
