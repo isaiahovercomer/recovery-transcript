@@ -1,6 +1,7 @@
 // 綱要＋逐字稿合併；重點標註
 import { parseOutline, parseTranscript, refRuns, HL } from './doc.js';
-import { splitSentences, containment, REF_RE, getVerses, parseRefs, formatRefZh, verseLabel } from './text.js';
+import { splitSentences, containment, REF_RE, getVerses, formatRefZh, verseLabel } from './text.js';
+import { extractRefs, ZH_FULL_REF_RE } from './zh-refs.js';
 import { settings } from './store.js';
 import { generateJSON, currentTextProvider } from './gemini.js';
 import { P } from './prompts.js';
@@ -25,7 +26,7 @@ export function transcriptUnits(text) {
 }
 
 /** 讓綱要點方便比對：拿掉出處、編號後的標點 */
-const pointCore = t => t.replace(REF_RE, '').replace(/[─—]+\s*$/, '').replace(/[─—]+(?=[。：:.])/, '');
+const pointCore = t => t.replace(ZH_FULL_REF_RE, '').replace(REF_RE, '').replace(/[─—]+\s*$/, '').replace(/[─—]+(?=[。：:.])/, '');
 
 export function align(points, units, { threshold = 0.7, overrides = {} } = {}) {
   const res = []; let ptr = 0;
@@ -80,9 +81,9 @@ export async function outlineBlocks(outlineText, { withVerses = false } = {}) {
   for (const b of blocks) {
     out.push(b);
     if (b.k !== 'point' && b.k !== 'reading') continue;
-    const refs = []; REF_RE.lastIndex = 0; let m;
     const text = b.runs.map(r => r.t).join('');
-    while ((m = REF_RE.exec(text))) { const rs = parseRefs(m[0], lastBook); if (rs.length) lastBook = rs[rs.length - 1].osis; refs.push(...rs); }
+    const refs = extractRefs(text, lastBook);
+    if (refs.length) lastBook = refs[refs.length - 1].osis;
     if (!refs.length) continue;
     const lines = [], seen = new Set();
     for (const r of refs.slice(0, 40)) {

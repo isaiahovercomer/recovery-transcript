@@ -14,6 +14,8 @@ import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, appl
   rebuildQuoteStage, translateChunk, translateUnit, makeMinutes, applySpeakers, submitAllRaw, pendingRaw, getRawJob, retryRawJob, errText, completeness, clearRawChunk, backupRawEngine,
   canServerPipeline, startServerPipeline, pullServerPipeline, stopServerPipeline, quoteBookName, stageNote } from './audio.js';
 import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig } from './merge.js';
+import { mergeHitSummary } from './merge-hits.js';
+import { stepsOf, stepDone, stepUnlocked } from './steps.js';
 import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText,
   mergeSourceLabel, setMergeSource, overridesForMerge,
   markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource, applyPastedTranslation } from './merge-source.js';
@@ -30,10 +32,10 @@ import { openSample } from './samples.js';
 import { quoteEngine } from './audio.js';
 import { startRecording, recording, unfinished, discardRecording, assemble, supported as recSupported, isIOS } from './recorder.js';
 import { exportBasename, withExt } from './filenames.js';
-import { finiteDuration } from './rec-file.js';
+import { finiteDuration, audioDuration } from './rec-file.js';
 import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint, waitForNetwork, isTransientNetError, cancelledError } from './net-resume.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink } from './auth.js';
-import { shareField, requireCollabUser, publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, applyShareMode, uploadMeetingFile } from './collab.js';
+import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, uploadMeetingFile } from './collab.js';
 
 import { VERSION } from './version.js';
 import { friendlyErrorMessage } from './friendly-error.js';
@@ -144,30 +146,21 @@ async function viewHome() {
   const name = h('input.inp', { placeholder: '例：2026 感恩節特會 第一篇' });
   const date = h('input.inp', { type: 'date', value: todayLocal() });
   const type = h('select.inp', null, h('option', { value: 'message' }, '聚會信息（一位講者）'), h('option', { value: 'meeting' }, '交通會議（多人發言）'));
-  const share = shareField();
   const file = h('input', { type: 'file', accept: AUDIO_ACCEPT, hidden: true, onchange: () => start(file.files[0]) });
-  async function applyNewShare(p) {
-    const chosen = share.get();
-    if (chosen.mode === 'private') { await projects.save(p); return; }
-    try { await applyShareMode(p, chosen); }
-    catch (e) { toast('聚會已建立在這台裝置，但分享設定同步失敗：' + e.message, 'err'); }
-  }
   async function start(f) {
-    const chosen = share.get();
-    if (chosen.mode !== 'private' && !await requireCollabUser()) return;
+    if (!await requireApprovedUser()) return;
     const p = await projects.create({ name: name.value.trim() || (f ? f.name.replace(/\.[^.]+$/, '') : '未命名聚會'), date: date.value, type: type.value });
-    await applyNewShare(p);
+    await projects.save(p);
     if (f) window.__pendingAudio = f;
     location.hash = `#/p/${p.id}/audio`;
   }
-  // 直接在網頁錄音：先建立聚會，錄完自動降噪、處理
+  // 直接在網頁錄音：先建立聚會，錄完再處理；誰可以看見請到第 1 步或最後匯出時再設定
   async function startRec() {
     if (recording()) { toast('已經在錄音中，按畫面下方的「結束並處理」'); return; }
-    const chosen = share.get();
-    if (chosen.mode !== 'private' && !await requireCollabUser()) return;
+    if (!await requireApprovedUser()) return;
     const hm = new Date().toTimeString().slice(0, 5);
     const p = await projects.create({ name: name.value.trim() || `錄音 ${date.value} ${hm}`, date: date.value, type: type.value });
-    await applyNewShare(p);
+    await projects.save(p);
     if (await recordInto(p)) location.hash = `#/p/${p.id}/audio`;
     else {
       if (p.serverId && p.serverMine !== false) { try { await deleteBackend(p.serverId); } catch { /* 錄音沒開始，後端聚會一併清掉；失敗時管理者仍可刪 */ } }
@@ -189,29 +182,31 @@ async function viewHome() {
         h('label.fld', null, h('span', null, '名稱'), name),
         h('label.fld', null, h('span', null, '日期'), date),
         h('label.fld', null, h('span', null, '類型'), type)),
-      share.box,
-      urlField({ placeholder: 'YouTube、PDF、文字檔或網頁網址', onSubmit: async url => {
-        const box = h('div');
-        el.querySelector('.startcard').append(box);
-        const pr = progress(box);
-        await busyStart();
-        try {
-          const r = await importUrlInto({
-            url, prefer: 'auto', share: share.get(), name: name.value.trim(), date: date.value, type: type.value,
-            onProgress: (v, t) => pr.set(v, t),
-          });
-          if (r.cancelled) { pr.remove(); return; }
-          if (r.many) { route(); return; }
-          if (r.opened) location.hash = `#/p/${r.opened.id}/${r.target === 'transcript' ? 'transcript' : 'outline'}`;
-        } catch (e) { pr.fail(e.message); }
-        finally { busyEnd(); }
-      } }),
       h('div.row.wrap', null,
-        recSupported() ? h('button.btn.primary.big.recbtn', { type: 'button', onclick: startRec }, '🎙 直接錄音') : null,
-        h('button.btn.primary.big', { type: 'button', onclick: () => file.click() }, '🎧 選擇錄音檔，開始'), file,
+        h('button.btn.primary.big', { type: 'button', onclick: () => file.click() }, '🎧 選擇錄音檔'), file,
+        recSupported() ? h('button.btn.big.recbtn', { type: 'button', onclick: startRec }, '🎙 直接錄音') : null),
+      h('details.other-ways', null,
+        h('summary', null, '其他方式 ▾'),
+        urlField({ placeholder: 'YouTube、PDF、文字檔或網頁網址', onSubmit: async url => {
+          if (!await requireApprovedUser()) return;
+          const box = h('div');
+          el.querySelector('.startcard').append(box);
+          const pr = progress(box);
+          await busyStart();
+          try {
+            const r = await importUrlInto({
+              url, prefer: 'auto', share: { mode: 'private' }, name: name.value.trim(), date: date.value, type: type.value,
+              onProgress: (v, t) => pr.set(v, t),
+            });
+            if (r.cancelled) { pr.remove(); return; }
+            if (r.many) { route(); return; }
+            if (r.opened) location.hash = `#/p/${r.opened.id}/${r.target === 'transcript' ? 'transcript' : 'outline'}`;
+          } catch (e) { pr.fail(e.message); }
+          finally { busyEnd(); }
+        } }),
         h('button.btn', { type: 'button', onclick: () => start(null) }, '先建立，稍後再上傳')),
-      h('p.hint', null, '在聚會現場可直接按「直接錄音」，錄完可下載完整錄音或直接降噪增強、壓縮切段；錄音時可以換頁或切到別的 App（iPhone 從主畫面打開時切走會停錄，請用 Safari 開本網站）。已有錄音檔就按「選擇錄音檔」。上傳或翻譯中斷會自動續傳；長時間等待看得到估計進度。')),
-    h('div.samplebar', null, h('b', null, '第一次用？先看範例：'),
+      h('p.hint', null, '已有錄音檔請按「選擇錄音檔」；在現場可按「直接錄音」。錄音時可換頁（iPhone 請用 Safari 開本網站）。誰可以看見這場聚會，到第 1 步或最後匯出、發佈時再選。')),
+    h('div.samplebar', null, h('span.muted', null, '第一次用？先看範例（不必登入）：'),
       h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('message')}/merge`; } }, '📖 聚會信息範例'),
       h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('meeting')}/minutes`; } }, '📝 交通會議範例'),
       h('small.hint', null, '不必登入，每一步的結果與匯出（Word／PDF／TXT）都能先看到。')),
@@ -260,15 +255,6 @@ function projectCard(p) {
 }
 
 /* ================= 專案頁：一步步引導 ================= */
-const STEPS_MSG = [['audio', '錄音'], ['transcript', '逐字稿'], ['outline', '綱要'], ['merge', '合併'], ['analyze', '標註匯出']];
-const STEPS_MTG = [['audio', '錄音'], ['transcript', '逐字稿'], ['minutes', '歸納總結']];
-const stepsOf = p => p.type === 'meeting' ? STEPS_MTG : STEPS_MSG;
-function stepDone(p, id) {
-  const n = p.audio ? p.audio.chunks.length : 0;
-  const all = st => n > 0 && (p.stages[st] || []).filter(x => x != null).length === n;
-  return { audio: !!p.audio, transcript: all('para'), outline: !!p.outline.text.trim(), merge: !!p.outline.text.trim() && all('para'),
-    analyze: !!p.analysis, minutes: !!(p.minutes && p.minutes.trim()) }[id];
-}
 async function viewProject(tab) {
   const p = current;
   if (!p.sample && p.serverId) await pullMeta(p);
@@ -276,9 +262,20 @@ async function viewProject(tab) {
   const el = main(); el.replaceChildren();
   const steps = stepsOf(p);
   if (tab === 'outline' && p.type === 'meeting') tab = 'audio';
+  if (!p.sample && !stepUnlocked(p, tab)) {
+    const fallback = [...steps].reverse().find(st => stepUnlocked(p, st[0])) || steps[0];
+    toast('請先完成上一步，再進入這一步');
+    tab = fallback[0];
+  }
   const k = Math.max(0, steps.findIndex(st => st[0] === tab));
   tab = steps[k][0];
   const prev = steps[k - 1], next = steps[k + 1];
+  const nextReady = !!(next && stepDone(p, tab));
+  const goStep = (id, label) => ev => {
+    if (p.sample || stepUnlocked(p, id)) return;
+    ev.preventDefault();
+    toast('請先完成上一步，再進入「' + label + '」');
+  };
   el.append(
     h('div.phead', null,
       h('a.back', { href: '#/' }, '‹ 我的聚會'),
@@ -287,12 +284,15 @@ async function viewProject(tab) {
           h('button.link', { type: 'button', onclick: renameProject }, '改名'), '　',
           h('button.link.danger', { type: 'button', onclick: deleteProject }, '刪除')))),
     p.sample ? h('div.notice', null, '這是範例（內容為示範用），每一步的結果與匯出都可以點開來看。範例的錄音只有文字、沒有聲音；要處理自己的錄音，請回首頁建立新的一場。範例不會列在「我的聚會」，隨時可以從首頁的「先看範例」再打開。') : null,
-    h('ol.stepbar', null, steps.map(([id, t], n) => h('li' + (n === k ? '.on' : '') + (stepDone(p, id) ? '.done' : ''), null,
-      h('a', { href: `#/p/${p.id}/${id}` }, h('span.num', null, stepDone(p, id) && n !== k ? '✓' : n + 1), h('span.lbl', null, t))))),
+    h('ol.stepbar', null, steps.map(([id, t], n) => {
+      const unlocked = p.sample || stepUnlocked(p, id);
+      return h('li' + (n === k ? '.on' : '') + (stepDone(p, id) ? '.done' : '') + (unlocked ? '' : '.locked'), null,
+        h('a', { href: `#/p/${p.id}/${id}`, onclick: goStep(id, t) }, h('span.num', null, stepDone(p, id) && n !== k ? '✓' : n + 1), h('span.lbl', null, t)));
+    })),
     h('div.tabbody'),
     h('div.stepnav', null,
       prev ? h('a.btn', { href: `#/p/${p.id}/${prev[0]}` }, '‹ 上一步：' + prev[1]) : h('span'),
-      next ? h('a.btn.primary', { href: `#/p/${p.id}/${next[0]}` }, '下一步：' + next[1] + ' ›') : h('a.btn', { href: '#/' }, '完成，回到我的聚會')));
+      next ? h('a.btn' + (nextReady ? '.primary' : ''), { href: `#/p/${p.id}/${next[0]}`, onclick: goStep(next[0], next[1]) }, '下一步：' + next[1] + ' ›') : h('a.btn', { href: '#/' }, '完成，回到我的聚會')));
   const body = el.querySelector('.tabbody');
   await ({ audio: b => tabAudio(b, 'audio'), transcript: b => tabAudio(b, 'transcript'), outline: tabOutline, merge: tabMerge, analyze: tabAnalyze, minutes: tabMinutes }[tab])(body);
   if (!p.sample && (tab === 'merge' || tab === 'analyze' || tab === 'minutes')) body.append(attachNote(p));
@@ -378,22 +378,26 @@ function photoCard(p) {
     status, grid);
 }
 
-/** 要用 AI 處理前先確認：不是範例、已登入且核准、額度還有 */
-async function canRun({ ai = true } = {}) {
-  if (current && current.sample) {
-    await modal('這是範例', '範例的每一步都已經做好，可以直接看結果、匯出。要處理自己的錄音，請回首頁按「選擇錄音檔，開始」。');
-    return false;
-  }
-  if (!ai) return true;
+/** 選檔、錄音或使用 AI 前先確認已登入且核准（「先看範例」不必登入） */
+async function requireApprovedUser() {
   const u = currentUser();
   if (!u) {
     if (session.get()) return true; // 有登入但暫時連不上後端：讓後端回覆實際原因
-    if (await confirmBox('需要先登入', '這一步要用 AI 處理。請先用 Google 或 LINE 登入；第一次登入要等管理者核准。', '前往登入')) location.hash = '#/settings';
+    if (await confirmBox('需要先登入', '選擇錄音檔或開始錄音前，請先用 Google 或 LINE 登入；第一次登入要等管理者核准。先看範例不必登入。', '前往登入')) location.hash = '#/settings';
     return false;
   }
   if (u.status !== 'approved') { await modal(u.status === 'disabled' ? '帳號已停用' : '等待核准', u.status === 'disabled' ? '你的帳號已被停用，請聯絡管理者。' : '已收到你的申請，管理者核准後就能使用。'); return false; }
   if (u.quota && u.quota.paused) { await modal('本月額度已用完', '本月的總額度已用完，請聯絡管理者。'); return false; }
   return true;
+}
+/** 要用 AI 處理前先確認：不是範例、已登入且核准、額度還有 */
+async function canRun({ ai = true } = {}) {
+  if (current && current.sample) {
+    await modal('這是範例', '範例的每一步都已經做好，可以直接看結果、匯出。要處理自己的錄音，請回首頁按「選擇錄音檔」。');
+    return false;
+  }
+  if (!ai) return true;
+  return requireApprovedUser();
 }
 /** 書報引用各狀態的筆數（todo／found／notfound／accepted／rejected） */
 function quoteCounts(qs) {
@@ -511,7 +515,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
       h('div.row.wrap', null, h('label.tog', null, withV, ' 生成綱目附經文')),
       h('p.hint', null, '勾選後，綱目每一點（和讀經）引用的經節，會自動查恢復本，逐節列在該點下面（一節一行；一個出處超過 10 節寫「從畧」）。'),
       share ? h('p.hint', null, '這場聚會是公開協作：上傳的照片會同時分享給一起配搭的人。') : null,
-      h('div.xlabel', null, '匯出'), exportBar(() => cachedOutline, name)),
+      h('div.xlabel', null, '匯出'), exportBar(() => cachedOutline, name, { compact: true })),
     h('div.split', null,
       h('div.col', null, h('div.colhead', null, h('b', null, '可編輯文字'), clearOutline), ta),
       h('div.col', null, h('div.colhead', null, h('b', null, '排版預覽')), preview)),
@@ -521,7 +525,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
         h('li', null, 'Word 檔若用「自動編號」（壹、一、1 是 Word 自己產生的），編號讀不到；請另存成 PDF 再上傳，或在「可編輯文字」補上編號。'),
         h('li', null, '也可以不上傳，直接把綱要文字貼到「可編輯文字」。'),
         h('li', null, '每行開頭：「# 」文件標題、「總題：」、「第一篇」、「## 」篇題、「讀經：」；綱目點以 壹／一／1／a／i 開頭（英文 I. A. 1. a.）。'),
-        h('li', null, '經節出處（如 弗三16～19）會自動標成暗紅色。勾「生成綱目附經文」，經文取自恢復本，依「綱目附經文」格式：一節一行「弗3:16　經文」，一個出處 10 節以內逐節列出，超過 10 節寫「從畧。」。'))));
+        h('li', null, '經節出處（如 弗三16～19，或「腓立比書一章二十一節上半」「羅馬書八章一至二節」）會自動標成暗紅色。勾「生成綱目附經文」，經文取自恢復本，依「綱目附經文」格式：一節一行「弗3:16　經文」，一個出處 10 節以內逐節列出，超過 10 節寫「從畧。」。'))));
   refresh();
 
   async function addFiles(files) {
@@ -727,16 +731,17 @@ function tabAudio(body, mode = 'audio') {
   const QKEY = 'rt-audio-quality';
   let quality = 'fast'; try { quality = localStorage.getItem(QKEY) || 'fast'; } catch {}
   const enhance = h('input', { type: 'checkbox', checked: quality === 'hq' });
-  const qOpt = (val, title, desc) => h('label.qopt' + (quality === val ? '.on' : ''), null,
+  const qOpt = (val, title, tip) => h('label.qopt' + (quality === val ? '.on' : ''), null,
     h('input', { type: 'radio', name: 'aq', value: val, checked: quality === val, onchange: () => {
       quality = val; enhance.checked = val === 'hq'; try { localStorage.setItem(QKEY, val); } catch {}
       qBox.querySelectorAll('.qopt').forEach(x => x.classList.toggle('on', x.querySelector('input').checked));
     } }),
-    h('span', null, h('b', null, title), h('small', null, desc)));
+    h('span', null, h('b', null, title),
+      h('button.qhelp', { type: 'button', title: tip, 'aria-label': '說明', onclick: ev => { ev.preventDefault(); ev.stopPropagation(); toast(tip); } }, '?')));
   const qBox = h('div.qbox', null,
     h('div.xlabel', null, '處理方式'),
-    qOpt('fast', '⚡ 快速：直接交給 AI 辨識', '不在手機降噪，只壓縮、切段（約 1～3 分鐘）就上傳；之後在後端辨識，可以離開畫面。錄音還算清楚時建議用這個。'),
-    qOpt('hq', '✨ 高品質：先在手機 AI 降噪', '用 DeepFilterNet3 降噪、加強說話聲，較清楚；2 小時錄音約 15～60 分鐘，處理時要留在這個畫面。背景很吵時用這個。'));
+    qOpt('fast', '⚡ 快速（安靜場合）', '不在手機降噪，只壓縮、切段後上傳；錄音較清楚時適用。技術細節見下方「進階設定與說明」。'),
+    qOpt('hq', '✨ 高品質（現場較吵雜）', '先在本機加強人聲並降噪，背景較吵時較清楚；處理時請留在畫面。DeepFilterNet3／RNNoise 等技術細節見下方「進階設定與說明」。'));
   const prog = h('div'); const info = h('div.ainfo');
   const showInfo = () => {
     info.replaceChildren();
@@ -769,22 +774,33 @@ function tabAudio(body, mode = 'audio') {
   async function pick(file) {
     if (!file) return;
     if (window.__picking) { toast('這段錄音正在處理中，請稍候'); return; }
-    if (!await canRun({ ai: false })) return;
+    if (!await canRun()) return;
     if (p.audio && Object.keys(p.stages).length && !await confirmBox('換一個音檔？', '換音檔會清除這場聚會目前的逐字稿結果。', '換')) return;
-    const pr = progress(prog); await busyStart(); window.__picking = true;
+    let dur = finiteDuration(file._duration);
+    try { dur = dur || finiteDuration(await audioDuration(file)); } catch {}
+    const ac = new AbortController();
+    const isCancel = e => !!(e && (e.name === 'AbortError' || ac.signal.aborted || /已取消/.test(e.message || '')));
+    info.replaceChildren(h('div.filemeta', null,
+      h('b', null, file.name),
+      h('div', null, `${fmtBytes(file.size)}${dur ? '・' + fmtTime(dur) : ''}`),
+      h('div.fmt', null, '支援格式：mp3、m4a、wav、aac、ogg、flac、mp4…'),
+      h('div.row', { style: { marginTop: '8px' } }, h('button.btn.sm', { type: 'button', onclick: () => { ac.abort(); toast('已取消處理'); } }, '取消'))));
+    const pr = progress(prog, { onCancel: () => ac.abort() }); await busyStart(); window.__picking = true;
     try {
       const cleaned = window.__pendingCleaned; window.__pendingCleaned = false;
       try {
-        await prepareAudio(p, file, { compress: compress.checked, enhance: enhance.checked && !cleaned, onProgress: (v, t) => pr.set(v, t) });
+        await prepareAudio(p, file, { compress: compress.checked, enhance: enhance.checked && !cleaned, onProgress: (v, t) => pr.set(v, t), signal: ac.signal });
       } catch (e) {
+        if (isCancel(e)) throw e;
         if (!compress.checked) throw e;
         // 手機壓縮失敗（舊手機、記憶體不夠、格式特殊…）：改成整個原檔上傳給 AI 依時間聽寫，不必卡住
         console.warn('本機壓縮失敗，改傳整檔', e);
         toast('手機壓縮失敗，改成把整個錄音上傳給 AI 辨識：' + errText(e).slice(0, 80), 'err');
-        await prepareAudio(p, file, { compress: false, enhance: false, onProgress: (v, t) => pr.set(v, t) });
+        await prepareAudio(p, file, { compress: false, enhance: false, onProgress: (v, t) => pr.set(v, t), signal: ac.signal });
         p.audio.note = '（手機壓縮失敗，改傳整個原檔給 AI 辨識：' + errText(e).slice(0, 120) + '）';
         await save();
       }
+      if (ac.signal.aborted) throw Object.assign(new Error('已取消處理'), { name: 'AbortError' });
       const extra = window.__pendingAudioNote;
       window.__pendingAudioNote = '';
       if (extra && p.audio) { p.audio.note = [extra, p.audio.note].filter(Boolean).join(' '); await save(); }
@@ -796,13 +812,14 @@ function tabAudio(body, mode = 'audio') {
         const shareFile = pb ? new File([pb], file.name.replace(/\.[^.]+$/, '') + '（壓縮）.ogg', { type: 'audio/ogg' }) : file;
         uploadMeetingFile(p.serverId, shareFile, 'audio', null, p.audio.duration || file._duration || 0).then(() => toast('錄音已分享給一起配搭的人')).catch(e => toast('分享錄音失敗：' + e.message, 'err'));
       }
-      pr.done(`完成：${p.audio.chunks.length} 段。接著自動上傳、交給 AI 辨識…`); showInfo();
-      // 處理完自動進到第 2 步，上傳並交給後端辨識（之後可以離開畫面）
-      window.__autoTranscribe = p.id;
-      setTimeout(() => { location.hash = `#/p/${p.id}/transcript`; }, 1200);
+      const n = p.audio.chunks.length;
+      pr.done(`音檔處理完成，已切成 ${n} 段`);
+      showInfo();
+      info.append(h('div.row', { style: { marginTop: '8px' } },
+        h('button.btn.primary', { type: 'button', onclick: () => { location.hash = `#/p/${p.id}/transcript`; } }, '前往第 2 步')));
     } catch (e) {
-      console.error(e);
-      pr.fail('處理失敗：' + errText(e) + '（可以按「處理這段錄音」再試一次）');
+      if (isCancel(e)) { pr.remove(); showInfo(); }
+      else { console.error(e); pr.fail('處理失敗：' + errText(e) + '（可以按「處理這段錄音」再試一次）'); }
     } finally { busyEnd(); input.value = ''; window.__picking = false; }
   }
 
@@ -818,16 +835,17 @@ function tabAudio(body, mode = 'audio') {
     const recHere = rec && rec.pid === p.id;
     body.append(
       recHere ? stepCard('🎙 錄音中', '畫面下方的錄音列會一直顯示。可以換頁、切到別的 App；按「結束並處理」後，照選好的處理方式處理。', qBox)
-      : stepCard('錄音', '直接在網頁錄音，或選擇已有的錄音檔。先選處理方式：快速（直接交給 AI 辨識）或高品質（先在手機降噪）。處理完會自動上傳、交給 AI 辨識，不用另外按。',
+      : stepCard('錄音', '直接在網頁錄音，或選擇已有的錄音檔。先選處理方式：快速（安靜場合）或高品質（現場較吵雜）。處理完成後請按「前往第 2 步」再開始轉逐字稿。',
         qBox,
         h('div.recpick', null,
           recSupported() ? h('button.drop.big.recdrop', { type: 'button', disabled: !!rec, onclick: async () => {
             if (p.audio && Object.keys(p.stages).length && !await confirmBox('重新錄音？', '錄完會取代目前的錄音，並清除這場聚會目前的逐字稿結果。', '錄音')) return;
-            if (await canRun({ ai: false }) && await recordInto(p)) route();
+            if (await canRun() && await recordInto(p)) route();
           } }, h('b', null, '🎙 直接錄音'), h('span', null, rec ? '另一場聚會正在錄音' : '用這台裝置的麥克風錄；錄完照上面的處理方式')) : null,
-          h('div.drop.big', { onclick: () => input.click() }, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, 'mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'), input)),
+          h('div.drop.big', { onclick: async () => { if (!await canRun()) return; input.click(); } }, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, 'mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'), input)),
         p.serverId && p.collab ? h('p.hint', null, '這場聚會是公開協作：錄好或選好的錄音，會同時分享給一起配搭的人。') : null,
         urlField({ placeholder: 'YouTube 影片網址，或其他文字、PDF、網頁網址', onSubmit: async url => {
+          if (!await canRun()) return;
           const pr = progress(prog); await busyStart();
           try {
             const r = await importUrlInto({ url, prefer: 'transcript', current: p, onProgress: (v, t) => pr.set(v, t) });
@@ -929,7 +947,7 @@ function tabAudio(body, mode = 'audio') {
         h('button.btn.quote-entry', { type: 'button', onclick: openQuotes }, quoteEntryLabel(p.quotes || [])),
         h('span.muted', null, qn ? '換成已出版的原文' : '這次沒有偵測到宣讀書報')) : null,
       count('raw') ? h('div.xlabel', null, '匯出逐字稿（目前最新的版本）') : null,
-      count('raw') ? exportBar(() => withPhotos(parseTranscript(fullText(p))), () => exportBasename(p, 'transcript')) : null));
+      count('raw') ? exportBar(() => withPhotos(parseTranscript(fullText(p))), () => exportBasename(p, 'transcript'), { compact: true }) : null));
     renderViewer();
   }
   function prevStage(id) { return { clean: 'raw', correct: 'clean', para: 'correct' }[id]; }
@@ -1545,7 +1563,7 @@ function tabAudio(body, mode = 'audio') {
       h('div.row.wrap.trans-toolbar', null, dir, transBtn, pauseBtn, freshBtn, jump, tools),
       jumpHint,
       out,
-      exportBar(() => { const t = translationText(p); const b = t ? parseTranscript(t) : []; return b && b.length ? b : (t ? [{ k: 'p', runs: [{ t }] }] : []); }, () => exportBasename(p, 'translation')));
+      exportBar(() => { const t = translationText(p); const b = t ? parseTranscript(t) : []; return b && b.length ? b : (t ? [{ k: 'p', runs: [{ t }] }] : []); }, () => exportBasename(p, 'translation'), { compact: true }));
     draw();
     return card;
   }
@@ -1647,13 +1665,14 @@ async function tabMerge(body) {
     try {
       last = await buildMerged(p, src);
       pr.stopEta();
-      pr.done('對齊完成');
-      setTimeout(() => { if (pr.el && pr.el.isConnected) pr.remove(); }, 1200);
+      const hitText = mergeHitSummary(last.alignment);
+      pr.done(hitText);
+      setTimeout(() => { if (pr.el && pr.el.isConnected) pr.remove(); }, 2200);
     } catch (e) {
       pr.fail(e.message || '對齊失敗');
       throw e;
     }
-    lead.textContent = `目前採用${mergeSourceLabel(p, orig)}，已自動對齊。在「對齊結果」看每一點對到哪一句，對不準的按「改起點」；確定後匯出。`;
+    lead.textContent = `目前採用${mergeSourceLabel(p, orig)}。${mergeHitSummary(last.alignment)}。在「對齊結果」看每一點對到哪一句，對不準的按「改起點」；確定後匯出。`;
     const picker = mergeSrcPicker(p, { onChange: redraw }); srcHost.replaceChildren(...(picker ? [picker] : []));
     preview.innerHTML = blocksToHtml(last.blocks);
     report.replaceChildren(...last.alignment.map(a => {
@@ -1727,7 +1746,8 @@ async function tabAnalyze(body) {
     preview,
     helpBox('說明', h('ul.tl', null,
       h('li', null, 'AI 只回傳「第幾句屬於哪一類」，不會改動任何文字。'),
-      h('li', null, '有綱要時標註在合併稿上；沒有綱要時標註在逐字稿上。'))));
+      h('li', null, '有綱要時標註在合併稿上；沒有綱要時標註在逐字稿上。'))),
+    p.sample ? null : collabSection(p));
   draw();
 }
 
@@ -1788,7 +1808,8 @@ function tabMinutes(body) {
       h('div.xlabel', null, '匯出'), exportBar(() => withPhotos(toBlocks()), () => exportBasename(p, 'summary'))),
     h('h3.sec', null, '排版預覽'), preview,
     h('details.card.helpbox', null, h('summary', null, h('b', null, '修改文字（改完會自動更新預覽與匯出）')),
-      h('div.row.wrap', null, h('p.hint', null, '「## 」開頭是小標；行首全形空白代表層級；表格的欄用「｜」分開。'), clearMin), ta));
+      h('div.row.wrap', null, h('p.hint', null, '「## 」開頭是小標；行首全形空白代表層級；表格的欄用「｜」分開。'), clearMin), ta),
+    p.sample ? null : collabSection(p));
   drawMin();
 }
 
@@ -1875,13 +1896,13 @@ function viewHelp() {
 }
 const HELP = `
 <h3>流程</h3>
-<p>先登入（Google 或 LINE），第一次登入要等管理者核准。第一次用可以先看首頁的「先看範例」，不必登入。</p>
+<p>先登入（Google 或 LINE），第一次登入要等管理者核准；選擇錄音檔或開始錄音前就會請你登入，不必等到處理完才發現。第一次用可以先看首頁的「先看範例」，不必登入。</p>
 <p><b>聚會信息</b>（一位講者）共五步：</p>
 <ol>
-<li><b>錄音</b>：首頁填名稱、選類型，在現場按「🎙 直接錄音」，或按「🎧 選擇錄音檔，開始」。錄音時畫面下方有錄音列，可以換頁、切到別的 App（iPhone 請用 Safari 開本網站，從主畫面圖示打開的版本切走會停錄）；錄音每 5 秒存在這台裝置，當掉或被關掉，回首頁可以整理已錄到的部分。錄完或選好檔案，程式會在你的裝置上自動 AI 降噪、加強說話聲、壓成小檔，並切在語句停頓處；網頁錄的原始錄音可以下載。</li>
+<li><b>錄音</b>：首頁填名稱、選類型，按「🎧 選擇錄音檔」（主按鈕）或「🎙 直接錄音」。選檔後會顯示檔名、大小、長度與「取消」；處理完成後顯示已切成幾段，再按「前往第 2 步」（不會自動跳走）。處理方式可選「快速（安靜場合）」或「高品質（現場較吵雜）」。錄音時畫面下方有錄音列，可以換頁（iPhone 請用 Safari 開本網站）。網頁錄的原始錄音可以下載。誰可以看見這場聚會，在第 1 步或最後匯出、發佈時再選。</li>
 <li><b>逐字稿</b>：按「▶ 開始轉成逐字稿」，依序做逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。每一步都能檢視、對照上一步的差異、邊聽錄音邊修改，也可按「複製全文」。宣讀的書報可「上網查原文」核對。翻譯會依中英文自動切段（英文單段較長，減少中斷次數），按「開始翻譯」後會持續跑到全部完成；暫時斷線、切到背景或達到頻率限制時會自動等待再續翻，不必一直手動按繼續。也可把全文複製到其他模型翻譯後貼回來。進行中可按「暫停」。</li>
-<li><b>綱要</b>：上傳綱要 PDF、Word、文字檔或照片（也可直接貼文字）→ 檢查修正 → 即時照特會綱目排版（壹、一、1、a、i；經節出處暗紅色）。可勾「生成綱目附經文」。</li>
-<li><b>合併</b>：先確認要用原稿還是翻譯稿，再按「開始對齊」。從翻譯頁按「帶入第 4 步合併」會自動開始對齊；在合併頁改來源會立刻重新對齊。對不準的點按「改起點」。綱要黑、經文暗紅、逐字稿深藍。</li>
+<li><b>綱要</b>：上傳綱要 PDF、Word、文字檔或照片（也可直接貼文字）→ 檢查修正 → 即時照特會綱目排版（壹、一、1、a、i；經節出處暗紅色，簡稱如「弗三16」或全稱如「腓立比書一章二十一節上半」都可以）。可勾「生成綱目附經文」。第 2、3 步的 TXT／Word／PDF／複製／分享／發佈為網頁收在「匯出 ▾」選單，完整按鈕列在第 5 步。</li>
+<li><b>合併</b>：先確認要用原稿還是翻譯稿，再按「開始對齊」。完成後顯示實際對齊點數（例如「已對齊 3 / 5 點（2 點未念到）」），全部未念到時不會寫「對齊完成 100%」。對不準的點按「改起點」。綱要黑、經文暗紅、逐字稿深藍。</li>
 <li><b>標註匯出</b>：用透明螢光底色標出重點，匯出 Word／PDF／TXT，或複製、分享。iPhone 匯出 Word 或 TXT 時會開分享選單，可存到檔案或傳到其他 App；PDF 請按「列印或另存 PDF」，在列印視窗選「另存為 PDF」。</li>
 </ol>
 <p><b>交通會議</b>（多人發言）共三步：錄音 → 逐字稿（自動分辨發言者，可改成真名）→ 歸納總結。歸納總結前可先填會議資料、貼上預定議程；產生後照 壹、一、1.、a. 分層，標出【決議】與【待辦：負責人／期限】，最後附待辦事項總表、重要日程、下次會議、數字摘要。下方有排版預覽，可直接修改文字。</p>

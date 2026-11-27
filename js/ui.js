@@ -178,10 +178,10 @@ export function progress(container, { onCancel = null, text = '準備中…' } =
   const t0 = Date.now(); let last = t0, timer = null, gone = 0, etaTimer = null;
   const paint = () => {
     const s = (Date.now() - t0) / 1000, idle = (Date.now() - last) / 1000;
-    elT.textContent = s >= 3 ? `已 ${fmtElapsed(s)}` + (idle >= 20 && !etaTimer ? '・仍在進行' : '') : '';
+    elT.textContent = s >= 1 ? `已 ${fmtElapsed(s)}` + (idle >= 20 && !etaTimer ? '・仍在進行' : '') : '';
   };
   const stop = () => { clearInterval(timer); timer = null; };
-  const start = () => { if (!timer) timer = setInterval(() => { if (!wrap.isConnected) { if (++gone > 30) { stop(); stopEta(); } return; } gone = 0; paint(); }, 1000); };
+  const start = () => { if (!timer) timer = setInterval(() => { if (!wrap.isConnected) { if (++gone > 30) { stop(); stopEta(); } return; } gone = 0; paint(); }, 500); };
   start();
   const noX = () => { if (x) x.remove(); bar.classList.remove('has-x'); };
   const hideResume = () => { acts.replaceChildren(); acts.hidden = true; };
@@ -215,8 +215,8 @@ export function progress(container, { onCancel = null, text = '準備中…' } =
     bar,
     set(v, t) { apply(v, t); },
     startEta, stopEta,
-    done(t) { stopEta(); apply(1, t); wrap.classList.add('ok'); bar.classList.add('ok'); hideResume(); noX(); const s = (Date.now() - t0) / 1000; elT.textContent = s >= 5 ? `用了 ${fmtElapsed(s)}` : ''; },
-    fail(t) { stopEta(); wrap.classList.add('fail'); bar.classList.add('fail'); txt.textContent = friendlyErrorMessage(t); elT.textContent = ''; pctEl.textContent = ''; pctEl.hidden = true; hideResume(); noX(); },
+    done(t) { stop(); stopEta(); apply(1, t); wrap.classList.add('ok'); bar.classList.add('ok'); hideResume(); noX(); const s = (Date.now() - t0) / 1000; elT.textContent = s >= 1 ? `用了 ${fmtElapsed(s)}` : ''; },
+    fail(t) { stop(); stopEta(); wrap.classList.add('fail'); bar.classList.add('fail'); txt.textContent = friendlyErrorMessage(t); elT.textContent = ''; pctEl.textContent = ''; pctEl.hidden = true; hideResume(); noX(); },
     showResume({ onRetry, onCancel: onAbort } = {}) {
       acts.hidden = false;
       acts.replaceChildren(

@@ -200,29 +200,57 @@ export async function shareBlocks(blocks, name, opts = {}) {
   } catch (e) { if (e.name !== 'AbortError') toast('分享失敗：' + e.message, 'err'); }
 }
 
-/** 一排匯出按鈕：依屬性分成「下載檔案／傳遞／發佈」三組，全站共用同一套顏色與擺放 */
-export function exportBar(getBlocks, getName, opts = {}) {
-  const bar = document.createElement('div'); bar.className = 'xbar';
-  // [組 class, 按鈕 class, [按鈕字, 按下去立刻顯示的動詞, 動作]]
-  const groups = [
-    ['xgrp xgrp-file', 'xbtn xbtn-file', [
-      ['TXT', '正在產生文字檔…', () => exportTxt(getBlocks(), getName())],
-      ['Word', '正在產生 Word…', () => exportDocx(getBlocks(), getName(), opts)],
-      ['列印或另存 PDF', '正在準備 PDF…', () => exportPdf(getBlocks(), getName(), opts)],
-    ]],
-    ['xgrp xgrp-send', 'xbtn xbtn-send', [
-      ['複製', '正在複製…', () => copyBlocks(getBlocks())],
-      ['分享', '正在準備分享…', ctl => shareBlocks(getBlocks(), getName(), { ...opts, busy: ctl })],
-    ]],
-    ['xgrp xgrp-pub', 'xbtn xbtn-pub', [
-      ['發佈為網頁', '正在確認登入與內容…', ctl => publishBlocks(getBlocks(), getName(), { ...opts, busy: ctl })],
-    ]],
+/** 一排匯出按鈕：依屬性分成「下載檔案／傳遞／發佈」三組，全站共用同一套顏色與擺放。
+ *  opts.compact 時收成「匯出 ▾」選單（第 2、3 步用）；第 5 步仍用完整按鈕列。 */
+function exportActions(getBlocks, getName, opts = {}) {
+  return [
+    ['TXT', '正在產生文字檔…', () => exportTxt(getBlocks(), getName())],
+    ['Word', '正在產生 Word…', () => exportDocx(getBlocks(), getName(), opts)],
+    ['列印或另存 PDF', '正在準備 PDF…', () => exportPdf(getBlocks(), getName(), opts)],
+    ['複製', '正在複製…', () => copyBlocks(getBlocks())],
+    ['分享', '正在準備分享…', ctl => shareBlocks(getBlocks(), getName(), { ...opts, busy: ctl })],
+    ['發佈為網頁', '正在確認登入與內容…', ctl => publishBlocks(getBlocks(), getName(), { ...opts, busy: ctl })],
   ];
-  for (const [gcls, bcls, items] of groups) {
-    const grp = document.createElement('div'); grp.className = gcls;
+}
+function runExport(btn, label, doing, fn, getBlocks) {
+  const bl = getBlocks();
+  if (!bl || !bl.length) return toast('目前沒有內容可以匯出', 'err');
+  return withBusy(btn, doing, fn, { err: `${label}失敗：` });
+}
+export function exportBar(getBlocks, getName, opts = {}) {
+  const items = exportActions(getBlocks, getName, opts);
+  if (opts.compact) {
+    const box = document.createElement('div'); box.className = 'xmenu';
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn xmenu-btn'; btn.textContent = '匯出 ▾';
+    const list = document.createElement('div'); list.className = 'xmenu-list';
+    const close = () => { box.classList.remove('open'); document.removeEventListener('click', onDoc); };
+    const onDoc = ev => { if (!box.contains(ev.target)) close(); };
+    btn.onclick = ev => {
+      ev.stopPropagation();
+      const open = !box.classList.contains('open');
+      document.querySelectorAll('.xmenu.open').forEach(x => x.classList.remove('open'));
+      if (open) { box.classList.add('open'); setTimeout(() => document.addEventListener('click', onDoc), 0); }
+      else close();
+    };
     for (const [label, doing, fn] of items) {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+      b.onclick = ev => { ev.stopPropagation(); close(); return runExport(b, label, doing, fn, getBlocks); };
+      list.appendChild(b);
+    }
+    box.append(btn, list);
+    return box;
+  }
+  const bar = document.createElement('div'); bar.className = 'xbar';
+  const groups = [
+    ['xgrp xgrp-file', 'xbtn xbtn-file', items.slice(0, 3)],
+    ['xgrp xgrp-send', 'xbtn xbtn-send', items.slice(3, 5)],
+    ['xgrp xgrp-pub', 'xbtn xbtn-pub', items.slice(5)],
+  ];
+  for (const [gcls, bcls, grpItems] of groups) {
+    const grp = document.createElement('div'); grp.className = gcls;
+    for (const [label, doing, fn] of grpItems) {
       const b = document.createElement('button'); b.type = 'button'; b.className = bcls; b.textContent = label;
-      b.onclick = () => { const bl = getBlocks(); if (!bl || !bl.length) return toast('目前沒有內容可以匯出', 'err'); return withBusy(b, doing, fn, { err: `${label}失敗：` }); };
+      b.onclick = () => runExport(b, label, doing, fn, getBlocks);
       grp.appendChild(b);
     }
     bar.appendChild(grp);

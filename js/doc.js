@@ -2,6 +2,7 @@
 // block: {k, level?, label?, runs:[{t, color?, italic?, bold?, bg?, u?}], meta?}
 // k: doctitle subject msgno msgtitle reading point p verse quote heading speaker
 import { REF_RE, escapeHtml } from './text.js';
+import { ZH_FULL_REF_RE } from './zh-refs.js';
 import { settings } from './store.js';
 
 export const HL = {
@@ -13,13 +14,27 @@ export const HL = {
 };
 
 /** 把一段文字切成 runs，經節出處上暗紅色 */
+function collectRefSpans(text) {
+  const hits = [];
+  const add = re => {
+    for (const m of String(text || '').matchAll(new RegExp(re.source, 'g'))) {
+      const start = m.index, end = m.index + m[0].length;
+      if (hits.some(h => h.start < end && start < h.end)) continue;
+      hits.push({ start, end, t: m[0] });
+    }
+  };
+  add(ZH_FULL_REF_RE);
+  add(REF_RE);
+  hits.sort((a, b) => a.start - b.start);
+  return hits;
+}
 export function refRuns(text, base = {}) {
   const c = settings.get().colors;
-  const out = []; let i = 0; REF_RE.lastIndex = 0; let m;
-  while ((m = REF_RE.exec(text))) {
-    if (m.index > i) out.push({ ...base, t: text.slice(i, m.index) });
-    out.push({ ...base, t: m[0], color: c.verse });
-    i = m.index + m[0].length;
+  const out = []; let i = 0;
+  for (const m of collectRefSpans(text)) {
+    if (m.start > i) out.push({ ...base, t: text.slice(i, m.start) });
+    out.push({ ...base, t: m.t, color: c.verse });
+    i = m.end;
   }
   if (i < text.length) out.push({ ...base, t: text.slice(i) });
   return out;

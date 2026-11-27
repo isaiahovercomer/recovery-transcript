@@ -105,8 +105,10 @@ export async function ffmpeg(onLog) {
  */
 /** 降噪接續用：同一個檔才接續（網頁錄音每次取出 lastModified 會變，改用錄音的存放位置） */
 export const dfnKey = f => [f._recKey || f.lastModified || 0, f.name, f.size].join('|');
-export async function prepareAudio(p, file, { compress = true, enhance = true, onProgress = () => {} } = {}) {
+export async function prepareAudio(p, file, { compress = true, enhance = true, onProgress = () => {}, signal } = {}) {
   const s = settings.get();
+  const check = () => { if (signal && signal.aborted) { const e = new Error('已取消處理'); e.name = 'AbortError'; throw e; } };
+  check();
   let duration = finiteDuration(await audioDuration(file)) || finiteDuration(file._duration);
   const chunkSec = Math.max(5, Number(s.chunkMin) || DEFAULT_CHUNK_MIN) * 60;
   p.stages = {}; p.corrections = []; p.quotes = []; p.translation = null; p.analysis = null;
@@ -130,6 +132,7 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
       // 1. 擷取約 60 秒判斷降噪與人聲加強的強度
       let filters = [], an = null;
       if (enhance) {
+        check();
         phase = [0.01, 0.03, '分析錄音品質（擷取約 60 秒）']; onProgress(0.01, '分析錄音品質（擷取約 60 秒）…');
         an = await analyzeAudio(ff, `/in/${file.name}`, duration);
         filters = an.filters; note = an.text; onProgress(0.03, an.text);
@@ -168,6 +171,7 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
     const { cuts, bounds } = chunkBounds(duration, chunkSec, sil);
     const chunks = [];
     for (let i = 0; i < bounds.length; i++) {
+      check();
       const b = bounds[i];
       onProgress(0.95 + 0.05 * i / bounds.length, `切段 ${i + 1}/${bounds.length}`);
       await ff.exec(['-ss', b.start.toFixed(2), ...(i < bounds.length - 1 ? ['-to', b.end.toFixed(2)] : []), '-i', '/proc.ogg', '-c', 'copy', '-y', '/seg.ogg']);

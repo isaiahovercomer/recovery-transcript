@@ -3,7 +3,7 @@ import { settings } from './store.js';
 import { buildBody, parseJSONLoose } from './stages-core.js';
 export { buildBody, parseJSONLoose };
 import { API, session } from './auth.js';
-import { modal } from './ui.js';
+import { modal, toast } from './ui.js';
 import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, textOnly, DEFAULT_GROQ_TEXT_MODEL } from './ai-chain.js';
 import { isRequestTooLarge, friendlyErrorMessage, textTimeoutMs, inputTextLength } from './friendly-error.js';
 import { consumeGeminiSse, geminiTimeoutError } from './gemini-sse.js';
@@ -166,12 +166,11 @@ function chain() {
   return textOrder(s.textOrder).filter(x => have[x] && !skipped.has(x));
 }
 const esc = s => String(s || '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
-/** 醒目提醒視窗：不等使用者按，呼叫後馬上回來，工作立刻用下一家接著做 */
+/** 成功自動改用備援時用角落提示，不擋住工作；沒有備援可換時才用醒目視窗 */
 export function notifyQuotaSwitch(from, to, why, { toLabel = PROVIDER_ZH[to], note = '', key = from + '>' + to, reason = '額度不足' } = {}) {
   if (shown.has(key)) return; shown.add(key);
-  modal(`${reason}，已自動切換`,
-    `<p><b>${PROVIDER_ZH[from]} ${esc(reason)}，已自動切換為 ${esc(toLabel)} 繼續處理。</b></p>${note}<p>不用再按任何東西，工作已經接著做了。這次開啟網頁期間都會改用 ${PROVIDER_ZH[to]}；重新整理後會再先試 ${PROVIDER_ZH[from]}。</p>`,
-    [['知道了', true, 'primary']], { cls: 'alert' });
+  const extra = String(note || '').replace(/<[^>]+>/g, '').trim();
+  toast(`${PROVIDER_ZH[from]} ${reason}，已自動切換為 ${toLabel} 繼續處理。這次開啟期間都會改用 ${PROVIDER_ZH[to]}。` + (extra ? extra : ''));
 }
 /** 沒有備援可換：清楚告知（不等使用者，錯誤本身仍會丟出去） */
 export function notifyNoBackup(msg, { title = '額度不足，沒有可以改用的 AI' } = {}) {
