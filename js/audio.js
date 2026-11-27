@@ -12,6 +12,7 @@ import { coreClean, coreCorrect, corePara, applyCorrections, setStage, finishRaw
 import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, parseRefs, findHymn,
   splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny, cleanupVerseArtifacts } from './text.js';
 import { finiteDuration, isWebm, readWebmDuration } from './rec-file.js';
+import { withNetResume, resumeChunkLoop, createXfer, xferMarkDone, xferSetWaiting, xferClear } from './net-resume.js';
 
 export const STAGES = [
   { id: 'raw', name: '逐字辨識', desc: '語音轉文字（原樣保留）' },
@@ -196,7 +197,7 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
   return p;
 }
 
-async function ensureUploaded(p, i, onProgress) {
+async function ensureUploaded(p, i, onProgress, signal) {
   const a = p.audio;
   if (a.mode === 'whole') {
     if (a.whole && await fileAlive(a.whole.name)) return a.whole;
@@ -207,15 +208,31 @@ async function ensureUploaded(p, i, onProgress) {
     if (!p._wholeFile) throw new Error('原始音檔已不在記憶體中：請重新選擇同一個音檔。');
     // Gemini 對 webm 用 video/webm 比較穩
     const mime = /webm/.test(p._wholeFile.type || a.name) ? 'video/webm' : (p._wholeFile.type || undefined);
-    a.whole = await uploadFile(p._wholeFile, { name: a.name, mime, onProgress: (v, note) => onProgress && onProgress(v * 0.9, note || `正在上傳原檔到伺服器 ${Math.round(v * 100)}%`) });
+    a.whole = await uploadFile(p._wholeFile, { name: a.name, mime, signal, onProgress: (v, note) => onProgress && onProgress(v * 0.9, note || `正在上傳原檔到伺服器 ${Math.round(v * 100)}%`) });
     return a.whole;
   }
   const c = a.chunks[i];
   if (c.file && await fileAlive(c.file.name)) return c.file;
   const blob = await blobs.get(c.blobKey);
   if (!blob) throw new Error(`第 ${i + 1} 段音訊不見了，請重新處理音檔。`);
-  c.file = await uploadFile(blob, { mime: 'audio/ogg', name: `${a.name}-${i + 1}`, onProgress: (v, note) => onProgress && onProgress(v * 0.9, note || `正在上傳錄音到伺服器 ${Math.round(v * 100)}%`) });
+  c.file = await uploadFile(blob, { mime: 'audio/ogg', name: `${a.name}-${i + 1}`, signal, onProgress: (v, note) => onProgress && onProgress(v * 0.9, note || `正在上傳錄音到伺服器 ${Math.round(v * 100)}%`) });
   return c.file;
+}
+
+function resumeHooks(p, { signal, onWait, onResume, ctl } = {}) {
+  return {
+    ctl, signal,
+    onWait: (msg, info) => {
+      if (p.xfer) xferSetWaiting(p.xfer, msg, info && (Number.isFinite(info.done) ? info.done + 1 : undefined));
+      projects.save(p).catch(() => {});
+      onWait && onWait(msg, info);
+    },
+    onResume: (msg, info) => {
+      if (p.xfer) { p.xfer.waiting = false; p.xfer.message = msg; p.xfer.updatedAt = Date.now(); }
+      projects.save(p).catch(() => {});
+      onResume && onResume(msg, info);
+    },
+  };
 }
 
 /** Whisper 的提示：用繁體寫一句開頭＋常用詞，讓輸出偏向繁體與職事用語（只看最後約 224 tokens） */
@@ -306,22 +323,36 @@ async function runJob(p, key, make, onProgress) {
 }
 
 /** 先把還沒辨識的段落全部上傳、交給後端（各段在後端同時辨識）；回傳交辦了幾段 */
-export async function submitAllRaw(p, { all = false, onProgress } = {}) {
+export async function submitAllRaw(p, { all = false, onProgress, signal, onWait, onResume, ctl } = {}) {
   const n = p.audio.chunks.length; let sent = 0;
   const eng = rawEngine(p);
   if (eng === 'groq') return 0;
   const todo = [...Array(n).keys()].filter(i => all || !(p.stages.raw && p.stages.raw[i] != null));
-  for (const [k, i] of todo.entries()) {
-    const key = 'raw' + i + (eng === 'llm' ? 'L' : '');
-    if (p.jobs && (p.jobs['raw' + i] || p.jobs['raw' + i + 'L'])) continue;
-    onProgress && onProgress(k / todo.length, `第 ${i + 1}/${n} 段：準備上傳錄音…`);
-    await jobFor(p, key, async () => {
-      const file = await ensureUploaded(p, i, (v, t) => onProgress && onProgress((k + v) / todo.length, `第 ${i + 1}/${n} 段：${t || ''}`));
-      onProgress && onProgress((k + 0.95) / todo.length, `第 ${i + 1}/${n} 段：錄音已上傳，正在交給後端辨識…`);
-      return eng === 'llm' ? llmJob(p, i, file) : txJob(p, file);
-    });
-    sent++;
-  }
+  const already = i => !!(p.jobs && (p.jobs['raw' + i] || p.jobs['raw' + i + 'L']));
+  const pending = todo.filter(i => !already(i));
+  if (!pending.length) return 0;
+  p.xfer = createXfer({ kind: 'submit', total: todo.length, done: todo.filter(already) });
+  await projects.save(p);
+  const hooks = resumeHooks(p, { signal, onWait, onResume, ctl });
+  await resumeChunkLoop({
+    items: pending,
+    isDone: i => already(i),
+    runOne: async i => {
+      const key = 'raw' + i + (eng === 'llm' ? 'L' : '');
+      const k = todo.indexOf(i);
+      onProgress && onProgress(k / todo.length, `第 ${i + 1}/${n} 段：準備上傳錄音…`);
+      await jobFor(p, key, async () => {
+        const file = await ensureUploaded(p, i, (v, t) => onProgress && onProgress((k + v) / todo.length, `第 ${i + 1}/${n} 段：${t || ''}`), hooks.signal);
+        onProgress && onProgress((k + 0.95) / todo.length, `第 ${i + 1}/${n} 段：錄音已上傳，正在交給後端辨識…`);
+        return eng === 'llm' ? llmJob(p, i, file) : txJob(p, file);
+      });
+      sent++;
+    },
+    persist: async i => { xferMarkDone(p.xfer, i); await projects.save(p); },
+    onProgress, action: '送出', ...hooks,
+  });
+  xferClear(p);
+  await projects.save(p);
   return sent;
 }
 
@@ -391,29 +422,43 @@ export function canServerPipeline(p) {
  * 上傳各段錄音（已上傳且還在的就沿用），交給後端依序做 辨識 → 去贅字 → 校正 → 分段。
  * 已經有逐字辨識的段落直接從去贅字接著做；已經分段完成的段落不再送。
  */
-export async function startServerPipeline(p, { onProgress } = {}) {
+export async function startServerPipeline(p, { onProgress, signal, onWait, onResume, ctl } = {}) {
   const s = settings.get();
   const eng = rawEngine(p);
   const n = p.audio.chunks.length;
   const todo = p.audio.chunks.filter(c => (p.stages.para || [])[c.i] == null);
   if (!todo.length) return null;
   const chunks = [];
-  for (const [k, c] of todo.entries()) {
-    const i = c.i;
-    const raw = (p.stages.raw || [])[i];
-    const base = { i, start: c.start, dur: c.dur, overlap: c.overlap || 0 };
-    if (raw != null) { chunks.push({ ...base, raw }); continue; }
-    onProgress && onProgress(k / todo.length, `第 ${i + 1}/${n} 段：準備上傳錄音…`);
-    const file = await ensureUploaded(p, i, (v, t) => onProgress && onProgress((k + v) / todo.length, `第 ${i + 1}/${n} 段：${t || ''}`));
-    await projects.save(p);
-    const llm = llmJob(p, i, file);
-    chunks.push({ ...base, llm, ...(eng === 'transcribe' ? { tx: txJob(p, file) } : {}),
-      rawFlag: p.type === 'meeting' && s.engine === 'groq' ? 'Groq 不能分辨發言者，交通會議這一段改用 Gemini 專用辨識' : '' });
-  }
-  onProgress && onProgress(1, '錄音都上傳好了，正在把處理工作交給後端…');
-  const { id } = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, cfg: coreCfg(p), chunks });
-  p.pipeline = { id, at: Date.now(), n: todo.length };
+  const pushed = new Set();
+  p.xfer = createXfer({ kind: 'upload', total: todo.length, done: todo.filter(c => (p.stages.raw || [])[c.i] != null).map(c => c.i) });
   await projects.save(p);
+  const hooks = resumeHooks(p, { signal, onWait, onResume, ctl });
+  await resumeChunkLoop({
+    items: todo,
+    isDone: c => pushed.has(c.i),
+    runOne: async (c, cur) => {
+      const i = c.i;
+      const raw = (p.stages.raw || [])[i];
+      const base = { i, start: c.start, dur: c.dur, overlap: c.overlap || 0 };
+      if (raw != null) { chunks.push({ ...base, raw }); pushed.add(i); return; }
+      const k = todo.findIndex(x => x.i === i);
+      onProgress && onProgress((k < 0 ? cur - 1 : k) / todo.length, `第 ${i + 1}/${n} 段：準備上傳錄音…`);
+      const file = await ensureUploaded(p, i, (v, t) => onProgress && onProgress(((k < 0 ? cur - 1 : k) + v) / todo.length, `第 ${i + 1}/${n} 段：${t || ''}`), hooks.signal);
+      const llm = llmJob(p, i, file);
+      chunks.push({ ...base, llm, ...(eng === 'transcribe' ? { tx: txJob(p, file) } : {}),
+        rawFlag: p.type === 'meeting' && s.engine === 'groq' ? 'Groq 不能分辨發言者，交通會議這一段改用 Gemini 專用辨識' : '' });
+      pushed.add(i);
+    },
+    persist: async c => { xferMarkDone(p.xfer, c.i); await projects.save(p); },
+    onProgress, action: '上傳', ...hooks,
+  });
+  onProgress && onProgress(1, '錄音都上傳好了，正在把處理工作交給後端…');
+  await withNetResume(async () => {
+    const { id } = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, cfg: coreCfg(p), chunks });
+    p.pipeline = { id, at: Date.now(), n: todo.length };
+    xferClear(p);
+    await projects.save(p);
+  }, { action: '送出', done: todo.length, total: todo.length, ...hooks });
   return p.pipeline;
 }
 /** 取回後端的進度與結果，合併進這場聚會。回傳後端的狀態（做完會自動清掉後端那份） */

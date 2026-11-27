@@ -169,22 +169,34 @@ export function progress(container, { onCancel = null, text = '準備中…' } =
   const fillEl = h('div.prog-fill'), txt = h('div.prog-txt', null, text), elT = h('span.prog-el'), spin = spinner('sm');
   const x = onCancel ? h('button.prog-x', { type: 'button', title: '停止', 'aria-label': '停止', onclick: () => { x.disabled = true; txt.textContent = '正在停止…'; onCancel(); } }, '✕') : null;
   const bar = h('div.prog' + (onCancel ? '.has-x' : ''), null, fillEl, spin, txt, elT, x);
-  container.appendChild(bar);
+  const acts = h('div.prog-acts', { hidden: true });
+  const wrap = h('div.prog-wrap', null, bar, acts);
+  container.appendChild(wrap);
   const t0 = Date.now(); let last = t0, timer = null, gone = 0;
   const paint = () => {
     const s = (Date.now() - t0) / 1000, idle = (Date.now() - last) / 1000;
     elT.textContent = s >= 3 ? `已 ${fmtElapsed(s)}` + (idle >= 20 ? '・仍在進行' : '') : '';
   };
   const stop = () => { clearInterval(timer); timer = null; };
-  const start = () => { if (!timer) timer = setInterval(() => { if (!bar.isConnected) { if (++gone > 30) stop(); return; } gone = 0; paint(); }, 1000); };
+  const start = () => { if (!timer) timer = setInterval(() => { if (!wrap.isConnected) { if (++gone > 30) stop(); return; } gone = 0; paint(); }, 1000); };
   start();
   const noX = () => { if (x) x.remove(); bar.classList.remove('has-x'); };
+  const hideResume = () => { acts.replaceChildren(); acts.hidden = true; };
   return {
-    el: bar,
-    set(v, t) { last = Date.now(); start(); fillEl.style.width = Math.round(v * 100) + '%'; if (t != null) txt.textContent = t; },
-    done(t) { stop(); this.set(1, t); bar.classList.add('ok'); noX(); const s = (Date.now() - t0) / 1000; elT.textContent = s >= 5 ? `用了 ${fmtElapsed(s)}` : ''; },
-    fail(t) { stop(); bar.classList.add('fail'); txt.textContent = t; elT.textContent = ''; noX(); },
-    remove() { stop(); bar.remove(); },
+    el: wrap,
+    bar,
+    set(v, t) { last = Date.now(); start(); if (v != null) fillEl.style.width = Math.round(v * 100) + '%'; if (t != null) txt.textContent = t; },
+    done(t) { stop(); this.set(1, t); wrap.classList.add('ok'); bar.classList.add('ok'); hideResume(); noX(); const s = (Date.now() - t0) / 1000; elT.textContent = s >= 5 ? `用了 ${fmtElapsed(s)}` : ''; },
+    fail(t) { stop(); wrap.classList.add('fail'); bar.classList.add('fail'); txt.textContent = t; elT.textContent = ''; hideResume(); noX(); },
+    showResume({ onRetry, onCancel: onAbort } = {}) {
+      acts.hidden = false;
+      acts.replaceChildren(
+        onRetry ? h('button.btn.sm.quiet', { type: 'button', onclick: onRetry }, '立即重試') : null,
+        onAbort ? h('button.btn.sm.quiet', { type: 'button', onclick: onAbort }, '取消') : null,
+      );
+    },
+    hideResume,
+    remove() { stop(); wrap.remove(); },
   };
 }
 

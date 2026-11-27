@@ -11,7 +11,11 @@ async function call(path, { method = 'GET', body } = {}) {
   const d = await r.json().catch(() => ({}));
   // 後端錯誤是 { error: { message, code } }，不能直接當字串（會變成 [object Object]）
   const msg = d.error && typeof d.error === 'object' ? d.error.message : d.error;
-  if (!r.ok) throw Object.assign(new Error(msg || ('HTTP ' + r.status)), { status: r.status });
+  if (!r.ok) {
+    const err = Object.assign(new Error(msg || ('HTTP ' + r.status)), { status: r.status });
+    if (r.status === 429 || r.status === 408 || r.status === 524 || r.status >= 500) err.transient = true;
+    throw err;
+  }
   return d;
 }
 export const submitJob = b => call('/jobs', { method: 'POST', body: b });

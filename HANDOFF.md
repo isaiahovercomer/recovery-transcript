@@ -1,6 +1,19 @@
-# 交接報告（2026-11-27，前台 0.22.7／後端 1.7.0）
+# 交接報告（2026-11-27，前台 0.22.8／後端 1.7.0）
 
-**前台 v0.22.7、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/src`，後端版本不動）；GitHub Pages 由 `main` 自動發佈。
+**前台 v0.22.8、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/src`，後端版本不動）；GitHub Pages 由 `main` 自動發佈。
+
+## 0.22.8 這一版改了甚麼（前台）
+
+上傳音檔或分段送出轉錄途中，若手機切飛航、Wi-Fi／行動網路中斷、逾時或暫時的 5xx／429，先前常把整次任務當成失敗：進度列直接報錯，要使用者再按一次；若當時 `navigator.onLine` 仍顯示在線（手機上很常見），連「網路恢復後自動接著」也不會掛上。查已上傳檔是否還在時，斷線也會被當成「檔案不在了」，導致已傳完的段又整段重傳。單檔 Gemini 可續傳上傳本身已有，但分段迴圈、交辦 `/pipelines` 或 `/jobs`、以及本機管線沒有統一等待與續跑。
+
+**修法（只改前台，沿用既有後端端點，Worker 仍 1.7.0）：**
+
+- 新增 `js/net-resume.js`：判斷暫時性網路錯誤、聽 `online`、指數退避、只跑尚未完成的分段，並把續傳進度寫在聚會的 `p.xfer`（隨 IndexedDB 保存）。
+- `startServerPipeline`、`submitAllRaw`、本機 `runPipeline` 遇斷線會等待恢復後自動續傳，不丟已完成或已上傳的段。已上傳且還有效的 Gemini 檔會沿用，不再因查狀態失敗而重傳。
+- 進度列在等待時顯示「網路已中斷，等待恢復後自動續傳（已完成 X/Y 段）…」或「連線不穩，N 秒後自動續傳…」；恢復時「網路已恢復，繼續上傳第 X/Y 段…」。並提供不搶眼的「立即重試」與「取消」。
+- 重新整理後若上次未完成，會出現續傳提示（「繼續續傳」／「取消提示」）；若之後網路從斷線恢復，也會自動從中斷處接著做。
+
+測試：`worker/test/net-resume.test.mjs`。
 
 ## 0.22.7 這一版改了甚麼（前台）
 
@@ -91,9 +104,9 @@
 | 項目 | 狀態 |
 |---|---|
 | 程式 | GitHub `isaiahovercomer/recovery-transcript`，分支 `main` |
-| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.7** |
+| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.8** |
 | 後端 | https://recovery-transcript-api.isaiah-overcomer.workers.dev/health 回 `"version":"1.7.0"`。這次沒改 `worker/src`，後端版本不變；但自動處理用的 `js/stages-core.js` 已修正，**下次部署 Worker 才會套用到後端管線**。前台手動重做校正不必等後端。 |
-| 後端測試 | `cd worker && npm ci && npm test` → 64 項全過 |
+| 後端測試 | `cd worker && npm ci && npm test` → 73 項全過 |
 | 部署憑證 | 要再部署後端時才需要 Cloudflare API Token。**Token 不在這個 repo 裏，向使用者索取，只放在環境變數，不要寫進任何檔案或 commit。** |
 
 ## 0.22.1 這一版改了甚麼（前台）

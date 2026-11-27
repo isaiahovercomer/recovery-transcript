@@ -30,6 +30,7 @@ import { quoteEngine } from './audio.js';
 import { startRecording, recording, unfinished, discardRecording, assemble, supported as recSupported, isIOS } from './recorder.js';
 import { exportBasename, withExt } from './filenames.js';
 import { finiteDuration } from './rec-file.js';
+import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint } from './net-resume.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink } from './auth.js';
 import { shareField, requireCollabUser, publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, applyShareMode, uploadMeetingFile } from './collab.js';
 
@@ -845,7 +846,7 @@ function tabAudio(body, mode = 'audio') {
     helpBox('說明：每一步做甚麼、怎麼保護原句',
       h('ul.tl', null, STAGES.map(st => h('li', null, h('b', null, st.name), '：', st.desc)),
         h('li', null, '去贅字會顯示刪了甚麼；校正只列出「哪裏改成甚麼」、每條可取消；分段由程式核對一字不差。'),
-        h('li', null, '處理到一半關掉也沒關係，再按一次會從沒做完的段落接續。'))));
+        h('li', null, '處理到一半關掉也沒關係，再按一次會從沒做完的段落接續。上傳或送出轉錄途中若網路中斷（飛航模式、Wi-Fi 不穩、暫時的伺服器錯誤），會自動等待恢復後只補傳還沒完成的段，不必從頭再來。'))));
   renderStages();
   function renderStages() {
     stagesBox.replaceChildren();
@@ -865,12 +866,28 @@ function tabAudio(body, mode = 'audio') {
     const onServer = !!p.pipeline;
     const runAllBtn = h('button.btn.primary.big', { type: 'button', disabled: !!running || onServer, onclick: () => startAll() },
       onServer ? '☁ 後端處理中…（看下面的進度，不用再按）' : running ? '⏳ 處理中…（看下面的進度，不用再按）' : allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : count('raw') === n ? '▶ 繼續往下做（去贅字 → 校正 → 分段）' : count('raw') ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
+    const canResumeXfer = xferIsActive(p.xfer) && !running && !onServer;
+    const xferBox = canResumeXfer ? h('div.notice.warn', null, xferHint(p.xfer),
+      h('div.row.wrap', { style: { marginTop: '8px' } },
+        h('button.btn.sm.primary', { type: 'button', onclick: () => startAll() }, '繼續續傳'),
+        h('button.btn.sm.quiet', { type: 'button', onclick: async () => { xferClear(p); await save(); renderStages(); toast('已取消續傳提示；已完成的段落都還在'); } }, '取消提示'))) : null;
+    if (canResumeXfer && !stagesBox._xferArm) {
+      stagesBox._xferArm = () => {
+        stagesBox._xferArm = null;
+        if (stagesBox.isConnected && !isBusy() && !runningPipes.has(p.id) && !p.pipeline && xferIsActive(p.xfer)) {
+          toast('網路已恢復，繼續從中斷處續傳…');
+          startAll();
+        }
+      };
+      addEventListener('online', stagesBox._xferArm, { once: true });
+    }
     const qn = (p.quotes || []).length;
     const pend = pendingRaw(p);
     stagesBox.append(stepCard('轉成逐字稿', canServerPipeline(p)
       ? `共 ${n} 段錄音。按下去會把錄音上傳，交給後端依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。上傳完就可以離開這頁、關掉螢幕或用手機做別的事；全部做完會用 LINE 通知你，回來打開就會自動取回。`
       : `共 ${n} 段錄音。按下去會依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段（Groq 辨識是手機直接送，處理時請留在這個畫面）。`,
       completeBox(),
+      xferBox,
       runAllBtn, h('div.pp', null, running ? running.pr.el : null),
       onServer ? serverBox() : lastServerNote(),
       pend.length ? pendingBox(pend) : null,
@@ -953,13 +970,18 @@ function tabAudio(body, mode = 'audio') {
     if (!canServerPipeline(p)) return runPipeline(ALL);
     if (!await canRun()) return;
     const box = stagesBox.querySelector('.pp'); box.replaceChildren();
-    const pr = progress(box);
-    runningPipes.set(p.id, { pr, stop: () => {} });
+    const ctl = createResumeCtl();
+    const pr = progress(box, { onCancel: () => ctl.cancel('已停止') });
+    const hooks = {
+      onWait: msg => { pr.set(null, msg); pr.showResume({ onRetry: () => ctl.retryNow(), onCancel: () => ctl.cancel() }); },
+      onResume: msg => { pr.hideResume(); pr.set(null, msg); toast(msg); },
+    };
+    runningPipes.set(p.id, { pr, stop: () => ctl.cancel('已停止') });
     const btn = stagesBox.querySelector('.btn.big'); if (btn) busyOn(btn, '正在上傳錄音…（上傳完就可以離開）');
     await busyStart();
     let ok = false;
     try {
-      const r = await startServerPipeline(p, { onProgress: (v, t) => pr.set(v, t + '（上傳完就可以離開這頁）') });
+      const r = await startServerPipeline(p, { onProgress: (v, t) => pr.set(v, t + '（上傳完就可以離開這頁）'), ctl, signal: ctl.signal, ...hooks });
       ok = true;
       if (r) toast('已交給後端處理：可以離開這頁或關掉螢幕，做完會用 LINE 通知你');
       else toast('每一段都已經完成了');
@@ -971,7 +993,8 @@ function tabAudio(body, mode = 'audio') {
         pr.remove(); renderStages();
         return runPipeline(ALL);
       }
-      pr.fail((e.network || navigator.onLine === false ? '網路斷了：' : '交給後端失敗：') + e.message + '（已上傳的段落會保留，再按一次會接著傳）');
+      if (e.cancelled || e.stopped) pr.fail('已取消自動續傳。已上傳的段落會保留，可再按「繼續轉成逐字稿」接續。');
+      else pr.fail((e.network || e.timeout || e.transient || navigator.onLine === false ? '網路中斷：' : '交給後端失敗：') + e.message + '（已上傳的段落會保留，可再按一次接續）');
     } finally {
       if (!runningPipes.has(p.id) && !ok && !pr.el.isConnected) return; // 已改用原來的方式
       runningPipes.delete(p.id); busyEnd();
@@ -1036,20 +1059,24 @@ function tabAudio(body, mode = 'audio') {
     if (p.pipeline) { toast('後端正在處理這場，請看下面的進度'); return; }
     if (runningPipes.has(p.id)) { toast('已經在處理了，請看下面的進度'); return; }
     if (!await canRun()) return;
-    // 按「✕」停止：不再等下去（後端已在辨識的段落會繼續，之後按「繼續」取回）
-    let stopIt; const stopped = new Promise((_, rej) => { stopIt = () => { const e = new Error('已停止'); e.stopped = true; rej(e); }; });
-    stopped.catch(() => {});
+    // 按「✕」或「取消」：不再等下去（後端已在辨識的段落會繼續，之後按「繼續」取回）
+    const ctl = createResumeCtl();
     const box = stagesBox.querySelector('.pp'); box.replaceChildren();
-    const pr = progress(box, { onCancel: () => stopIt() });
-    const race = x => Promise.race([x, stopped]);
-    runningPipes.set(p.id, { pr, stop: stopIt });
+    const pr = progress(box, { onCancel: () => ctl.cancel('已停止') });
+    const hooks = {
+      onWait: msg => { pr.set(null, msg); pr.showResume({ onRetry: () => ctl.retryNow(), onCancel: () => ctl.cancel() }); },
+      onResume: msg => { pr.hideResume(); pr.set(null, msg); toast(msg); },
+    };
+    runningPipes.set(p.id, { pr, stop: () => ctl.cancel('已停止') });
     const btn = stagesBox.querySelector('.btn.big'); if (btn) busyOn(btn, '正在處理…（看下面的進度，不用再按）');
     await busyStart();
     const n = p.audio.chunks.length;
     try {
+      p.xfer = createXfer({ kind: 'stage', total: n, done: [...Array(n).keys()].filter(i => list.every(st => p.stages[st] && p.stages[st][i] != null)) });
+      await save();
       if (list.includes('raw')) {
         // 先把要辨識的段落全部上傳、交給後端（各段同時辨識；之後斷線也不影響）
-        const sent = await race(submitAllRaw(p, { all: list.length === 1, onProgress: (v, t) => pr.set(v * 0.1, t) }));
+        const sent = await submitAllRaw(p, { all: list.length === 1, onProgress: (v, t) => pr.set(v * 0.1, t), ctl, signal: ctl.signal, ...hooks });
         if (sent) toast(`已把 ${sent} 段交給後端辨識，可以離開這頁；回來按「繼續」取回結果`);
       }
       for (const st of list) {
@@ -1057,19 +1084,21 @@ function tabAudio(body, mode = 'audio') {
         for (let i = 0; i < n; i++) {
           if (list.length > 1 && p.stages[st] && p.stages[st][i] != null) continue; // 一鍵跑：已完成的段落略過（可接續）
           pr.set((list.indexOf(st) + i / n) / list.length, stageNote(p, st, i, n));
-          await race(STAGE_FN[st](p, i, { onProgress: (v, t) => pr.set((list.indexOf(st) + (i + v) / n) / list.length, t || stageNote(p, st, i, n)) }));
+          await withNetResume(
+            () => STAGE_FN[st](p, i, { onProgress: (v, t) => pr.set((list.indexOf(st) + (i + v) / n) / list.length, t || stageNote(p, st, i, n)) }),
+            { ctl, signal: ctl.signal, action: '處理', done: i, total: n, current: i + 1, ...hooks },
+          );
+          xferMarkDone(p.xfer, i);
           await save();
         }
       }
+      xferClear(p);
+      await save();
       pr.done('完成'); toast('處理完成');
     } catch (e) {
       console.error(e); await save();
-      if (e.stopped) {
+      if (e.stopped || e.cancelled) {
         pr.fail('已停止。已完成的部分都已保存；已交給後端的段落會繼續辨識，之後按「繼續轉成逐字稿」取回。');
-      } else if (e.network || navigator.onLine === false) {
-        // 斷網：網路一恢復就自動接著做（還在這一頁的話）
-        pr.fail('網路斷了，已完成的部分都已保存；網路恢復後會自動接著做（不用重按）');
-        addEventListener('online', () => setTimeout(() => { if (stagesBox.isConnected && !isBusy()) { toast('網路恢復了，接著處理…'); runPipeline(list); } }, 2000), { once: true });
       } else pr.fail(e.message + '（已完成的部分都已保存，可再按一次接續）');
     }
     finally {

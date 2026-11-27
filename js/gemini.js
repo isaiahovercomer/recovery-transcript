@@ -5,6 +5,7 @@ export { buildBody, parseJSONLoose };
 import { API, session } from './auth.js';
 import { modal } from './ui.js';
 import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, textOnly, DEFAULT_GROQ_TEXT_MODEL } from './ai-chain.js';
+import { waitForNetwork, isTransientNetError } from './net-resume.js';
 
 const BASE = API + '/gemini';
 
@@ -40,13 +41,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const MAX_OFFLINE = 2 * 3600e3; // 最多等網路 2 小時
 /** 等網路恢復：離線就等 online 事件，有網路但連不上就慢慢再試 */
 export function waitOnline(ms, signal) {
-  return new Promise(res => {
-    const done = () => { clearTimeout(t); removeEventListener('online', on); signal && signal.removeEventListener('abort', done); res(); };
-    const on = () => setTimeout(done, 1500); // 剛連上通常還不穩，稍等一下
-    const t = setTimeout(done, navigator.onLine === false ? 10 * 60e3 : ms);
-    addEventListener('online', on);
-    signal && signal.addEventListener('abort', done);
-  });
+  return waitForNetwork({ backoff: ms, offlineCap: 10 * 60e3, signal, settle: 1500 });
 }
 export async function uploadFile(blob, { mime, name = 'upload', onProgress, signal } = {}) {
   mime = mime || blob.type || 'application/octet-stream';
@@ -112,7 +107,11 @@ export async function testGeminiKey() {
 
 export async function fileAlive(name) {
   try { const f = await (await call(`${BASE}/v1beta/${name}`, {}, { retries: 0 })).json(); return f.state === 'ACTIVE'; }
-  catch { return false; }
+  catch (e) {
+    // 暫時斷線不要當成「檔案不在了」，否則會整段重傳
+    if (isTransientNetError(e)) throw e;
+    return false;
+  }
 }
 
 /* ---------- generateContent ---------- */
