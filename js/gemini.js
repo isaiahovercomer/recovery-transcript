@@ -106,18 +106,29 @@ export async function generate(parts, opts = {}) {
   const s = settings.get();
   const model = opts.model || s.models.analyze;
   const body = buildBody(parts, opts);
-  const r = await call(`${BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+  // 用串流（SSE）：模型想得久也不會被伺服器的 100 秒等待上限切斷（Cloudflare 524）
+  const r = await call(`${BASE}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
     method: 'POST', signal: opts.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
-  const d = await r.json();
-  const c = d.candidates && d.candidates[0];
-  if (!c) throw new Error('模型沒有回應' + (d.promptFeedback ? `（${JSON.stringify(d.promptFeedback)}）` : ''));
-  const text = (c.content && c.content.parts || []).filter(p => !p.thought && p.text).map(p => p.text).join('');
-  if (!text && c.finishReason) throw new Error('模型停止：' + c.finishReason);
-  const gm = c.groundingMetadata || {};
-  const sources = (gm.groundingChunks || []).map(g => g.web).filter(Boolean).map(w => ({ title: w.title, uri: w.uri }));
-  usage.add(model, d.usageMetadata);
-  return { text, sources, finish: c.finishReason };
+  const raw = await r.text();
+  let text = '', finish = '', um = null, feedback = null, got = false; const chunks = [];
+  for (const line of raw.split('\n')) {
+    if (!line.startsWith('data:')) continue;
+    let d; try { d = JSON.parse(line.slice(5)); } catch { continue; }
+    if (d.error) throw new Error('Gemini：' + (d.error.message || JSON.stringify(d.error)).slice(0, 300));
+    if (d.promptFeedback) feedback = d.promptFeedback;
+    if (d.usageMetadata) um = d.usageMetadata;
+    const c = d.candidates && d.candidates[0]; if (!c) continue;
+    got = true;
+    text += (c.content && c.content.parts || []).filter(p => !p.thought && p.text).map(p => p.text).join('');
+    if (c.finishReason) finish = c.finishReason;
+    if (c.groundingMetadata && c.groundingMetadata.groundingChunks) chunks.push(...c.groundingMetadata.groundingChunks);
+  }
+  if (!got) throw new Error('模型沒有回應' + (feedback ? `（${JSON.stringify(feedback)}）` : ''));
+  if (!text && finish) throw new Error('模型停止：' + finish);
+  const sources = chunks.map(g => g.web).filter(Boolean).map(w => ({ title: w.title, uri: w.uri }));
+  usage.add(model, um);
+  return { text, sources, finish };
 }
 
 export async function generateJSON(parts, opts = {}) {

@@ -26,7 +26,9 @@ const BODY = { contents: [{ role: 'user', parts: [{ file_data: { file_uri: 'http
 
 test('交辦 → 背景執行 → 取得結果', async () => {
   const env = envOf(); let calls = 0;
-  globalThis.fetch = async () => { calls++; return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ok":1}' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 } }), { status: 200 }); };
+  globalThis.fetch = async (u) => { calls++; assert.match(String(u), /streamGenerateContent\?alt=sse/);
+    return new Response('data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ thought: true, text: '想…' }, { text: '{"ok"' }] } }] }) + '\n\n' +
+      'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: ':1}' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 } }) + '\n\n', { status: 200 }); };
   const { id, status } = await J(await handleJobs(env, R('/jobs', 'POST', { model: 'gemini-4-neon', body: BODY, label: '綱要' }), user, '/jobs'));
   assert.equal(status, 'queued'); assert.equal(env.alarms.length, 1);
   assert.equal((await J(await handleJobs(env, R('/jobs/' + id), user, '/jobs/' + id))).status, 'queued');
@@ -46,7 +48,7 @@ test('暫時失敗自動重試，三次後失敗；手動重新辨識', async ()
   let v = await J(await handleJobs(env, R('/jobs/' + id), user, '/jobs/' + id)); assert.equal(v.status, 'queued'); assert.match(v.error, /503/);
   await env.fire(); await env.fire();
   v = await J(await handleJobs(env, R('/jobs/' + id), user, '/jobs/' + id)); assert.equal(v.status, 'error'); assert.equal(n, 3);
-  globalThis.fetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }), { status: 200 });
+  globalThis.fetch = async () => new Response('data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] }) + '\n\n', { status: 200 });
   v = await J(await handleJobs(env, R('/jobs/' + id + '/retry', 'POST'), user, '/jobs/' + id + '/retry')); assert.equal(v.status, 'queued');
   await env.fire();
   v = await J(await handleJobs(env, R('/jobs/' + id), user, '/jobs/' + id)); assert.equal(v.status, 'done');

@@ -10,7 +10,7 @@ import { handleIngest } from './ingest.js';
 import { handleJobs, sweepJobs, makeJobRunner } from './jobs.js';
 import { notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.5.2';
+export const VERSION = '1.5.3';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -226,7 +226,7 @@ function copyHeaders(src, names) {
 }
 const GOOG_HEADERS = ['content-type', 'x-goog-upload-protocol', 'x-goog-upload-command', 'x-goog-upload-header-content-length', 'x-goog-upload-header-content-type', 'x-goog-upload-offset'];
 
-async function proxyGemini(env, req, user, path, url) {
+async function proxyGemini(env, req, user, path, url, ctx) {
   const key = await getKey(env, 'gemini');
   if (!key) return err('管理者還沒有設定 Gemini 金鑰。', 503);
   const target = path === '/gupload' ? url.searchParams.get('u') : GEMINI + path.replace(/^\/gemini/, '') + url.search;
@@ -239,6 +239,20 @@ async function proxyGemini(env, req, user, path, url) {
   const up = r.headers.get('x-goog-upload-url');
   if (up) out.set('x-goog-upload-url', `${url.origin}/gupload?u=${encodeURIComponent(up)}`);
   const ct = r.headers.get('content-type') || '';
+  // 串流（SSE）：直接轉給前台（不會被 100 秒等待上限切斷），另一份在背景讀用量記帳
+  const sm = path.match(/models\/([^:/]+):streamGenerateContent/);
+  if (r.ok && sm && r.body) {
+    const [a, b] = r.body.tee();
+    const bill = (async () => {
+      const txt = await new Response(b).text();
+      let u = null;
+      for (const line of txt.split('\n')) { if (!line.startsWith('data:')) continue; try { const d = JSON.parse(line.slice(5)); if (d.usageMetadata) u = d.usageMetadata; } catch {} }
+      const t = u && geminiTokens({ usageMetadata: u });
+      if (t) await record(env, user, { provider: 'gemini', model: decodeURIComponent(sm[1]), kind: 'generate', ...t });
+    })().catch(() => {});
+    if (ctx && ctx.waitUntil) ctx.waitUntil(bill);
+    return new Response(a, { status: r.status, headers: out });
+  }
   if (!r.ok || !ct.includes('json')) return new Response(r.body, { status: r.status, headers: out });
   const text = await r.text();
   try {
@@ -428,7 +442,7 @@ export async function handle(req, env, ctx) {
   if (user.status !== 'approved') return err(user.status === 'disabled' ? '你的帳號已被停用' : '等待管理者核准後才能使用', 403, { code: user.status });
   const c = await getConfig(env);
   if (c.cap > 0 && await monthCost(env) >= c.cap) return err('本月的總額度已用完，請聯絡管理者。', 402, { code: 'quota' });
-  if (path.startsWith('/gemini/') || path === '/gupload') return proxyGemini(env, req, user, path, url);
+  if (path.startsWith('/gemini/') || path === '/gupload') return proxyGemini(env, req, user, path, url, ctx);
   if (path.startsWith('/groq/')) return proxyGroq(env, req, user, path);
   return proxyClaude(env, req, user, path);
 }

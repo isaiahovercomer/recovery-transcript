@@ -456,3 +456,23 @@ test('畫面文案使用公開協作，且沒有十字架符號', () => {
   assert.equal(text.includes('借着'), false);
   assert.equal(/[✝✞✟†⛪]/.test(text), false);
 });
+
+test('Gemini 串流轉送：原樣回傳、背景記用量；session 自動延長', async () => {
+  const db = fresh(); const env = envOf(db);
+  user(db, { id: 'u9', name: 'A', status: 'approved', role: 'user', token: 'tok9' });
+  const { setSetting, encrypt } = await import('../src/secrets.js');
+  await setSetting(env, 'key:gemini', await encrypt(env, 'AIzaTEST'));
+  const sse = 'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: '好' }] } }] }) + '\n\n' +
+    'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: '的' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 7, candidatesTokenCount: 3 } }) + '\n\n';
+  const real = globalThis.fetch;
+  globalThis.fetch = async u => { assert.match(String(u), /streamGenerateContent\?alt=sse/); return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } }); };
+  const waits = [];
+  const res = await handle(req('/gemini/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse', { method: 'POST', token: 'tok9', body: { contents: [] } }), env, { waitUntil: p => waits.push(p) });
+  assert.equal(await res.text(), sse);
+  await Promise.all(waits);
+  globalThis.fetch = real;
+  const row = db.prepare("SELECT in_tokens, out_tokens FROM usage WHERE user_id = 'u9'").get();
+  assert.equal(row.in_tokens, 7); assert.equal(row.out_tokens, 3);
+  const s = db.prepare("SELECT expires_at FROM sessions WHERE token = 'tok9'").get();
+  assert.ok(s.expires_at > Date.now() + 59 * 864e5, '有使用就延長到 60 天');
+});

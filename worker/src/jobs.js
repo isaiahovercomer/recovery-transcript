@@ -97,27 +97,50 @@ export async function runJob(env, id, deps) {
   const key = await getKey(env, 'gemini');
   if (!key) return fail('管理者還沒有設定 Gemini 金鑰。', false);
   await env.DB.prepare("UPDATE jobs SET status = 'running', attempts = ?, started_at = ?, updated_at = ?, error = NULL WHERE id = ?").bind(attempts, now(), now(), id).run();
-  let r, text;
+  // 用串流（SSE）：Gemini 邊想邊回，馬上有回應標頭，不會被 Cloudflare 的 100 秒等待上限切斷（524）
+  let r;
   try {
-    r = await fetch(`${GEMINI}/v1beta/models/${encodeURIComponent(j.model)}:generateContent`, {
+    r = await fetch(`${GEMINI}/v1beta/models/${encodeURIComponent(j.model)}:streamGenerateContent?alt=sse`, {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: j.body });
-    text = await r.text();
   } catch (e) { return fail('連不上 Gemini：' + (e && e.message || e), true); }
-  let d = {}; try { d = JSON.parse(text); } catch {}
   if (!r.ok) {
+    const text = await r.text().catch(() => '');
+    let d = {}; try { d = JSON.parse(text); if (Array.isArray(d)) d = d[0] || {}; } catch {}
     const msg = (d.error && d.error.message) || text.slice(0, 300);
     const expired = /file.*(not exist|not found|expired|permission)/i.test(msg);
     const region = /location is not supported/i.test(msg);
-    return fail(expired ? '上傳的檔案已過期（超過 48 小時），請重新上傳。' : region ? '伺服器所在地區被 Gemini 拒絕，請按「重新辨識」（已改到美國機房）' : `Gemini ${r.status}：${msg.slice(0, 300)}`, region || (!expired && (r.status === 429 || r.status >= 500)));
+    return fail(expired ? '上傳的檔案已過期（超過 48 小時），請重新上傳。' : region ? '伺服器所在地區被 Gemini 拒絕，請按「重新辨識」' : `Gemini ${r.status}：${msg.slice(0, 300)}`, region || (!expired && (r.status === 429 || r.status >= 500)));
   }
-  const u = d.usageMetadata || {};
+  let out = '', finish = '', u = {}, streamErr = '';
+  try {
+    const rd = r.body.getReader(); const dec = new TextDecoder(); let buf = '';
+    const eat = line => {
+      if (!line.startsWith('data:')) return;
+      let d; try { d = JSON.parse(line.slice(5).trim()); } catch { return; }
+      if (d.error) { streamErr = d.error.message || JSON.stringify(d.error); return; }
+      const c = d.candidates && d.candidates[0];
+      if (c) {
+        out += (c.content && c.content.parts || []).filter(p => !p.thought && p.text).map(p => p.text).join('');
+        if (c.finishReason) finish = c.finishReason;
+      }
+      if (d.usageMetadata) u = d.usageMetadata;
+    };
+    for (;;) {
+      const { value, done } = await rd.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let k; while ((k = buf.indexOf('\n')) >= 0) { eat(buf.slice(0, k).trim()); buf = buf.slice(k + 1); }
+    }
+    if (buf.trim()) eat(buf.trim());
+  } catch (e) { return fail('Gemini 回應中斷：' + (e && e.message || e), true); }
+  if (streamErr) return fail('Gemini：' + streamErr.slice(0, 300), true);
   try {
     await record(env, { id: j.user_id }, { ref: 'job:' + id + ':' + attempts, provider: 'gemini', model: j.model, kind: 'job-' + j.kind,
       inTok: u.promptTokenCount || 0, outTok: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) });
   } catch {}
-  const cand = d.candidates && d.candidates[0];
-  const out = cand ? (cand.content && cand.content.parts || []).filter(p => !p.thought && p.text).map(p => p.text).join('') : '';
-  if (!out) return fail('模型沒有回應' + (cand && cand.finishReason ? '（' + cand.finishReason + '）' : ''), true);
+  if (!out) return fail('模型沒有回應' + (finish ? '（' + finish + '）' : ''), true);
+  if (finish && finish !== 'STOP' && finish !== 'MAX_TOKENS') return fail('模型停止：' + finish, false);
+  const cand = { finishReason: finish };
   await env.DB.prepare("UPDATE jobs SET status = 'done', result = ?, finish = ?, error = NULL, finished_at = ?, updated_at = ? WHERE id = ?")
     .bind(out, (cand && cand.finishReason) || '', now(), now(), id).run();
   return {};
