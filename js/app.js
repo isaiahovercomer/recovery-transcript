@@ -17,7 +17,7 @@ import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig 
 import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText,
   mergeSourceLabel, setMergeSource, overridesForMerge,
   markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource, applyPastedTranslation } from './merge-source.js';
-import { inspectTranslation, beginUnitTranslation, translationResumeHint, countFilled } from './translate-units.js';
+import { inspectTranslation, beginUnitTranslation, translationResumeHint, countFilled, nextTranslateRetryMs, isFatalTranslateError } from './translate-units.js';
 import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
 import { viewTools } from './tools.js';
@@ -36,6 +36,8 @@ import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, re
 import { shareField, requireCollabUser, publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, applyShareMode, uploadMeetingFile } from './collab.js';
 
 import { VERSION } from './version.js';
+import { setupUpdateBanner } from './update-banner.js';
+import { estimateStorage, storageUsageText } from './storage-space.js';
 export { VERSION };
 const main = () => document.getElementById('main');
 let current = null; // 目前開啟的專案（含 _wholeFile 等執行期資料）
@@ -207,7 +209,7 @@ async function viewHome() {
         recSupported() ? h('button.btn.primary.big.recbtn', { type: 'button', onclick: startRec }, '🎙 直接錄音') : null,
         h('button.btn.primary.big', { type: 'button', onclick: () => file.click() }, '🎧 選擇錄音檔，開始'), file,
         h('button.btn', { type: 'button', onclick: () => start(null) }, '先建立，稍後再上傳')),
-      h('p.hint', null, '在聚會現場可直接按「直接錄音」，錄完自動降噪、加強說話聲、壓縮切段；錄音時可以換頁或切到別的 App。已有錄音檔就按「選擇錄音檔」。接著一步步帶你做逐字稿、綱要、合併與標註。')),
+      h('p.hint', null, '在聚會現場可直接按「直接錄音」，錄完可下載完整錄音或直接降噪增強、壓縮切段；錄音時可以換頁或切到別的 App（iPhone 從主畫面打開時切走會停錄，請用 Safari 開本網站）。已有錄音檔就按「選擇錄音檔」。上傳或翻譯中斷會自動續傳；長時間等待看得到估計進度。')),
     h('div.samplebar', null, h('b', null, '第一次用？先看範例：'),
       h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('message')}/merge`; } }, '📖 聚會信息範例'),
       h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('meeting')}/minutes`; } }, '📝 交通會議範例'),
@@ -215,29 +217,45 @@ async function viewHome() {
     h('h2.sec', null, '我的聚會'),
     h('p.hint', null, '這裡是這台裝置上的聚會。選擇「只給自己參看」的，只存在這台瀏覽器，不會出現在免登入的公開列表。'),
     list.length ? h('div.plist', null, list.map(projectCard)) : h('p.hint', null, '還沒有聚會。'),
+    storageHintEl(),
     shared,
     h('details.howto', null, h('summary', null, '整個流程怎麼走？'),
       h('section.flow', null,
         flowCard('1', '錄音', '自動降噪、加強說話聲、壓成小檔，切在語句停頓處。'),
-        flowCard('2', '逐字稿', '逐字辨識→去贅字→用字與恢復本經文校正→分段；可核對宣讀的書報、翻譯。'),
+        flowCard('2', '逐字稿', '逐字辨識→去贅字→用字與恢復本經文校正→分段；可核對宣讀的書報、翻譯。翻譯會逐段存檔，中斷可自動續翻或從斷點繼續；也可複製全文到其他模型再貼回。'),
         flowCard('3', '綱要', '上傳綱要 PDF 或照片，辨識後照特會綱目格式排版。'),
-        flowCard('4', '合併', '把原稿或翻譯稿放進念到的綱目點之下；有翻譯稿時會預設用翻譯稿，也可改回原稿。綱要黑、經文暗紅、逐字稿深藍。'),
+        flowCard('4', '合併', '先確認要用原稿或翻譯稿，再按「開始對齊」。翻譯完成後可在翻譯按鈕旁按「帶入第 4 步合併」。綱要黑、經文暗紅、逐字稿深藍。'),
         flowCard('5', '標註與匯出', '透明螢光底色標出重點，匯出 Word／PDF／TXT。')),
       h('p.hint', null, '交通會議只有 錄音 → 逐字稿 → 歸納總結 三步。只想把錄音降噪、或只想把綱要加上經文，可用上方「工具」裏的「錄音降噪」「生成綱目附經文」。')),
     // 最下面：安裝到手機主畫面（已安裝就不顯示）
-    (() => { const b = installButton(); return b ? h('div.installbar', null, b, h('small.hint', null, '安裝後像 App 一樣從主畫面打開，離線也能看已完成的稿件。')) : null; })());
+    (() => { const b = installButton(); return b ? h('div.installbar', null, b, h('small.hint', null, '安裝後像 App 一樣從主畫面打開，離線也能看已完成的稿件。iPhone 從主畫面打開時，切到其他 App 會停錄；現場錄音請直接用 Safari 打開本網站。')) : null; })());
 }
 const AUDIO_ACCEPT = 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr';
 const flowCard = (n, t, d) => h('div.fcard', null, h('div.fnum', null, n), h('h3', null, t), h('p', null, d));
+function storageHintEl() {
+  const el = h('p.hint.storage-hint', null, '');
+  estimateStorage().then(est => {
+    const t = storageUsageText(est);
+    if (t) el.textContent = t;
+    else el.remove();
+  }).catch(() => el.remove());
+  return el;
+}
 function projectCard(p) {
   const steps = stepsOf(p);
   const next = steps.find(st => !stepDone(p, st[0])) || steps[steps.length - 1];
-  return h('a.pcard', { href: `#/p/${p.id}/${next[0]}` },
-    h('div.pc-top', null, h('b', null, p.name), h('span.muted', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}`)),
-    h('div.chips', null,
-      p.webPublished ? h('span.chip.ok', null, '公開網頁') : p.collab ? h('span.chip.ok', null, '公開協作') : null,
-      steps.map(([id, t], k) => h('span.chip' + (stepDone(p, id) ? '.ok' : ''), null, (stepDone(p, id) ? '✓ ' : (k + 1) + ' ') + t))),
-    h('div.pc-next', null, '接著做：', next[1], ' ›'));
+  const del = h('button.btn.sm.quiet.pc-del', {
+    type: 'button', title: '刪除這場聚會',
+    onclick: ev => { ev.preventDefault(); ev.stopPropagation(); deleteProject(p); },
+  }, '刪除');
+  return h('div.pcard-wrap', null,
+    h('a.pcard', { href: `#/p/${p.id}/${next[0]}` },
+      h('div.pc-top', null, h('b', null, p.name), h('span.muted', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}`)),
+      h('div.chips', null,
+        p.webPublished ? h('span.chip.ok', null, '公開網頁') : p.collab ? h('span.chip.ok', null, '公開協作') : null,
+        steps.map(([id, t], k) => h('span.chip' + (stepDone(p, id) ? '.ok' : ''), null, (stepDone(p, id) ? '✓ ' : (k + 1) + ' ') + t))),
+      h('div.pc-next', null, '接著做：', next[1], ' ›')),
+    del);
 }
 
 /* ================= 專案頁：一步步引導 ================= */
@@ -421,14 +439,19 @@ async function renameProject() {
   if (current.serverId) { try { await pushMeta(current); } catch (e) { toast('名稱已存在這台裝置，但公開協作更新失敗：' + e.message, 'err'); } }
   route();
 }
-async function deleteProject() {
-  const remote = current.serverId && current.serverMine !== false;
+async function deleteProject(p) {
+  p = p || current;
+  if (!p || p.sample) return;
+  const remote = p.serverId && p.serverMine !== false;
   const msg = remote
-    ? h('p', null, '確定刪除「', current.name, '」？這台裝置上的逐字稿會刪除，後端的錄音、照片與聚會資料也會一併刪除。')
-    : h('p', null, '確定刪除「', current.name, '」？綱要、逐字稿與存在這台裝置的音訊片段都會刪除。');
-  if (!await modal('刪除聚會', msg, [['取消', false], ['刪除', true, 'primary']])) return;
-  if (remote) { try { await deleteBackend(current.serverId); } catch (e) { toast('後端刪除失敗：' + e.message, 'err'); return; } }
-  await projects.remove(current.id); current = null; location.hash = '#/';
+    ? h('p', null, '確定刪除「', p.name, '」？這台裝置上的逐字稿會刪除，後端的錄音、照片與聚會資料也會一併刪除。')
+    : h('p', null, '確定刪除「', p.name, '」？綱要、逐字稿與存在這台裝置的音訊片段都會刪除。');
+  if (!await modal('刪除聚會', msg, [['取消', false], ['刪除', true, 'danger']])) return;
+  if (remote) { try { await deleteBackend(p.serverId); } catch (e) { toast('後端刪除失敗：' + e.message, 'err'); return; } }
+  try { await projects.remove(p.id); }
+  catch (e) { toast(e.message || '刪除失敗', 'err'); return; }
+  if (current && current.id === p.id) { current = null; location.hash = '#/'; }
+  else { toast('已刪除「' + p.name + '」'); route(); }
 }
 
 /* ---------- ① 綱要 ---------- */
@@ -1134,7 +1157,7 @@ function tabAudio(body, mode = 'audio') {
     if (!avail.length) return;
     if (!vStage || !avail.find(a => a[0] === vStage)) vStage = avail[avail.length - 1][0];
     const stageSel = h('select.inp.sm', { onchange: () => { vStage = stageSel.value; renderViewer(); } }, avail.map(([id, nm]) => h('option', { value: id, selected: id === vStage }, nm)));
-    const chunkSel = h('select.inp.sm', { onchange: () => { vChunk = +chunkSel.value; renderViewer(); } },
+    const chunkSel = h('select.inp.sm.chunk-sel', { onchange: () => { vChunk = +chunkSel.value; renderViewer(); } },
       p.audio.chunks.map(c => h('option', { value: c.i, selected: c.i === vChunk }, `第 ${c.i + 1} 段（${fmtTime(c.start)}–${fmtTime(c.start + c.dur)}）`)));
     const diffT = h('input', { type: 'checkbox', checked: vDiff, onchange: () => { vDiff = diffT.checked; renderViewer(); } });
     const text = (p.stages[vStage] || [])[vChunk] ?? '';
@@ -1155,8 +1178,21 @@ function tabAudio(body, mode = 'audio') {
     ta.addEventListener('change', async () => { p.stages[vStage][vChunk] = ta.value; markTranslationStale(p); await save(); toast('已保存修改'); clearTa && clearTa.sync(); });
     ta.addEventListener('input', () => clearTa && clearTa.sync());
     const flag = p.flags && p.flags[vStage + vChunk];
+    const copyAll = h('button.btn.sm.quiet.field-tool', { type: 'button', title: '複製整份逐字稿' }, '複製全文');
+    copyAll.onclick = async () => {
+      const all = fullText(p);
+      if (!all.trim()) return toast('還沒有可以複製的逐字稿');
+      try {
+        await navigator.clipboard.writeText(all);
+        copyAll.textContent = '已複製全文';
+        setTimeout(() => { if (copyAll.isConnected) copyAll.textContent = '複製全文'; }, 1600);
+      } catch { toast('無法自動複製，請長按文字框自行複製', 'err'); }
+    };
     const card = h('div.card', null,
-      h('div.row.wrap', null, h('h2.sec.m0', null, '檢視與校對'), stageSel, chunkSel, prevText ? h('label.tog', null, diffT, ' 顯示和上一步的差異') : null, vDiff && prevText ? null : clearTa),
+      h('div.viewer-head', null,
+        h('h2.sec.m0', null, '檢視與校對'),
+        h('div.viewer-chunk-row', null, h('span.viewer-chunk-lab', null, '第幾段'), chunkSel),
+        h('div.row.wrap.viewer-tools', null, stageSel, prevText ? h('label.tog', null, diffT, ' 顯示和上一步的差異') : null, copyAll, vDiff && prevText ? null : clearTa)),
       p.sample || p.audio.mode === 'text' ? h('p.hint', null, p.audio.mode === 'text' ? '這份逐字稿來自網址，沒有錄音可播放。' : '（範例沒有聲音；自己的聚會在這裏可以邊聽錄音邊校對）') : player,
       flag ? h('div.notice.warn', null, flag) : null,
       vDiff && prevText ? h('div.diff', { html: diffHtml(prevText, text) }) : ta,
@@ -1279,6 +1315,7 @@ function tabAudio(body, mode = 'audio') {
         await save();
         const hasOutline = !!(p.outline && p.outline.text && p.outline.text.trim());
         toast(hasOutline ? '已切換為翻譯稿，可直接開始合併' : '已切換為翻譯稿。請先完成第 3 步綱要，再到第 4 步合併');
+        window.__mergeAutostart = p.id;
         location.hash = `#/p/${p.id}/merge`;
       });
     } }, '帶入第 4 步合併');
@@ -1297,6 +1334,8 @@ function tabAudio(body, mode = 'audio') {
       getValue: () => out.value,
       setValue: async v => { await applyManual(v); },
       focus: () => out.focus(),
+      copyLabel: '複製全文',
+      copiedLabel: '已複製全文',
       confirmTitle: '清空翻譯結果？',
       confirmBody: '會清掉目前這份譯文（包含自行貼上的內容）。之後可按「開始翻譯」，或再從別處貼上。',
     });
@@ -1332,7 +1371,8 @@ function tabAudio(body, mode = 'audio') {
     };
     out.addEventListener('input', () => { if (tools.sync) tools.sync(); syncJump(); });
     out.addEventListener('change', async () => { await applyManual(out.value); });
-    const isCancelErr = e => !!(e && (e.cancelled || e.stopped || e.name === 'AbortError' || /已取消|已停止/.test(e.message || '')));
+    const isCancelErr = e => !!(e && (e.cancelled || e.stopped || e.name === 'AbortError' || /已取消|已停止|已暫停/.test(e.message || '')));
+    const pauseBtn = h('button.btn.sm', { type: 'button', hidden: true }, '暫停');
     const go = async (ev, { forceFresh = false } = {}) => {
       const btn = (ev && ev.currentTarget) || transBtn;
       if (isBtnBusy(transBtn) || isBtnBusy(freshBtn)) return;
@@ -1352,12 +1392,35 @@ function tabAudio(body, mode = 'audio') {
       card.open = true;
       card.querySelectorAll(':scope > .prog-wrap, :scope > .prog').forEach(el => el.remove());
       const ctlNet = createResumeCtl();
+      let paused = false;
       const pr = progress(card, {
         text: info.start > 0 ? `準備從第 ${info.start + 1}/${n} 段繼續翻譯…` : '準備翻譯…',
-        onCancel: () => ctlNet.cancel('已停止'),
+        onCancel: () => { paused = true; ctlNet.cancel('已暫停'); },
       });
+      pauseBtn.hidden = false;
+      pauseBtn.onclick = () => { paused = true; ctlNet.cancel('已暫停'); };
+      let wake = null;
+      let wakeOnVis = null;
+      const acquireWake = async () => {
+        try {
+          if (typeof navigator !== 'undefined' && navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
+            wake = await navigator.wakeLock.request('screen');
+          }
+        } catch { wake = null; }
+      };
+      const releaseWake = () => {
+        try { if (wake && typeof wake.release === 'function') wake.release(); } catch {}
+        wake = null;
+        if (wakeOnVis && typeof document !== 'undefined') document.removeEventListener('visibilitychange', wakeOnVis);
+        wakeOnVis = null;
+      };
       await withBusy(btn, '正在翻譯…', async ctl => {
         await busyStart();
+        await acquireWake();
+        if (typeof document !== 'undefined') {
+          wakeOnVis = () => { if (document.visibilityState === 'visible') acquireWake(); };
+          document.addEventListener('visibilitychange', wakeOnVis);
+        }
         try {
           for (let i = info.start; i < n; i++) {
             if (p.translation && p.translation.chunks && String(p.translation.chunks[i] || '').trim()) continue;
@@ -1379,6 +1442,7 @@ function tabAudio(body, mode = 'audio') {
               await save();
               draw();
             };
+            let attempts = 0;
             while (true) {
               try {
                 await runOne();
@@ -1389,22 +1453,35 @@ function tabAudio(body, mode = 'audio') {
                 await save();
                 draw();
                 const done = countFilled(p.translation && p.translation.chunks, n);
-                if (ctlNet.signal.aborted || isCancelErr(e)) {
-                  pr.fail(done ? `已取消。已暫存 ${done}/${n} 段，可從第 ${Math.min(done + 1, n)} 段繼續。` : '已取消翻譯');
+                const stopped = paused || ctlNet.signal.aborted || isCancelErr(e);
+                const stopMsg = done ? `已暫停。已暫存 ${done}/${n} 段，可從第 ${Math.min(done + 1, n)} 段繼續。` : '已暫停翻譯';
+                if (stopped) { pr.fail(stopMsg); return; }
+                if (isFatalTranslateError(e)) {
+                  const hint = done ? ` 已暫存 ${done}/${n} 段，可從第 ${Math.min(done + 1, n)} 段繼續，不會重翻已完成段落。` : '';
+                  pr.fail((e.message || '翻譯失敗') + hint);
+                  if (done) toast(`翻譯中斷，已暫存 ${done}/${n} 段，可從中斷處繼續`);
                   return;
                 }
-                const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
-                if (isTransientNetError(e) || hidden) {
-                  pr.set(done / Math.max(n, 1), `翻譯中斷，已暫存 ${done}/${n} 段。等待回到畫面或網路恢復後，從第 ${i + 1} 段繼續…`);
-                  pr.showResume({ onRetry: () => ctlNet.retryNow(), onCancel: () => ctlNet.cancel() });
-                  toast(`已暫存 ${done}/${n} 段，恢復後從第 ${i + 1} 段繼續，不會重翻已完成段落`);
-                  await waitUntilForeground(ctlNet);
-                  continue;
+                attempts += 1;
+                if (attempts >= 8 && /沒有可用|未設定金鑰|金鑰無效|invalid.?api.?key|api.?key/i.test(e.message || '')) {
+                  const hint = done ? ` 已暫存 ${done}/${n} 段，可從第 ${Math.min(done + 1, n)} 段繼續。` : '';
+                  pr.fail((e.message || '沒有可用的翻譯金鑰') + hint);
+                  return;
                 }
-                const hint = done ? `已暫存 ${done}/${n} 段，可從第 ${Math.min(done + 1, n)} 段繼續，不會重翻已完成段落。` : '';
-                pr.fail((e.message || '翻譯失敗') + (hint ? ' ' + hint : ''));
-                if (done) toast(`翻譯中斷，已暫存 ${done}/${n} 段，可從中斷處繼續`);
-                return;
+                const ms = nextTranslateRetryMs(attempts);
+                const sec = Math.max(1, Math.round(ms / 1000));
+                pr.set(done / Math.max(n, 1), `第 ${i + 1}/${n} 段暫時中斷，${sec} 秒後自動續翻…（已保留前面段落）`);
+                pr.showResume({ onRetry: () => ctlNet.retryNow(), onCancel: () => { paused = true; ctlNet.cancel('已暫停'); } });
+                try {
+                  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                    await waitUntilForeground(ctlNet);
+                  } else {
+                    await waitForNetwork({ signal: ctlNet.signal, ctl: ctlNet, backoff: ms, settle: 200, offlineCap: 10 * 60e3 });
+                  }
+                  await acquireWake();
+                } catch (w) {
+                  if (paused || ctlNet.signal.aborted || isCancelErr(w)) { pr.fail(stopMsg); return; }
+                }
               }
             }
           }
@@ -1416,10 +1493,14 @@ function tabAudio(body, mode = 'audio') {
           toast('翻譯完成，可用上方按鈕帶入第 4 步合併');
         } catch (e) {
           const done = countFilled(p.translation && p.translation.chunks, n);
+          if (paused || isCancelErr(e)) {
+            pr.fail(done ? `已暫停。已暫存 ${done}/${n} 段，可從第 ${Math.min(done + 1, n)} 段繼續。` : '已暫停翻譯');
+            return;
+          }
           pr.fail(e.message || '翻譯失敗');
           if (done) toast(`翻譯中斷，已暫存 ${done}/${n} 段，可從中斷處繼續`);
           else throw e;
-        } finally { pr.stopEta(); busyEnd(); }
+        } finally { pr.stopEta(); releaseWake(); pauseBtn.hidden = true; pauseBtn.onclick = null; busyEnd(); }
       }, { err: '翻譯失敗：', lock: card });
       syncChrome();
     };
@@ -1431,7 +1512,7 @@ function tabAudio(body, mode = 'audio') {
     const card = h('details.card', { open: !!translationText(p) || translationIsStale(p, fullText(p)) || transInfo().mode === 'resume' },
       h('summary', null, h('b', null, '翻譯（選用）'), h('span.muted', null, '　依恢復本與職事用語，經文直接換成另一語言的恢復本')),
       staleBox,
-      h('div.row.wrap.trans-toolbar', null, dir, transBtn, freshBtn, jump, tools),
+      h('div.row.wrap.trans-toolbar', null, dir, transBtn, pauseBtn, freshBtn, jump, tools),
       jumpHint,
       out,
       exportBar(() => { const t = translationText(p); const b = t ? parseTranscript(t) : []; return b && b.length ? b : (t ? [{ k: 'p', runs: [{ t }] }] : []); }, () => exportBasename(p, 'translation')));
@@ -1483,15 +1564,26 @@ async function tabMerge(body) {
   const th = h('input', { type: 'range', min: 50, max: 90, step: 5, value: s.matchThreshold });
   const thv = h('b', null, s.matchThreshold + '%');
   th.oninput = () => thv.textContent = th.value + '%';
-  th.onchange = () => { settings.set({ matchThreshold: +th.value }); redraw(); };
+  th.onchange = () => { settings.set({ matchThreshold: +th.value }); if (started) redraw(); };
   const report = h('div.report'); const preview = h('div.doc.paper.narrow');
   const srcHost = h('div.merge-src-host');
   const mergeProg = h('div');
   let last = null;
-  const lead = h('p.lead.sm', null, '已自動對齊。在「對齊結果」看每一點對到哪一句，對不準的按「改起點」；確定後匯出。');
+  let started = false;
+  const hasTrans = hasTranslation(p);
+  const lead = h('p.lead.sm', null, hasTrans
+    ? '請先確認要對齊的是原稿還是翻譯稿，再按「開始對齊」。切換來源會立刻重新對齊。'
+    : '按「開始對齊」把逐字稿放到念到的綱目點之下。對不準的點可按「改起點」。');
+  const startBtn = h('button.btn.primary.merge-start', { type: 'button' }, '開始對齊');
+  startBtn.onclick = async ev => {
+    if (isBtnBusy(ev.currentTarget)) return;
+    started = true;
+    startBtn.hidden = true;
+    await redraw();
+  };
   body.append(
     stepCard('合併綱要與逐字稿', '',
-      lead, srcHost, mergeProg,
+      lead, srcHost, startBtn, mergeProg,
       h('div.row.wrap', null, h('span', null, '比對門檻'), th, thv, h('span.legend', null, sw('#000', '綱要'), sw(s.colors.verse, '經文'), sw(s.colors.transcript, '逐字稿'))),
       h('div.xlabel', null, '匯出合併稿（窄邊界）'), exportBar(() => withPhotos(last ? last.blocks : []), () => exportBasename(p, 'merged'), { narrow: true })),
     h('div.split', null,
@@ -1503,8 +1595,20 @@ async function tabMerge(body) {
         h('li', null, '已做翻譯時，會依綱要與譯文的語言自動預設來源，也可隨時改回原稿；這場聚會會記住你的選擇。'),
         h('li', null, '第一點之前的內容是前言，放在標題、讀經之後。'),
         h('li', null, '對不準時：調低門檻，或在「對齊結果」按「改起點」手動指定；也可以設成「這點沒有念到」。'))));
-  await redraw();
+  const auto = window.__mergeAutostart === p.id;
+  window.__mergeAutostart = null;
+  const mountPicker = onChange => {
+    const picker = mergeSrcPicker(p, { onChange });
+    srcHost.replaceChildren(...(picker ? [picker] : []));
+  };
+  mountPicker(async () => { started = true; startBtn.hidden = true; await redraw(); });
+  if (auto || !hasTrans) {
+    started = true;
+    startBtn.hidden = true;
+    await redraw();
+  }
   async function redraw() {
+    if (!started) return;
     const orig = fullText(p);
     mergeProg.replaceChildren();
     const pr = progress(mergeProg, { text: '正在對齊綱要與逐字稿…' });
@@ -1717,6 +1821,8 @@ function viewSettings() {
   el.append(
     h('h1.pagetitle', null, '設定'),
     accountCard(),
+    h('div.card', null, h('h2.sec.m0', null, '這台裝置的儲存空間'), storageHintEl(),
+      h('p.hint', null, '聚會、錄音與照片會存在這台瀏覽器。空間不夠時，請先匯出重要稿件，再到「我的聚會」刪除舊場次。')),
     h('div.card', null, h('h2.sec.m0', null, '錄音'),
       fld('每段長度（分鐘）', inp('chunkMin', { type: 'number' }), '會議模式建議 ≤ 25 分鐘'),
       fld('我的自訂詞彙（人名、地名、書名，每行一個）', (() => { const t = h('textarea.inp', { rows: 3, value: s.vocabExtra }); t.onchange = () => { settings.set({ vocabExtra: t.value }); toast('已儲存'); }; return t; })(),
@@ -1743,10 +1849,10 @@ const HELP = `
 <p><b>聚會信息</b>（一位講者）共五步：</p>
 <ol>
 <li><b>錄音</b>：首頁填名稱、選類型，在現場按「🎙 直接錄音」，或按「🎧 選擇錄音檔，開始」。錄音時畫面下方有錄音列，可以換頁、切到別的 App（iPhone 請用 Safari 開本網站，從主畫面圖示打開的版本切走會停錄）；錄音每 5 秒存在這台裝置，當掉或被關掉，回首頁可以整理已錄到的部分。錄完或選好檔案，程式會在你的裝置上自動 AI 降噪、加強說話聲、壓成小檔，並切在語句停頓處；網頁錄的原始錄音可以下載。</li>
-<li><b>逐字稿</b>：按「▶ 開始轉成逐字稿」，依序做逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。每一步都能檢視、對照上一步的差異、邊聽錄音邊修改；宣讀的書報可「上網查原文」核對。</li>
+<li><b>逐字稿</b>：按「▶ 開始轉成逐字稿」，依序做逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。每一步都能檢視、對照上一步的差異、邊聽錄音邊修改，也可按「複製全文」。宣讀的書報可「上網查原文」核對。翻譯會依中英文自動切段（英文單段較長，減少中斷次數），按「開始翻譯」後會持續跑到全部完成；暫時斷線、切到背景或達到頻率限制時會自動等待再續翻，不必一直手動按繼續。也可把全文複製到其他模型翻譯後貼回來。進行中可按「暫停」。</li>
 <li><b>綱要</b>：上傳綱要 PDF、Word、文字檔或照片（也可直接貼文字）→ 檢查修正 → 即時照特會綱目排版（壹、一、1、a、i；經節出處暗紅色）。可勾「生成綱目附經文」。</li>
-<li><b>合併</b>：自動把逐字稿放到念到的綱目點之下；若已做翻譯，會預設用翻譯稿（也可改回原稿）。在翻譯框下可按「帶入第 4 步合併」。對不準的點按「改起點」。綱要黑、經文暗紅、逐字稿深藍。</li>
-<li><b>標註匯出</b>：用透明螢光底色標出重點，匯出 Word／PDF／TXT，或複製、分享。</li>
+<li><b>合併</b>：先確認要用原稿還是翻譯稿，再按「開始對齊」。從翻譯頁按「帶入第 4 步合併」會自動開始對齊；在合併頁改來源會立刻重新對齊。對不準的點按「改起點」。綱要黑、經文暗紅、逐字稿深藍。</li>
+<li><b>標註匯出</b>：用透明螢光底色標出重點，匯出 Word／PDF／TXT，或複製、分享。iPhone 匯出 Word 或 TXT 時會開分享選單，可存到檔案或傳到其他 App；PDF 請按「列印或另存 PDF」，在列印視窗選「另存為 PDF」。</li>
 </ol>
 <p><b>交通會議</b>（多人發言）共三步：錄音 → 逐字稿（自動分辨發言者，可改成真名）→ 歸納總結。歸納總結前可先填會議資料、貼上預定議程；產生後照 壹、一、1.、a. 分層，標出【決議】與【待辦：負責人／期限】，最後附待辦事項總表、重要日程、下次會議、數字摘要。下方有排版預覽，可直接修改文字。</p>
 <h3>為甚麼不會改掉講者的原句</h3>
@@ -1781,25 +1887,33 @@ const HELP = `
 <li>換手機或清除瀏覽器資料會讓專案消失，重要的稿件請匯出 Word 保存。</li>
 <li>職事書報的內容版權屬於水流職事站與台灣福音書房，產生的稿件請作為個人或召會內部使用。</li>
 </ul>
+<h3>更新、儲存與刪除</h3>
+<ul>
+<li>有新版本時，畫面下方會出現提示列，請按「立即重新整理」才會用到最新功能；也可按「稍後」，這次瀏覽先不更新。</li>
+<li>「我的聚會」與「設定」會顯示這台裝置目前用了多少儲存空間。空間不夠時請先匯出，再到列表直接刪除舊聚會（會再請你確認）。</li>
+<li>iPhone 從主畫面圖示打開時，切到其他 App 會停錄；現場錄音請直接用 Safari 打開本網站。</li>
+</ul>
 <h3>格式依據</h3>
 <p>綱目格式、經節寫法（約三16、弗三16～19）、職事用字（裏、着、祂、甚麼、召會…）依「恢復出版品排版與引用標準」與「職事文字用字規則 v1.2」。恢復本經文與詩歌取自「主恢復詩歌翻譯」語料庫。</p>`;
 
 /* ================= 啟動 ================= */
 setupInstall();
 document.getElementById('ver').textContent = 'v' + VERSION;
-onAuthChange(() => { const a = document.getElementById('navAccount'); if (a) { const u = currentUser(); a.textContent = u ? (u.status === 'approved' ? '設定' : '設定（待核准）') : '登入'; } });
+onAuthChange(() => paintNavAccount());
+function paintNavAccount() {
+  const a = document.getElementById('navAccount');
+  if (!a) return;
+  const u = currentUser();
+  a.replaceChildren();
+  if (!u) { a.textContent = '登入'; return; }
+  a.append(document.createTextNode('設定'));
+  if (u.status !== 'approved') a.append(h('span.nav-badge', null, u.status === 'disabled' ? '已停用' : '待核准'));
+}
+
 (async () => {
   try { await resumeLineLogin(); } catch (e) { toast('LINE 登入失敗：' + e.message, 'err'); }
   try { await loadMe(); } catch (e) { toast('連不上伺服器：' + e.message, 'err'); }
+  paintNavAccount();
   route();
 })();
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').then(reg => {
-    reg.addEventListener('updatefound', () => {
-      const nw = reg.installing;
-      nw && nw.addEventListener('statechange', () => {
-        if (nw.state === 'installed' && navigator.serviceWorker.controller) toast('有新版本，重新整理後生效');
-      });
-    });
-  }).catch(() => {});
-}
+setupUpdateBanner();

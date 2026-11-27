@@ -743,3 +743,47 @@ textarea.trans-edit { min-height: 180px; }
 .prog.fail .prog-txt { font-size: 1.08rem; font-weight: 600; line-height: 1.55; }
 .notice.warn { font-size: 1.05rem; line-height: 1.55; }
 .qcard .qerr { font-size: 1.05rem; line-height: 1.55; }
+
+/* 危險確認鈕（刪除等） */
+.btn.danger { background: var(--danger); color: #fff; border-color: var(--danger); }
+.btn.danger:hover { background: #8E2E24; border-color: #8E2E24; color: #fff; }
+
+/* 新版本提示列：不自動消失 */
+.update-banner { position: fixed; z-index: 40; left: 50%; transform: translateX(-50%); bottom: calc(16px + var(--safe-b)); width: min(640px, calc(100% - 20px)); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; padding: 12px 16px; border-radius: 14px; background: #F7F1E4; color: var(--fg); border: 1px solid var(--gold); box-shadow: 0 8px 24px rgba(47, 51, 67, .16); }
+.update-banner p { margin: 0; flex: 1 1 12em; font-weight: 600; font-size: 15px; line-height: 1.5; }
+.update-banner-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+body:has(.recbar) .update-banner { bottom: calc(130px + var(--safe-b)); }
+
+/* 手機導覽：短標籤、待核准標記，五項一眼可見 */
+.nav-short, .brand-short { display: none; }
+.nav-badge { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 99px; background: var(--gold); color: var(--chrome); font-size: 10px; font-weight: 700; line-height: 1.4; vertical-align: middle; }
+@media (max-width: 520px) {
+  .nav-full, .brand-full { display: none; }
+  .nav-short, .brand-short { display: inline; }
+  .top { flex-wrap: wrap; row-gap: 2px; padding: calc(var(--safe-t) + 6px) 12px 6px; }
+  .brand { flex: 1 1 auto; font-size: 15px; min-width: 0; }
+  .nav { flex: 1 1 100%; display: flex; justify-content: space-between; gap: 0; overflow: visible; flex-wrap: nowrap; }
+  .nav a { flex: 1 1 0; min-width: 0; text-align: center; padding: 8px 4px; font-size: 14px; font-weight: 600; white-space: nowrap; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
+}
+
+/* 聚會列表刪除 */
+.pcard-wrap { position: relative; }
+.pcard-wrap .pcard { padding-right: 62px; }
+.pc-del { position: absolute; top: 10px; right: 8px; z-index: 2; color: var(--danger); }
+.pc-del:hover { color: #8E2E24; border-color: rgba(176, 58, 46, .35); }
+
+/* 第 2 步校對：第幾段獨立、更好點 */
+.viewer-head { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.viewer-chunk-row { display: flex; align-items: center; gap: 10px; }
+.viewer-chunk-lab { font-weight: 700; font-size: 15px; flex: none; }
+select.chunk-sel { flex: 1 1 auto; min-width: 0; }
+@media (max-width: 520px) {
+  .viewer-chunk-row { flex-direction: column; align-items: stretch; gap: 4px; width: 100%; }
+  .viewer-chunk-lab { font-size: 15px; }
+  select.chunk-sel { font-size: 16px; min-height: 44px; width: 100%; padding: 8px 10px; }
+}
+
+/* 合併來源切換更醒目 */
+.merge-src-host .merge-src { padding: 12px 14px; border: 1.5px solid var(--accent); border-radius: 12px; background: var(--accent-soft); margin-bottom: 12px; }
+.merge-src-host .src-now { margin: 0 0 8px; font-size: 16px; }
+.merge-src-seg button { min-height: 40px; padding: 8px 16px; font-weight: 700; }

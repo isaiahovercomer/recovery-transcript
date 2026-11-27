@@ -157,7 +157,7 @@ export function modal(title, body, buttons = [['關閉', null]], opts = {}) {
     const f = box.querySelector('input,textarea,select'); (f || box.querySelector('.btn')).focus();
   });
 }
-export const confirmBox = (title, msg, ok = '確定') => modal(title, msg, [['取消', false], [ok, true, 'primary']]);
+export const confirmBox = (title, msg, ok = '確定', { danger = false } = {}) => modal(title, msg, [['取消', false], [ok, true, danger ? 'danger' : 'primary']]);
 export async function promptBox(title, label, value = '') {
   const inp = h('input.inp', { value, type: 'text' });
   const r = await modal(title, h('label.fld', null, h('span', null, label), inp), [['取消', null], ['確定', 'ok', 'primary']]);
@@ -357,8 +357,8 @@ export function clearTextBtn({ getValue, setValue, confirmTitle = '清空這段�
 }
 
 /** 文字框旁不搶眼的「複製／貼上／清空」：與清空並排。貼上優先讀剪貼簿，權限不夠就聚焦文字框請長按貼上。 */
-export function textFieldTools({ getValue, setValue, focus, confirmTitle, confirmBody, minConfirm = 80 } = {}) {
-  const copyBtn = h('button.btn.sm.quiet.field-tool', { type: 'button', title: '複製這段文字' }, '複製');
+export function textFieldTools({ getValue, setValue, focus, confirmTitle, confirmBody, minConfirm = 80, copyLabel = '複製', copiedLabel = '已複製' } = {}) {
+  const copyBtn = h('button.btn.sm.quiet.field-tool', { type: 'button', title: copyLabel === '複製全文' ? '複製整份文字' : '複製這段文字' }, copyLabel);
   const pasteBtn = h('button.btn.sm.quiet.field-tool', { type: 'button', title: '貼上文字' }, '貼上');
   const clearBtn = clearTextBtn({ getValue, setValue, confirmTitle, confirmBody, minConfirm });
   let copiedT = 0;
@@ -367,9 +367,9 @@ export function textFieldTools({ getValue, setValue, focus, confirmTitle, confir
     if (!cur.trim()) { toast('這裏還沒有文字可以複製'); return; }
     try {
       await navigator.clipboard.writeText(cur);
-      copyBtn.textContent = '已複製';
+      copyBtn.textContent = copiedLabel;
       clearTimeout(copiedT);
-      copiedT = setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = '複製'; }, 1600);
+      copiedT = setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = copyLabel; }, 1600);
     } catch {
       toast('無法自動複製，請長按文字框自行複製', 'err');
       if (focus) try { focus(); } catch {}

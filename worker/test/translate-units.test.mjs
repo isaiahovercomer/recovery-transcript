@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import {
   splitTranslateUnits, inspectTranslation, beginUnitTranslation,
   writeTranslationUnit, translationResumeHint, firstMissingIndex,
-  countFilled, MAX_TRANSLATE_CHARS, splitInHalf,
+  countFilled, MAX_TRANSLATE_CHARS, MAX_TRANSLATE_CHARS_EN, splitInHalf,
+  translateUnitLimit, nextTranslateRetryMs, isFatalTranslateError,
 } from '../../js/translate-units.js';
 
 const para = n => `這是第 ${n} 段內容。主恢復的職事講到神聖的經綸與神聖的分賜，召會是基督的身體。`.repeat(8);
@@ -15,7 +16,8 @@ test('長稿會切成多段，每段不超過上限，同一原文切法穩定',
   const b = splitTranslateUnits(src);
   assert.ok(a.length >= 3, `應切成多段，實際 ${a.length}`);
   assert.deepEqual(a, b);
-  for (const u of a) assert.ok(u.length <= MAX_TRANSLATE_CHARS, `超長：${u.length}`);
+  const cap = translateUnitLimit(src);
+  for (const u of a) assert.ok(u.length <= cap, `超長：${u.length}`);
   assert.equal(a.join('\n\n').replace(/\s+/g, ''), src.replace(/\s+/g, ''));
 });
 
@@ -93,4 +95,41 @@ test('單段過長可對半再切，兩邊都不空', () => {
   assert.ok(a && b);
   assert.ok(a.length + b.length >= src.length - 10);
   assert.ok(a.length < src.length && b.length < src.length);
+});
+
+test('英文長稿用較大上限，段數明顯少於舊的 1,600 字切法', () => {
+  const sent = 'The divine economy and the divine dispensing of the Divine Trinity are for the church as the Body of Christ. ';
+  const src = Array.from({ length: 80 }, (_, i) => sent + 'Paragraph ' + (i + 1) + '.').join('\n\n');
+  assert.equal(translateUnitLimit(src), MAX_TRANSLATE_CHARS_EN);
+  const old = splitTranslateUnits(src, 1600);
+  const now = splitTranslateUnits(src);
+  assert.ok(now.length >= 2, `仍應切段，實際 ${now.length}`);
+  assert.ok(now.length < old.length, `新切法 ${now.length} 應少於舊切法 ${old.length}`);
+  assert.ok(now.length <= Math.ceil(old.length * 0.5) + 1);
+  for (const u of now) assert.ok(u.length <= MAX_TRANSLATE_CHARS_EN);
+});
+
+test('未完成的舊切段會沿用當初的上限，不因新規則失效', () => {
+  const sent = 'The divine economy and the divine dispensing of the Divine Trinity are for the church. ';
+  const src = Array.from({ length: 40 }, (_, i) => sent + i).join('\n\n');
+  const p = {};
+  const started = beginUnitTranslation(p, 'en2zh', src, { maxChars: 1600 });
+  assert.ok(started.total >= 3);
+  writeTranslationUnit(p, 0, 'A', { total: started.total });
+  writeTranslationUnit(p, 1, 'B', { total: started.total });
+  const info = inspectTranslation(p, src, 'en2zh');
+  assert.equal(info.mode, 'resume');
+  assert.equal(info.start, 2);
+  assert.equal(info.total, started.total);
+});
+
+test('自動續翻等待為 3、6、12 秒；金鑰錯誤才算致命', () => {
+  assert.equal(nextTranslateRetryMs(0), 3000);
+  assert.equal(nextTranslateRetryMs(1), 6000);
+  assert.equal(nextTranslateRetryMs(2), 12000);
+  assert.equal(nextTranslateRetryMs(9), 12000);
+  assert.equal(isFatalTranslateError(Object.assign(new Error('timeout'), { timeout: true })), false);
+  assert.equal(isFatalTranslateError(Object.assign(new Error('429'), { status: 429 })), false);
+  assert.equal(isFatalTranslateError(Object.assign(new Error('API 金鑰無效'), { status: 401 })), true);
+  assert.equal(isFatalTranslateError(Object.assign(new Error('這台裝置儲存空間不夠，請先匯出並刪除舊聚會。'), { storageQuota: true })), true);
 });

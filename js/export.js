@@ -13,17 +13,39 @@ function loadScript(src) {
   });
 }
 
+function isIOS() {
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
 function download(blob, filename) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = filename;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
+/** iPhone／iPad 優先走系統分享以便存到「檔案」；不支援或取消則退回一般下載。 */
+export async function downloadOrShare(blob, filename, { mime, toastMsg } = {}) {
+  const file = new File([blob], filename, { type: mime || blob.type || 'application/octet-stream' });
+  if (isIOS() && navigator.canShare) {
+    try {
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: filename });
+        toast(toastMsg || `已打開分享，可把「${filename}」存到檔案`);
+        return true;
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return false;
+    }
+  }
+  download(blob, filename);
+  if (toastMsg) toast(toastMsg);
+  return true;
+}
 const safe = s => safeFileStem(s, '未命名', 80);
 
-export function exportTxt(blocks, name) {
-  download(new Blob(['﻿' + blocksToText(blocks)], { type: 'text/plain;charset=utf-8' }), safe(name) + '.txt');
-  toast(`已產生文字檔，開始下載：${safe(name)}.txt`);
+export async function exportTxt(blocks, name) {
+  const filename = safe(name) + '.txt';
+  const blob = new Blob(['﻿' + blocksToText(blocks)], { type: 'text/plain;charset=utf-8' });
+  await downloadOrShare(blob, filename, { mime: 'text/plain;charset=utf-8', toastMsg: `已產生文字檔：${filename}` });
 }
 
 /* ---------- Word ---------- */
@@ -120,8 +142,12 @@ export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
   return D.Packer.toBlob(doc);
 }
 export async function exportDocx(blocks, name, opts = {}) {
-  try { download(await buildDocx(blocks, { name, ...opts }), safe(name) + '.docx'); toast(`已產生 Word，開始下載：${safe(name)}.docx`); return true; }
-  catch (e) { toast('Word 匯出失敗：' + e.message, 'err'); return false; }
+  try {
+    const filename = safe(name) + '.docx';
+    const blob = await buildDocx(blocks, { name, ...opts });
+    await downloadOrShare(blob, filename, { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', toastMsg: `已產生 Word：${filename}` });
+    return true;
+  } catch (e) { toast('Word 匯出失敗：' + e.message, 'err'); return false; }
 }
 
 /* ---------- PDF：用列印版面另存 PDF（中文字型最穩定） ---------- */
@@ -138,7 +164,7 @@ export function exportPdf(blocks, name, { narrow = false } = {}) {
   document.body.classList.add('printing');
   const done = () => { document.body.classList.remove('printing'); document.title = old; removeEventListener('afterprint', done); };
   addEventListener('afterprint', done);
-  toast('正在開啟列印視窗：請選「另存為 PDF」即可存檔');
+  toast('即將開啟列印視窗：請選「另存為 PDF」即可存檔');
   return new Promise(res => setTimeout(() => { window.print(); setTimeout(done, 1500); res(); }, 60));
 }
 
@@ -182,7 +208,7 @@ export function exportBar(getBlocks, getName, opts = {}) {
     ['xgrp xgrp-file', 'xbtn xbtn-file', [
       ['TXT', '正在產生文字檔…', () => exportTxt(getBlocks(), getName())],
       ['Word', '正在產生 Word…', () => exportDocx(getBlocks(), getName(), opts)],
-      ['PDF', '正在準備 PDF…', () => exportPdf(getBlocks(), getName(), opts)],
+      ['列印或另存 PDF', '正在準備 PDF…', () => exportPdf(getBlocks(), getName(), opts)],
     ]],
     ['xgrp xgrp-send', 'xbtn xbtn-send', [
       ['複製', '正在複製…', () => copyBlocks(getBlocks())],

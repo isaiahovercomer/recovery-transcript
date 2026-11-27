@@ -31,6 +31,7 @@ async function openInstall() {
   modal('安裝到主畫面', h('div.inst', null,
     h('img', { src: 'icons/apple-touch-icon.png', alt: '', width: 72, height: 72 }),
     h('p', null, '以後像 App 一樣一點就開，手機、平板、電腦都可以。'),
+    h('p.hint', null, '請注意：iPhone 從主畫面打開時，切到其他 App 會停錄（中間那段沒錄到）。現場錄音請直接用 Safari 打開本網站。'),
     inLine() ? h('p.notice.warn', null, '現在是在 LINE 裏開啟，無法安裝。請點右上角「⋯」→「用預設瀏覽器開啟」。') : null,
     steps));
 }

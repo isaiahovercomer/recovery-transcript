@@ -1,8 +1,39 @@
 // 翻譯切段與斷點續翻：把長稿切成可快速完成的單位，逐段存檔，原稿不變就可從中斷處繼續。
 import { textSig } from './merge-source.js';
 
-/** 每段原文上限（字元）。超過就再切，避免整篇變成 1/1、切畫面就整段白費。 */
-export const MAX_TRANSLATE_CHARS = 1600;
+/** 中文每段約 1,800 字；英文字元較密，每段約 4,000 字元，避免一篇切成幾十段。 */
+export const MAX_TRANSLATE_CHARS_ZH = 1800;
+export const MAX_TRANSLATE_CHARS_EN = 4000;
+export const MAX_TRANSLATE_CHARS = MAX_TRANSLATE_CHARS_ZH;
+
+/** 依中英文字元比例判斷原文語言（與翻譯方向偵測同一原則） */
+export function detectUnitLang(text) {
+  const s = String(text || '');
+  const han = (s.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g) || []).length;
+  const latin = (s.match(/[A-Za-z]/g) || []).length;
+  return latin > han ? 'en' : 'zh';
+}
+
+export function translateUnitLimit(text) {
+  return detectUnitLang(text) === 'en' ? MAX_TRANSLATE_CHARS_EN : MAX_TRANSLATE_CHARS_ZH;
+}
+
+/** 暫時性中斷後的等待：3 秒 → 6 秒 → 12 秒（之後維持 12 秒） */
+export function nextTranslateRetryMs(attempt) {
+  const n = Math.max(0, attempt | 0);
+  return Math.min(12000, 3000 * (2 ** Math.min(n, 2)));
+}
+
+/** 只有金鑰／帳密錯誤，或裝置儲存空間不足，才應該整場停下來。 */
+export function isFatalTranslateError(e) {
+  if (!e) return false;
+  if (e.storageQuota) return true;
+  if (e.status === 401 || e.status === 403) return true;
+  const m = String(e.message || e.name || '');
+  if (/儲存空間不夠|QuotaExceeded/i.test(m)) return true;
+  if (/金鑰無效|API 金鑰無效|invalid api key|incorrect api key|UNAUTHENTICATED|authentication failed/i.test(m)) return true;
+  return false;
+}
 
 const joinPara = (a, b) => (a ? a + '\n\n' + b : b);
 
@@ -46,11 +77,12 @@ function splitLongPara(para, max) {
   return out;
 }
 
-/** 依段落與句號把全文切成不超過上限的單位；同一段原文永遠切出一樣的結果。 */
-export function splitTranslateUnits(text, maxChars = MAX_TRANSLATE_CHARS) {
+/** 依段落與句號把全文切成不超過上限的單位；同一段原文永遠切出一樣的結果。未指定上限時依語言自動選擇。 */
+export function splitTranslateUnits(text, maxChars) {
   const src = String(text || '').trim();
   if (!src) return [];
-  const max = Math.max(400, maxChars | 0);
+  const cap = maxChars == null ? translateUnitLimit(src) : maxChars;
+  const max = Math.max(400, cap | 0);
   const units = [];
   let buf = '';
   const flush = () => { if (buf) { units.push(buf); buf = ''; } };
@@ -112,7 +144,15 @@ export function firstMissingIndex(chunks, total) {
  * 判斷這場聚會的譯文該從頭翻還是從中斷處續翻。
  * 回傳 { mode: 'fresh'|'resume'|'done', units, hash, start, done, total }
  */
-export function inspectTranslation(p, sourceText, dir, { maxChars = MAX_TRANSLATE_CHARS } = {}) {
+export function inspectTranslation(p, sourceText, dir, opts = {}) {
+  const tr0 = p && p.translation;
+  const hash0 = textSig(sourceText || '');
+  // 未完成的舊切段（例如先前較小的上限）沿用原上限，避免已翻段落對不上新切法
+  let maxChars = opts.maxChars;
+  if (maxChars == null && tr0 && tr0.dir === dir && (tr0.sourceHash || tr0.sourceSig) === hash0 && tr0.status === 'partial' && tr0.maxChars) {
+    maxChars = tr0.maxChars;
+  }
+  if (maxChars == null) maxChars = translateUnitLimit(sourceText);
   const units = splitTranslateUnits(sourceText, maxChars);
   const hash = textSig(sourceText || '');
   const total = units.length;
@@ -150,10 +190,11 @@ export function inspectTranslation(p, sourceText, dir, { maxChars = MAX_TRANSLAT
 }
 
 /** 清空並準備一份新的分段翻譯（原稿指紋與各段指紋一併記下） */
-export function beginUnitTranslation(p, dir, sourceText, { maxChars = MAX_TRANSLATE_CHARS } = {}) {
+export function beginUnitTranslation(p, dir, sourceText, opts = {}) {
+  const maxChars = opts.maxChars != null ? opts.maxChars : translateUnitLimit(sourceText);
   const units = splitTranslateUnits(sourceText, maxChars);
   const hash = textSig(sourceText || '');
-  if (!p) return { units, hash, start: 0, done: 0, total: units.length, mode: 'fresh' };
+  if (!p) return { units, hash, start: 0, done: 0, total: units.length, mode: 'fresh', maxChars };
   p.translation = {
     dir,
     chunks: [],
@@ -162,9 +203,10 @@ export function beginUnitTranslation(p, dir, sourceText, { maxChars = MAX_TRANSL
     sourceHash: hash,
     unitSigs: units.map(u => textSig(u)),
     total: units.length,
+    maxChars,
     status: units.length ? 'partial' : 'done',
   };
-  return { units, hash, start: 0, done: 0, total: units.length, mode: 'fresh' };
+  return { units, hash, start: 0, done: 0, total: units.length, mode: 'fresh', maxChars };
 }
 
 /** 寫入一段譯文並更新 partial／done 狀態；回傳目前已完成段數 */

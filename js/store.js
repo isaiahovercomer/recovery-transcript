@@ -1,4 +1,5 @@
 import { todayLocal } from './ui.js';
+import { isStorageQuotaError, storageError } from './storage-space.js';
 // 設定（localStorage）與聚會專案（IndexedDB）
 const DEFAULTS = {
   apiKey: '',
@@ -78,7 +79,7 @@ async function tx(store, mode, fn) {
   return new Promise((res, rej) => {
     const t = d.transaction(store, mode); const s = t.objectStore(store);
     const req = fn(s);
-    t.oncomplete = () => res(req && req.result); t.onerror = () => rej(t.error);
+    t.oncomplete = () => res(req && req.result); t.onerror = () => rej(isStorageQuotaError(t.error) ? storageError(t.error) : t.error);
   });
 }
 

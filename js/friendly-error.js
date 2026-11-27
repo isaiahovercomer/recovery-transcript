@@ -1,4 +1,5 @@
 // 把 API 原始英文錯誤收成一句簡短繁體中文，不把 org、網址或整段原文甩到畫面上。
+import { isStorageQuotaError, STORAGE_SHORT } from './storage-space.js';
 
 export function rawErrorText(e) {
   if (e == null) return '';
@@ -34,6 +35,9 @@ export function friendlyErrorMessage(e) {
   const raw = rawErrorText(e).trim();
   const status = e && typeof e === 'object' ? e.status : undefined;
   if (e && typeof e === 'object' && (e.cancelled || e.stopped) || RE_CANCEL.test(raw)) return '已取消。';
+  if (isStorageQuotaError(e) || /儲存空間不夠|QuotaExceeded|quota exceeded|NS_ERROR_DOM_QUOTA_REACHED/i.test(raw)) {
+    return STORAGE_SHORT;
+  }
   if (e && typeof e === 'object' && e.tooLarge || RE_TOO_LARGE.test(raw)) {
     return '這段文字太長，超過模型單次上限，會自動再切短或請換模型再試。';
   }
