@@ -212,6 +212,7 @@ export function blocksToHtml(blocks, { highlight = null } = {}) {
       return `<table class="d-table"${data}>${head}<tbody>${body}</tbody></table>`;
     }
     const inner = b.runs.map(run).join('');
+    if (b.k === 'image') return `<figure class="d-fig"${data}><img src="${b.src}" alt="${escapeHtml(b.runs.map(r => r.t).join(''))}"><figcaption>${inner}</figcaption></figure>`;
     switch (b.k) {
       case 'doctitle': return `<h1 class="d-doctitle"${data}>${inner}</h1>`;
       case 'subject': return `<div class="d-subject"${data}>${inner}</div>`;
@@ -237,7 +238,8 @@ export function blocksToText(blocks) {
   for (const b of suppliedBlocks(blocks)) {
     const t = b.runs.map(r => r.t).join('');
     let s;
-    if (b.k === 'point') s = '　'.repeat(b.level - 1) + b.label + (/、$/.test(b.label) ? '' : /[A-Za-z(]/.test(b.label) ? ' ' : '　') + t;
+    if (b.k === 'image') s = `［${t}（照片）］`;
+    else if (b.k === 'point') s = '　'.repeat(b.level - 1) + b.label + (/、$/.test(b.label) ? '' : /[A-Za-z(]/.test(b.label) ? ' ' : '　') + t;
     else if (b.k === 'verses') s = t.split('\n').map(x => '　'.repeat(b.level || 0) + x).join('\n');
     else if (['p', 'verse', 'quote', 'speaker'].includes(b.k)) s = '　'.repeat(b.level || 0) + t;
     else s = t;

@@ -89,6 +89,15 @@ export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
         paras.push(new D.Paragraph({ spacing, children: [] }));
         break;
       }
+      case 'image': {
+        // 照片：寬度貼齊版心（窄邊界較寬），高度依比例，最高不超過約 2/3 頁
+        const maxW = narrow ? 680 : 580, maxH = 620;
+        const k = Math.min(maxW / b.w, maxH / b.h);
+        paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { before: 160, after: 40 }, keepNext: true,
+          children: [new D.ImageRun({ type: 'jpg', data: b.bytes, transformation: { width: Math.round(b.w * k), height: Math.round(b.h * k) } })] }));
+        paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 160 }, children: runs(b, { size: 20 }) }));
+        break;
+      }
       case 'heading': paras.push(new D.Paragraph({ spacing: { before: 160, after: 80 }, indent: { left: Math.round((TEXT_START[lv] || 0) * CH) }, children: runs(b, { bold: true }) })); break;
       default: {
         const ts = lv ? TEXT_START[lv] : 0;

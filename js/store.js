@@ -95,6 +95,7 @@ export const projects = {
     await tx('projects', 'readwrite', s => s.delete(id));
     for (const k of (p && p.blobKeys) || []) await blobs.remove(k);
     if (p && p.recording) await blobs.remove(p.recording.key); // 網頁錄的原始錄音
+    for (const ph of (p && p.photos) || []) await blobs.remove(ph.key); // 黑板、圖表照片
   },
   create({ name, type = 'message', date = todayLocal(), note = '', content = '' }) {
     return this.save({

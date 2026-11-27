@@ -16,6 +16,7 @@ import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
 import { viewTools } from './tools.js';
 import { docxText } from './docx-read.js';
+import { addPhoto, removePhoto, movePhoto, photoBlocks } from './photos.js';
 import { openSample } from './samples.js';
 import { quoteEngine } from './audio.js';
 import { startRecording, recording, unfinished, discardRecording, assemble, supported as recSupported } from './recorder.js';
@@ -190,6 +191,7 @@ function stepDone(p, id) {
 async function viewProject(tab) {
   const p = current;
   if (!p.sample && p.serverId) await pullMeta(p);
+  photoCache = p.sample ? [] : await photoBlocks(p).catch(() => []);
   const el = main(); el.replaceChildren();
   const steps = stepsOf(p);
   if (tab === 'outline' && p.type === 'meeting') tab = 'audio';
@@ -204,6 +206,7 @@ async function viewProject(tab) {
           h('button.link', { type: 'button', onclick: renameProject }, '改名'), '　',
           h('button.link.danger', { type: 'button', onclick: deleteProject }, '刪除')))),
     p.sample ? h('div.notice', null, '這是範例（內容為示範用），每一步的結果與匯出都可以點開來看。範例的錄音只有文字、沒有聲音；要處理自己的錄音，請回首頁建立新的一場。範例不會列在「我的聚會」，隨時可以從首頁的「先看範例」再打開。') : projectCollabCard(p),
+    p.sample ? null : photoCard(p),
     h('ol.stepbar', null, steps.map(([id, t], n) => h('li' + (n === k ? '.on' : '') + (stepDone(p, id) ? '.done' : ''), null,
       h('a', { href: `#/p/${p.id}/${id}` }, h('span.num', null, stepDone(p, id) && n !== k ? '✓' : n + 1), h('span.lbl', null, t))))),
     h('div.tabbody'),
@@ -213,6 +216,64 @@ async function viewProject(tab) {
   const body = el.querySelector('.tabbody');
   ({ audio: b => tabAudio(b, 'audio'), transcript: b => tabAudio(b, 'transcript'), outline: tabOutline, merge: tabMerge, analyze: tabAnalyze, minutes: tabMinutes }[tab])(body);
 }
+/* ---------- 黑板與圖表照片：匯出時附在最後的「附圖」 ---------- */
+let photoCache = [];
+/** 匯出逐字稿、合併稿、重點標註、歸納總結時，把照片接在最後 */
+const withPhotos = blocks => (blocks && blocks.length && photoCache.length ? [...blocks, ...photoCache] : blocks);
+let photoUrls = [];
+function photoCard(p) {
+  const cam = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange: () => { const fs = [...cam.files]; cam.value = ''; add(fs); } });
+  const pick = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => { const fs = [...pick.files]; pick.value = ''; add(fs); } });
+  const grid = h('div.photogrid'); const status = h('div.hint');
+  const shared = p.serverId && p.collab;
+  const refreshCache = async () => { photoCache = await photoBlocks(p).catch(() => []); };
+  async function render() {
+    photoUrls.forEach(u => URL.revokeObjectURL(u)); photoUrls = [];
+    const list = p.photos || [];
+    const figs = [];
+    for (const [i, ph] of list.entries()) {
+      const b = await blobs.get(ph.key); if (!b) continue;
+      const u = URL.createObjectURL(b); photoUrls.push(u);
+      let tm;
+      const cap = h('input.inp', { value: ph.caption || '', placeholder: '說明（例：黑板—神聖三一的分賜）', oninput: () => {
+        ph.caption = cap.value.trim(); clearTimeout(tm); tm = setTimeout(async () => { await save(); await refreshCache(); }, 500); } });
+      figs.push(h('figure', null,
+        h('img', { src: u, alt: ph.caption || ph.name, onclick: () => modal(`圖 ${i + 1}　${ph.caption || ph.name}`, h('img', { src: u, style: 'max-width:100%' })) }),
+        h('span.muted', null, `圖 ${i + 1}`), cap,
+        h('div.row', null,
+          h('button.btn.sm', { type: 'button', disabled: i === 0, 'aria-label': '往前', onclick: async () => { movePhoto(p, ph.id, -1); await save(); await refreshCache(); render(); } }, '◀'),
+          h('button.btn.sm', { type: 'button', disabled: i === list.length - 1, 'aria-label': '往後', onclick: async () => { movePhoto(p, ph.id, 1); await save(); await refreshCache(); render(); } }, '▶'),
+          h('button.link.danger', { type: 'button', onclick: async () => {
+            if (!await confirmBox('刪除照片？', '這張照片會從這場聚會移除，匯出時也不再附上。', '刪除')) return;
+            await removePhoto(p, ph.id); await save(); await refreshCache(); render();
+          } }, '刪除'))));
+    }
+    grid.replaceChildren(...figs);
+  }
+  async function add(files) {
+    if (!files.length) return;
+    let n = 0;
+    for (const f of files) {
+      status.textContent = `處理照片 ${++n}/${files.length}…`;
+      try { await addPhoto(p, f); }
+      catch (e) { toast(e.message, 'err'); continue; }
+      if (shared) uploadMeetingFile(p.serverId, f, 'photo').catch(e => toast('分享照片失敗：' + e.message, 'err'));
+    }
+    status.textContent = '';
+    await save(); await refreshCache(); render();
+    toast(shared ? '已加入附圖，並分享給一起配搭的人' : '已加入附圖');
+  }
+  render();
+  return h('section.card', null,
+    h('h2.sec.m0', null, '黑板與圖表照片'),
+    h('p.photo-note', null, '📎 這裏的照片會以「圖片」的方式，附在逐字稿與會議記錄（合併稿、重點標註、歸納總結）匯出的 Word、PDF 最後的「附圖」，依順序編成圖 1、圖 2…；每張可寫說明。純文字（TXT）只會列出圖名。'),
+    h('div.row.wrap', null,
+      h('button.btn.sm.primary', { type: 'button', onclick: () => cam.click() }, '📷 拍黑板／圖表'), cam,
+      h('button.btn.sm', { type: 'button', onclick: () => pick.click() }, '🖼 選照片'), pick),
+    shared ? h('p.hint', null, '這場聚會是公開協作：照片也會分享給一起配搭的人。') : null,
+    status, grid);
+}
+
 /** 要用 AI 處理前先確認：不是範例、已登入且核准、額度還有 */
 async function canRun({ ai = true } = {}) {
   if (current && current.sample) {
@@ -525,7 +586,7 @@ function tabAudio(body, mode = 'audio') {
       stagesBox.append(stepCard('逐字稿（來自網址）', '這份文字來自 YouTube 字幕、網頁或文字檔，沒有對應的錄音。可以直接校對、匯出，或發佈為免登入網頁。',
         p.audio.sourceUrl ? h('p.hint', null, '來源：', p.audio.sourceUrl) : null,
         h('div.xlabel', null, '匯出逐字稿'),
-        exportBar(() => parseTranscript(fullText(p)), () => p.name + '－逐字稿')));
+        exportBar(() => withPhotos(parseTranscript(fullText(p))), () => p.name + '－逐字稿')));
       renderViewer();
       return;
     }
@@ -549,7 +610,7 @@ function tabAudio(body, mode = 'audio') {
         h('button.btn', { type: 'button', onclick: openQuotes }, `📖 核對宣讀的書報（${qn} 處）`),
         h('span.muted', null, qn ? '換成已出版的原文' : '這次沒有偵測到宣讀書報')) : null,
       count('raw') ? h('div.xlabel', null, '匯出逐字稿（目前最新的版本）') : null,
-      count('raw') ? exportBar(() => parseTranscript(fullText(p)), () => p.name + '－逐字稿') : null));
+      count('raw') ? exportBar(() => withPhotos(parseTranscript(fullText(p))), () => p.name + '－逐字稿') : null));
     renderViewer();
   }
   function prevStage(id) { return { clean: 'raw', correct: 'clean', para: 'correct' }[id]; }
@@ -692,7 +753,7 @@ async function tabMerge(body) {
   body.append(
     stepCard('合併綱要與逐字稿', '已自動對齊。在「對齊結果」看每一點對到哪一句，對不準的按「改起點」；確定後匯出。',
       h('div.row.wrap', null, h('span', null, '比對門檻'), th, thv, h('span.legend', null, sw('#000', '綱要'), sw(s.colors.verse, '經文'), sw(s.colors.transcript, '逐字稿'))),
-      h('div.xlabel', null, '匯出合併稿（窄邊界）'), exportBar(() => last ? last.blocks : [], () => p.name + '－綱目與逐字稿', { narrow: true })),
+      h('div.xlabel', null, '匯出合併稿（窄邊界）'), exportBar(() => withPhotos(last ? last.blocks : []), () => p.name + '－綱目與逐字稿', { narrow: true })),
     h('div.split', null,
       h('div.col.narrowcol', null, h('div.colhead', null, h('b', null, '對齊結果')), report),
       h('div.col', null, h('div.colhead', null, h('b', null, '合併預覽')), preview)),
@@ -757,7 +818,7 @@ async function tabAnalyze(body) {
         p.analysis ? h('button.btn', { type: 'button', onclick: async () => { p.analysis = null; await save(); draw(); } }, '清除標註') : null),
       stale ? h('div.notice.warn', null, '逐字稿在分析後有修改過，標註位置可能錯開，建議重新分析。') : null,
       prog,
-      h('div.xlabel', null, '匯出（窄邊界）'), exportBar(() => blocks, () => p.name + '－重點標註', { narrow: true })),
+      h('div.xlabel', null, '匯出（窄邊界）'), exportBar(() => withPhotos(blocks), () => p.name + '－重點標註', { narrow: true })),
     preview,
     helpBox('說明', h('ul.tl', null,
       h('li', null, 'AI 只回傳「第幾句屬於哪一類」，不會改動任何文字。'),
@@ -799,7 +860,7 @@ function tabMinutes(body) {
         f('agenda', '預定議程（選填，貼上純文字）', '例：\n壹 訓練中心\n貳 壯年班\n叁 感恩節特會豫備\n肆 2027國際華語特會豫備\n伍 其他', true, 8))),
     stepCard('產生歸納總結', '用最簡要的文字整理所有該記錄的項目：照會議進行順序分 壹、一、1.、a. 各層；決定的事標【決議】、交辦的事標【待辦：負責人／期限】；長篇交通保留較完整的段落。最後附待辦事項總表、重要日程、下次會議、數字摘要。逐字稿本身不會被改動。',
       h('button.btn.primary.big', { type: 'button', onclick: go }, p.minutes ? '重新產生' : '📝 產生歸納總結'), prog,
-      h('div.xlabel', null, '匯出'), exportBar(toBlocks, () => p.name + '－歸納總結')),
+      h('div.xlabel', null, '匯出'), exportBar(() => withPhotos(toBlocks()), () => p.name + '－歸納總結')),
     h('h3.sec', null, '排版預覽'), preview,
     h('details.card.helpbox', null, h('summary', null, h('b', null, '修改文字（改完會自動更新預覽與匯出）')),
       h('p.hint', null, '「## 」開頭是小標；行首全形空白代表層級；表格的欄用「｜」分開。'), ta));

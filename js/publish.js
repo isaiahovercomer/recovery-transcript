@@ -21,7 +21,8 @@ function packRun(r) {
   return o;
 }
 export function packBlocks(blocks) {
-  return suppliedBlocks(blocks || []).map(b => {
+  // 本機照片（附圖）不放進公開網頁；公開頁的照片用「顯示照片」選項，取自共享區
+  return suppliedBlocks((blocks || []).filter(b => !b.photo)).map(b => {
     if (b.k === 'table') {
       return {
         k: 'table', cols: b.cols || 0, head: b.head || null,
