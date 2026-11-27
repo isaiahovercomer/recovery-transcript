@@ -2,6 +2,7 @@
 // 做法：每 60 秒切一片（前面多帶 1 秒讓模型先適應），用多個 worker 平行降噪，
 // 每片先存成高音質 Opus，最後一次接起來、套人聲加強與音量拉平、壓成要的格式（接縫不會重設音量）。
 import { blobs } from './store.js';
+import { progressDock, readBlob } from './ui.js';
 const BASE = new URL('../vendor/deepfilternet3/', import.meta.url);
 const SR = 48000, SLICE = 60, PRE = 1;
 const DELAY = 1440; // 模型延遲：FFT 960 − hop 480 + 前瞻 2×480（實測對齊乾淨原音也是 1440）
@@ -13,18 +14,23 @@ export function dfnSupported() {
 }
 
 let assets = null;
+const WASM_SIZE = 9055282, MODEL_SIZE = 7983136; // vendor/deepfilternet3 的實際大小（伺服器壓縮傳送時用來算進度）
 async function loadAssets(onLog) {
   if (assets) return assets;
-  onLog && onLog('第一次使用：下載 AI 降噪模型 DeepFilterNet3（約 11MB，之後會快取）…');
-  const wasmUrl = new URL('df_bg.wasm', BASE);
-  const compile = async () => {
-    try { if (WebAssembly.compileStreaming) return await WebAssembly.compileStreaming(fetch(wasmUrl)); } catch {}
-    const r = await fetch(wasmUrl); if (!r.ok) throw new Error('下載降噪模組失敗'); return WebAssembly.compile(await r.arrayBuffer());
+  onLog && onLog('第一次使用：下載 AI 降噪模型 DeepFilterNet3（約 17MB，之後會快取）…');
+  // 兩個檔一起下載，右下角顯示合計進度（已快取時很快，不會出現）
+  const d = progressDock('下載 AI 降噪模型（第一次使用，之後會快取）', WASM_SIZE + MODEL_SIZE);
+  const got = [0, 0];
+  const get = async (name, i, size, what) => {
+    const r = await fetch(new URL(name, BASE)); if (!r.ok) throw new Error(`下載${what}失敗（HTTP ${r.status}）`);
+    return (await readBlob(r, l => { got[i] = l; d.set(got[0] + got[1], WASM_SIZE + MODEL_SIZE); }, size)).arrayBuffer();
   };
-  const [module, model] = await Promise.all([compile(),
-    fetch(new URL('dfn3-model.bin', BASE)).then(r => { if (!r.ok) throw new Error('下載降噪模型失敗'); return r.arrayBuffer(); })]);
-  assets = { module, model };
-  return assets;
+  try {
+    const [wasm, model] = await Promise.all([get('df_bg.wasm', 0, WASM_SIZE, '降噪模組'), get('dfn3-model.bin', 1, MODEL_SIZE, '降噪模型')]);
+    d.done('下載完成');
+    assets = { module: await WebAssembly.compile(wasm), model };
+    return assets;
+  } catch (e) { d.fail('下載失敗：' + e.message); throw e; }
 }
 
 /** 平行幾個 worker：看 CPU 核心數與記憶體（每個約 150～250MB） */

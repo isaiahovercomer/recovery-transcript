@@ -1,8 +1,8 @@
 // 公開協作：後端聚會、錄音與照片。沒有勾選的聚會仍只存在這台裝置。
-import { h, toast, modal, fmtBytes, todayLocal } from './ui.js';
+import { h, toast, modal, fmtBytes, todayLocal, progressDock, readBlob } from './ui.js';
 import { projects } from './store.js';
 import { addPhoto } from './photos.js';
-import { api, apiRaw, currentUser } from './auth.js';
+import { api, apiRaw, currentUser, API, authHeader } from './auth.js';
 
 const PART = 8 * 1024 * 1024;
 const SINGLE = 24 * 1024 * 1024;
@@ -162,58 +162,90 @@ export async function deleteBackend(id) {
   await api('/meetings/' + encodeURIComponent(id), { method: 'DELETE' });
 }
 
-async function fileBlob(meetingId, fileId) {
-  const r = await apiRaw('/meetings/' + encodeURIComponent(meetingId) + '/files/' + encodeURIComponent(fileId));
-  return r.blob();
+/** 下載後端存的錄音／照片；給 file 時右下角顯示進度圈（照片縮圖自動載入時不顯示） */
+async function fileBlob(meetingId, fileId, file = null) {
+  const path = '/meetings/' + encodeURIComponent(meetingId) + '/files/' + encodeURIComponent(fileId);
+  if (!file) return (await apiRaw(path)).blob();
+  const d = progressDock(`下載${kindLabel(file.kind)}：${file.name || kindLabel(file.kind)}`, file.size || 0);
+  try {
+    const b = await readBlob(await apiRaw(path), (l, t) => d.set(l, t), file.size || 0);
+    d.done('下載完成'); return b;
+  } catch (e) { d.fail('下載失敗：' + e.message); throw e; }
+}
+/** 上傳一塊並回報已送出的位元組（fetch 看不到上傳進度，改用 XMLHttpRequest） */
+function xhrSend(path, { method, headers = {}, body, onProgress }) {
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest();
+    x.open(method, API + path);
+    for (const [k, v] of Object.entries({ ...authHeader(), ...headers })) x.setRequestHeader(k, v);
+    x.upload.onprogress = e => onProgress && onProgress(e.loaded);
+    x.onload = () => {
+      let d = {}; try { d = JSON.parse(x.responseText || '{}'); } catch {}
+      if (x.status >= 200 && x.status < 300) return res(d);
+      const e = new Error((d.error && d.error.message) || 'HTTP ' + x.status); e.status = x.status; rej(e);
+    };
+    x.onerror = () => rej(new Error('網路連線中斷，上傳失敗'));
+    x.send(body);
+  });
 }
 export async function uploadMeetingFile(meetingId, file, kind, onProgress) {
   const max = kind === 'photo' ? PHOTO_MAX : AUDIO_MAX;
   if (file.size > max) throw new Error(kind === 'photo' ? '照片超過 20MB' : '錄音超過 512MB');
   if (!file.size) throw new Error('檔案是空的');
   const status = t => onProgress && onProgress(t);
-  if (file.size <= SINGLE) {
-    status('正在上傳' + (kind === 'photo' ? '照片' : '錄音') + '…');
-    const r = await apiRaw('/meetings/' + encodeURIComponent(meetingId) + '/files', {
-      method: 'POST',
-      headers: {
-        'content-type': file.type || 'application/octet-stream',
-        'x-file-name': encodeURIComponent(file.name || (kind === 'photo' ? '照片' : '錄音')),
-        'x-file-kind': kind,
-      },
-      body: file,
-    });
-    return r.json();
-  }
-  const start = await api('/meetings/' + encodeURIComponent(meetingId) + '/uploads', {
-    method: 'POST', body: { kind, name: file.name, mime: file.type || 'application/octet-stream', size: file.size },
-  });
-  const partSize = start.partSize || PART;
+  const label = kindLabel(kind);
+  // 右下角進度圈：一兩秒就傳完的小檔不會出現
+  const d = progressDock(`上傳${label}：${file.name || label}`, file.size, { verb: '已上傳' });
+  const show = sent => { d.set(sent, file.size); status(`正在上傳${label}… ${Math.floor(sent / file.size * 100)}%`); };
   try {
-    let n = 1;
-    for (let i = 0; i < file.size; i += partSize, n++) {
-      status(`正在上傳${kind === 'photo' ? '照片' : '錄音'}（第 ${n} 段）…`);
-      await apiRaw('/meetings/' + encodeURIComponent(meetingId) + '/uploads/' + encodeURIComponent(start.uploadId) + '?part=' + n, {
-        method: 'PUT', body: file.slice(i, i + partSize), headers: { 'content-type': 'application/octet-stream' },
+    let out;
+    if (file.size <= SINGLE) {
+      show(0);
+      out = await xhrSend('/meetings/' + encodeURIComponent(meetingId) + '/files', {
+        method: 'POST',
+        headers: {
+          'content-type': file.type || 'application/octet-stream',
+          'x-file-name': encodeURIComponent(file.name || label),
+          'x-file-kind': kind,
+        },
+        body: file, onProgress: show,
       });
+    } else {
+      const start = await api('/meetings/' + encodeURIComponent(meetingId) + '/uploads', {
+        method: 'POST', body: { kind, name: file.name, mime: file.type || 'application/octet-stream', size: file.size },
+      });
+      const partSize = start.partSize || PART;
+      try {
+        let n = 1;
+        for (let i = 0; i < file.size; i += partSize, n++) {
+          show(i);
+          await xhrSend('/meetings/' + encodeURIComponent(meetingId) + '/uploads/' + encodeURIComponent(start.uploadId) + '?part=' + n, {
+            method: 'PUT', body: file.slice(i, i + partSize), headers: { 'content-type': 'application/octet-stream' },
+            onProgress: sent => show(i + sent),
+          });
+        }
+        out = await api('/meetings/' + encodeURIComponent(meetingId) + '/uploads/' + encodeURIComponent(start.uploadId) + '/complete', { method: 'POST', body: {} });
+      } catch (e) {
+        try { await api('/meetings/' + encodeURIComponent(meetingId) + '/uploads/' + encodeURIComponent(start.uploadId), { method: 'DELETE' }); } catch { /* 中止失敗不遮住原本的錯誤 */ }
+        throw e;
+      }
     }
-    return api('/meetings/' + encodeURIComponent(meetingId) + '/uploads/' + encodeURIComponent(start.uploadId) + '/complete', { method: 'POST', body: {} });
-  } catch (e) {
-    try { await api('/meetings/' + encodeURIComponent(meetingId) + '/uploads/' + encodeURIComponent(start.uploadId), { method: 'DELETE' }); } catch { /* 中止失敗不遮住原本的錯誤 */ }
-    throw e;
-  }
+    d.done('上傳完成');
+    return out;
+  } catch (e) { d.fail('上傳失敗：' + e.message); throw e; }
 }
 
 function uploaderLine(f) {
   return `上傳者 ${f.uploaderName || '使用者'}・${fmtStamp(f.createdAt)}・${fmtBytes(f.size || 0)}`;
 }
 async function downloadSaved(meetingId, file) {
-  const blob = await fileBlob(meetingId, file.id);
+  const blob = await fileBlob(meetingId, file.id, file);
   const a = h('a', { href: blobUrl(blob), download: file.name || kindLabel(file.kind) });
   document.body.append(a); a.click();
   setTimeout(() => a.remove(), 1500);
 }
 async function enlarge(meetingId, file) {
-  const blob = await fileBlob(meetingId, file.id);
+  const blob = await fileBlob(meetingId, file.id, file);
   const url = blobUrl(blob);
   await modal(file.name || '照片', h('div', null,
     h('img.lightbox-img', { src: url, alt: file.name || '照片' }),
@@ -223,8 +255,7 @@ async function enlarge(meetingId, file) {
 
 export async function importSharedAudio(meeting, file) {
   if (!await requireCollabUser()) return;
-  toast('正在下載錄音…');
-  const blob = await fileBlob(meeting.id, file.id);
+  const blob = await fileBlob(meeting.id, file.id, file);
   const f = new File([blob], file.name || '錄音', { type: file.mime || blob.type || 'application/octet-stream' });
   let local = (await projects.list()).find(p => p.serverId === meeting.id && !p.sample);
   if (!local) {
@@ -337,7 +368,7 @@ export function projectCollabCard(p) {
     api('/meetings/' + encodeURIComponent(id)).then(m => {
       p._files = m.files || [];
       files.replaceChildren(fileLists(m, { onChange: reloadFiles, upload: false, onAttach: async f => {
-        const blob = await fileBlob(m.id, f.id);
+        const blob = await fileBlob(m.id, f.id, f);
         await addPhoto(p, new File([blob], f.name || '照片', { type: blob.type || 'image/jpeg' }));
         await projects.save(p); toast('已加入下方的「黑板與圖表照片」，匯出時會附上');
         window.dispatchEvent(new HashChangeEvent('hashchange'));

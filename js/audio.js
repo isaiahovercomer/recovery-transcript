@@ -1,5 +1,6 @@
 // 錄音處理：本機壓縮切段（ffmpeg.wasm）→ 上傳 → 逐字 → 去贅字 → 語料校正 → 分段 → 書報核對 → 翻譯
 import { settings, projects, blobs } from './store.js';
+import { fetchBlobWithProgress } from './ui.js';
 import { uploadFile, fileAlive, generate, generateJSON, transcribe, transcribeBody, buildBody } from './gemini.js';
 import { submitJob, getJob, retryJob, deleteJob, jobText } from './jobs.js';
 import { P } from './prompts.js';
@@ -39,8 +40,17 @@ export function audioDuration(file) {
   return new Promise(res => {
     const a = document.createElement('audio'); a.preload = 'metadata';
     const url = URL.createObjectURL(file);
-    a.onloadedmetadata = () => { const d = a.duration; URL.revokeObjectURL(url); res(isFinite(d) ? d : 0); };
-    a.onerror = () => { URL.revokeObjectURL(url); res(0); };
+    let fin = false;
+    const end = d => { if (fin) return; fin = true; clearTimeout(t); a.removeAttribute('src'); try { a.load(); } catch {} URL.revokeObjectURL(url); res(isFinite(d) && d > 0 ? d : 0); };
+    const t = setTimeout(() => end(0), 10000);
+    a.onloadedmetadata = () => {
+      if (isFinite(a.duration) && a.duration > 0) return end(a.duration);
+      // 網頁錄的 webm 檔頭沒寫長度（Infinity）：跳到最後面，瀏覽器就會算出真正長度
+      a.ondurationchange = () => { if (isFinite(a.duration) && a.duration > 0) end(a.duration); };
+      a.ontimeupdate = () => { if (isFinite(a.duration) && a.duration > 0) end(a.duration); };
+      try { a.currentTime = 1e101; } catch { end(0); }
+    };
+    a.onerror = () => end(0);
     a.src = url;
   });
 }
@@ -63,10 +73,14 @@ export async function ffmpeg(onLog) {
   const ff = new FFmpeg();
   ff.on('log', ({ message }) => { if (message && !/^\s*(size=|frame=)/.test(message)) { ffLog.push(message.trim()); if (ffLog.length > 30) ffLog.shift(); } });
   const base = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
-  onLog && onLog('第一次使用：下載音訊處理元件（約 31MB，之後會快取）…');
+  onLog && onLog('第一次使用：下載音訊處理元件（約 32MB，之後會快取）…');
+  // 大的 wasm 自己下載，右下角顯示進度圈（已快取時很快，不會出現）
+  const wasm = await fetchBlobWithProgress('下載音訊處理元件（第一次使用，之後會快取）', async () => {
+    const r = await fetch(`${base}/ffmpeg-core.wasm`); if (!r.ok) throw new Error('下載音訊處理元件失敗（HTTP ' + r.status + '）'); return r;
+  }, 32232419);
   await ff.load({
     coreURL: await toBlobURL(`${base}/ffmpeg-core.js`, 'text/javascript'),
-    wasmURL: await toBlobURL(`${base}/ffmpeg-core.wasm`, 'application/wasm'),
+    wasmURL: URL.createObjectURL(new Blob([wasm], { type: 'application/wasm' })),
   });
   _ff = ff; return ff;
 }
@@ -79,16 +93,21 @@ export async function ffmpeg(onLog) {
 export const dfnKey = f => [f._recKey || f.lastModified || 0, f.name, f.size].join('|');
 export async function prepareAudio(p, file, { compress = true, enhance = true, onProgress = () => {} } = {}) {
   const s = settings.get();
-  const duration = (await audioDuration(file)) || file._duration || 0; // 網頁錄的 webm 讀不到長度，用錄音時間
+  let duration = (await audioDuration(file)) || file._duration || 0; // 網頁錄的 webm 讀不到長度，用錄音時間
   const chunkSec = Math.max(5, s.chunkMin) * 60;
   p.stages = {}; p.corrections = []; p.quotes = []; p.translation = null; p.analysis = null;
   for (const k of p.blobKeys || []) await blobs.remove(k);
   p.blobKeys = [];
   if (compress) {
     const ff = await ffmpeg(t => onProgress(0, t));
-    const total = duration || 1;
     let phase = [0, 0.8, '本機處理中'];
-    const onP = ({ time }) => { if (time > 0) onProgress(phase[0] + (phase[1] - phase[0]) * Math.min(1, time / 1e6 / total), `${phase[2]}… ${fmtTime(time / 1e6)} / ${fmtTime(total)}`); };
+    // 讀不到總長時：不顯示「/ 00:01」這種錯的總長，只顯示處理到第幾分，進度條慢慢往前
+    const onP = ({ time }) => {
+      if (!(time > 0)) return;
+      const sec = time / 1e6;
+      const v = duration ? Math.min(1, sec / duration) : 1 - Math.exp(-sec / 2400);
+      onProgress(phase[0] + (phase[1] - phase[0]) * v, duration ? `${phase[2]}… ${fmtTime(sec)} / ${fmtTime(duration)}` : `${phase[2]}… 已處理到 ${fmtTime(sec)}（這個檔讀不到總長，處理完才知道）`);
+    };
     ff.on('progress', onP);
     try { await ff.createDir('/in'); } catch {}
     await ff.mount('WORKERFS', { files: [file] }, '/in');
@@ -122,6 +141,10 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
         if (code !== 0) throw new Error(`手機轉檔失敗（代碼 ${code}）${ffTail() ? '：' + ffTail() : ''}`);
       }
     } finally { try { await ff.unmount('/in'); } catch {} }
+    // 原檔讀不到長度：壓好的 Opus 檔一定讀得到，用它的長度切段（不然整段會變成一段、長度變負的）
+    if (!duration) {
+      try { const pd = await ff.readFile('/proc.ogg'); duration = await audioDuration(new Blob([pd.buffer], { type: 'audio/ogg' })); } catch {}
+    }
     // 3. 找語句之間的停頓，切在停頓中間
     phase = [0.8, 0.95, '找語句停頓處'];
     const sil = await detectSilences(ff, '/proc.ogg');

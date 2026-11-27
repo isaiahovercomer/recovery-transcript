@@ -443,3 +443,27 @@ body:has(.recbar) { padding-bottom: 120px; }
 .qopt input { margin-top: 4px; accent-color: #A3342B; }
 .qopt span { display: grid; gap: 2px; }
 .qopt small { color: var(--muted, #6b6558); line-height: 1.5; }
+
+/* 下載／上傳進度圈（右下角浮動） */
+.pdock { position: fixed; z-index: 190; right: 12px; bottom: calc(80px + var(--safe-b)); display: grid; gap: 8px; width: min(340px, calc(100vw - 24px)); pointer-events: none; }
+.pd-item { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 14px; background: var(--chrome); color: var(--chrome-fg); box-shadow: 0 6px 22px rgba(0, 0, 0, .22); animation: pdIn .25s var(--ease); pointer-events: auto; }
+@keyframes pdIn { from { opacity: 0; transform: translateY(12px); } }
+.pd-ring { position: relative; flex: 0 0 44px; width: 44px; height: 44px; }
+.pd-ring svg { width: 44px; height: 44px; transform: rotate(-90deg); }
+.pd-ring circle { fill: none; stroke-width: 4; }
+.pd-ring .trk { stroke: rgba(255, 255, 255, .16); }
+.pd-ring .arc { stroke: var(--gold); stroke-linecap: round; transition: stroke-dashoffset .3s var(--ease); }
+.pd-ring .pct { position: absolute; inset: 0; display: grid; place-items: center; font: 600 11px var(--ui); color: var(--gold); }
+.pd-item.indet .pd-ring svg { animation: pdSpin 1s linear infinite; }
+.pd-item.indet .pd-ring .arc { stroke-dashoffset: 80 !important; }
+@keyframes pdSpin { to { transform: rotate(270deg); } }
+.pd-txt { min-width: 0; flex: 1; }
+.pd-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pd-sub { font-size: 12.5px; opacity: .85; font-variant-numeric: tabular-nums; }
+.pd-bar { height: 4px; margin-top: 6px; border-radius: 2px; background: rgba(255, 255, 255, .16); overflow: hidden; }
+.pd-bar i { display: block; height: 100%; width: 0; background: var(--gold); transition: width .3s var(--ease); }
+.pd-item.indet .pd-bar i { width: 35% !important; animation: pdSlide 1.2s ease-in-out infinite; }
+@keyframes pdSlide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+.pd-item.ok .pd-ring .arc { stroke: #7FC79A; } .pd-item.ok .pd-ring .pct { color: #7FC79A; } .pd-item.ok .pd-bar i { background: #7FC79A; }
+.pd-item.fail { background: var(--danger); } .pd-item.fail .pd-ring .pct { color: #fff; font-size: 18px; } .pd-item.fail .pd-ring .arc { stroke: #fff; }
+@media (prefers-reduced-motion: reduce) { .pd-item.indet .pd-ring svg, .pd-item.indet .pd-bar i { animation-duration: 3s; } }
