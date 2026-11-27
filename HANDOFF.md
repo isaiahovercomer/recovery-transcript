@@ -1,6 +1,19 @@
-# 交接報告（2026-11-27，前台 0.22.4／後端 1.7.0）
+# 交接報告（2026-11-27，前台 0.22.5／後端 1.7.0）
 
-**前台 v0.22.4、後端 Cloudflare Worker 1.7.0**。這一版改了前後台共用的 `js/stages-core.js`、`js/text.js`、`js/prompts.js`（前台校正與翻譯立刻生效；後端自動處理要等下次部署 Worker 才會帶上同一份修正）。GitHub Pages 由 `main` 自動發佈。0.22.3 已上線，這次經文修正必須升到 0.22.4，否則 Service Worker 快取不會更新。
+**前台 v0.22.5、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/src`，後端版本不動）；GitHub Pages 由 `main` 自動發佈。
+
+## 0.22.5 這一版改了甚麼（前台）
+
+第 4 步合併可以改用翻譯稿，不必再讀英文原稿。
+
+- 合併頁（有翻譯稿時）顯示來源切換：「原稿」或「翻譯稿（英文 → 中文）」，並標出目前採用哪一份。對齊起點按來源分開記住。
+- 智慧預設：已有翻譯稿時預設用翻譯稿；若綱要語言和原稿一致、和翻譯稿不同，則維持原稿。使用者手動選過，這場聚會會記住。
+- 翻譯結果框下新增「帶入第 4 步合併」：把來源設為翻譯稿、跳到第 4 步，並 toast 提示。交通會議沒有合併步驟，不顯示此鈕。
+- 第 5 步標註／匯出合併稿時，跟第 4 步用同一份來源。
+- 新增 `js/merge-source.js` 與測試 `worker/test/merge-source.test.mjs`。
+
+下一輪預定：公開網頁右側大點／中點懸浮滑動導覽（此次不做）。
+
 
 ## 0.22.4 這一版改了甚麼（前台，共用校正邏輯）
 
@@ -36,9 +49,9 @@
 | 項目 | 狀態 |
 |---|---|
 | 程式 | GitHub `isaiahovercomer/recovery-transcript`，分支 `main` |
-| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.4** |
+| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.5** |
 | 後端 | https://recovery-transcript-api.isaiah-overcomer.workers.dev/health 回 `"version":"1.7.0"`。這次沒改 `worker/src`，後端版本不變；但自動處理用的 `js/stages-core.js` 已修正，**下次部署 Worker 才會套用到後端管線**。前台手動重做校正不必等後端。 |
-| 後端測試 | `cd worker && npm ci && npm test` → 31 項全過 |
+| 後端測試 | `cd worker && npm ci && npm test` → 38 項全過 |
 | 部署憑證 | 要再部署後端時才需要 Cloudflare API Token。**Token 不在這個 repo 裏，向使用者索取，只放在環境變數，不要寫進任何檔案或 commit。** |
 
 ## 0.22.1 這一版改了甚麼（前台）

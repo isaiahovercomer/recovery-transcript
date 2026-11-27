@@ -4,6 +4,7 @@ import { splitSentences, containment, REF_RE, getVerses, parseRefs, formatRefZh,
 import { settings } from './store.js';
 import { generateJSON, currentTextProvider } from './gemini.js';
 import { P } from './prompts.js';
+import { overridesForMerge } from './merge-source.js';
 
 /** 逐字稿 → 句子單位（經文、引文、小標整塊算一個） */
 export function transcriptUnits(text) {
@@ -105,7 +106,7 @@ export async function buildMerged(p, transcriptText) {
   const units = transcriptUnits(transcriptText);
   const ptBlocks = ob.filter(b => b.k === 'point');
   const points = ptBlocks.map(b => ({ text: b.runs.map(r => r.t).join(''), level: b.level, label: b.label }));
-  const al = align(points, units, { threshold: (s.matchThreshold || 70) / 100, overrides: (p.merge && p.merge.overrides) || {} });
+  const al = align(points, units, { threshold: (s.matchThreshold || 70) / 100, overrides: overridesForMerge(p, transcriptText) });
   const startOf = new Map(); al.forEach(a => { if (a.unit >= 0) startOf.set(a.unit, a.j); });
   const tags = (p.analysis && p.analysis.tags) || {};
   // 依「每點從哪一句開始」把句子分給各點

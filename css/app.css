@@ -429,6 +429,38 @@ main.reader { max-width: 900px; } /* 只限制閱讀區的寬度（body 也有 r
 .seg { display: flex; gap: 6px; margin: 4px 0 14px; padding: 4px; border-radius: 14px; background: var(--bg2); }
 .seg a { flex: 1; text-align: center; padding: 10px 8px; border-radius: 10px; text-decoration: none; color: inherit; font-weight: 600; }
 .seg a.on { background: var(--card, #fff); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+
+/* 第 4 步合併來源：原稿／翻譯稿 */
+.merge-src { margin: 0 0 12px; }
+.merge-src .src-now { margin: 0 0 8px; color: var(--fg2); font-size: 15px; }
+.merge-src .src-now b { color: var(--fg); }
+.merge-src .hint { margin: 0; }
+.merge-src-seg { margin: 0 0 8px; }
+.merge-src-seg button {
+  flex: 1 1 0;
+  text-align: center;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 44px;
+}
+.merge-src-seg button.on {
+  background: var(--card, #fff);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .12);
+  color: var(--chrome);
+}
+.merge-jump-wrap { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 12px 0 4px; }
+.merge-jump-wrap .hint { margin: 0; flex: 1 1 14em; }
+.merge-jump { font-weight: 700; }
+@media (max-width: 560px) {
+  .merge-src-seg { flex-direction: column; }
+  .merge-jump-wrap { flex-direction: column; align-items: stretch; }
+}
 .row.center { justify-content: center; }
 .drop .row { margin-top: 10px; }
 
