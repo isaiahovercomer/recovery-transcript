@@ -1,10 +1,10 @@
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
-import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, busyStart, busyEnd, fmtBytes, fileToBase64 } from './ui.js';
+import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, busyStart, busyEnd, isBusy, fmtBytes, fileToBase64 } from './ui.js';
 import { settings, projects, blobs } from './store.js';
 import { generateJSON, uploadFile, buildBody, parseJSONLoose } from './gemini.js';
 import { submitJob, getJob, retryJob, deleteJob, jobText } from './jobs.js';
 import { P } from './prompts.js';
-import { outlineToMarkup, blocksToHtml, parseTranscript, minutesBlocks, HL } from './doc.js';
+import { outlineToMarkup, mergeOutlineParts, blocksToHtml, parseTranscript, minutesBlocks, HL } from './doc.js';
 import { exportBar } from './export.js';
 import { bindProject } from './publish.js';
 import { viewPublicList, viewPublicRead } from './public.js';
@@ -17,6 +17,9 @@ import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
 import { viewTools } from './tools.js';
 import { docxText } from './docx-read.js';
+import { pdfPageCount } from './pdftext.js';
+/** PDF 幾頁以上改成分頁辨識（每頁一個背景工作，同時進行，完成一頁存一頁） */
+const PAGE_SPLIT = 3;
 import { addPhoto, removePhoto, movePhoto, photoBlocks } from './photos.js';
 import { openSample } from './samples.js';
 import { quoteEngine } from './audio.js';
@@ -66,9 +69,33 @@ async function finishRecording(file, m) {
   q.recording = { key: file._recKey, name: file.name, size: file.size, duration: m.acc, gaps: (m.gaps || []).filter(g => g < m.acc - 2) }; // 最後一刻的「中斷」是關掉頁面，不算缺口
   await projects.save(q);
   if (current && current.id === q.id) current.recording = q.recording;
+  await offerBackup(file, m.acc);
   window.__pendingAudio = file;
   const to = `#/p/${q.id}/audio`;
   if (location.hash === to) route(); else location.hash = to;
+}
+
+/** 把檔案存到手機／電腦（下載） */
+function saveBlob(b, name) {
+  const a = h('a', { href: URL.createObjectURL(b), download: name }); document.body.append(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+/** 錄完提醒下載備份：錄音只存在這台裝置的瀏覽器裏，清除瀏覽器資料就會不見 */
+const BACKUP_KEY = 'rt-rec-backup';
+async function offerBackup(file, sec) {
+  let off = false; try { off = localStorage.getItem(BACKUP_KEY) === 'off'; } catch {}
+  if (off) return;
+  const never = h('input', { type: 'checkbox' });
+  // 30 秒沒按就直接處理（錄完把手機收起來也不會卡住）
+  const t = setTimeout(() => { const b = [...document.querySelectorAll('.modal-back')].pop(); const btn = b && b.querySelector('.modal-btns .btn'); if (btn) btn.click(); }, 30000);
+  const c = await modal(`錄音完成（${fmtTime(sec || 0)}，${fmtBytes(file.size)}）`, h('div', null,
+    h('p', null, '錄音目前只存在這台裝置的瀏覽器裏。建議先下載一份備份到手機：萬一清除瀏覽器資料、換手機或處理失敗，還有原始錄音。'),
+    h('p.hint', null, '下載後接著自動處理，不用另外按；30 秒沒按會直接處理。下載的檔案在手機的「下載」資料夾。'),
+    h('label.tog', null, never, ' 以後不再提醒（還是可以在第 1 步按「⬇ 下載原始錄音」）')),
+  [['先不用', 'skip'], ['⬇ 下載備份', 'dl', 'primary']]);
+  clearTimeout(t);
+  if (never.checked) { try { localStorage.setItem(BACKUP_KEY, 'off'); } catch {} }
+  if (c === 'dl') { saveBlob(file, file.name); toast('已開始下載備份；接著處理錄音'); }
 }
 
 /* ================= 首頁 ================= */
@@ -400,18 +427,30 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
       }
       if (local.length) md = normalizeChinese(md, { wording: false });
       if (!ai.length) { pr.remove(); await finishOutline(md, o.lang || 'zh', '已讀取，請檢查一次' + warn); return; }
-      // 1. 先把檔案上傳（存在 Gemini 48 小時）
-      const parts = [];
+      // 1. 先把檔案上傳（存在 Gemini 48 小時）；大份 PDF 記下頁數，分頁辨識
+      const units = [];
       for (const [k, f] of ai.entries()) {
-        parts.push({ file: await uploadFile(f, { name: f.name, mime: f.type || (isPdf(f) ? 'application/pdf' : 'image/jpeg'),
-          onProgress: v => pr.set((k + v) / ai.length * 0.9, `上傳 ${k + 1}/${ai.length}：${f.name}（${Math.round(v * 100)}%）`) }) });
+        const file = await uploadFile(f, { name: f.name, mime: f.type || (isPdf(f) ? 'application/pdf' : 'image/jpeg'),
+          onProgress: (v, note) => pr.set((k + v) / ai.length * 0.85, note || `上傳 ${k + 1}/${ai.length}：${f.name}（${Math.round(v * 100)}%）`) });
+        let n = 1;
+        if (isPdf(f)) { try { n = await pdfPageCount(f); } catch { n = 1; } }
+        const tag = ai.length > 1 ? f.name + ' ' : '';
+        if (n >= PAGE_SPLIT && n <= 80) for (let pg = 1; pg <= n; pg++) units.push({ file, label: `${tag}第 ${pg} 頁`, what: `這份 PDF 的第 ${pg} 頁（共 ${n} 頁）` });
+        else units.push({ file, label: tag ? f.name : (n > 1 ? `全部 ${n} 頁` : f.name), what: '' });
       }
-      // 2. 交給後端在背景辨識（斷線、關掉頁面都不影響）
-      pr.set(0.95, '交給後端辨識…');
+      // 2. 交給後端在背景辨識（斷線、關掉頁面都不影響）；分頁時每頁一個工作，同時辨識，完成一頁就存在後端
       const model = settings.get().models.ocr;
-      const body = buildBody([...parts, { text: '請辨識這份綱要。' }], { system: P.ocr, model, thinking: 'medium', json: true });
-      const { id } = await submitJob({ kind: 'ocr', model, body, label: (host.name || '綱要') + '：' + ai.map(f => f.name).join('、').slice(0, 120) });
-      o.job = { id, at: Date.now(), names: ai.map(f => f.name), local: md, warn };
+      const label = (host.name || '綱要') + '：' + ai.map(f => f.name).join('、').slice(0, 100);
+      const multi = units.length > 1;
+      const pages = [];
+      for (const [k, u] of units.entries()) {
+        pr.set(0.85 + 0.15 * k / units.length, multi ? `交給後端辨識：${u.label}（${k + 1}/${units.length}）` : '交給後端辨識…');
+        const ask = multi ? P.ocrPage(u.what || `這一份（第 ${k + 1} 份，共 ${units.length} 份；前後份是同一份綱要依序拍的）`) : '請辨識這份綱要。';
+        const body = buildBody([{ file: u.file }, { text: ask }], { system: P.ocr, model, thinking: multi ? 'low' : 'medium', json: true });
+        const { id } = await submitJob({ kind: 'ocr', model, body, label: label + (multi ? '：' + u.label : '') });
+        pages.push({ id, label: u.label, result: null });
+      }
+      o.job = { pages, at: Date.now(), names: ai.map(f => f.name), local: md, warn };
       await doSave();
       pr.remove();
       if (share) {
@@ -424,32 +463,45 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     followJob();
   }
 
-  /* ---- 背景辨識的狀態：可離開頁面，回來自動接著顯示 ---- */
+  /* ---- 背景辨識的狀態：可離開頁面，回來自動接著顯示；分頁辨識時，完成一頁就先存起來 ---- */
   let following = false;
   async function followJob() {
     if (following || !o.job) return;
     following = true;
     const job = o.job;
-    const msg = h('div.jobmsg'); const det = h('div.hint');
+    if (!job.pages) { job.pages = [{ id: job.id, label: job.names.join('、'), result: null }]; delete job.id; await doSave(); } // 舊版：一份一個工作
+    const P_ = job.pages, multi = P_.length > 1;
+    const msg = h('div.jobmsg'); const bar = h('div.jobbar', null, h('i')); const list = h('ul.tl.joblist'); const det = h('div.hint');
     const btns = h('div.row.wrap');
-    const box = h('div.jobbox', null, h('b', null, '📤 綱要辨識（在後端進行）'), msg, det, btns);
+    const box = h('div.jobbox', null, h('b', null, multi ? `📤 綱要分頁辨識（共 ${P_.length} 頁，在後端同時進行）` : '📤 綱要辨識（在後端進行）'), msg, multi ? bar : null, list, det, btns);
     prog.replaceChildren(box);
-    let stop = false, wait = 3000, last = null;
-    const paint = (j, note) => {
-      last = j || last;
-      msg.textContent = note || (last ? jobText(last) : '查詢中…');
-      msg.className = 'jobmsg' + (last && last.status === 'error' ? ' err' : last && last.status === 'stalled' ? ' warn' : '');
-      det.textContent = `檔案：${job.names.join('、')}　交辦時間：${new Date(job.at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}　已上傳到後端，可以離開這頁或關掉螢幕，回來會自動接著顯示結果。`;
-      const bad = last && (last.status === 'error' || last.status === 'stalled');
+    let stop = false, wait = 3000;
+    const st = new Map(); // id → 最後一次查到的狀態
+    const isBad = j => j && (j.status === 'error' || j.status === 'stalled');
+    const left = () => P_.filter(x => x.result == null);
+    const paint = note => {
+      const done = P_.length - left().length;
+      const bad = left().filter(x => isBad(st.get(x.id)));
+      if (note) msg.textContent = note;
+      else if (!multi) { const j = st.get(P_[0].id); msg.textContent = j ? (P_[0].err || jobText(j)) : '查詢中…'; }
+      else msg.textContent = `已完成 ${done}/${P_.length} 頁` + (bad.length ? `，${bad.length} 頁失敗（按「重新辨識失敗的頁」）` : done < P_.length ? '，其餘辨識中…' : '');
+      msg.className = 'jobmsg' + (bad.length ? (bad.some(x => st.get(x.id).status === 'error') ? ' err' : ' warn') : '');
+      bar.firstChild.style.width = Math.round(done / P_.length * 100) + '%';
+      list.replaceChildren(...(multi ? left() : []).slice(0, 12).map(x => { const j = st.get(x.id); return h('li' + (isBad(j) ? '.err' : ''), null, h('b', null, x.label + '：'), x.err || (j ? jobText(j) : '查詢中…')); }),
+        ...(multi && left().length > 12 ? [h('li', null, `…還有 ${left().length - 12} 頁`)] : []));
+      det.textContent = `檔案：${job.names.join('、')}　交辦時間：${new Date(job.at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}　已上傳到後端，可以離開這頁或關掉螢幕，回來會自動接著顯示結果。` +
+        (multi ? '每辨識完一頁就先存起來，失敗只要重做那一頁。' : '');
       btns.replaceChildren(
         h('button.btn.sm', { type: 'button', onclick: () => { wait = 3000; tick(true); } }, '🔄 重新檢查狀態'),
-        h('button.btn.sm' + (bad ? '.primary' : ''), { type: 'button', onclick: async () => {
-          if (!bad && !await confirmBox('重新辨識？', '後端會從頭再辨識一次（已上傳的檔案不用重傳）。', '重新辨識')) return;
-          try { paint(await retryJob(job.id)); wait = 3000; stop = false; following = true; tick(); } catch (e) { toast(e.message, 'err'); }
-        } }, '↻ 重新辨識'),
+        h('button.btn.sm' + (bad.length ? '.primary' : ''), { type: 'button', onclick: async () => {
+          const todo = bad.length ? bad : left();
+          if (!bad.length && !await confirmBox('重新辨識？', multi ? `還沒完成的 ${todo.length} 頁會從頭再辨識（已完成的頁保留，檔案不用重傳）。` : '後端會從頭再辨識一次（已上傳的檔案不用重傳）。', '重新辨識')) return;
+          try { for (const x of todo) { st.set(x.id, await retryJob(x.id)); x.err = ''; } await doSave(); paint(); wait = 3000; tick(); }
+          catch (e) { toast(e.message, 'err'); }
+        } }, bad.length && multi ? `↻ 重新辨識失敗的頁（${bad.length}）` : '↻ 重新辨識'),
         h('button.btn.sm', { type: 'button', onclick: async () => {
-          if (!await confirmBox('取消這次辨識？', '後端的工作會刪除；要辨識請重新上傳。', '取消辨識')) return;
-          stop = true; deleteJob(job.id); o.job = null; await doSave(); prog.replaceChildren(); following = false;
+          if (!await confirmBox('取消這次辨識？', '後端的工作會刪除' + (multi ? '（已完成的頁也不保留）' : '') + '；要辨識請重新上傳。', '取消辨識')) return;
+          stop = true; P_.forEach(x => deleteJob(x.id)); o.job = null; await doSave(); prog.replaceChildren(); following = false;
         } }, '✕ 取消'));
     };
     let timer = null;
@@ -457,29 +509,34 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
       clearTimeout(timer);
       if (stop) return;
       if (!box.isConnected) { following = false; return; } // 離開頁面就停；回來會重新開始
-      try {
-        const j = await getJob(job.id);
-        paint(j);
-        if (j.status === 'done') { stop = true; following = false; await onDone(j); return; }
-        wait = j.status === 'running' || j.status === 'queued' ? 3000 : 15000;
-      } catch (e) {
-        if (e.status === 404) { stop = true; following = false; o.job = null; await doSave(); paint(null, '找不到這次的辨識工作（可能已超過 7 天被清除），請重新上傳。'); btns.replaceChildren(); return; }
-        paint(null, (e.network ? '連線不穩，' : e.message + '，') + `${Math.round(wait / 1000)} 秒後再查一次…（後端仍在辨識）`);
-        wait = Math.min(30000, wait * 1.6);
-      }
+      let netErr = null;
+      await Promise.all(left().map(async x => {
+        try {
+          const j = await getJob(x.id); st.set(x.id, j);
+          if (j.status === 'done') {
+            try { parseJSONLoose(j.result); x.result = j.result; x.err = ''; deleteJob(x.id); }
+            catch (e) { x.err = '辨識結果無法解析，請按「重新辨識」（' + e.message.slice(0, 60) + '）'; st.set(x.id, { ...j, status: 'error' }); }
+          }
+        } catch (e) {
+          if (e.status === 404) { x.err = '找不到這頁的辨識工作（可能已超過 7 天被清除），請取消後重新上傳。'; st.set(x.id, { status: 'error' }); }
+          else netErr = e;
+        }
+      }));
+      if (P_.some(x => x.result != null)) await doSave(); // 完成的頁先存在這台裝置
+      if (!left().length) { stop = true; following = false; await onDone(); return; }
+      if (netErr) { paint((netErr.network ? '連線不穩，' : netErr.message + '，') + `${Math.round(wait / 1000)} 秒後再查一次…（後端仍在辨識）`); wait = Math.min(30000, wait * 1.6); }
+      else { paint(); wait = left().some(x => { const j = st.get(x.id); return j && (j.status === 'running' || j.status === 'queued'); }) ? 3000 : 15000; }
       if (manual) toast('已更新狀態');
       timer = setTimeout(tick, wait);
     }
-    paint(null); tick();
-    async function onDone(j) {
-      let data;
-      try { data = parseJSONLoose(j.result); }
-      catch (e) { stop = true; following = false; last = { ...j, status: 'error' }; paint(last, '辨識結果無法解析，請按「↻ 重新辨識」（' + e.message.slice(0, 80) + '）'); return; }
+    paint('查詢中…'); tick();
+    async function onDone() {
+      const data = mergeOutlineParts(P_.map(x => { try { return parseJSONLoose(x.result); } catch { return null; } }));
       let got = outlineToMarkup(data);
       if (data.lang !== 'en') got = normalizeChinese(got, { wording: false });
       const lang = data.lang || 'zh';
       const pieces = standalone ? null : (piecesFromOutline(data) || splitMessages(got));
-      o.job = null; await doSave(); deleteJob(job.id); prog.replaceChildren();
+      o.job = null; await doSave(); prog.replaceChildren();
       if (pieces && pieces.length > 1) {
         const choice = await modal('這份檔案有多篇信息', h('div', null,
           h('p', null, `偵測到 ${pieces.length} 篇。可以一鍵建立成多場聚會，並沿用這場的公開或私密設定。`),
@@ -582,11 +639,11 @@ function tabAudio(body, mode = 'audio') {
       h('span.row.wrap', null,
         h('button.btn.sm', { type: 'button', onclick: async () => {
           const b = await blobs.get(r.key); if (!b) return toast('原始錄音已不在這台裝置', 'err');
-          const a = h('a', { href: URL.createObjectURL(b), download: r.name }); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+          saveBlob(b, r.name);
         } }, '⬇ 下載原始錄音'),
         h('button.btn.sm', { type: 'button', onclick: async () => {
           const b = await blobs.get(r.key); if (!b) return toast('原始錄音已不在這台裝置', 'err');
-          const f = new File([b], r.name, { type: b.type }); f._duration = r.duration; pick(f);
+          const f = new File([b], r.name, { type: b.type }); f._duration = r.duration; f._recKey = r.key; pick(f);
         } }, p.audio ? '↻ 重新處理錄音' : '▶ 處理這段錄音')));
   };
   showInfo();
@@ -677,7 +734,7 @@ function tabAudio(body, mode = 'audio') {
     body.append(stepCard('有一段網頁錄音還沒處理', `「${p.recording.name}」（${fmtTime(p.recording.duration || 0)}）還在這台裝置上，但還沒處理完成，所以還不能轉逐字稿。按下面的按鈕處理；處理完會自動上傳、交給 AI 辨識。`,
       h('button.btn.primary.big', { type: 'button', onclick: async () => {
         const b = await blobs.get(p.recording.key); if (!b) return toast('原始錄音已不在這台裝置', 'err');
-        const f = new File([b], p.recording.name, { type: b.type }); f._duration = p.recording.duration;
+        const f = new File([b], p.recording.name, { type: b.type }); f._duration = p.recording.duration; f._recKey = p.recording.key;
         window.__pendingAudio = f; location.hash = `#/p/${p.id}/audio`;
       } }, '▶ 處理這段錄音')));
     return;
@@ -774,7 +831,14 @@ function tabAudio(body, mode = 'audio') {
         }
       }
       pr.done('完成'); toast('處理完成');
-    } catch (e) { console.error(e); pr.fail(e.message + '（已完成的部分都已保存，可再按一次接續）'); await save(); }
+    } catch (e) {
+      console.error(e); await save();
+      if (e.network || navigator.onLine === false) {
+        // 斷網：網路一恢復就自動接著做（還在這一頁的話）
+        pr.fail('網路斷了，已完成的部分都已保存；網路恢復後會自動接著做（不用重按）');
+        addEventListener('online', () => setTimeout(() => { if (stagesBox.isConnected && !isBusy()) { toast('網路恢復了，接著處理…'); runPipeline(list); } }, 2000), { once: true });
+      } else pr.fail(e.message + '（已完成的部分都已保存，可再按一次接續）');
+    }
     finally { busyEnd(); renderStages(); }
   }
 

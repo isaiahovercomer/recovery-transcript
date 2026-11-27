@@ -32,7 +32,7 @@ async function runFilters(ff, file, spec, { out = 'm4a', start = 0, seconds = 0,
     const len = seconds || (total > 1 ? total : 0);
     if (spec.dfn && dfnSupported() && len) {
       try {
-        await dfnRun(ff, `/tin/${file.name}`, name, { start, seconds: len, pre: spec.pre, post: spec.post, atten: spec.dfn, outArgs: o.args,
+        await dfnRun(ff, `/tin/${file.name}`, name, { start, seconds: len, pre: spec.pre, post: spec.post, atten: spec.dfn, outArgs: o.args, resume: seconds ? '' : `tool|${file.name}|${file.size}|${file.lastModified || 0}`,
           onLog: t => onProgress(0, t), onProgress });
         const data = await ff.readFile(name); await ff.deleteFile(name);
         return make(data);

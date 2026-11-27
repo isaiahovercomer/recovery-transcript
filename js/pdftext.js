@@ -60,3 +60,11 @@ export async function renderThinPages(file, pages, onProgress) {
   }
   return out;
 }
+
+/** PDF 有幾頁（只讀目錄，很快） */
+export async function pdfPageCount(file) {
+  const pdfjs = await lib();
+  const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const n = pdf.numPages; try { pdf.destroy(); } catch {}
+  return n;
+}

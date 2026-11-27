@@ -11,6 +11,12 @@ export const P = {
 7. 一份檔案若有多篇信息，messages 依序列出。
 只輸出 JSON：{"lang":"zh|en","messages":[{"doctitle":"","subject":"","msgno":"","msgtitle":"","reading":"","points":[{"level":1,"label":"壹","text":"…"}]}]}`,
 
+  // 大份綱要分頁辨識：每頁一個背景工作，同時進行，辨識完一頁就存在後端
+  ocrPage: (what) => `只辨識${what}，其他頁不要輸出。
+這一頁若是上一頁那一篇的接續（這一頁沒有篇序、篇題），messages 只放一篇，doctitle、subject、msgno、msgtitle、reading 都給空字串，points 接著列這一頁的綱目點。
+這一頁最上面若是上一頁某一點沒寫完的文字（開頭沒有編號），放在 points 第一項，label 給空字串、level 給 0。
+這一頁若沒有任何綱目內容（例如空白頁、封面以外的插圖），輸出 {"lang":"zh","messages":[]}。`,
+
   llmTranscribe: (from, to, mode, glossary) => `請把這段錄音從 ${from} 到 ${to} 的內容逐字聽寫成文字。
 ${mode === 'meeting'
     ? '這是召會同工／長老的交通會議，有多位發言者。每換一位發言者就另起一行，行首寫「@發言者甲：」「@發言者乙：」…（同一個人前後用同一個代號；若聽得出稱呼，如「王弟兄」，就用稱呼）。'

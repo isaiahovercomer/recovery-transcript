@@ -428,6 +428,10 @@ body:has(.recbar) { padding-bottom: 120px; }
 .jobbox .jobmsg.err { color: #A3342B; }
 .jobbox .jobmsg.warn { color: #8a5a00; }
 .jobbox .hint { font-size: 13px; }
+.jobbox .jobbar { height: 6px; border-radius: 3px; background: var(--line, #e5dccb); overflow: hidden; }
+.jobbox .jobbar i { display: block; height: 100%; width: 0; background: var(--gold); transition: width .4s; }
+.jobbox .joblist { margin: 0; font-size: 13px; }
+.jobbox .joblist li.err { color: #A3342B; }
 
 /* 後台金鑰：名稱單獨一行 */
 .keyrow .keyname { display: block; font-size: 1.05em; margin-bottom: 4px; }

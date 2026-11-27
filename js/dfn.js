@@ -1,6 +1,7 @@
 // DeepFilterNet3 AI 降噪（取代 RNNoise）：在這台裝置上跑，不上傳。
 // 做法：每 60 秒切一片（前面多帶 1 秒讓模型先適應），用多個 worker 平行降噪，
 // 每片先存成高音質 Opus，最後一次接起來、套人聲加強與音量拉平、壓成要的格式（接縫不會重設音量）。
+import { blobs } from './store.js';
 const BASE = new URL('../vendor/deepfilternet3/', import.meta.url);
 const SR = 48000, SLICE = 60, PRE = 1;
 const DELAY = 1440; // 模型延遲：FFT 960 − hop 480 + 前瞻 2×480（實測對齊乾淨原音也是 1440）
@@ -58,8 +59,21 @@ function spawn(module, model, atten) {
  * 用 DeepFilterNet3 降噪一段音訊（ffmpeg 檔案系統裏的 input），結果寫到 outPath。
  * pre：降噪前的濾波（例如 highpass）；post：降噪後的人聲加強、音量拉平；outArgs：最後的編碼參數。
  * start/seconds：只處理一段（試聽）。atten：最多壓低幾 dB 噪音（100 = 不限制）。
+ * resume：給一個代表「這個檔＋這組設定」的字串，每做完一片就存進這台裝置（IndexedDB），
+ *   中斷（關掉頁面、當掉、切走被系統停掉）後再處理同一個檔，從沒做完的片接著做。
  */
-export async function dfnRun(ff, input, outPath, { start = 0, seconds, pre = [], post = [], atten = 100, outArgs, onProgress = () => {}, onLog } = {}) {
+const CK = 'rt-dfn-ck'; // localStorage：{ 前綴: { n 片數, at 時間 } }
+const ckLoad = () => { try { return JSON.parse(localStorage.getItem(CK)) || {}; } catch { return {}; } };
+const ckSave = m => { try { localStorage.setItem(CK, JSON.stringify(m)); } catch {} };
+async function ckDrop(prefix, n) { for (let i = 0; i < n; i++) { try { await blobs.remove(`${prefix}:${i}`); } catch {} } const m = ckLoad(); delete m[prefix]; ckSave(m); }
+/** 清掉 3 天以上沒接續的舊進度 */
+async function ckSweep(keep) {
+  const m = ckLoad();
+  for (const [k, v] of Object.entries(m)) if (k !== keep && Date.now() - (v.at || 0) > 3 * 86400e3) await ckDrop(k, v.n || 0);
+}
+const hash = s => { let a = 5381, b = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = (a * 33) ^ c; b = (b * 33) ^ c; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); };
+
+export async function dfnRun(ff, input, outPath, { start = 0, seconds, pre = [], post = [], atten = 100, outArgs, resume = '', onProgress = () => {}, onLog } = {}) {
   const { module, model } = await loadAssets(onLog);
   const total = Math.max(0.5, seconds || 0);
   const N = Math.ceil(total / SLICE);
@@ -69,12 +83,28 @@ export async function dfnRun(ff, input, outPath, { start = 0, seconds, pre = [],
   let q = Promise.resolve();
   const ffq = fn => { const r = q.then(fn); q = r.catch(() => {}); return r; };
   const segs = []; let next = 0, done = 0; const t0 = Date.now();
-  onProgress(0, `AI 降噪（DeepFilterNet3，${n} 核心並行）…`);
+  // 接續：上次已做完的片從這台裝置取回
+  const prefix = resume ? 'dfn:' + hash([resume, start, total, atten, pre.join(','), SLICE].join('|')) : '';
+  const have = new Set();
+  if (prefix) {
+    await ckSweep(prefix).catch(() => {});
+    const m = ckLoad(); m[prefix] = { n: N, at: Date.now() }; ckSave(m);
+    for (let i = 0; i < N; i++) {
+      const b = await blobs.get(`${prefix}:${i}`).catch(() => null);
+      if (!b) continue;
+      await ff.writeFile(`/dfs${i}.ogg`, new Uint8Array(await b.arrayBuffer()));
+      segs[i] = `/dfs${i}.ogg`; have.add(i);
+    }
+    done = have.size;
+  }
+  const skipped = have.size;
+  onProgress(0.92 * done / N, skipped ? `接續上次的 AI 降噪：已完成 ${done}/${N} 片，從沒做完的地方接著做…` : `AI 降噪（DeepFilterNet3，${n} 核心並行）…`);
   try {
-    await Promise.all(pool.map(p => p.ready));
+    if (done < N) await Promise.all(pool.map(p => p.ready));
     await Promise.all(pool.map(async w => {
       while (next < N) {
         const i = next++;
+        if (have.has(i)) continue;
         const s = start + i * SLICE, len = Math.min(SLICE, start + total - s);
         const pr = Math.min(PRE, s);
         // 1. 解碼這一片（多帶前 1 秒＋後 0.1 秒）成 48kHz 單聲道
@@ -99,8 +129,11 @@ export async function dfnRun(ff, input, outPath, { start = 0, seconds, pre = [],
           await ff.deleteFile(f);
         });
         segs[i] = `/dfs${i}.ogg`;
+        if (prefix) { // 做完一片就存起來，中斷也不怕
+          try { const d = await ffq(() => ff.readFile(segs[i])); await blobs.put(`${prefix}:${i}`, new Blob([d.buffer], { type: 'audio/ogg' })); } catch (e) { console.warn('降噪進度存檔失敗', e); }
+        }
         done++;
-        const el = (Date.now() - t0) / 1000, eta = el / done * (N - done);
+        const el = (Date.now() - t0) / 1000, eta = el / (done - skipped) * (N - done);
         onProgress(0.92 * done / N, `AI 降噪 ${done}/${N} 片（${n} 核心並行）${N - done ? `，約剩 ${Math.ceil(eta / 60)} 分鐘` : ''}`);
       }
     }));
@@ -112,5 +145,6 @@ export async function dfnRun(ff, input, outPath, { start = 0, seconds, pre = [],
   const code = await ff.exec(['-f', 'concat', '-safe', '0', '-i', '/dflist.txt', ...(post.length ? ['-af', post.join(',')] : []), ...outArgs, '-y', outPath]);
   for (const f of [...segs, '/dflist.txt']) { try { await ff.deleteFile(f); } catch {} }
   if (code !== 0) throw new Error('壓縮失敗（代碼 ' + code + '）');
+  if (prefix) await ckDrop(prefix, N); // 完成就不必留進度
   onProgress(1, 'AI 降噪完成');
 }

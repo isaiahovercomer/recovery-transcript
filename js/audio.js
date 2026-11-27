@@ -75,6 +75,8 @@ export async function ffmpeg(onLog) {
  * 準備音檔：壓縮＋切段，存進 IndexedDB（重新整理也能接續）
  * compress=false 時不切檔，改用「整檔＋時間區段」交給 Gemini 聽寫
  */
+/** 降噪接續用：同一個檔才接續（網頁錄音每次取出 lastModified 會變，改用錄音的存放位置） */
+export const dfnKey = f => [f._recKey || f.lastModified || 0, f.name, f.size].join('|');
 export async function prepareAudio(p, file, { compress = true, enhance = true, onProgress = () => {} } = {}) {
   const s = settings.get();
   const duration = (await audioDuration(file)) || file._duration || 0; // 網頁錄的 webm 讀不到長度，用錄音時間
@@ -107,6 +109,7 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
         ff.off('progress', onP);
         try {
           await dfnRun(ff, `/in/${file.name}`, '/proc.ogg', { seconds: duration, pre: an.pre, post: an.post, atten: an.dfn, outArgs: OUT,
+            resume: dfnKey(file),
             onLog: t => onProgress(0.03, t), onProgress: (v, t) => onProgress(0.03 + 0.77 * v, t) });
           viaDfn = true; note += '（AI 降噪：DeepFilterNet3）';
         } catch (e) { console.warn('DeepFilterNet3 失敗，改用 RNNoise', e); note += '（這台裝置跑不動新版 AI 降噪，改用 RNNoise）'; }
@@ -167,14 +170,14 @@ async function ensureUploaded(p, i, onProgress) {
     if (!p._wholeFile) throw new Error('原始音檔已不在記憶體中：請重新選擇同一個音檔。');
     // Gemini 對 webm 用 video/webm 比較穩
     const mime = /webm/.test(p._wholeFile.type || a.name) ? 'video/webm' : (p._wholeFile.type || undefined);
-    a.whole = await uploadFile(p._wholeFile, { name: a.name, mime, onProgress: v => onProgress && onProgress(v * 0.9, `上傳原檔 ${Math.round(v * 100)}%`) });
+    a.whole = await uploadFile(p._wholeFile, { name: a.name, mime, onProgress: (v, note) => onProgress && onProgress(v * 0.9, note || `上傳原檔 ${Math.round(v * 100)}%`) });
     return a.whole;
   }
   const c = a.chunks[i];
   if (c.file && await fileAlive(c.file.name)) return c.file;
   const blob = await blobs.get(c.blobKey);
   if (!blob) throw new Error(`第 ${i + 1} 段音訊不見了，請重新處理音檔。`);
-  c.file = await uploadFile(blob, { mime: 'audio/ogg', name: `${a.name}-${i + 1}`, onProgress: v => onProgress && onProgress(v * 0.9, `上傳 ${Math.round(v * 100)}%`) });
+  c.file = await uploadFile(blob, { mime: 'audio/ogg', name: `${a.name}-${i + 1}`, onProgress: (v, note) => onProgress && onProgress(v * 0.9, note || `上傳 ${Math.round(v * 100)}%`) });
   return c.file;
 }
 

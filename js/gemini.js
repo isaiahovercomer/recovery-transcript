@@ -17,7 +17,7 @@ async function call(url, opts = {}, { retries = 3 } = {}) {
     let r;
     try {
       r = await fetch(url, { ...opts, headers });
-    } catch (e) { last = e; await sleep(1500 * (i + 1)); continue; }
+    } catch (e) { if (opts.signal && opts.signal.aborted) throw e; last = Object.assign(new Error('連線不穩，連不上伺服器'), { network: true }); await sleep(1500 * (i + 1)); continue; }
     if (r.ok) return r;
     const body = await r.text().catch(() => '');
     let msg = body;
@@ -31,7 +31,18 @@ async function call(url, opts = {}, { retries = 3 } = {}) {
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/* ---------- Files API：可續傳上傳（大檔分 8MB 傳） ---------- */
+/* ---------- Files API：可續傳上傳（大檔分 8MB 傳；斷網時等網路恢復，從斷掉的地方接著傳） ---------- */
+const MAX_OFFLINE = 2 * 3600e3; // 最多等網路 2 小時
+/** 等網路恢復：離線就等 online 事件，有網路但連不上就慢慢再試 */
+export function waitOnline(ms, signal) {
+  return new Promise(res => {
+    const done = () => { clearTimeout(t); removeEventListener('online', on); signal && signal.removeEventListener('abort', done); res(); };
+    const on = () => setTimeout(done, 1500); // 剛連上通常還不穩，稍等一下
+    const t = setTimeout(done, navigator.onLine === false ? 10 * 60e3 : ms);
+    addEventListener('online', on);
+    signal && signal.addEventListener('abort', done);
+  });
+}
 export async function uploadFile(blob, { mime, name = 'upload', onProgress, signal } = {}) {
   mime = mime || blob.type || 'application/octet-stream';
   const start = await call(`${BASE}/upload/v1beta/files`, {
@@ -46,18 +57,39 @@ export async function uploadFile(blob, { mime, name = 'upload', onProgress, sign
   const url = start.headers.get('x-goog-upload-url');
   if (!url) throw new Error('上傳網址取得失敗（瀏覽器可能擋住了回應標頭）。');
   const CH = 8 * 1024 * 1024;
-  let off = 0, res;
+  let off = 0, res, lostAt = 0, wait = 5000;
   while (off < blob.size || blob.size === 0) {
     const end = Math.min(off + CH, blob.size);
     const last = end >= blob.size;
-    res = await call(url, {
-      method: 'POST', signal,
-      headers: { 'X-Goog-Upload-Command': last ? 'upload, finalize' : 'upload', 'X-Goog-Upload-Offset': String(off) },
-      body: blob.slice(off, end),
-    });
-    off = end;
-    onProgress && onProgress(off / blob.size);
-    if (last) break;
+    try {
+      res = await call(url, {
+        method: 'POST', signal,
+        headers: { 'X-Goog-Upload-Command': last ? 'upload, finalize' : 'upload', 'X-Goog-Upload-Offset': String(off) },
+        body: blob.slice(off, end),
+      }, { retries: 1 });
+      off = end; lostAt = 0; wait = 5000;
+      onProgress && onProgress(off / blob.size);
+      if (last) break;
+    } catch (e) {
+      // 金鑰、權限、被取消等就停；斷網或伺服器暫時錯誤：等網路恢復，問後端收到多少，從那裏接著傳
+      if (signal && signal.aborted) throw e;
+      if (e.status && e.status !== 429 && e.status < 500) throw e;
+      lostAt = lostAt || Date.now();
+      if (Date.now() - lostAt > MAX_OFFLINE) throw new Error('網路斷線超過 2 小時，上傳停止；請重新上傳。');
+      const pct = Math.round(off / blob.size * 100);
+      onProgress && onProgress(off / blob.size, navigator.onLine === false
+        ? `網路斷了：已傳 ${pct}%，網路恢復後會自動接著傳（不用重按）`
+        : `連線不穩：已傳 ${pct}%，${Math.round(wait / 1000)} 秒後自動接著傳…`);
+      await waitOnline(wait, signal); wait = Math.min(60000, wait * 1.6);
+      try {
+        const q = await call(url, { method: 'POST', signal, headers: { 'X-Goog-Upload-Command': 'query' } }, { retries: 0 });
+        const status = q.headers.get('x-goog-upload-status');
+        const got = parseInt(q.headers.get('x-goog-upload-size-received'), 10);
+        if (status === 'final') { res = q; off = blob.size; break; } // 其實已經傳完
+        if (status && status !== 'active') throw new Error('上傳工作已失效，請重新上傳。');
+        if (Number.isFinite(got)) off = Math.min(got, blob.size);
+      } catch (qe) { if (qe.message && qe.message.startsWith('上傳工作已失效')) throw qe; /* 還連不上：下一圈再試 */ }
+    }
   }
   let file = (await res.json()).file;
   for (let i = 0; file.state === 'PROCESSING' && i < 120; i++) {

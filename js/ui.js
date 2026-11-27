@@ -68,6 +68,7 @@ export async function busyStart() {
   if (busy === 1) addEventListener('beforeunload', beforeUnload);
   try { if ('wakeLock' in navigator && !lock) lock = await navigator.wakeLock.request('screen'); } catch {}
 }
+export const isBusy = () => busy > 0;
 export function busyEnd() {
   busy = Math.max(0, busy - 1);
   if (!busy) { removeEventListener('beforeunload', beforeUnload); if (lock) { lock.release().catch(() => {}); lock = null; } }

@@ -248,3 +248,34 @@ export function blocksToText(blocks) {
   }
   return out + '\n';
 }
+
+/**
+ * 分頁辨識的結果接回一份：
+ * - 一頁開頭若接著上一頁某一點（label 空、level 0），文字接回那一點
+ * - 沒有篇序、篇題的「篇」＝上一篇的接續，綱目點接在後面
+ */
+export function mergeOutlineParts(list) {
+  const out = { lang: (list.find(d => d && d.lang) || {}).lang || 'zh', messages: [] };
+  const cjk = /[　-鿿＀-￯]/;
+  const join = (a, b) => { a = String(a || '').trim(); b = String(b || '').trim(); if (!a || !b) return a + b; return cjk.test(a.slice(-1)) || cjk.test(b[0]) ? a + b : a + ' ' + b; };
+  for (const d of list) {
+    for (const m of (d && (d.messages || (d.points ? [d] : []))) || []) {
+      const prev = out.messages[out.messages.length - 1];
+      let t;
+      if (!prev || m.msgno || m.msgtitle) {
+        t = { doctitle: m.doctitle || '', subject: m.subject || '', msgno: m.msgno || '', msgtitle: m.msgtitle || '', reading: m.reading || '', points: [] };
+        out.messages.push(t);
+      } else {
+        t = prev;
+        for (const k of ['doctitle', 'subject', 'reading']) if (!t[k] && m[k]) t[k] = m[k];
+      }
+      for (const p of m.points || []) {
+        if (!p || !(p.text || p.label)) continue;
+        const last = t.points[t.points.length - 1];
+        if (last && !String(p.label || '').trim() && !(p.level | 0)) last.text = join(last.text, p.text);
+        else t.points.push({ level: p.level | 0 || 1, label: String(p.label || ''), text: String(p.text || '') });
+      }
+    }
+  }
+  return out;
+}
