@@ -653,6 +653,7 @@ body.has-onav .d-pt.l1, body.has-onav .d-pt.l2 { scroll-margin-top: calc(72px + 
 .prog-x:hover { background: rgba(47, 51, 67, .22); } .prog-x:disabled { opacity: .4; }
 .warnbox { margin: 12px 0; padding: 12px 14px; border-radius: 12px; background: var(--warn-bg); color: #7A4A12; border-left: 4px solid #D9A466; }
 .warnbox p { margin: 6px 0; font-size: 14.5px; line-height: 1.6; }
+.warnbox.danger { background: #FCECEA; color: #7A241C; border-left-color: var(--danger); }
 .hint.okline { color: var(--ok); margin: 8px 0; }
 /* 第 1 步的收合區（黑板照片、分享設定） */
 details.fold { margin: 14px 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--card); }

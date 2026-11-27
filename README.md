@@ -72,7 +72,7 @@ npx wrangler deploy
 
 ## 長錄音的處理
 
-- ffmpeg.wasm（單執行緒，核心從 unpkg 下載一次約 31MB）用 WORKERFS 直接讀檔，不把幾百 MB 載入記憶體；轉成單聲道 16 kHz Opus 20 kbps，每段 25 分鐘（設定可改），存在 IndexedDB。
+- ffmpeg.wasm（單執行緒，核心從 unpkg 下載一次約 31MB）用 WORKERFS 直接讀檔，不把幾百 MB 載入記憶體；轉成單聲道 16 kHz Opus 20 kbps，每段約 8～10 分鐘（設定可改），存在 IndexedDB。
 - 每段上傳到 Gemini Files API（可續傳，8MB 一塊；檔案 48 小時後過期會自動重傳）。
 - 每段每一步完成就存檔，關掉再開會從沒做完的段落接續；處理中保持螢幕常亮。
 - 壓縮失敗（舊手機記憶體不足等）時可取消壓縮：整檔上傳一次，改用 Gemini 依時間區段聽寫。

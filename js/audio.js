@@ -6,7 +6,8 @@ import { isQuotaError } from './ai-chain.js';
 import { submitJob, getJob, retryJob, deleteJob, jobText, pipelineApi } from './jobs.js';
 import { P } from './prompts.js';
 import { CORPUS_TERMS } from './vocab.js';
-import { analyzeAudio, detectSilences, chooseCuts, dedupeHead } from './dsp.js';
+import { analyzeAudio, detectSilences, chooseCuts, chunkBounds, dedupeHead, DEFAULT_CHUNK_MIN } from './dsp.js';
+import { filterAsrGlossary, detectTranscriptAnomaly, sanitizeTranscript, auditRawChunks } from './transcript-guard.js';
 import { dfnRun, dfnSupported } from './dfn.js';
 import { coreClean, coreCorrect, corePara, applyCorrections, setStage, finishRaw } from './stages-core.js';
 import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, parseRefs, findHymn,
@@ -107,7 +108,7 @@ export const dfnKey = f => [f._recKey || f.lastModified || 0, f.name, f.size].jo
 export async function prepareAudio(p, file, { compress = true, enhance = true, onProgress = () => {} } = {}) {
   const s = settings.get();
   let duration = finiteDuration(await audioDuration(file)) || finiteDuration(file._duration);
-  const chunkSec = Math.max(5, s.chunkMin) * 60;
+  const chunkSec = Math.max(5, Number(s.chunkMin) || DEFAULT_CHUNK_MIN) * 60;
   p.stages = {}; p.corrections = []; p.quotes = []; p.translation = null; p.analysis = null;
   for (const k of p.blobKeys || []) await blobs.remove(k);
   p.blobKeys = [];
@@ -164,10 +165,7 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
     phase = [0.8, 0.95, '找語句停頓處'];
     const sil = await detectSilences(ff, '/proc.ogg');
     ff.off('progress', onP);
-    const cuts = chooseCuts(sil, duration, chunkSec);
-    const bounds = []; let st = 0, ov = 0;
-    for (const c of cuts) { bounds.push({ start: Math.max(0, st - ov), end: c.at, overlap: ov }); st = c.at; ov = c.overlap; }
-    bounds.push({ start: Math.max(0, st - ov), end: duration || 0, overlap: ov });
+    const { cuts, bounds } = chunkBounds(duration, chunkSec, sil);
     const chunks = [];
     for (let i = 0; i < bounds.length; i++) {
       const b = bounds[i];
@@ -238,8 +236,8 @@ function resumeHooks(p, { signal, onWait, onResume, ctl } = {}) {
 
 /** Whisper 的提示：用繁體寫一句開頭＋常用詞，讓輸出偏向繁體與職事用語（只看最後約 224 tokens） */
 function groqPrompt(p) {
-  const words = glossaryList(p, 40).join('、');
-  return ('以下是召會聚會的繁體中文逐字稿，內容提到：' + words + '。').slice(0, 300);
+  const words = asrGlossary(p, 30).join('、');
+  return ('繁體中文。召會聚會逐字稿。專有名詞：' + words + '。').slice(0, 300);
 }
 
 /**
@@ -258,27 +256,36 @@ function glossaryList(p, n = 400) {
   }
   return out;
 }
+/** 給語音辨識用的詞彙：去掉「阿們」等短語，避免誘發重複幻覺 */
+export function asrGlossary(p, n = 400) {
+  return filterAsrGlossary(glossaryList(p, Math.max(n * 2, n + 20))).slice(0, n);
+}
 
 /* ---------- ① 逐字辨識（交給後端背景做：上傳後斷線、關掉頁面都不影響） ---------- */
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const fatal = e => e && (e.status === 401 || e.status === 402 || e.status === 403 || /金鑰|額度/.test(e.message || ''));
 /** 這一段要用哪種方式辨識：groq（本機直接送）、transcribe（專用語音轉文字）、llm（Gemini 聽寫） */
-function rawEngine(p) {
+export function rawEngine(p) {
+  if (p && p._rawEngine) return p._rawEngine;
   const s = settings.get();
-  if (s.engine === 'llm' || p.audio.mode === 'whole') return 'llm';
+  if (s.engine === 'llm' || (p.audio && p.audio.mode === 'whole')) return 'llm';
   if (s.engine === 'groq' && p.type !== 'meeting') return 'groq';
   return 'transcribe';
+}
+export function backupRawEngine(p) {
+  const cur = rawEngine({ ...p, _rawEngine: null });
+  return (cur === 'transcribe' || cur === 'groq') ? 'llm' : 'transcribe';
 }
 function llmJob(p, i, file) {
   const s = settings.get(); const c = p.audio.chunks[i];
   const from = p.audio.mode === 'whole' ? fmtTime(c.start) : '00:00';
   const to = p.audio.mode === 'whole' ? fmtTime(c.start + c.dur) : fmtTime(c.dur);
   return { kind: 'generate', model: s.models.analyze,
-    body: buildBody([{ file }, { text: P.llmTranscribe(from, to, p.type, glossaryList(p, 300).join('、')) }], { temperature: 0.1, thinking: 'low' }) };
+    body: buildBody([{ file }, { text: P.llmTranscribe(from, to, p.type, asrGlossary(p, 300).join('、')) }], { temperature: 0.1, thinking: 'low', maxTokens: 8192 }) };
 }
 function txJob(p, file) {
   const s = settings.get(); const meeting = p.type === 'meeting';
-  return { kind: 'transcribe', model: s.models.transcribe, body: transcribeBody(file, { diarize: meeting, smart: false, vocab: meeting ? [] : glossaryList(p, 500).map(t2s) }) };
+  return { kind: 'transcribe', model: s.models.transcribe, body: transcribeBody(file, { diarize: meeting, smart: false, vocab: meeting ? [] : asrGlossary(p, 500).map(t2s) }) };
 }
 /** 交給後端（已交過就沿用）；p.jobs[key] 記住工作，關掉頁面回來可接續 */
 async function jobFor(p, key, make) {
@@ -324,11 +331,12 @@ async function runJob(p, key, make, onProgress) {
 }
 
 /** 先把還沒辨識的段落全部上傳、交給後端（各段在後端同時辨識）；回傳交辦了幾段 */
-export async function submitAllRaw(p, { all = false, onProgress, signal, onWait, onResume, ctl } = {}) {
+export async function submitAllRaw(p, { all = false, only, onProgress, signal, onWait, onResume, ctl } = {}) {
   const n = p.audio.chunks.length; let sent = 0;
   const eng = rawEngine(p);
   if (eng === 'groq') return 0;
-  const todo = [...Array(n).keys()].filter(i => all || !(p.stages.raw && p.stages.raw[i] != null));
+  const allow = only && only.length ? new Set(only) : null;
+  const todo = [...Array(n).keys()].filter(i => (!allow || allow.has(i)) && (all || !(p.stages.raw && p.stages.raw[i] != null)));
   const already = i => !!(p.jobs && (p.jobs['raw' + i] || p.jobs['raw' + i + 'L']));
   const pending = todo.filter(i => !already(i));
   if (!pending.length) return 0;
@@ -402,16 +410,22 @@ export async function stageRaw(p, i, { onProgress } = {}) {
  * 太少表示可能沒聽寫完整。回傳 { bad: 切段有問題, thin: [{ i, rate }] }
  */
 export function completeness(p) {
-  const a = p.audio; if (!a || a.mode === 'text') return { bad: false, thin: [] };
+  const a = p.audio; if (!a || a.mode === 'text') return { bad: false, thin: [], anomalies: [], ok: true };
   const bad = !(a.duration > 0) || a.chunks.some(c => !(c.dur > 0));
-  const thin = [];
-  for (const c of a.chunks) {
-    const t = (p.stages.raw || [])[c.i]; if (t == null || !(c.dur >= 120)) continue;
-    const units = (t.match(/[\u3400-\u9fff]/g) || []).length + (t.replace(/[\u3400-\u9fff]/g, ' ').match(/[A-Za-z0-9']+/g) || []).length;
-    const rate = units / (c.dur / 60);
-    if (rate < 60) thin.push({ i: c.i, rate: Math.round(rate) });
+  const { thin, anomalies, ok: auditOk } = auditRawChunks(a.chunks, p.stages.raw || []);
+  return { bad, thin, anomalies, ok: !bad && auditOk };
+}
+
+/** 清掉指定段的辨識結果與後端工作，以便重跑（後面的去贅字、校正、分段也一併作廢） */
+export function clearRawChunk(p, i) {
+  setStage(p, 'raw', i, undefined);
+  p.flags = p.flags || {};
+  p.flags['raw' + i] = '';
+  delete p.flags['rawAlert' + i];
+  if (p.jobs) {
+    delete p.jobs['raw' + i];
+    delete p.jobs['raw' + i + 'L'];
   }
-  return { bad, thin };
 }
 
 /* ---------- 後端自動處理（逐字稿一條龍）：上傳完就交給後端，手機離開頁面也不影響 ---------- */

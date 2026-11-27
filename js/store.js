@@ -16,7 +16,7 @@ const DEFAULTS = {
     analyze: 'gemini-4-neon',      // 難的工作：校正、引用核對、翻譯、標註
   },
   engine: 'transcribe',            // transcribe | llm | groq
-  chunkMin: 25,
+  chunkMin: 9,
   paper: 'A4',                     // A4 | Letter
   fontBody: '新細明體',
   fontTitle: '標楷體',
@@ -41,7 +41,15 @@ const SERVER_KEYS = ['models', 'engine', 'groqModel', 'claudeModel', 'quoteEngin
 export const settings = {
   _c: null, _srv: null,
   _local() {
-    if (!this._c) { try { this._c = merge(DEFAULTS, JSON.parse(localStorage.getItem('rt.settings') || '{}')); } catch { this._c = merge(DEFAULTS, {}); } }
+    if (!this._c) {
+      try { this._c = merge(DEFAULTS, JSON.parse(localStorage.getItem('rt.settings') || '{}')); }
+      catch { this._c = merge(DEFAULTS, {}); }
+      // 舊預設 25 分鐘一段過長，長錄音容易出現重複幻覺；未自行改成其他值的改為 9 分鐘
+      if (this._c.chunkMin === 25) {
+        this._c.chunkMin = 9;
+        try { localStorage.setItem('rt.settings', JSON.stringify(this._c)); } catch {}
+      }
+    }
     return this._c;
   },
   get() {

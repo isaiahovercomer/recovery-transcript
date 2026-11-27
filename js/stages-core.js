@@ -6,6 +6,7 @@ import { P } from './prompts.js';
 import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, formatVerseLine, textLang, isCitationSpoken, cleanupVerseArtifacts, findHymn, splitSentences, insertedWords, bookFromAny } from './text.js';
 import { dedupeHead } from './dsp.js';
 import { markTranslationStale } from './merge-source.js';
+import { sanitizeTranscript } from './transcript-guard.js';
 
 /* ---------- Gemini 請求內容 ---------- */
 /** 思考設定：層級用官方小寫（low / medium / high）。附帶 includeThoughts，串流才會在思考期間持續有資料，閒置逾時才不會誤殺。 */
@@ -62,9 +63,14 @@ export function setStage(p, st, i, text) {
 export function finishRaw(p, i, text) {
   text = normalizeChinese(text, { wording: false }).replace(/^@(spk_?\d+|speaker_?\d+)[：:]/gim, (m, k) => `@${k.replace(/speaker_?/i, 'spk_')}：`);
   text = text.trim();
-  const c = p.audio.chunks[i];
-  if (c.overlap && i > 0 && p.stages.raw && p.stages.raw[i - 1]) text = dedupeHead(p.stages.raw[i - 1], text);
+  const c = p.audio && p.audio.chunks && p.audio.chunks[i];
+  if (c && c.overlap && i > 0 && p.stages.raw && p.stages.raw[i - 1]) text = dedupeHead(p.stages.raw[i - 1], text);
+  const san = sanitizeTranscript(text, c && c.dur);
+  text = san.text;
   setStage(p, 'raw', i, text);
+  p.flags = p.flags || {};
+  if (san.anomaly) p.flags['rawAlert' + i] = san.summary;
+  else delete p.flags['rawAlert' + i];
 }
 
 /* ---------- ② 去贅字（便宜模型） ---------- */

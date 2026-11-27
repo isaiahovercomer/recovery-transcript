@@ -11,7 +11,7 @@ import { viewPublicList, viewPublicRead } from './public.js';
 import { urlField, importUrlInto, piecesFromOutline, createProjectsFromPieces } from './source.js';
 import { splitMessages } from './split.js';
 import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, applyCorrections, findQuote,
-  rebuildQuoteStage, translateChunk, translateUnit, makeMinutes, applySpeakers, submitAllRaw, pendingRaw, getRawJob, retryRawJob, errText, completeness,
+  rebuildQuoteStage, translateChunk, translateUnit, makeMinutes, applySpeakers, submitAllRaw, pendingRaw, getRawJob, retryRawJob, errText, completeness, clearRawChunk, backupRawEngine,
   canServerPipeline, startServerPipeline, pullServerPipeline, stopServerPipeline, quoteBookName, stageNote } from './audio.js';
 import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig } from './merge.js';
 import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText,
@@ -850,7 +850,7 @@ function tabAudio(body, mode = 'audio') {
           h('li', null, '直接錄音：錄的是麥克風原音（不套手機通話的降噪，免得吃掉小聲的話和詩歌），每 5 秒存一次；錄完才依整段錄音的噪音程度決定 AI 降噪強度，效果比邊錄邊降噪好，也保留原始錄音可下載。手機放在講台附近、別放口袋，收音最好。'),
           h('li', null, 'Android 用 Chrome 錄音時可以切到別的 App。iPhone 請用 Safari 開本網站錄音；從主畫面圖示打開的版本，切到別的 App 時系統會停掉麥克風，回來會自動接續，但中間那段沒錄到。'),
           h('li', null, 'AI 降噪用 DeepFilterNet3（開源，比舊的 RNNoise 清楚很多），在這台裝置上跑、多核心並行；第一次會下載約 17MB 模型。很舊的手機或瀏覽器不支援時，自動改用 RNNoise。2 小時的錄音在手機上可能要十幾到幾十分鐘。'),
-          h('li', null, '每 25 分鐘附近找最長的停頓切開，不會切在講話中間；找不到停頓才硬切，並重疊 3 秒、轉文字後自動去掉重複。'),
+          h('li', null, '每約 8～10 分鐘在停頓處切開，不會切在講話中間；找不到停頓才硬切，並重疊 2～3 秒、轉文字後自動去掉重複。'),
           h('li', null, '取消「本機壓縮」會改成整檔上傳，只能用 Gemini 聽寫（手機記憶體不足時才需要）。'),
           h('li', null, '語音辨識用哪個模型由管理者設定；交通會議一律用能分辨發言者的模型。'))));
     return;
@@ -936,18 +936,44 @@ function tabAudio(body, mode = 'audio') {
 
   /** 完整度：切段有問題（讀不到總長，整段變一段）或某段字數太少，就說清楚怎麼辦 */
   function completeBox() {
-    const { bad, thin } = completeness(p);
+    const { bad, thin, anomalies } = completeness(p);
     const n = p.audio.chunks.length;
     const back = h('button.btn.sm.primary', { type: 'button', onclick: () => { location.hash = `#/p/${p.id}/audio`; } }, '回第 1 步重新處理錄音');
+    async function rerunAnomalies(idxs) {
+      const useBackup = h('input', { type: 'checkbox' });
+      const body = h('div', null,
+        h('p', null, `將重跑第 ${idxs.map(i => i + 1).join('、')} 段的語音辨識。其他段不會重做。`),
+        h('label.tog', null, useBackup, ' 改用備援轉錄模型（例如改用 Gemini 聽寫）'),
+        h('p.hint', null, '若懷疑降噪把人聲壓太小：請回第 1 步取消降噪後重新處理錄音，再辨識。這場目前只保留處理後的音檔，無法直接用未降噪的原檔重切。'));
+      if (!await modal('重跑異常段？', body, [['取消', false], ['開始重跑', true, 'primary']])) return;
+      for (const i of idxs) clearRawChunk(p, i);
+      p._onlyChunks = idxs.slice();
+      p._rawEngine = useBackup.checked ? backupRawEngine(p) : null;
+      await save();
+      try { await runPipeline(['raw']); }
+      finally { delete p._onlyChunks; delete p._rawEngine; }
+    }
     if (bad) return h('div.warnbox', null,
       h('b', null, '⚠ 這段錄音沒有正確切段，逐字稿很可能不完整'),
       h('p', null, '處理錄音時讀不到總長度，整段錄音被當成一段（顯示 00:00–00:00），超過 AI 一次能聽的長度，只能聽寫一部分。'),
-      h('p', null, '請回第 1 步按「重新處理錄音」（網頁錄的）或重新選檔。新版會先算出正確長度，切成約 10 分鐘一段，每段都完整辨識。'),
+      h('p', null, '請回第 1 步按「重新處理錄音」（網頁錄的）或重新選檔。新版會先算出正確長度，切成約 8～10 分鐘一段，每段都完整辨識。'),
       back);
+    if (anomalies && anomalies.length) {
+      const idxs = anomalies.map(a => a.i);
+      return h('div.warnbox.danger', { role: 'alert' },
+        h('b', null, `⚠ 第 ${idxs.map(i => i + 1).join('、')} 段偵測到嚴重重複迴圈或異常，建議重跑`),
+        h('p', null, anomalies.map(a => `第 ${a.i + 1} 段：${a.summary}`).join('。') + '。'),
+        h('p', null, '這樣的結果不能當成正常逐字稿。請重跑異常段；或回第 1 步改用不降噪後重新處理錄音。'),
+        h('div.row.wrap', null,
+          h('button.btn.sm.primary', { type: 'button', onclick: () => rerunAnomalies(idxs) }, '重跑異常段'),
+          idxs.length === 1 ? null : h('span.muted', null, '也可只重跑其中一段：到下面「檢視與校對」選該段後，仍可用這個按鈕一次重跑全部異常段。'),
+          back));
+    }
     if (thin.length) return h('div.warnbox', null,
       h('b', null, `⚠ ${thin.length} 段字數偏少，可能沒聽寫完整`),
       h('p', null, thin.map(x => `第 ${x.i + 1} 段每分鐘約 ${x.rate} 字`).join('、') + '（一般講話每分鐘約 150～250 字；中間有長時間唱詩、禱告或安靜也會偏少）。'),
-      h('p', null, '可以到下面「檢視與校對」邊聽邊看；要重新辨識，按「逐字辨識」右邊的「重做」。'));
+      h('p', null, '可以到下面「檢視與校對」邊聽邊看；要重新辨識，按「逐字辨識」右邊的「重做」。'),
+      h('button.btn.sm', { type: 'button', onclick: () => rerunAnomalies(thin.map(x => x.i)) }, '重跑這些段'));
     const done = (p.stages.raw || []).filter(x => x != null).length;
     if (done === n && n > 0) return h('p.hint.okline', null, `✓ 完整度檢查：${n} 段都有逐字稿，字數正常。`);
     return null;
@@ -1102,13 +1128,14 @@ function tabAudio(body, mode = 'audio') {
       await save();
       if (list.includes('raw')) {
         // 先把要辨識的段落全部上傳、交給後端（各段同時辨識；之後斷線也不影響）
-        const sent = await submitAllRaw(p, { all: list.length === 1, onProgress: (v, t) => pr.set(v * 0.1, t), ctl, signal: ctl.signal, ...hooks });
+        const sent = await submitAllRaw(p, { all: list.length === 1, only: p._onlyChunks, onProgress: (v, t) => pr.set(v * 0.1, t), ctl, signal: ctl.signal, ...hooks });
         if (sent) toast(`已把 ${sent} 段交給後端辨識，可以離開這頁；回來按「繼續」取回結果`);
       }
       for (const st of list) {
         const name = STAGES.find(x => x.id === st).name;
         const si = list.indexOf(st);
         for (let i = 0; i < n; i++) {
+          if (p._onlyChunks && !p._onlyChunks.includes(i)) continue;
           if (list.length > 1 && p.stages[st] && p.stages[st][i] != null) continue; // 一鍵跑：已完成的段落略過（可接續）
           const note = () => stageNote(p, st, i, n);
           const useEta = st === 'clean' || st === 'correct' || st === 'para';
@@ -1827,7 +1854,7 @@ function viewSettings() {
     h('div.card', null, h('h2.sec.m0', null, '這台裝置的儲存空間'), storageHintEl(),
       h('p.hint', null, '聚會、錄音與照片會存在這台瀏覽器。空間不夠時，請先匯出重要稿件，再到「我的聚會」刪除舊場次。')),
     h('div.card', null, h('h2.sec.m0', null, '錄音'),
-      fld('每段長度（分鐘）', inp('chunkMin', { type: 'number' }), '會議模式建議 ≤ 25 分鐘'),
+      fld('每段長度（分鐘）', inp('chunkMin', { type: 'number' }), '建議 8～10 分鐘（較不容易出現長段幻覺）；會議模式也不建議超過 15 分鐘'),
       fld('我的自訂詞彙（人名、地名、書名，每行一個）', (() => { const t = h('textarea.inp', { rows: 3, value: s.vocabExtra }); t.onchange = () => { settings.set({ vocabExtra: t.value }); toast('已儲存'); }; return t; })(),
         '已內建約 980 個職事常用詞（取自歷年特會綱目、信息與晨興聖言），管理者也可以加共用詞彙；這裏只要補充你自己常遇到的特別詞。只存在這台裝置。')),
     h('div.card', null, h('h2.sec.m0', null, '用字與格式'),
@@ -1867,14 +1894,14 @@ const HELP = `
 </ul>
 <h3>長錄音</h3>
 <ul>
-<li>勾「本機壓縮、切在語句停頓處」（預設已勾）時，音檔在你的裝置上轉成語音專用格式（2 小時約 20～30MB）並切成每段約 25 分鐘，再上傳。處理到一半關掉也沒關係，再開會從沒做完的段落接續。</li>
+<li>勾「本機壓縮、切在語句停頓處」（預設已勾）時，音檔在你的裝置上轉成語音專用格式（2 小時約 20～30MB）並切成每段約 8～10 分鐘，再上傳。處理到一半關掉也沒關係，再開會從沒做完的段落接續。</li>
 <li>處理中請保持畫面開著（程式會盡量讓螢幕不關）。手機記憶體不足時，可改用電腦處理，或取消壓縮改傳整檔。</li>
 <li>錄音品質很差時：先用降噪工具處理再上傳，例如 Adobe Podcast「Enhance Speech」（網頁版，免費額度）、ElevenLabs Voice Isolator、開源的 Inworld Voice Isolator 或 ClearerVoice。只要前幾分鐘辨識結果明顯錯很多，就值得先處理。</li>
 </ul>
 <h3>錄音品質差或檔案太大</h3>
 <p>只想把錄音降噪、不做逐字稿：按上方「工具」→「錄音降噪」→「🎧 一鍵處理錄音」選檔案就好：程式先擷取約 60 秒（開頭附近與中段）量出背景噪音、人聲大小、低頻嗡嗡聲，自動決定 AI 降噪強度、加強 3kHz 附近的說話頻段、把忽大忽小的音量拉平，再壓成小檔。處理前後各有 30 秒可試聽。全程在你的裝置上，不上傳。</p>
 <p>只有綱目、還沒附經文的綱要：按上方「工具」→「生成綱目附經文」，上傳 PDF、Word、文字檔或照片（或直接貼上），就會把每一點引用的經節查恢復本，逐節列在該點下面（一節一行；一個出處超過 10 節寫「從畧」），可匯出 Word、PDF。不用建立聚會。</p>
-<p>做逐字稿時會自動做同樣的處理，並把長錄音切在語句之間的停頓處（找每 25 分鐘附近最長的停頓），不會切在講話中間，所以不需要重疊。只有在附近完全沒有停頓時才硬切，這時下一段會往前重疊 3 秒，轉成文字後程式會自動去掉重複的字。</p>
+<p>做逐字稿時會自動做同樣的處理，並把長錄音切在語句之間的停頓處（找每約 8～10 分鐘附近最長的停頓），不會切在講話中間。只有在附近完全沒有停頓時才硬切，這時下一段會往前重疊 3 秒，轉成文字後程式會自動去掉重複的字。</p>
 <h3>免費語音辨識（Groq）</h3>
 <p>管理者可以在後台把逐字辨識改用 Groq 的 Whisper（免費），去贅字、校正、分段等後面的步驟仍用 Gemini。Groq 不能分辨發言者，所以交通會議會自動改用 Gemini。Groq 免費額度用完時會停下來告訴你等多久，之後按「繼續轉成逐字稿」就從沒做完的段落接著做。</p>
 <h3>書報原文搜尋</h3>
