@@ -70,6 +70,11 @@ small.hint { display: block; margin-top: 2px; }
 .btn.primary:hover { background: #3B4055; }
 .btn.install { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.sm { padding: 5px 12px; font-size: 14px; border-radius: 10px; }
+.btn.quiet, .btn.clear-field { background: transparent; border: 1px solid transparent; color: var(--muted, #6b6458); font-weight: 500; padding: 4px 10px; }
+.btn.quiet:hover, .btn.clear-field:hover { background: transparent; border-color: var(--line); color: var(--fg); }
+.btn.clear-field[hidden] { display: none !important; }
+.trans-stale { margin: 8px 0; }
+
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .link.danger { color: var(--danger); }

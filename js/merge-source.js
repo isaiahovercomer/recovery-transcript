@@ -80,3 +80,39 @@ export function overridesForMerge(p, originalText) {
   }
   return p.merge.bySource[src];
 }
+
+/** 原文指紋：用來判斷譯文是否已過時 */
+export function textSig(s) {
+  const raw = String(s || '');
+  let h = 5381;
+  for (let i = 0; i < raw.length; i++) h = ((h << 5) + h + raw.charCodeAt(i)) | 0;
+  return raw.length + ':' + (h >>> 0).toString(16);
+}
+
+/** 上游逐字稿更新時標記譯文過時（不自動刪除，讓使用者決定是否重翻） */
+export function markTranslationStale(p) {
+  if (p && p.translation && hasTranslation(p)) p.translation.stale = true;
+}
+
+/** 已有譯文，且被標記過時、沒有指紋、或指紋與目前原文不符 */
+export function translationIsStale(p, sourceText) {
+  if (!hasTranslation(p)) return false;
+  const tr = p.translation || {};
+  if (tr.stale) return true;
+  if (!tr.sourceSig) return true;
+  return tr.sourceSig !== textSig(sourceText);
+}
+
+/** 開始重新翻譯：先清掉該方向的舊譯文 */
+export function beginFreshTranslation(p, dir) {
+  if (!p) return;
+  p.translation = { dir, chunks: [], stale: false, sourceSig: null };
+}
+
+/** 翻譯完成後記住目前原文指紋 */
+export function commitTranslationSource(p, sourceText) {
+  if (!p || !p.translation) return;
+  p.translation.stale = false;
+  p.translation.sourceSig = textSig(sourceText);
+}
+

@@ -5,6 +5,7 @@
 import { P } from './prompts.js';
 import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, formatVerseLine, textLang, isCitationSpoken, cleanupVerseArtifacts, findHymn, splitSentences, insertedWords, bookFromAny } from './text.js';
 import { dedupeHead } from './dsp.js';
+import { markTranslationStale } from './merge-source.js';
 
 /* ---------- Gemini 請求內容 ---------- */
 export function buildBody(parts, opts = {}) {
@@ -43,6 +44,8 @@ export function setStage(p, st, i, text) {
   // 前面的階段重做時，後面的結果作廢
   const order = ['raw', 'clean', 'correct', 'para', 'quote'];
   for (const later of order.slice(order.indexOf(st) + 1)) if (p.stages[later]) p.stages[later][i] = undefined;
+  // 逐字稿變了，已有譯文不再保證對得上（不自動刪除，只標過時）
+  markTranslationStale(p);
 }
 
 

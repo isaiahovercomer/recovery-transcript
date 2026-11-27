@@ -1,6 +1,40 @@
-# 交接報告（2026-11-27，前台 0.22.6／後端 1.7.0）
+# 交接報告（2026-11-27，前台 0.22.7／後端 1.7.0）
 
-**前台 v0.22.6、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/src`，後端版本不動）；GitHub Pages 由 `main` 自動發佈。
+**前台 v0.22.7、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/src`，後端版本不動）；GitHub Pages 由 `main` 自動發佈。
+
+## 0.22.7 這一版改了甚麼（前台）
+
+三件一起做：修好網頁錄音的長度／下載／降噪，統一匯出檔名，以及翻譯重跑時舊譯文殘留。
+
+### 網頁錄音三個問題（根因與修法）
+
+1. **長度顯示成 `00:00–00:00` 或 Infinity。** MediaRecorder 的 WebM 通常沒寫 EBML Duration，單段路徑先前只是把 timeslice 直接接成一個 Blob，沒有重新封裝；`audioDuration` 讀到 Infinity 可能逾時變 0，`fmtTime` 也沒擋 Infinity。修法：錄完一律走 `remuxComplete`（優先把 Opus/WebM 改裝進可跳轉的 Ogg；失敗再重編碼；再失敗則寫入 WebM Duration）；計時仍以暫停以外的實際秒數為準；`finiteDuration`／`fmtTime` 排除 Infinity／NaN。切段標籤與播放長度會正確。
+2. **下載不是完整可跳轉的單檔。** 同一原因：未封裝的 WebM 在手機上常常只能播第一段。修法：整理時封裝成完整單檔再存 IndexedDB；第 1 步改為「⬇ 下載完整錄音」（`withBusy`，檔名含聚會名稱與日期，iPhone 打不開下載時改走分享）。整理進度列會等到封裝結束才收掉。
+3. **錄完不能直接在頁面降噪增強。** 長度為 0 時會跳過 DeepFilterNet3，且沒有清楚的「對這場網頁錄音降噪」按鈕。修法：封裝後的 `File` 帶 `_duration`，可直接進處理流程；第 1 步新增「✨ 降噪與增強」，會改走高品質並用這場錄音處理，不必先下載再上傳。
+
+相關檔案：`js/rec-file.js`、`js/recorder.js`、`js/audio.js`、`js/text.js`、`js/app.js`；測試 `worker/test/rec-file.test.mjs`。
+
+### 匯出／下載檔名
+
+統一由 `js/filenames.js` 的 `exportBasename` 產生：
+
+- 信息：`<聚會名稱> 第X篇信息逐字稿`（沒有篇數則 `<聚會名稱> 信息逐字稿`；名稱已含「第X篇」或「信息逐字稿」不重複拼）。翻譯加「（翻譯）」；錄音為 `<聚會名稱> 第X篇信息錄音` 或 `<聚會名稱> 錄音`（可附日期）。
+- 交通會議：`<會議名稱>會議記錄`（末尾已有「會議記錄」不重複）。
+- 清掉 `/\:*?"<>|` 並修剪空白；沒有名稱時退回「信息逐字稿」／「會議記錄」／「錄音」。
+
+已接到 `js/export.js`、`js/public.js`、`js/app.js` 與錄音下載。測試：`worker/test/filenames.test.mjs`。
+
+### 翻譯重跑仍留下舊的重複經文
+
+**根因：** 重做去贅字／語料校正只更新 `p.stages`（`setStage` 會作廢後面的階段，但不管 `p.translation`）。翻譯結果框讀的是舊譯文，所以英文原稿已改、譯文仍是先前重複的經文。按「開始翻譯」時，同一方向也不先清空，舊段可能殘留到新結果寫入之前（若中途失敗就一直留著）。
+
+**修法：**
+
+- 按「開始翻譯」或「重新翻譯」：先清空該方向舊譯文與畫面，再依目前最新逐字稿從頭產生，並記下原文指紋。
+- 翻譯結果框、逐字稿編輯、綱要「可編輯文字」、歸納總結文字框旁，有不搶眼的「清空」按鈕（有內容才顯示；內容較長會先確認）。
+- 重做去贅字／校正／分段，或手動改逐字稿時，標記譯文過時，並提示「原文已更新……請按重新翻譯」。沒有指紋的舊譯文也會提示，以免沿用先前重複的經文。
+
+相關檔案：`js/merge-source.js`、`js/stages-core.js`、`js/app.js`、`js/ui.js`；測試加在 `worker/test/merge-source.test.mjs`。
 
 ## 0.22.6 這一版改了甚麼（前台）
 
@@ -57,9 +91,9 @@
 | 項目 | 狀態 |
 |---|---|
 | 程式 | GitHub `isaiahovercomer/recovery-transcript`，分支 `main` |
-| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.6** |
+| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.7** |
 | 後端 | https://recovery-transcript-api.isaiah-overcomer.workers.dev/health 回 `"version":"1.7.0"`。這次沒改 `worker/src`，後端版本不變；但自動處理用的 `js/stages-core.js` 已修正，**下次部署 Worker 才會套用到後端管線**。前台手動重做校正不必等後端。 |
-| 後端測試 | `cd worker && npm ci && npm test` → 47 項全過 |
+| 後端測試 | `cd worker && npm ci && npm test` → 64 項全過 |
 | 部署憑證 | 要再部署後端時才需要 Cloudflare API Token。**Token 不在這個 repo 裏，向使用者索取，只放在環境變數，不要寫進任何檔案或 commit。** |
 
 ## 0.22.1 這一版改了甚麼（前台）

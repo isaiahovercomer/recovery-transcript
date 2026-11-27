@@ -11,6 +11,7 @@ import { dfnRun, dfnSupported } from './dfn.js';
 import { coreClean, coreCorrect, corePara, applyCorrections, setStage, finishRaw } from './stages-core.js';
 import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, parseRefs, findHymn,
   splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny, cleanupVerseArtifacts } from './text.js';
+import { finiteDuration, isWebm, readWebmDuration } from './rec-file.js';
 
 export const STAGES = [
   { id: 'raw', name: '逐字辨識', desc: '語音轉文字（原樣保留）' },
@@ -38,18 +39,26 @@ export function applySpeakers(p, text) {
 }
 
 /* ---------- 讀取長度（不需解碼整個檔案） ---------- */
-export function audioDuration(file) {
+export async function audioDuration(file) {
+  if (file && isWebm(file)) {
+    try {
+      const n = Math.min(file.size || 0, 1 << 18);
+      const head = file.slice ? file.slice(0, n || 0) : file;
+      const d = readWebmDuration(new Uint8Array(await head.arrayBuffer()));
+      if (d) return d;
+    } catch {}
+  }
   return new Promise(res => {
     const a = document.createElement('audio'); a.preload = 'metadata';
     const url = URL.createObjectURL(file);
     let fin = false;
-    const end = d => { if (fin) return; fin = true; clearTimeout(t); a.removeAttribute('src'); try { a.load(); } catch {} URL.revokeObjectURL(url); res(isFinite(d) && d > 0 ? d : 0); };
+    const end = d => { if (fin) return; fin = true; clearTimeout(t); a.removeAttribute('src'); try { a.load(); } catch {} URL.revokeObjectURL(url); res(finiteDuration(d)); };
     const t = setTimeout(() => end(0), 10000);
     a.onloadedmetadata = () => {
-      if (isFinite(a.duration) && a.duration > 0) return end(a.duration);
+      if (finiteDuration(a.duration)) return end(a.duration);
       // 網頁錄的 webm 檔頭沒寫長度（Infinity）：跳到最後面，瀏覽器就會算出真正長度
-      a.ondurationchange = () => { if (isFinite(a.duration) && a.duration > 0) end(a.duration); };
-      a.ontimeupdate = () => { if (isFinite(a.duration) && a.duration > 0) end(a.duration); };
+      a.ondurationchange = () => { if (finiteDuration(a.duration)) end(a.duration); };
+      a.ontimeupdate = () => { if (finiteDuration(a.duration)) end(a.duration); };
       try { a.currentTime = 1e101; } catch { end(0); }
     };
     a.onerror = () => end(0);
@@ -95,7 +104,7 @@ export async function ffmpeg(onLog) {
 export const dfnKey = f => [f._recKey || f.lastModified || 0, f.name, f.size].join('|');
 export async function prepareAudio(p, file, { compress = true, enhance = true, onProgress = () => {} } = {}) {
   const s = settings.get();
-  let duration = (await audioDuration(file)) || file._duration || 0; // 網頁錄的 webm 讀不到長度，用錄音時間
+  let duration = finiteDuration(await audioDuration(file)) || finiteDuration(file._duration);
   const chunkSec = Math.max(5, s.chunkMin) * 60;
   p.stages = {}; p.corrections = []; p.quotes = []; p.translation = null; p.analysis = null;
   for (const k of p.blobKeys || []) await blobs.remove(k);
@@ -145,8 +154,10 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
     } finally { try { await ff.unmount('/in'); } catch {} }
     // 原檔讀不到長度：壓好的 Opus 檔一定讀得到，用它的長度切段（不然整段會變成一段、長度變負的）
     if (!duration) {
-      try { const pd = await ff.readFile('/proc.ogg'); duration = await audioDuration(new Blob([pd.buffer], { type: 'audio/ogg' })); } catch {}
+      try { const pd = await ff.readFile('/proc.ogg'); duration = finiteDuration(await audioDuration(new Blob([pd.buffer], { type: 'audio/ogg' }))); } catch {}
     }
+    if (!duration) duration = finiteDuration(file._duration);
+    if (!duration) throw new Error('讀不到錄音的實際長度，請再按一次「處理這段錄音」。');
     // 3. 找語句之間的停頓，切在停頓中間
     phase = [0.8, 0.95, '找語句停頓處'];
     const sil = await detectSilences(ff, '/proc.ogg');
@@ -174,6 +185,7 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
       cutInfo: cuts.map(c => c.overlap ? `${fmtTime(c.at)} 硬切（前後重疊 3 秒）` : `${fmtTime(c.at)} 停頓 ${c.pause.toFixed(1)} 秒處`) };
   } else {
     // 不壓縮：整檔上傳一次，之後依時間區段聽寫（僅適用 Gemini 聽寫引擎）
+    if (!duration) throw new Error('讀不到錄音的實際長度，請再按一次「處理這段錄音」。');
     const n = Math.max(1, Math.ceil((duration || chunkSec) / chunkSec));
     p.audio = { name: file.name, size: file.size, duration, mode: 'whole', whole: null,
       chunks: Array.from({ length: n }, (_, i) => ({ i, start: i * chunkSec, dur: Math.min(chunkSec, (duration || n * chunkSec) - i * chunkSec) })) };

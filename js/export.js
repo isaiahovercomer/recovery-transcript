@@ -3,6 +3,7 @@ import { blocksToText, blocksToHtml, suppliedBlocks } from './doc.js';
 import { settings } from './store.js';
 import { toast, withBusy } from './ui.js';
 import { publishBlocks } from './publish.js';
+import { safeFileStem } from './filenames.js';
 
 function loadScript(src) {
   return new Promise((res, rej) => {
@@ -18,7 +19,7 @@ function download(blob, filename) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
-const safe = s => (s || '未命名').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80);
+const safe = s => safeFileStem(s, '未命名', 80);
 
 export function exportTxt(blocks, name) {
   download(new Blob(['﻿' + blocksToText(blocks)], { type: 'text/plain;charset=utf-8' }), safe(name) + '.txt');

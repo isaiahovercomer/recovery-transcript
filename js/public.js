@@ -3,6 +3,7 @@ import { h, toast, loadingEl } from './ui.js';
 import { API } from './auth.js';
 import { blocksToHtml, blocksToText } from './doc.js';
 import { mountOutlineNav } from './outline-nav.js';
+import { exportBasename, withExt } from './filenames.js';
 
 const HEX = /^#[0-9a-fA-F]{3,8}$/;
 const RGBA = /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(?:,\s*(?:0|1|0?\.\d+))?\s*\)$/;
@@ -122,7 +123,7 @@ export async function viewPublicRead(el, id, { standalone = false } = {}) {
       h('h1.reader-title', null, page.title || '未命名')),
     h('div.reader-tools.xbar', null,
       h('div.xgrp.xgrp-file', null,
-        h('button.xbtn.xbtn-file', { type: 'button', onclick: () => { downloadText(page.title, blocks); toast('已產生文字檔，開始下載'); } }, '下載文字'),
+        h('button.xbtn.xbtn-file', { type: 'button', onclick: () => { downloadText(page, blocks); toast('已產生文字檔，開始下載'); } }, '下載文字'),
         h('button.xbtn.xbtn-file', { type: 'button', onclick: () => { toast('正在開啟列印視窗：可選「另存為 PDF」'); setTimeout(() => window.print(), 80); } }, '列印')),
       h('div.xgrp.xgrp-send', null,
         h('button.xbtn.xbtn-send', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(link); toast('已複製連結'); } catch { toast('無法複製，請自行選取連結', 'err'); } } }, '複製連結'),
@@ -134,11 +135,13 @@ export async function viewPublicRead(el, id, { standalone = false } = {}) {
   mountOutlineNav(article, { blocks, root: el });
 }
 
-function downloadText(title, blocks) {
+function downloadText(page, blocks) {
   const blob = new Blob(['\uFEFF' + blocksToText(blocks)], { type: 'text/plain;charset=utf-8' });
+  const kind = page && page.kind === 'minutes' ? 'minutes' : 'transcript';
+  const stem = exportBasename({ name: page && page.title, type: kind === 'minutes' ? 'meeting' : 'message' }, kind);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = (title || '未命名').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80) + '.txt';
+  a.download = withExt(stem, 'txt');
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }

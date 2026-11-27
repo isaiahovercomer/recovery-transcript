@@ -3,8 +3,10 @@
 // 切到別的 App 時盡量繼續錄；被系統中斷就記下缺口，回到畫面時自動接續。
 import { h, toast, modal, spinner } from './ui.js';
 import { blobs } from './store.js';
-import { ffmpeg } from './audio.js';
+import { ffmpeg, audioDuration } from './audio.js';
 import { fmtTime } from './text.js';
+import { finiteDuration, isWebm, patchWebmDuration, readWebmDuration, joinSlices } from './rec-file.js';
+import { exportBasename, withExt } from './filenames.js';
 
 const META = 'rt-rec';
 const SLICE = 5000;
@@ -33,10 +35,10 @@ const extOf = m => (m || '').includes('mp4') ? 'm4a' : (m || '').includes('ogg')
 const elapsed = () => (st ? st.acc + (st.paused || !st.t0 ? 0 : (Date.now() - st.t0) / 1000) : 0);
 
 /** 開始錄音；onStop(file, meta) 在錄完、接好檔案後呼叫 */
-export async function startRecording({ pid, name, onStop }) {
+export async function startRecording({ pid, name, type, date, onStop }) {
   if (st) { toast('已經在錄音中'); return false; }
   if (!supported()) { await modal('這個瀏覽器不能錄音', '請改用 Chrome（Android、電腦）或 Safari（iPhone）開本網站。'); return false; }
-  st = { m: { pid, name, parts: [], acc: 0, gaps: [], startedAt: Date.now() }, acc: 0, t0: 0, paused: false, onStop, chain: Promise.resolve() };
+  st = { m: { pid, name, type, date, parts: [], acc: 0, gaps: [], startedAt: Date.now() }, acc: 0, t0: 0, paused: false, onStop, chain: Promise.resolve() };
   // 瀏覽器正在跳出「允許使用麥克風」的詢問時，畫面上要有說明（不然像沒按到）
   const askT = setTimeout(() => toast('正在開啟麥克風…若瀏覽器跳出詢問，請按「允許」'), 900);
   try { await openPart(); clearTimeout(askT); }
@@ -120,12 +122,18 @@ export async function stopRecording() {
   try { if (st.rec && st.rec.state !== 'inactive') st.rec.stop(); } catch {}
   await st.stopped; await st.chain;
   const s = st;
-  s.m.acc = dur; saveMeta(s.m);
-  cleanup();
+  s.m.acc = finiteDuration(dur) || finiteDuration(s.m.acc);
+  saveMeta(s.m);
+  // 先關麥克風與計時，整理進度列還留著，等封裝完成再收掉
+  try { s.stream && s.stream.getTracks().forEach(t => t.stop()); } catch {}
+  closeMeter();
+  clearInterval(s.tick);
   try {
-    const file = await assemble(s.m);
+    const file = await assemble(s.m, msg => renderBar(msg || '整理錄音中…'));
+    cleanup();
     s.onStop && await s.onStop(file, s.m);
   } catch (e) {
+    cleanup();
     console.error(e);
     await modal('錄音整理失敗', '錄音還留在這台裝置上，回首頁可以再試一次。\n' + e.message);
   }
@@ -150,13 +158,67 @@ function cleanup() {
 }
 function warnUnload(e) { e.preventDefault(); e.returnValue = ''; }
 
-/** 把存好的小塊接成一個檔；中途被中斷過（多段）就用 ffmpeg 接起來。原始錄音另存一份，可下載。 */
+/** 把 MediaRecorder／多段錄音封裝成可完整播放、可跳轉、帶正確長度的單檔。 */
+async function remuxComplete(blob, duration, onLog) {
+  const known = finiteDuration(duration);
+  const inExt = extOf(blob.type) || (isWebm(blob) ? 'webm' : 'dat');
+  const fallback = async () => {
+    if (isWebm(blob) && known) {
+      try {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        const patched = patchWebmDuration(bytes, known);
+        if (patched) {
+          return { blob: new Blob([patched], { type: blob.type || 'audio/webm' }), type: blob.type || 'audio/webm', ext: 'webm', duration: known };
+        }
+      } catch {}
+    }
+    return { blob, type: blob.type, ext: inExt, duration: known };
+  };
+  try {
+    onLog('正在把錄音封裝成可完整播放的單檔…');
+    const ff = await ffmpeg(onLog);
+    const inName = `/rin.${inExt}`;
+    await ff.writeFile(inName, new Uint8Array(await blob.arrayBuffer()));
+    const tryOut = async (args, outName, type, ext) => {
+      const code = await ff.exec(['-i', inName, ...args, '-y', outName]);
+      if (code !== 0) return null;
+      const d = await ff.readFile(outName);
+      try { await ff.deleteFile(outName); } catch {}
+      return { blob: new Blob([d.buffer], { type }), type, ext };
+    };
+    // 優先把 Opus/WebM 改裝進 Ogg（保留原音、帶長度、可跳轉）；不行再重編碼
+    let out = null;
+    if (inExt === 'webm' || inExt === 'ogg') out = await tryOut(['-c', 'copy'], '/rout.ogg', 'audio/ogg', 'ogg');
+    if (!out && inExt === 'm4a') out = await tryOut(['-c', 'copy', '-movflags', '+faststart'], '/rout.m4a', 'audio/mp4', 'm4a');
+    if (!out) out = await tryOut(['-ac', '1', '-c:a', 'libopus', '-b:a', '64k'], '/rout.ogg', 'audio/ogg', 'ogg');
+    try { await ff.deleteFile(inName); } catch {}
+    if (!out) throw new Error('封裝失敗');
+    let dur = finiteDuration(await audioDuration(out.blob)) || known;
+    if (!dur && isWebm(out.blob) && known) {
+      const bytes = new Uint8Array(await out.blob.arrayBuffer());
+      const patched = patchWebmDuration(bytes, known);
+      if (patched) {
+        out = { blob: new Blob([patched], { type: out.type }), type: out.type, ext: out.ext };
+        dur = known;
+      }
+    }
+    return { ...out, duration: dur || known };
+  } catch (e) {
+    console.warn('錄音封裝改走長度修補', e);
+    onLog('完整封裝暫時沒成功，改寫入長度資訊…');
+    return fallback();
+  }
+}
+
+/** 把存好的小塊接成一個檔；中途被中斷過（多段）就用 ffmpeg 接起來。封裝後另存一份可完整下載的單檔。 */
 export async function assemble(m, onLog = () => {}) {
   const parts = [];
   for (let pi = 0; pi < m.parts.length; pi++) {
+    const typ = (m.parts[pi].mime || 'audio/webm').split(';')[0];
     const bl = [];
     for (let k = 0; k < m.parts[pi].n; k++) { const b = await blobs.get(chunkKey(m.pid, pi, k)); if (b) bl.push(b); }
-    if (bl.length) parts.push({ blob: new Blob(bl, { type: (m.parts[pi].mime || 'audio/webm').split(';')[0] }), ext: extOf(m.parts[pi].mime) });
+    const joined = joinSlices(bl, typ);
+    if (joined) parts.push({ blob: joined, ext: extOf(m.parts[pi].mime) });
   }
   if (!parts.length) throw new Error('沒有錄到聲音');
   let blob, ext;
@@ -174,13 +236,15 @@ export async function assemble(m, onLog = () => {}) {
     for (const n of [...names, '/rjoin.ogg']) { try { await ff.deleteFile(n); } catch {} }
     blob = new Blob([d.buffer], { type: 'audio/ogg' }); ext = 'ogg';
   }
+  const packed = await remuxComplete(blob, m.acc, onLog);
+  blob = packed.blob; ext = packed.ext || ext;
+  const duration = finiteDuration(packed.duration) || finiteDuration(m.acc);
   const key = `rec:${m.pid}:raw`;
   await blobs.put(key, blob);
   for (let pi = 0; pi < m.parts.length; pi++) for (let k = 0; k < m.parts[pi].n; k++) await blobs.remove(chunkKey(m.pid, pi, k));
   saveMeta(null); notify();
-  const safe = (m.name || '錄音').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
-  const file = new File([blob], `${safe}.${ext}`, { type: blob.type });
-  file._duration = m.acc; file._recKey = key;
+  const file = new File([blob], withExt(exportBasename(m, 'recording'), ext), { type: packed.type || blob.type });
+  file._duration = duration; file._recKey = key;
   return file;
 }
 

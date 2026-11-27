@@ -294,3 +294,24 @@ export function fileToBase64(file) {
 
 /** 今天（本機時區）YYYY-MM-DD；toISOString 是國際標準時間，台灣半夜會變成前一天 */
 export const todayLocal = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+
+/** 文字框旁不搶眼的「清空」鈕：沒有內容時隱藏；內容較長會先確認。setValue 可為 async。 */
+export function clearTextBtn({ getValue, setValue, confirmTitle = '清空這段文字？', confirmBody = '清空後需要重新產生或自行貼上。', minConfirm = 80 } = {}) {
+  const sync = () => {
+    const has = !!(getValue && String(getValue() || '').trim());
+    btn.hidden = !has;
+    btn.disabled = !has;
+  };
+  const btn = h('button.btn.sm.quiet.clear-field', { type: 'button', title: '清空這段文字', onclick: async ev => {
+    const cur = String((getValue && getValue()) || '');
+    if (!cur.trim()) { sync(); toast('這裏已經是空的'); return; }
+    if ([...cur.trim()].length >= minConfirm && !await confirmBox(confirmTitle, confirmBody, '清空')) return;
+    await setValue('');
+    sync();
+    toast('已清空');
+  } }, '清空');
+  btn.sync = sync;
+  sync();
+  return btn;
+}
+
