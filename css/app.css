@@ -417,3 +417,7 @@ body:has(.recbar) { padding-bottom: 120px; }
 .photogrid .inp { padding: 6px 8px; font-size: 14px; }
 .photogrid .row { gap: 4px; justify-content: space-between; }
 .photo-note { margin: 6px 0 0; padding: 8px 10px; border-left: 3px solid var(--gold); background: var(--bg2); border-radius: 6px; font-size: 14px; }
+
+/* 後台「前往」捲到使用者清單時閃一下 */
+.flash { animation: flashcard 1.6s ease; }
+@keyframes flashcard { 0%, 60% { box-shadow: 0 0 0 4px var(--gold); } 100% { box-shadow: none; } }

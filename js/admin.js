@@ -40,7 +40,7 @@ function render() {
   else el.append(
     h('h1.pagetitle', null, '管理後台'),
     h('p.hint', null, '這裏的金鑰與模型會套用到所有使用者；前台不需要貼金鑰、也不能選模型。金鑰加密存在後端，這頁只顯示末 4 碼。'),
-    ...(pending ? [h('div.notice.warn', null, `有 ${pending} 位使用者等待核准。`, h('a', { href: '#users' }, '前往 →'))] : []),
+    ...(pending ? [h('div.notice.warn', null, `有 ${pending} 位使用者等待核准。`, h('a', { href: '#settings', onclick: e => { e.preventDefault(); const u = document.getElementById('users'); if (u) { u.scrollIntoView({ behavior: 'smooth', block: 'start' }); u.classList.add('flash'); setTimeout(() => u.classList.remove('flash'), 1600); } } }, '前往 →'))] : []),
     keysCard(), quotaCard(), modelsCard(), vocabCard(), notifyCard(), usersCard(), pricesCard());
   document.getElementById('ver').textContent = `前台 v${APP_VERSION}・後台 v${ADMIN_VERSION}・伺服器 v${S.version}`;
 }
@@ -347,7 +347,7 @@ function usersCard() {
   const me = currentUser();
   return h('div.card#users', null, h('h2.sec.m0', null, `使用者（${S.users.length}）`),
     h('p.hint', null, '新使用者用 Google 或 LINE 登入後會出現在這裏，按「核准」才能使用。同一個人綁定兩種登入方式只算一個人。'),
-    S.users.length ? h('div.ulist', null, S.users.map(u => {
+    S.users.length ? h('div.ulist', null, [...S.users].sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1)).map(u => { // 等待核准的排最前面
       const note = h('input.inp.sm', { value: u.note || '', placeholder: '備註（例：哪個會所）' });
       note.onchange = () => post('/admin/user', { id: u.id, note: note.value });
       const chip = { approved: h('span.chip.ok', null, '已核准'), pending: h('span.chip.warn', null, '等待核准'), disabled: h('span.chip', null, '已停用') }[u.status];
