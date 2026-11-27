@@ -1,3 +1,21 @@
+# 交接報告（2026-11-27，前台 0.23.4／後端 1.7.0）
+
+**前台 v0.23.4、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/src`，也未部署 Worker）；GitHub Pages 由 `main` 自動發佈。
+
+## 0.23.4 這一版改了甚麼（前台）
+
+緊急修正 v0.23.3 上線後「讀不到網頁／一直載入中」。根因不是伺服器掛掉（頁面 HTTP 200、`version.json` 已是 0.23.3、Worker `/health` 仍 1.7.0），而是 `js/app.js` 從 `js/rec-file.js` 匯入了不存在的 `audioDuration`（該函式其實在 `js/audio.js`）。瀏覽器載入 ES module 失敗後，主程式不會執行，畫面永遠停在「載入中…」。`node --check` 不會檢查 named import 是否真的有對應 export。
+
+這次的修正：
+
+- 改從 `js/audio.js` 匯入 `audioDuration`。
+- 新增 `worker/test/module-exports.test.mjs`，靜態檢查所有 `js/*.js` 的 named import 都有真實 export，並加回歸測試防止再從 `rec-file.js` 誤匯入。
+- Service Worker：HTML 與 `version.json` 改為網路優先（離線再退回快取），換版 `activate` 後會接管分頁並導向一次，讓已經卡在載入中的舊分頁能自動拿到新殼。頁面內也加了小段腳本：若已有舊的 Service Worker，換版接管後會自動重新整理。
+
+相關檔案：`js/app.js`、`sw.js`、`index.html`、`page.html`。Worker 維持 1.7.0。
+
+---
+
 # 交接報告（2026-11-27，前台 0.23.3／後端 1.7.0）
 
 **前台 v0.23.3、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/src`，也未部署 Worker）；GitHub Pages 由 `main` 自動發佈。

@@ -12,6 +12,21 @@
 <link rel="stylesheet" href="css/app.css">
 <script src="vendor/opencc.js" defer></script>
 <script type="module" src="js/page.js"></script>
+
+<script>
+/* 主程式若載入失敗，仍能在 Service Worker 換版接管後自動重新整理，不會一直卡在「載入中…」。首次安裝不會觸發。 */
+if ('serviceWorker' in navigator) {
+  if (navigator.serviceWorker.controller) {
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (reloading) return;
+      reloading = true;
+      location.reload();
+    });
+  }
+  navigator.serviceWorker.register('sw.js').catch(function () {});
+}
+</script>
 </head>
 <body class="reader">
 <div class="watermark" aria-hidden="true"></div>
@@ -26,7 +41,7 @@
 <footer class="foot">
   <span>主恢復信息逐字稿與會議記錄生成器</span>
   <span>・<a href="index.html#/pages"><span class="nav-full">公開信息與記錄</span><span class="nav-short">公開</span></a></span>
-  <span class="ver">版本 <b id="ver">v0.23.3</b></span>
+  <span class="ver">版本 <b id="ver">v0.23.4</b></span>
 </footer>
 </body>
 </html>
