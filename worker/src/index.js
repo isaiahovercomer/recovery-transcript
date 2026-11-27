@@ -7,9 +7,10 @@ import { encrypt, decrypt, getSetting, setSetting } from './secrets.js';
 import { handleMeetings, handleAdminMeetings, cleanupUploads } from './meetings.js';
 import { handlePublicPages, handlePageWrite, handleAdminPages } from './pages.js';
 import { handleIngest } from './ingest.js';
+import { handleJobs, sweepJobs, makeJobRunner } from './jobs.js';
 import { notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.3.0';
+export const VERSION = '1.4.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -405,6 +406,16 @@ export async function handle(req, env, ctx) {
     return err('找不到', 404);
   }
 
+  /* 背景 AI 工作（綱要辨識）：先交辦、後端慢慢做，前台斷線也不影響 */
+  if (path === '/jobs' || path.startsWith('/jobs/')) {
+    if (user.status !== 'approved') return err(user.status === 'disabled' ? '你的帳號已被停用' : '等待管理者核准後才能使用', 403, { code: user.status });
+    if (path === '/jobs' && req.method === 'POST') {
+      const c = await getConfig(env);
+      if (c.cap > 0 && await monthCost(env) >= c.cap) return err('本月的總額度已用完，請聯絡管理者。', 402, { code: 'quota' });
+    }
+    return handleJobs(env, req, user, path);
+  }
+
   /* API 轉送：只有核准的使用者，且未超過全體月上限 */
   const isProxy = path.startsWith('/gemini/') || path === '/gupload' || path.startsWith('/groq/') || path.startsWith('/claude/');
   if (!isProxy) return err('找不到', 404);
@@ -426,10 +437,16 @@ export default {
     for (const [k, v] of Object.entries(cors(env, req))) h.set(k, v);
     return new Response(res.body, { status: res.status, headers: h });
   },
-  // 每天清掉過期的登入，並中止超過兩天的未完成上傳
-  async scheduled(_e, env) {
+  // 每 10 分鐘：叫醒排隊或卡住的背景工作；每天一次：清掉過期的登入，並中止超過兩天的未完成上傳
+  async scheduled(e, env) {
+    try { await sweepJobs(env); }
+    catch (x) { console.log(JSON.stringify({ level: 'error', event: 'sweep_jobs', error: String(x && x.message || x) })); }
+    if (e && e.cron && e.cron !== '17 19 * * *') return;
     await env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now()).run();
     try { await cleanupUploads(env); }
-    catch (e) { console.log(JSON.stringify({ level: 'error', event: 'cleanup_uploads', error: String(e && e.message || e) })); }
+    catch (x) { console.log(JSON.stringify({ level: 'error', event: 'cleanup_uploads', error: String(x && x.message || x) })); }
   },
 };
+
+/** 背景工作的 Durable Object（綱要辨識在這裏跑，不受前台連線影響） */
+export const JobRunner = makeJobRunner({ getKey, record, getConfig, monthCost });

@@ -421,3 +421,10 @@ body:has(.recbar) { padding-bottom: 120px; }
 /* 後台「前往」捲到使用者清單時閃一下 */
 .flash { animation: flashcard 1.6s ease; }
 @keyframes flashcard { 0%, 60% { box-shadow: 0 0 0 4px var(--gold); } 100% { box-shadow: none; } }
+
+/* 背景辨識狀態 */
+.jobbox { margin: 10px 0; padding: 12px 14px; border-radius: 12px; background: var(--bg2); border-left: 4px solid var(--gold); display: grid; gap: 6px; }
+.jobbox .jobmsg { font-weight: 600; }
+.jobbox .jobmsg.err { color: #A3342B; }
+.jobbox .jobmsg.warn { color: #8a5a00; }
+.jobbox .hint { font-size: 13px; }

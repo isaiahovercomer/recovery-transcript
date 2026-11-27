@@ -1,7 +1,8 @@
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
 import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, busyStart, busyEnd, fmtBytes, fileToBase64 } from './ui.js';
 import { settings, projects, blobs } from './store.js';
-import { generateJSON, uploadFile } from './gemini.js';
+import { generateJSON, uploadFile, buildBody, parseJSONLoose } from './gemini.js';
+import { submitJob, getJob, retryJob, deleteJob, jobText } from './jobs.js';
 import { P } from './prompts.js';
 import { outlineToMarkup, blocksToHtml, parseTranscript, minutesBlocks, HL } from './doc.js';
 import { exportBar } from './export.js';
@@ -377,6 +378,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
 
   async function addFiles(files) {
     if (!files.length) return;
+    if (o.job) { toast('上一次的辨識還在後端進行中，請等它完成或按「取消」', 'err'); return; }
     files.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }));
     const bad = files.filter(f => !(isPdf(f) || isDocx(f) || isTxt(f) || OUTLINE_IMG.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name)));
     if (bad.length) { toast('不支援的檔案：' + bad.map(f => f.name).join('、') + '（可用 PDF、Word .docx、文字檔、照片；舊版 .doc 請另存成 .docx 或 PDF）', 'err'); files = files.filter(f => !bad.includes(f)); }
@@ -385,55 +387,118 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     const ai = files.filter(f => !local.includes(f));
     if (ai.length && !await canRun()) return;
     const pr = progress(prog); await busyStart();
+    let md = '', warn = '';
     try {
-      let md = '', lang = o.lang || 'zh', warn = '';
       for (const f of local) {
         pr.set(0.05, `讀取 ${f.name}`);
         if (isTxt(f)) md += (md ? '\n\n' : '') + (await f.text()).trim();
         else { const r = await docxText(f); md += (md ? '\n\n' : '') + r.text; if (r.numbered > 3) warn = '（這份 Word 用了自動編號，壹、一、1 等編號可能讀不到，請檢查）'; }
       }
       if (local.length) md = normalizeChinese(md, { wording: false });
-      if (ai.length) {
-        const parts = []; let total = 0;
-        for (const f of ai) total += f.size;
-        for (const [k, f] of ai.entries()) {
-          pr.set(0.1 + k / ai.length * 0.4, `讀取 ${f.name}`);
-          if (total > 14 * 1048576) parts.push({ file: await uploadFile(f, { name: f.name }) });
-          else parts.push({ inline: { mime: f.type || (isPdf(f) ? 'application/pdf' : 'image/jpeg'), data: await fileToBase64(f) } });
-        }
-        pr.set(0.6, '辨識中…（一頁約 10～30 秒）');
-        const { data } = await generateJSON([...parts, { text: '請辨識這份綱要。' }], { system: P.ocr, model: settings.get().models.ocr, thinking: 'medium' });
-        let got = outlineToMarkup(data);
-        if (data.lang !== 'en') got = normalizeChinese(got, { wording: false });
-        lang = data.lang || 'zh';
-        const pieces = standalone ? null : (piecesFromOutline(data) || splitMessages(got));
-        if (pieces && pieces.length > 1) {
-          const choice = await modal('這份檔案有多篇信息', h('div', null,
-            h('p', null, `偵測到 ${pieces.length} 篇。可以一鍵建立成多場聚會，並沿用這場的公開或私密設定。`),
-            ...pieces.map(x => h('p', null, h('b', null, x.title || '未命名信息'), `　${x.chars} 字`))),
-          [['取消', null], ['全部留在這場', 'one'], ['一鍵建立多個聚會', 'many', 'primary']]);
-          if (choice === 'many') {
-            const made = await createProjectsFromPieces(pieces, { current: host, target: 'outline' });
-            toast('已依各篇建立 ' + made.length + ' 場聚會');
-            location.hash = '#/';
-            return;
-          }
-          if (choice !== 'one') return;
-        }
-        md += (md ? '\n\n' : '') + got;
+      if (!ai.length) { pr.remove(); await finishOutline(md, o.lang || 'zh', '已讀取，請檢查一次' + warn); return; }
+      // 1. 先把檔案上傳（存在 Gemini 48 小時）
+      const parts = [];
+      for (const [k, f] of ai.entries()) {
+        parts.push({ file: await uploadFile(f, { name: f.name, mime: f.type || (isPdf(f) ? 'application/pdf' : 'image/jpeg'),
+          onProgress: v => pr.set((k + v) / ai.length * 0.9, `上傳 ${k + 1}/${ai.length}：${f.name}（${Math.round(v * 100)}%）`) }) });
       }
-      if (o.text.trim() && !await confirmBox('取代現有綱要？', '已經有綱要文字。要用這次的結果取代嗎？（取消＝接在後面）', '取代')) md = o.text.trim() + '\n\n' + md;
-      o.text = md; o.lang = lang; await doSave();
-      ta.value = md; await refresh();
-      pr.done((ai.length ? '辨識完成，請檢查一次' : '已讀取，請檢查一次') + warn);
+      // 2. 交給後端在背景辨識（斷線、關掉頁面都不影響）
+      pr.set(0.95, '交給後端辨識…');
+      const model = settings.get().models.ocr;
+      const body = buildBody([...parts, { text: '請辨識這份綱要。' }], { system: P.ocr, model, thinking: 'medium', json: true });
+      const { id } = await submitJob({ kind: 'ocr', model, body, label: (host.name || '綱要') + '：' + ai.map(f => f.name).join('、').slice(0, 120) });
+      o.job = { id, at: Date.now(), names: ai.map(f => f.name), local: md, warn };
+      await doSave();
+      pr.remove();
       if (share) {
         const imgs = ai.filter(f => !isPdf(f));
         for (const f of imgs) { try { await share(f); } catch (e) { toast('分享照片失敗：' + e.message, 'err'); } }
         if (imgs.length) toast('照片已分享給一起配搭的人');
       }
-    } catch (e) { pr.fail(e.message); }
+    } catch (e) { pr.fail(e.message); return; }
     finally { busyEnd(); }
+    followJob();
   }
+
+  /* ---- 背景辨識的狀態：可離開頁面，回來自動接著顯示 ---- */
+  let following = false;
+  async function followJob() {
+    if (following || !o.job) return;
+    following = true;
+    const job = o.job;
+    const msg = h('div.jobmsg'); const det = h('div.hint');
+    const btns = h('div.row.wrap');
+    const box = h('div.jobbox', null, h('b', null, '📤 綱要辨識（在後端進行）'), msg, det, btns);
+    prog.replaceChildren(box);
+    let stop = false, wait = 3000, last = null;
+    const paint = (j, note) => {
+      last = j || last;
+      msg.textContent = note || (last ? jobText(last) : '查詢中…');
+      msg.className = 'jobmsg' + (last && last.status === 'error' ? ' err' : last && last.status === 'stalled' ? ' warn' : '');
+      det.textContent = `檔案：${job.names.join('、')}　交辦時間：${new Date(job.at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}　已上傳到後端，可以離開這頁或關掉螢幕，回來會自動接著顯示結果。`;
+      const bad = last && (last.status === 'error' || last.status === 'stalled');
+      btns.replaceChildren(
+        h('button.btn.sm', { type: 'button', onclick: () => { wait = 3000; tick(true); } }, '🔄 重新檢查狀態'),
+        h('button.btn.sm' + (bad ? '.primary' : ''), { type: 'button', onclick: async () => {
+          if (!bad && !await confirmBox('重新辨識？', '後端會從頭再辨識一次（已上傳的檔案不用重傳）。', '重新辨識')) return;
+          try { paint(await retryJob(job.id)); wait = 3000; stop = false; following = true; tick(); } catch (e) { toast(e.message, 'err'); }
+        } }, '↻ 重新辨識'),
+        h('button.btn.sm', { type: 'button', onclick: async () => {
+          if (!await confirmBox('取消這次辨識？', '後端的工作會刪除；要辨識請重新上傳。', '取消辨識')) return;
+          stop = true; deleteJob(job.id); o.job = null; await doSave(); prog.replaceChildren(); following = false;
+        } }, '✕ 取消'));
+    };
+    let timer = null;
+    async function tick(manual) {
+      clearTimeout(timer);
+      if (stop) return;
+      if (!box.isConnected) { following = false; return; } // 離開頁面就停；回來會重新開始
+      try {
+        const j = await getJob(job.id);
+        paint(j);
+        if (j.status === 'done') { stop = true; following = false; await onDone(j); return; }
+        wait = j.status === 'running' || j.status === 'queued' ? 3000 : 15000;
+      } catch (e) {
+        if (e.status === 404) { stop = true; following = false; o.job = null; await doSave(); paint(null, '找不到這次的辨識工作（可能已超過 7 天被清除），請重新上傳。'); btns.replaceChildren(); return; }
+        paint(null, (e.network ? '連線不穩，' : e.message + '，') + `${Math.round(wait / 1000)} 秒後再查一次…（後端仍在辨識）`);
+        wait = Math.min(30000, wait * 1.6);
+      }
+      if (manual) toast('已更新狀態');
+      timer = setTimeout(tick, wait);
+    }
+    paint(null); tick();
+    async function onDone(j) {
+      let data;
+      try { data = parseJSONLoose(j.result); }
+      catch (e) { stop = true; following = false; last = { ...j, status: 'error' }; paint(last, '辨識結果無法解析，請按「↻ 重新辨識」（' + e.message.slice(0, 80) + '）'); return; }
+      let got = outlineToMarkup(data);
+      if (data.lang !== 'en') got = normalizeChinese(got, { wording: false });
+      const lang = data.lang || 'zh';
+      const pieces = standalone ? null : (piecesFromOutline(data) || splitMessages(got));
+      o.job = null; await doSave(); deleteJob(job.id); prog.replaceChildren();
+      if (pieces && pieces.length > 1) {
+        const choice = await modal('這份檔案有多篇信息', h('div', null,
+          h('p', null, `偵測到 ${pieces.length} 篇。可以一鍵建立成多場聚會，並沿用這場的公開或私密設定。`),
+          ...pieces.map(x => h('p', null, h('b', null, x.title || '未命名信息'), `　${x.chars} 字`))),
+        [['全部留在這場', 'one'], ['一鍵建立多個聚會', 'many', 'primary']]);
+        if (choice === 'many') {
+          const made = await createProjectsFromPieces(pieces, { current: host, target: 'outline' });
+          toast('已依各篇建立 ' + made.length + ' 場聚會');
+          location.hash = '#/';
+          return;
+        }
+      }
+      await finishOutline((job.local ? job.local + '\n\n' : '') + got, lang, '辨識完成，請檢查一次' + (job.warn || ''));
+    }
+  }
+  async function finishOutline(md, lang, doneText) {
+    if (o.text.trim() && !await confirmBox('取代現有綱要？', '已經有綱要文字。要用這次的結果取代嗎？（取消＝接在後面）', '取代')) md = o.text.trim() + '\n\n' + md;
+    o.text = md; o.lang = lang; await doSave();
+    ta.value = md; await refresh();
+    const pr = progress(prog); pr.done(doneText);
+  }
+  if (o.job) setTimeout(followJob, 0); // 上次的辨識還沒拿到結果：自動接著查
+
   async function loadOutlineUrl(link) {
     const pr = progress(prog);
     await busyStart();

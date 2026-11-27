@@ -84,9 +84,8 @@ export async function fileAlive(name) {
  * opts: {model, system, json:boolean|schema, search:boolean, temperature, thinking}
  * 回傳 {text, sources:[{title,uri}]}
  */
-export async function generate(parts, opts = {}) {
-  const s = settings.get();
-  const model = opts.model || s.models.analyze;
+/** 組成 generateContent 的請求內容（直接呼叫與背景工作共用） */
+export function buildBody(parts, opts = {}) {
   const body = {
     contents: [{ role: 'user', parts: parts.map(p => p.text != null ? { text: p.text }
       : p.inline ? { inline_data: { mime_type: p.inline.mime, data: p.inline.data } }
@@ -100,6 +99,13 @@ export async function generate(parts, opts = {}) {
   }
   if (opts.thinking) body.generationConfig.thinkingConfig = { thinkingLevel: opts.thinking };
   if (opts.search) body.tools = [{ google_search: {} }];
+  return body;
+}
+
+export async function generate(parts, opts = {}) {
+  const s = settings.get();
+  const model = opts.model || s.models.analyze;
+  const body = buildBody(parts, opts);
   const r = await call(`${BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST', signal: opts.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });

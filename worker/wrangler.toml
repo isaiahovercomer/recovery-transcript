@@ -22,7 +22,16 @@ binding = "FILES"
 bucket_name = "recovery-transcript-files"
 
 [triggers]
-crons = ["17 19 * * *"]
+crons = ["17 19 * * *", "*/10 * * * *"]
+
+# 背景 AI 工作（綱要辨識）：每個工作一個 Durable Object，在 alarm 裏呼叫 Gemini
+[[durable_objects.bindings]]
+name = "JOBS"
+class_name = "JobRunner"
+
+[[migrations]]
+tag = "v1-jobs"
+new_sqlite_classes = ["JobRunner"]
 
 # 密鑰（不放在這裏）：MASTER_KEY（加密金鑰用，wrangler secret put MASTER_KEY）
 # Gemini／Groq／Claude 金鑰由管理後台貼上，加密存在 D1
