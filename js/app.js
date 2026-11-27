@@ -15,10 +15,12 @@ import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, appl
   canServerPipeline, startServerPipeline, pullServerPipeline, stopServerPipeline, quoteBookName, stageNote, audioDuration } from './audio.js';
 import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig } from './merge.js';
 import { mergeHitSummary } from './merge-hits.js';
-import { stepsOf, stepDone, stepUnlocked } from './steps.js';
+import { stepsOf, stepDone, stepUnlocked, resumeStep } from './steps.js';
 import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText,
   mergeSourceLabel, setMergeSource, overridesForMerge,
   markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource, applyPastedTranslation } from './merge-source.js';
+import { hasSavedMerge, savedMergeMatches, savedAlignment, persistMergeResult } from './merge-persist.js';
+import { blocksToMarkup, applyEditedMarkup, persistEditedDoc, editedDocMatches, hasEditedDoc, resolveDocBlocks, transferHighlights } from './doc-edit.js';
 import { inspectTranslation, beginUnitTranslation, translationResumeHint, countFilled, nextTranslateRetryMs, isFatalTranslateError, shouldStopTranslateRetry, translateRetryStatus, waitTranslateGap, TRANSLATE_UNIT_GAP_MS } from './translate-units.js';
 import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
@@ -63,7 +65,7 @@ async function route() {
   if (a === 'p' && b) {
     if (!current || current.id !== b) current = await projects.get(b);
     if (!current) { location.hash = '#/'; return; }
-    return viewProject(c || 'outline');
+    return viewProject(c || resumeStep(current));
   }
   return viewHome();
 }
@@ -239,7 +241,8 @@ function storageHintEl() {
 }
 function projectCard(p) {
   const steps = stepsOf(p);
-  const next = steps.find(st => !stepDone(p, st[0])) || steps[steps.length - 1];
+  const nextId = resumeStep(p);
+  const next = steps.find(st => st[0] === nextId) || steps.find(st => !stepDone(p, st[0])) || steps[steps.length - 1];
   const del = h('button.btn.sm.quiet.pc-del', {
     type: 'button', title: '刪除這場聚會',
     onclick: ev => { ev.preventDefault(); ev.stopPropagation(); deleteProject(p); },
@@ -293,9 +296,73 @@ async function viewProject(tab) {
     h('div.stepnav', null,
       prev ? h('a.btn', { href: `#/p/${p.id}/${prev[0]}` }, '‹ 上一步：' + prev[1]) : h('span'),
       next ? h('a.btn' + (nextReady ? '.primary' : ''), { href: `#/p/${p.id}/${next[0]}`, onclick: goStep(next[0], next[1]) }, '下一步：' + next[1] + ' ›') : h('a.btn', { href: '#/' }, '完成，回到我的聚會')));
+  if (!p.sample && p.lastStep !== tab) { p.lastStep = tab; save(); }
   const body = el.querySelector('.tabbody');
   await ({ audio: b => tabAudio(b, 'audio'), transcript: b => tabAudio(b, 'transcript'), outline: tabOutline, merge: tabMerge, analyze: tabAnalyze, minutes: tabMinutes }[tab])(body);
   if (!p.sample && (tab === 'merge' || tab === 'analyze' || tab === 'minutes')) body.append(attachNote(p));
+}
+
+
+/** 第 4／5 步合併預覽的「編輯／儲存／取消」 */
+function docEditor({ preview, getBlocks, onSave, emptyMsg }) {
+  const bar = h('div.row.wrap.doc-edit-bar');
+  let editing = false, ta = null;
+  const render = () => {
+    if (!editing) bar.replaceChildren(h('button.btn', { type: 'button', onclick: start }, '編輯'));
+    else bar.replaceChildren(
+      h('button.btn.primary', { type: 'button', onclick: ev => save(ev.currentTarget) }, '儲存'),
+      h('button.btn', { type: 'button', onclick: () => cancel() }, '取消'),
+    );
+  };
+  function start() {
+    const blocks = getBlocks() || [];
+    if (!blocks.length) return toast(emptyMsg || '目前沒有可編輯的內容。', 'err');
+    if (editing) cancel();
+    editing = true;
+    ta = h('textarea.doc.paper.narrow.doc-edit', { value: blocksToMarkup(blocks) });
+    preview.hidden = true;
+    preview.after(ta);
+    try { ta.focus(); } catch {}
+    render();
+  }
+  async function save(btn) {
+    if (!ta) return;
+    const blocks = applyEditedMarkup(getBlocks() || [], ta.value);
+    if (!blocks.length) return toast('沒有可儲存的內容。', 'err');
+    await withBusy(btn || bar.querySelector('.primary'), '正在儲存…', async () => {
+      await onSave(blocks);
+    });
+    cancel();
+    toast('已儲存修改');
+  }
+  function cancel() {
+    editing = false;
+    if (ta) { ta.remove(); ta = null; }
+    preview.hidden = false;
+    render();
+  }
+  render();
+  return { el: bar, cancel, isEditing: () => editing };
+}
+
+/** 對齊存檔後即時更新步驟列與「下一步」，不必整頁重載 */
+function refreshStepbar(p, tab) {
+  const steps = stepsOf(p);
+  const k = steps.findIndex(st => st[0] === tab);
+  document.querySelectorAll('ol.stepbar li').forEach((li, n) => {
+    const st = steps[n];
+    if (!st) return;
+    const unlocked = p.sample || stepUnlocked(p, st[0]);
+    li.classList.toggle('done', stepDone(p, st[0]));
+    li.classList.toggle('locked', !unlocked);
+    const num = li.querySelector('.num');
+    if (num) num.textContent = stepDone(p, st[0]) && n !== k ? '✓' : String(n + 1);
+  });
+  const next = steps[k + 1];
+  if (!next) return;
+  const a = document.querySelector(`.stepnav a[href="#/p/${p.id}/${next[0]}"]`);
+  if (!a) return;
+  a.classList.toggle('primary', stepDone(p, tab));
 }
 /** 第 1 步的「黑板與圖表照片」：有照片就展開，沒有就收起來 */
 function photoSection(p) {
@@ -1603,10 +1670,14 @@ function mergeSrcPicker(p, { onChange, compact } = {}) {
   const btn = (src, label) => h('button' + (cur === src ? '.on' : ''), { type: 'button', onclick: async ev => {
     const b = ev.currentTarget;
     if (isBtnBusy(b) || resolvedMergeSource(p, orig) === src && p.mergeSourceManual === src) return;
+    if (hasSavedMerge(p) || p.analysis) {
+      const ok = await confirmBox('切換合併來源？', '切換原稿或翻譯稿後需要重新對齊。第 5 步已有的標註位置可能錯開，建議對齊後再檢查或重新分析。已存的對齊結果在重新對齊前仍會保留。', '切換並重新對齊');
+      if (!ok) return;
+    }
     await withBusy(b, '正在切換…', async () => {
       setMergeSource(p, src);
       await save();
-      toast(src === 'translation' ? '已切換為翻譯稿，可直接開始合併' : '已切換為原稿');
+      toast(src === 'translation' ? '已切換為翻譯稿，請重新對齊' : '已切換為原稿，請重新對齊');
       if (onChange) await onChange();
     });
   } }, label);
@@ -1634,69 +1705,92 @@ async function tabMerge(body) {
   const th = h('input', { type: 'range', min: 50, max: 90, step: 5, value: s.matchThreshold });
   const thv = h('b', null, s.matchThreshold + '%');
   th.oninput = () => thv.textContent = th.value + '%';
-  th.onchange = () => { settings.set({ matchThreshold: +th.value }); if (started) redraw(); };
+  th.onchange = () => { settings.set({ matchThreshold: +th.value }); };
   const report = h('div.report'); const preview = h('div.doc.paper.narrow');
+  const editNotice = h('div');
+  const editBar = docEditor({
+    preview,
+    getBlocks: () => (last && last.blocks) || [],
+    emptyMsg: '目前沒有可編輯的內容，請先完成對齊。',
+    onSave: async blocks => {
+      persistEditedDoc(p, orig(), blocks);
+      if (last) last.blocks = blocks;
+      preview.innerHTML = blocksToHtml(blocks);
+      await save();
+      updateEditNotice();
+    },
+  });
+  const updateEditNotice = () => {
+    if (editedDocMatches(p, orig())) editNotice.replaceChildren(h('div.notice', null, '目前顯示並匯出的是你儲存過的修改。切頁或重整後仍會保留；TXT、Word、PDF、列印與發佈都會用這份內容。'));
+    else if (hasEditedDoc(p)) editNotice.replaceChildren(h('div.notice.warn', null, '先前手動修改的合併稿因重新對齊或來源變更已不再套用。若要保留，請再按「編輯」並儲存。'));
+    else editNotice.replaceChildren();
+  };
   const srcHost = h('div.merge-src-host');
   const mergeProg = h('div');
+  const goRow = h('div.row.wrap.merge-go');
   let last = null;
-  let started = false;
+  const orig = () => fullText(p);
   const hasTrans = hasTranslation(p);
-  const lead = h('p.lead.sm', null, hasTrans
-    ? '請先確認要對齊的是原稿還是翻譯稿，再按「開始對齊」。切換來源會立刻重新對齊。'
-    : '按「開始對齊」把逐字稿放到念到的綱目點之下。對不準的點可按「改起點」。');
-  const startBtn = h('button.btn.primary.merge-start', { type: 'button' }, '開始對齊');
+  const lead = h('p.lead.sm', null, '');
+  const setLeadIdle = () => {
+    if (savedMergeMatches(p, orig())) lead.textContent = `已還原先前的對齊（採用${mergeSourceLabel(p, orig())}）。可直接前往第 5 步標註匯出，或按「重新對齊」。`;
+    else if (hasSavedMerge(p)) lead.textContent = '綱要或合併來源已變更，先前的對齊結果已保留，請按「重新對齊」更新合併稿。';
+    else if (hasTrans) lead.textContent = '請先確認要對齊的是原稿還是翻譯稿，再按「開始對齊」。切換來源後需重新對齊。';
+    else lead.textContent = '按「開始對齊」把逐字稿放到念到的綱目點之下。對不準的點可按「改起點」。';
+  };
+  setLeadIdle();
+  const startBtn = h('button.btn.merge-start', { type: 'button' }, hasSavedMerge(p) ? '重新對齊' : '開始對齊');
+  if (!hasSavedMerge(p)) startBtn.classList.add('primary');
+  const showGo = () => {
+    goRow.replaceChildren(h('a.btn.primary', { href: `#/p/${p.id}/analyze` }, '前往第 5 步標註匯出'));
+  };
+  const hideGo = () => goRow.replaceChildren();
   startBtn.onclick = async ev => {
     if (isBtnBusy(ev.currentTarget)) return;
-    started = true;
-    startBtn.hidden = true;
-    await redraw();
+    if (p.analysis) {
+      const ok = await confirmBox('重新對齊？', '重新對齊會依目前綱要與合併來源再算一次。第 5 步已有的標註位置可能錯開，建議對齊後再檢查或重新分析。', '重新對齊');
+      if (!ok) return;
+    }
+    await withBusy(startBtn, '正在對齊…', () => redraw({ force: true }));
   };
   body.append(
     stepCard('合併綱要與逐字稿', '',
-      lead, srcHost, startBtn, mergeProg,
+      lead, srcHost, startBtn, goRow, mergeProg,
       h('div.row.wrap', null, h('span', null, '比對門檻'), th, thv, h('span.legend', null, sw('#000', '綱要'), sw(s.colors.verse, '經文'), sw(s.colors.transcript, '逐字稿'))),
       h('div.xlabel', null, '匯出合併稿（窄邊界）'), exportBar(() => withPhotos(last ? last.blocks : []), () => exportBasename(p, 'merged'), { narrow: true })),
     h('div.split', null,
       h('div.col.narrowcol', null, h('div.colhead', null, h('b', null, '對齊結果')), report),
-      h('div.col', null, h('div.colhead', null, h('b', null, '合併預覽')), preview)),
+      h('div.col', null, h('div.colhead', null, h('b', null, '合併預覽'), editBar.el), editNotice, preview)),
     helpBox('說明：怎麼對齊',
       h('ul.tl', null,
         h('li', null, '講者念到某點綱目的句子（相似度達門檻，預設 70%），就把目前選用的原稿或翻譯稿，從那一句開始放到該點之下，直到念出下一點。'),
-        h('li', null, '已做翻譯時，會依綱要與譯文的語言自動預設來源，也可隨時改回原稿；這場聚會會記住你的選擇。'),
+        h('li', null, '已做翻譯時，會依綱要與譯文的語言自動預設來源，也可隨時改回原稿；這場聚會會記住你的選擇。對齊結果會立刻暫存，重開或離開後回來會自動還原，不必重新對齊。'),
         h('li', null, '第一點之前的內容是前言，放在標題、讀經之後。'),
-        h('li', null, '對不準時：調低門檻，或在「對齊結果」按「改起點」手動指定；也可以設成「這點沒有念到」。'))));
+        h('li', null, '對不準時：調低門檻，或在「對齊結果」按「改起點」手動指定；也可以設成「這點沒有念到」。'),
+        h('li', null, '合併預覽可按「編輯」，直接在文字框裏改錯字、斷句或位置，再按「儲存」。修改會立刻暫存，之後匯出與發佈都用儲存後的內容。'))));
   const auto = window.__mergeAutostart === p.id;
   window.__mergeAutostart = null;
   const mountPicker = onChange => {
     const picker = mergeSrcPicker(p, { onChange });
     srcHost.replaceChildren(...(picker ? [picker] : []));
   };
-  mountPicker(async () => { started = true; startBtn.hidden = true; await redraw(); });
-  if (auto || !hasTrans) {
-    started = true;
-    startBtn.hidden = true;
-    await redraw();
-  }
-  async function redraw() {
-    if (!started) return;
-    const orig = fullText(p);
-    mergeProg.replaceChildren();
-    const pr = progress(mergeProg, { text: '正在對齊綱要與逐字稿…' });
-    const src = mergeSourceText(p, orig);
-    pr.startEta({ index: 1, total: 1, chars: (src || '').length + ((p.outline && p.outline.text) || '').length, kind: 'merge', text: '正在對齊綱要與逐字稿…' });
-    try {
-      last = await buildMerged(p, src);
-      pr.stopEta();
-      const hitText = mergeHitSummary(last.alignment);
-      pr.done(hitText);
-      setTimeout(() => { if (pr.el && pr.el.isConnected) pr.remove(); }, 2200);
-    } catch (e) {
-      pr.fail(e.message || '對齊失敗');
-      throw e;
-    }
-    lead.textContent = `目前採用${mergeSourceLabel(p, orig)}。${mergeHitSummary(last.alignment)}。在「對齊結果」看每一點對到哪一句，對不準的按「改起點」；確定後匯出。`;
-    const picker = mergeSrcPicker(p, { onChange: redraw }); srcHost.replaceChildren(...(picker ? [picker] : []));
+  const afterSourceSwitch = async () => {
+    startBtn.hidden = false;
+    startBtn.textContent = '重新對齊';
+    hideGo();
+    await redraw({ force: true });
+  };
+  mountPicker(afterSourceSwitch);
+
+  function paintResult(justAligned) {
+    const text = orig();
+    lead.textContent = `目前採用${mergeSourceLabel(p, text)}。${mergeHitSummary(last.alignment)}。` + (justAligned ? '已暫存對齊結果，重開聚會後會自動還原。' : '已還原先前的對齊結果。') + '在「對齊結果」看每一點對到哪一句，對不準的按「改起點」；確定後前往第 5 步或匯出。';
+    mountPicker(afterSourceSwitch);
+    if (editBar.isEditing()) editBar.cancel();
+    last.generated = last.blocks;
+    last.blocks = resolveDocBlocks(p, text, last.generated);
     preview.innerHTML = blocksToHtml(last.blocks);
+    updateEditNotice();
     report.replaceChildren(...last.alignment.map(a => {
       const pt = last.points[a.j];
       const ok = a.unit >= 0;
@@ -1706,7 +1800,46 @@ async function tabMerge(body) {
         h('span.chip' + (ok ? '.ok' : ''), null, ok ? `${Math.round(a.score * 100)}%${a.manual ? '・手動' : ''}` : '未念到'),
         h('button.link', { type: 'button', onclick: () => pickStart(a.j) }, '改起點'));
     }));
+    startBtn.hidden = false;
+    startBtn.textContent = '重新對齊';
+    startBtn.classList.remove('primary');
+    showGo();
   }
+
+  async function restoreSaved() {
+    if (!savedMergeMatches(p, orig())) return false;
+    last = await buildMerged(p, mergeSourceText(p, orig()), { alignment: savedAlignment(p) });
+    paintResult(false);
+    return true;
+  }
+
+  async function redraw({ force } = {}) {
+    const text = orig();
+    if (!force && savedMergeMatches(p, text)) {
+      last = await buildMerged(p, mergeSourceText(p, text), { alignment: savedAlignment(p) });
+      paintResult(false);
+      return;
+    }
+    mergeProg.replaceChildren();
+    const pr = progress(mergeProg, { text: '正在對齊綱要與逐字稿…' });
+    const src = mergeSourceText(p, text);
+    pr.startEta({ index: 1, total: 1, chars: (src || '').length + ((p.outline && p.outline.text) || '').length, kind: 'merge', text: '正在對齊綱要與逐字稿…' });
+    try {
+      last = await buildMerged(p, src);
+      persistMergeResult(p, text, last.alignment);
+      await save();
+      refreshStepbar(p, 'merge');
+      pr.stopEta();
+      const hitText = mergeHitSummary(last.alignment);
+      pr.done(hitText);
+      setTimeout(() => { if (pr.el && pr.el.isConnected) pr.remove(); }, 2200);
+    } catch (e) {
+      pr.fail(e.message || '對齊失敗');
+      throw e;
+    }
+    paintResult(true);
+  }
+
   async function pickStart(j) {
     const cands = candidates(last.points[j], last.units);
     const sel = h('div.cands', null,
@@ -1716,25 +1849,59 @@ async function tabMerge(body) {
     const r = await modal(`「${last.points[j].label}」從哪一句開始？`, sel, [['取消', null], ['確定', 'ok', 'primary']]);
     if (r !== 'ok') return;
     const v = sel.querySelector('input:checked').value;
-    const ov = overridesForMerge(p, fullText(p));
+    const ov = overridesForMerge(p, orig());
     if (v === 'auto') delete ov[j]; else ov[j] = +v;
-    if (resolvedMergeSource(p, fullText(p)) === 'original') { p.merge = p.merge || { overrides: {} }; p.merge.overrides = ov; }
-    await save(); toast('已更新起點'); redraw();
+    await save(); toast('已更新起點');
+    await redraw({ force: true });
+  }
+
+  const restored = await restoreSaved();
+  if (!restored) {
+    setLeadIdle();
+    if (auto || !hasTrans) await redraw({ force: true });
   }
 }
+
 const sw = (c, t) => h('span.sw', null, h('i', { style: { background: c } }), t);
 
 /* ---------- ④ 標註 ---------- */
+
 async function tabAnalyze(body) {
   const p = current;
   if (!p.audio || !fullText(p)) return body.append(needStep('還沒有逐字稿。請先完成第 2 步。', 'transcript'));
   const text = mergeText(p);
   const stale = p.analysis && p.analysis.sig !== sig(text);
   const preview = h('div.doc.paper.narrow'); const prog = h('div');
+  const editNotice = h('div');
   let blocks = [];
+  const editBar = docEditor({
+    preview,
+    getBlocks: () => blocks || [],
+    emptyMsg: '目前沒有可編輯的內容。',
+    onSave: async next => {
+      persistEditedDoc(p, fullText(p), next);
+      blocks = next;
+      preview.innerHTML = blocksToHtml(next);
+      await save();
+      updateEditNotice();
+    },
+  });
+  const updateEditNotice = () => {
+    if (editedDocMatches(p, fullText(p))) editNotice.replaceChildren(h('div.notice', null, '目前顯示並匯出的是你儲存過的修改。切頁或重整後仍會保留；TXT、Word、PDF、列印與發佈都會用這份內容。'));
+    else if (hasEditedDoc(p)) editNotice.replaceChildren(h('div.notice.warn', null, '先前手動修改的合併稿因重新對齊或來源變更已不再套用。若要保留，請再按「編輯」並儲存。'));
+    else editNotice.replaceChildren();
+  };
   const draw = async () => {
-    blocks = p.outline.text.trim() ? (await buildMerged(p, text)).blocks : transcriptBlocks(text, p);
+    if (editBar.isEditing()) editBar.cancel();
+    const alignOpt = savedMergeMatches(p, fullText(p)) ? { alignment: savedAlignment(p) } : {};
+    const generated = p.outline.text.trim() ? (await buildMerged(p, text, alignOpt)).blocks : transcriptBlocks(text, p);
+    if (editedDocMatches(p, fullText(p))) {
+      blocks = transferHighlights(generated, p.merge.edited.blocks);
+    } else {
+      blocks = generated;
+    }
     preview.innerHTML = blocksToHtml(blocks);
+    updateEditNotice();
   };
   const go = async ev => {
     if (!await canRun()) return;
@@ -1751,6 +1918,10 @@ async function tabAnalyze(body) {
         await save();
         pr.done(`完成：標註 ${Object.keys(p.analysis.tags).length} 句`);
         await draw();
+        if (editedDocMatches(p, fullText(p))) {
+          persistEditedDoc(p, fullText(p), blocks);
+          await save();
+        }
       } catch (e) { pr.fail(e.message); throw e; }
       finally { pr.stopEta(); busyEnd(); }
     }, { err: '分析失敗：' });
@@ -1765,10 +1936,13 @@ async function tabAnalyze(body) {
       stale ? h('div.notice.warn', null, '逐字稿在分析後有修改過，標註位置可能錯開，建議重新分析。') : null,
       prog,
       h('div.xlabel', null, '匯出（窄邊界）'), exportBar(() => withPhotos(blocks), () => exportBasename(p, 'analysis'), { narrow: true })),
+    h('div.row.wrap.doc-edit-bar', null, h('b', null, '文件內容'), editBar.el),
+    editNotice,
     preview,
     helpBox('說明', h('ul.tl', null,
       h('li', null, 'AI 只回傳「第幾句屬於哪一類」，不會改動任何文字。'),
-      h('li', null, '有綱要時標註在合併稿上；沒有綱要時標註在逐字稿上。'))),
+      h('li', null, '有綱要時標註在合併稿上；沒有綱要時標註在逐字稿上。'),
+      h('li', null, '可按「編輯」直接在文字框裏改錯字、斷句或位置，再按「儲存」。修改會立刻暫存，之後匯出與發佈都用儲存後的內容。'))),
     p.sample ? null : collabSection(p));
   draw();
 }

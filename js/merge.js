@@ -57,13 +57,16 @@ export async function outlineBlocks(outlineText, { withVerses = false } = {}) {
 }
 
 /** 產生合併文件 */
-export async function buildMerged(p, transcriptText) {
+export async function buildMerged(p, transcriptText, { alignment } = {}) {
   const s = settings.get();
   const ob = await outlineBlocks(p.outline.text, { withVerses: p.outline.withVerses });
   const units = transcriptUnits(transcriptText);
   const ptBlocks = ob.filter(b => b.k === 'point');
   const points = ptBlocks.map(b => ({ text: b.runs.map(r => r.t).join(''), level: b.level, label: b.label }));
-  const al = align(points, units, { threshold: (s.matchThreshold || 70) / 100, overrides: overridesForMerge(p, transcriptText) });
+  const saved = Array.isArray(alignment) ? alignment : null;
+  const al = (saved && saved.length === points.length)
+    ? saved.map((a, j) => ({ j, unit: a.unit, score: a.score || 0, manual: !!a.manual }))
+    : align(points, units, { threshold: (s.matchThreshold || 70) / 100, overrides: overridesForMerge(p, transcriptText) });
   const startOf = new Map(); al.forEach(a => { if (a.unit >= 0) startOf.set(a.unit, a.j); });
   const tags = (p.analysis && p.analysis.tags) || {};
   // 依「每點從哪一句開始」把句子分給各點

@@ -1,4 +1,6 @@
 // 聚會步驟進度：完成條件與「前一步未完成則鎖定後續」。
+import { hasSavedMerge } from './merge-persist.js';
+
 export const STEPS_MSG = [['audio', '錄音'], ['transcript', '逐字稿'], ['outline', '綱要'], ['merge', '合併'], ['analyze', '標註匯出']];
 export const STEPS_MTG = [['audio', '錄音'], ['transcript', '逐字稿'], ['minutes', '歸納總結']];
 
@@ -15,7 +17,8 @@ export function stepDone(p, id) {
     audio: !!p.audio,
     transcript: all('para'),
     outline,
-    merge: outline && all('para'),
+    // 第 4 步須已存對齊結果；舊場若已做標註但還沒有 result，仍視為已合併以免第 5 步被鎖住
+    merge: outline && all('para') && (hasSavedMerge(p) || !!p.analysis),
     analyze: !!p.analysis,
     minutes: !!(p.minutes && String(p.minutes).trim()),
   }[id];
@@ -33,4 +36,18 @@ export function firstOpenStep(p) {
   const steps = stepsOf(p);
   const open = steps.find(st => !stepDone(p, st[0]));
   return (open || steps[steps.length - 1])[0];
+}
+
+/**
+ * 重開聚會時要進入的步驟：優先上次停留的步驟（若仍解鎖）；
+ * 已完成標註則回第 5 步；否則回到第一個未完成步驟。
+ */
+export function resumeStep(p) {
+  const steps = stepsOf(p);
+  const ids = new Set(steps.map(s => s[0]));
+  const last = p && p.lastStep;
+  if (last && ids.has(last) && stepUnlocked(p, last)) return last;
+  if (p && p.type === 'meeting' && stepDone(p, 'minutes')) return 'minutes';
+  if (p && p.type !== 'meeting' && stepDone(p, 'analyze')) return 'analyze';
+  return firstOpenStep(p);
 }

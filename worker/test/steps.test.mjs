@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { stepDone, stepUnlocked, stepsOf } from '../../js/steps.js';
+import { persistMergeResult } from '../../js/merge-persist.js';
 
 function project(over = {}) {
   return {
@@ -36,7 +37,10 @@ describe('stepUnlocked 步驟鎖定', () => {
     assert.equal(stepUnlocked(p, 'merge'), false);
     p.outline = { text: '壹 神的經綸' };
     assert.equal(stepUnlocked(p, 'merge'), true);
-    // 合併的完成條件是「已有綱要＋逐字稿」，故綱要填完後第 5 步也一併解鎖
+    // 第 4 步須已存對齊結果才算完成，第 5 步才解鎖
+    assert.equal(stepDone(p, 'merge'), false);
+    assert.equal(stepUnlocked(p, 'analyze'), false);
+    persistMergeResult(p, 'a b', [{ j: 0, unit: 0, score: 1 }]);
     assert.equal(stepDone(p, 'merge'), true);
     assert.equal(stepUnlocked(p, 'analyze'), true);
   });

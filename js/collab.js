@@ -5,6 +5,7 @@ import { addPhoto } from './photos.js';
 import { audioDuration } from './audio.js';
 import { fmtTime } from './text.js';
 import { api, apiRaw, currentUser, API, authHeader } from './auth.js';
+import { isOwnerOrAdmin } from './publish-access.js';
 
 const PART = 8 * 1024 * 1024;
 const SINGLE = 24 * 1024 * 1024;
@@ -139,7 +140,7 @@ export async function unpublishPage(p) {
 export async function applyShareMode(p, { mode = 'private', alsoCollab = false } = {}) {
   if (mode === 'private') {
     if ((p.serverId || p.collab || p.webPublished) && !await requireCollabUser()) return false;
-    if (p.serverId && p.serverMine !== false && p.collab) await syncPublic(p, false);
+    if (p.serverId && isOwnerOrAdmin(p, currentUser()) && p.collab) await syncPublic(p, false);
     if (p.serverId && p.webPublished) await unpublishPage(p);
     p.collab = false;
     p.webPublished = false;
@@ -346,7 +347,7 @@ function fileLists(m, { onChange, upload = true, onAttach = null } = {}) {
 }
 
 export function projectCollabCard(p) {
-  const ownerToggle = !p.serverId || p.serverMine !== false;
+  const ownerToggle = isOwnerOrAdmin(p, currentUser());
   const mode = p.webPublished || p.webIntent ? 'web' : p.collab ? 'collab' : 'private';
   const share = ownerToggle ? shareField({ mode, alsoCollab: !!(mode === 'web' && p.collab) }) : null;
   const note = h('textarea.inp', { rows: 2, value: p.note || '', placeholder: '給一起配搭的人看的備註' });

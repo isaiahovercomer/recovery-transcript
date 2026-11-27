@@ -213,6 +213,8 @@ a.xbtn { display: inline-flex; align-items: center; justify-content: center; tex
 .doc { font: 16px/1.66 var(--serif-zh); color: #000; }
 .doc.paper { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 28px 34px; box-shadow: 0 2px 14px rgba(47, 51, 67, .06); min-height: 420px; overflow: auto; }
 .doc.paper.narrow { padding: 22px 20px; }
+.doc-edit-bar { margin: 8px 0 10px; gap: 8px; align-items: center; }
+textarea.doc-edit { display: block; width: 100%; box-sizing: border-box; min-height: 420px; resize: vertical; font: 16px/1.66 var(--serif-zh); color: #000; }
 .doc.small { font-size: 15px; min-height: 120px; }
 .doc p { margin: 0; }
 .d-doctitle { font: 700 18px/1.5 var(--ui); text-align: center; margin: 0 0 6px; }

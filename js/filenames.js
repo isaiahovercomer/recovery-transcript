@@ -139,13 +139,10 @@ export function exportBasename(p, kind = 'transcript') {
     if (!title && kind !== 'recording' && kind !== 'transcript') stem = '會議記錄';
   } else {
     if (kind === 'translation') stem = withMsg(title, msg, '信息逐字稿（翻譯）');
-    else if (kind === 'merged') stem = withMsg(title, msg, '信息綱目與逐字稿');
-    else if (kind === 'analysis') stem = withMsg(title, msg, '信息重點標註');
-    else if (kind === 'summary') stem = withMsg(title, msg, '信息歸納總結');
     else if (kind === 'recording') stem = withMsg(title, msg, msg ? '信息錄音' : '錄音');
     else if (kind === 'outlineVerses') stem = withMsg(title, msg, '信息綱目附經文') || '綱目附經文';
     else if (kind === 'outline') stem = withMsg(title, msg, '信息綱要') || '綱要';
-    else stem = withMsg(title, msg, '信息逐字稿');
+    else stem = withMsg(title, msg, '信息逐字稿'); // transcript、merged、analysis、summary
     if (!stem) {
       stem = kind === 'recording' ? '錄音' : kind === 'outline' ? '綱要' : kind === 'outlineVerses' ? '綱目附經文' : '信息逐字稿';
     }

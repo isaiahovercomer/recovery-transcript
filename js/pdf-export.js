@@ -11,8 +11,44 @@ export const PAPER_PT = {
 };
 const TEXT_START = { 1: 2.3, 2: 3, 3: 4, 4: 5, 5: 6 };
 const LABEL_W = { 1: 2.3, 2: 2, 3: 2, 4: 2, 5: 2 };
-const DPI = 144;
-const JPEG_QUALITY = 0.85;
+/** 目標檔案大小約 3MB；頁數多時自動略降解析度與 JPEG 品質，維持繁中可讀 */
+export const PDF_TARGET_BYTES = 3 * 1024 * 1024;
+export const PDF_MIN_DPI = 96;
+export const PDF_MAX_DPI = 120;
+export const PDF_MIN_QUALITY = 0.60;
+export const PDF_MAX_QUALITY = 0.75;
+
+/**
+ * 依頁數（及可選的第一頁實測大小）決定渲染 DPI 與 JPEG quality。
+ * 預設讓約 20 頁的長文落在 2.5–3.5MB，而不是 6–10MB。
+ */
+export function pdfRenderParams(pageCount, opts = {}) {
+  const n = Math.max(1, Math.round(Number(pageCount) || 1));
+  const target = opts.targetBytes || PDF_TARGET_BYTES;
+  let dpi, quality;
+  if (n <= 6) { dpi = 120; quality = 0.75; }
+  else if (n <= 12) { dpi = 114; quality = 0.72; }
+  else if (n <= 20) { dpi = 108; quality = 0.68; }
+  else if (n <= 30) { dpi = 104; quality = 0.65; }
+  else { dpi = 100; quality = 0.62; }
+
+  const sampleBytes = opts.sampleBytes | 0;
+  const sampleDpi = Number(opts.sampleDpi) || 0;
+  const sampleQuality = Number(opts.sampleQuality) || 0;
+  if (sampleBytes > 0 && sampleDpi > 0 && sampleQuality > 0) {
+    const pred = (d, q) => sampleBytes * (d / sampleDpi) ** 2 * (q / sampleQuality) ** 1.15;
+    const budget = (target * 0.92) / n;
+    dpi = Math.min(dpi, sampleDpi);
+    quality = Math.min(quality, sampleQuality);
+    while (pred(dpi, quality) > budget && (dpi > PDF_MIN_DPI || quality > PDF_MIN_QUALITY)) {
+      if (quality > PDF_MIN_QUALITY + 0.01) quality = Math.max(PDF_MIN_QUALITY, Math.round((quality - 0.03) * 100) / 100);
+      else dpi = Math.max(PDF_MIN_DPI, dpi - 4);
+    }
+  }
+  dpi = Math.max(PDF_MIN_DPI, Math.min(PDF_MAX_DPI, Math.round(dpi)));
+  quality = Math.max(PDF_MIN_QUALITY, Math.min(PDF_MAX_QUALITY, Math.round(quality * 100) / 100));
+  return { dpi, quality, scale: dpi / 72 };
+}
 
 function margins(narrow) {
   if (narrow) return { t: 12.7 * MM, r: 12.7 * MM, b: 12.7 * MM, l: 12.7 * MM };
@@ -439,17 +475,30 @@ export async function createPdfBlob(blocks, opts = {}, onProgress) {
     return mctx.measureText(String(text || '')).width;
   };
   const laid = layoutDocument(blocks, { ...opts, measure });
-  const scale = DPI / 72;
-  const cw = Math.max(1, Math.round(laid.paper.w * scale));
-  const ch = Math.max(1, Math.round(laid.paper.h * scale));
-  const canvas = makeCanvas(cw, ch);
+  const total = laid.pages.length;
+  let params = pdfRenderParams(total);
+  let scale = params.scale;
+  let cw = Math.max(1, Math.round(laid.paper.w * scale));
+  let ch = Math.max(1, Math.round(laid.paper.h * scale));
+  let canvas = makeCanvas(cw, ch);
   if (!canvas) throw new Error('無法建立頁面畫布');
-  const ctx = canvas.getContext('2d');
+  let ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('無法建立繪圖環境');
 
-  const total = laid.pages.length;
   const jpegs = [];
+  let probed = false;
   const { l: ml, t: mt } = laid.margins;
+
+  const resizeCanvas = (next) => {
+    params = next;
+    scale = params.scale;
+    cw = Math.max(1, Math.round(laid.paper.w * scale));
+    ch = Math.max(1, Math.round(laid.paper.h * scale));
+    canvas = makeCanvas(cw, ch);
+    if (!canvas) throw new Error('無法建立頁面畫布');
+    ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('無法建立繪圖環境');
+  };
 
   for (let i = 0; i < total; i++) {
     if (onProgress) onProgress(`正在產生 PDF（第 ${i + 1}/${total} 頁）…`);
@@ -517,7 +566,19 @@ export async function createPdfBlob(blocks, opts = {}, onProgress) {
     const nw = measure(num, foot);
     ctx.fillText(num, laid.paper.w / 2 - nw / 2, laid.paper.h - laid.margins.b * 0.45);
 
-    const jpeg = await canvasJpeg(canvas, JPEG_QUALITY);
+    const jpeg = await canvasJpeg(canvas, params.quality);
+    // 第一頁編碼後依實測大小微調，讓長文靠近約 3MB 目標
+    if (i === 0 && total > 1 && !probed) {
+      probed = true;
+      const adjusted = pdfRenderParams(total, { sampleBytes: jpeg.byteLength, sampleDpi: params.dpi, sampleQuality: params.quality });
+      if (adjusted.dpi !== params.dpi || adjusted.quality !== params.quality) {
+        if (adjusted.dpi !== params.dpi) resizeCanvas(adjusted);
+        else params = adjusted;
+        // 解析度或品質變了，這一頁重畫一次
+        i = -1;
+        continue;
+      }
+    }
     jpegs.push(jpeg);
     await new Promise(r => setTimeout(r, 0));
   }

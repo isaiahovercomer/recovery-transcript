@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
   EXPORT_ACTION_LABELS, pdfFilename, wrapStyledRuns, approximateMeasure,
-  layoutDocument, buildPdfFromJpegPages, fontCss,
+  layoutDocument, buildPdfFromJpegPages, fontCss, pdfRenderParams,
+  PDF_TARGET_BYTES, PDF_MIN_DPI, PDF_MAX_DPI, PDF_MIN_QUALITY, PDF_MAX_QUALITY,
 } from '../../js/pdf-export.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -115,4 +116,28 @@ test('綱要點（含經文紅、逐字稿藍、螢光底）會進入排版', ()
   assert.ok(parts.some(p => p.t.includes('壹') || p.t.includes('神的經綸')));
   assert.ok(parts.some(p => p.color === '#8B1E1E'));
   assert.ok(parts.some(p => p.bg && p.color === '#1F3A68'));
+});
+
+test('pdfRenderParams：短文較清晰，約 20 頁會下修以免檔案到 6–10MB', () => {
+  const short = pdfRenderParams(3);
+  const mid = pdfRenderParams(20);
+  const long = pdfRenderParams(40);
+  assert.ok(short.dpi <= PDF_MAX_DPI && short.dpi >= mid.dpi);
+  assert.ok(short.quality <= PDF_MAX_QUALITY && short.quality >= mid.quality);
+  assert.ok(mid.dpi < 144 && mid.quality < 0.85);
+  assert.equal(mid.dpi, 108);
+  assert.equal(mid.quality, 0.68);
+  assert.ok(long.dpi <= mid.dpi && long.quality <= mid.quality);
+  assert.ok(long.dpi >= PDF_MIN_DPI && long.quality >= PDF_MIN_QUALITY);
+  assert.equal(short.scale, short.dpi / 72);
+});
+
+test('pdfRenderParams：第一頁偏大時會再降 quality／DPI，估計量靠近 3MB 目標', () => {
+  // 模擬舊設定（144dpi／0.85）每頁約 400KB、共 20 頁（約 8MB）
+  const p = pdfRenderParams(20, { sampleBytes: 400 * 1024, sampleDpi: 144, sampleQuality: 0.85, targetBytes: PDF_TARGET_BYTES });
+  const est = 20 * (400 * 1024) * (p.dpi / 144) ** 2 * (p.quality / 0.85) ** 1.15;
+  assert.ok(est <= 3.5 * 1024 * 1024, `預估 ${Math.round(est / 1024)}KB 仍超過 3.5MB`);
+  assert.ok(est >= 2.0 * 1024 * 1024, `預估 ${Math.round(est / 1024)}KB 過小`);
+  assert.ok(p.dpi >= PDF_MIN_DPI && p.dpi <= 108);
+  assert.ok(p.quality >= PDF_MIN_QUALITY && p.quality <= 0.68);
 });

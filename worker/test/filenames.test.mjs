@@ -96,15 +96,26 @@ test('交通會議：會議記錄不重複，沒有名稱時退回預設', () =>
   );
 });
 
-test('合併稿、綱要、標註、歸納總結也帶篇數；withExt 加副檔名', () => {
+test('合併稿、標註、歸納總結與逐字稿同一檔名；綱要仍用綱要字樣；withExt 加副檔名', () => {
   const p = { name: '2026感恩節特會 第一篇', type: 'message' };
-  assert.equal(exportBasename(p, 'merged'), '2026感恩節特會 第一篇信息綱目與逐字稿');
+  assert.equal(exportBasename(p, 'merged'), '2026感恩節特會 第一篇信息逐字稿');
+  assert.equal(exportBasename(p, 'analysis'), '2026感恩節特會 第一篇信息逐字稿');
+  assert.equal(exportBasename(p, 'summary'), '2026感恩節特會 第一篇信息逐字稿');
+  assert.equal(exportBasename(p, 'transcript'), '2026感恩節特會 第一篇信息逐字稿');
   assert.equal(exportBasename(p, 'outline'), '2026感恩節特會 第一篇信息綱要');
   assert.equal(exportBasename(p, 'outlineVerses'), '2026感恩節特會 第一篇信息綱目附經文');
-  assert.equal(exportBasename(p, 'analysis'), '2026感恩節特會 第一篇信息重點標註');
-  assert.equal(exportBasename(p, 'summary'), '2026感恩節特會 第一篇信息歸納總結');
-  assert.equal(withExt(exportBasename(p, 'transcript'), 'txt'), '2026感恩節特會 第一篇信息逐字稿.txt');
+  assert.equal(withExt(exportBasename(p, 'analysis'), 'pdf'), '2026感恩節特會 第一篇信息逐字稿.pdf');
   assert.equal(gatheringName(p), '2026感恩節特會');
+});
+
+test('交通會議：合併、標註、歸納總結一律會議記錄；錄音與逐字稿除外', () => {
+  const p = { name: '照顧者事奉交通', type: 'meeting' };
+  assert.equal(exportBasename(p, 'merged'), '照顧者事奉交通會議記錄');
+  assert.equal(exportBasename(p, 'analysis'), '照顧者事奉交通會議記錄');
+  assert.equal(exportBasename(p, 'summary'), '照顧者事奉交通會議記錄');
+  assert.equal(exportBasename(p, 'minutes'), '照顧者事奉交通會議記錄');
+  assert.equal(exportBasename(p, 'transcript'), '照顧者事奉交通會議逐字稿');
+  assert.equal(exportBasename(p, 'recording'), '照顧者事奉交通 錄音');
 });
 
 test('檔名清掉斜線等非法字元', () => {

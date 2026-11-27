@@ -4,6 +4,7 @@ import { projects } from './store.js';
 import { suppliedBlocks } from './doc.js';
 import { api, currentUser } from './auth.js';
 import { ensureMeeting } from './collab.js';
+import { canPublishPage } from './publish-access.js';
 
 let projectOf = () => null;
 export function bindProject(fn) { projectOf = fn; }
@@ -53,7 +54,7 @@ export async function publishBlocks(blocks, _name, opts = {}) {
   if (p.sample) return toast('範例不能發佈成公開網頁', 'err');
   const packed = packBlocks(blocks);
   if (!packed.length) return toast('目前沒有內容可以發佈', 'err');
-  if (p.serverId && p.serverMine === false) return toast('只有建立者或管理者可以發佈這場聚會的公開網頁', 'err');
+  if (!canPublishPage(p, currentUser())) return toast('只有建立者或管理者可以發佈這場聚會的公開網頁', 'err');
   busy && busy.release();
   if (!await requireUser()) return;
   const photos = (p._files || []).filter(f => f.kind === 'photo');
