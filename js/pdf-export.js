@@ -1,6 +1,7 @@
 // 純前端產生標準 PDF 1.4：以系統字型在離屏 Canvas 逐頁繪製，再把 JPEG 頁圖寫入 PDF。
 // 不依賴外部 CDN，可離線運作。記憶體只佔 1 頁 canvas。
 import { safeFileStem } from './filenames.js';
+import { VERSE_COLOR } from './verse-color.js';
 
 export const EXPORT_ACTION_LABELS = ['TXT', 'Word', 'PDF', '列印', '複製', '分享', '發佈為網頁'];
 
@@ -11,26 +12,23 @@ export const PAPER_PT = {
 };
 const TEXT_START = { 1: 2.3, 2: 3, 3: 4, 4: 5, 5: 6 };
 const LABEL_W = { 1: 2.3, 2: 2, 3: 2, 4: 2, 5: 2 };
-/** 目標檔案大小約 3MB；頁數多時自動略降解析度與 JPEG 品質，維持繁中可讀 */
+/** 以文字清晰為先：固定在 144–150 dpi、JPEG 0.80–0.82，避免繁中邊緣發糊。 */
 export const PDF_TARGET_BYTES = 3 * 1024 * 1024;
-export const PDF_MIN_DPI = 96;
-export const PDF_MAX_DPI = 120;
-export const PDF_MIN_QUALITY = 0.60;
-export const PDF_MAX_QUALITY = 0.75;
+export const PDF_MIN_DPI = 144;
+export const PDF_MAX_DPI = 150;
+export const PDF_MIN_QUALITY = 0.80;
+export const PDF_MAX_QUALITY = 0.82;
 
 /**
- * 依頁數（及可選的第一頁實測大小）決定渲染 DPI 與 JPEG quality。
- * 預設讓約 20 頁的長文落在 2.5–3.5MB，而不是 6–10MB。
+ * 依頁數決定渲染 DPI 與 JPEG quality，全程維持清晰下限，不再為縮小檔案而降到模糊。
  */
 export function pdfRenderParams(pageCount, opts = {}) {
   const n = Math.max(1, Math.round(Number(pageCount) || 1));
   const target = opts.targetBytes || PDF_TARGET_BYTES;
   let dpi, quality;
-  if (n <= 6) { dpi = 120; quality = 0.75; }
-  else if (n <= 12) { dpi = 114; quality = 0.72; }
-  else if (n <= 20) { dpi = 108; quality = 0.68; }
-  else if (n <= 30) { dpi = 104; quality = 0.65; }
-  else { dpi = 100; quality = 0.62; }
+  if (n <= 6) { dpi = 150; quality = 0.82; }
+  else if (n <= 12) { dpi = 148; quality = 0.81; }
+  else { dpi = 144; quality = 0.80; }
 
   const sampleBytes = opts.sampleBytes | 0;
   const sampleDpi = Number(opts.sampleDpi) || 0;
@@ -140,9 +138,9 @@ function blockStyle(b, fontBody) {
         start: TEXT_START[lv] || 2.3, labelW: LABEL_W[lv] || 2,
       };
     }
-    case 'verses': return { ...base, size: 10.56, indent: TEXT_START[lv] || 0, after: 3, color: '#8B1E1E' };
+    case 'verses': return { ...base, size: 10.56, indent: TEXT_START[lv] || 0, after: 3, color: VERSE_COLOR };
     case 'quote':
-    case 'verse': return { ...base, size, indent: TEXT_START[lv] || 0, before: 4, after: 4, italic: b.k === 'quote' };
+    case 'verse': return { ...base, size, indent: TEXT_START[lv] || 0, before: 4, after: 4, italic: b.k === 'quote', color: b.k === 'verse' ? VERSE_COLOR : undefined };
     case 'p':
     case 'speaker': return { ...base, size, indent: TEXT_START[lv] || 0, first: 2, before: 4, after: 4 };
     default: return { ...base, size, indent: TEXT_START[lv] || 0, before: 3, after: 3 };

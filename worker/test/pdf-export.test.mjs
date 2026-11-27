@@ -118,26 +118,26 @@ test('綱要點（含經文紅、逐字稿藍、螢光底）會進入排版', ()
   assert.ok(parts.some(p => p.bg && p.color === '#1F3A68'));
 });
 
-test('pdfRenderParams：短文較清晰，約 20 頁會下修以免檔案到 6–10MB', () => {
+test('pdfRenderParams：全程維持 144–150 dpi、JPEG 0.80–0.82，字體清晰不糊', () => {
   const short = pdfRenderParams(3);
   const mid = pdfRenderParams(20);
   const long = pdfRenderParams(40);
-  assert.ok(short.dpi <= PDF_MAX_DPI && short.dpi >= mid.dpi);
-  assert.ok(short.quality <= PDF_MAX_QUALITY && short.quality >= mid.quality);
-  assert.ok(mid.dpi < 144 && mid.quality < 0.85);
-  assert.equal(mid.dpi, 108);
-  assert.equal(mid.quality, 0.68);
-  assert.ok(long.dpi <= mid.dpi && long.quality <= mid.quality);
-  assert.ok(long.dpi >= PDF_MIN_DPI && long.quality >= PDF_MIN_QUALITY);
-  assert.equal(short.scale, short.dpi / 72);
+  for (const p of [short, mid, long]) {
+    assert.ok(p.dpi >= 144 && p.dpi <= 150, `dpi ${p.dpi}`);
+    assert.ok(p.quality >= 0.80 && p.quality <= 0.82, `quality ${p.quality}`);
+    assert.equal(p.scale, p.dpi / 72);
+  }
+  assert.ok(short.dpi >= mid.dpi);
+  assert.ok(short.quality >= mid.quality);
+  assert.equal(short.dpi, 150);
+  assert.equal(short.quality, 0.82);
+  assert.equal(mid.dpi, 144);
+  assert.equal(mid.quality, 0.80);
 });
 
-test('pdfRenderParams：第一頁偏大時會再降 quality／DPI，估計量靠近 3MB 目標', () => {
-  // 模擬舊設定（144dpi／0.85）每頁約 400KB、共 20 頁（約 8MB）
-  const p = pdfRenderParams(20, { sampleBytes: 400 * 1024, sampleDpi: 144, sampleQuality: 0.85, targetBytes: PDF_TARGET_BYTES });
-  const est = 20 * (400 * 1024) * (p.dpi / 144) ** 2 * (p.quality / 0.85) ** 1.15;
-  assert.ok(est <= 3.5 * 1024 * 1024, `預估 ${Math.round(est / 1024)}KB 仍超過 3.5MB`);
-  assert.ok(est >= 2.0 * 1024 * 1024, `預估 ${Math.round(est / 1024)}KB 過小`);
-  assert.ok(p.dpi >= PDF_MIN_DPI && p.dpi <= 108);
-  assert.ok(p.quality >= PDF_MIN_QUALITY && p.quality <= 0.68);
+test('pdfRenderParams：即使第一頁偏大，也不再降到模糊的下限之下', () => {
+  const p = pdfRenderParams(20, { sampleBytes: 400 * 1024, sampleDpi: 150, sampleQuality: 0.82, targetBytes: PDF_TARGET_BYTES });
+  assert.ok(p.dpi >= PDF_MIN_DPI && p.dpi <= PDF_MAX_DPI);
+  assert.ok(p.quality >= PDF_MIN_QUALITY && p.quality <= PDF_MAX_QUALITY);
+  assert.ok(p.dpi >= 144 && p.quality >= 0.80);
 });

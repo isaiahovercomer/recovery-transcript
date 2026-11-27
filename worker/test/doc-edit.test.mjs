@@ -4,6 +4,7 @@ import { persistMergeResult } from '../../js/merge-persist.js';
 import {
   blocksToMarkup, parseMarkupItems, applyEditedMarkup, persistEditedDoc,
   editedDocMatches, hasEditedDoc, resolveDocBlocks, transferHighlights, blockText,
+  stripHighlights, analysisText, applyAnalysisToEdited,
 } from '../../js/doc-edit.js';
 
 const blocks = [
@@ -93,4 +94,36 @@ test('parseMarkupItems 分辨讀經、篇題與一般段落', () => {
   assert.deepEqual(items.map(i => i.k), ['doctitle', 'subject', 'msgno', 'msgtitle', 'reading', 'point', 'p']);
   assert.equal(items[5].label, '壹');
   assert.equal(items[6].text, '這是逐字稿。');
+});
+
+
+test('清除標註後，即使有已存修改稿也不會被 transferHighlights 把舊螢光送回', () => {
+  const edited = [
+    { k: 'p', runs: [{ t: '弟兄們，我們看見神的經綸。', color: '#1F3A68' }] },
+    { k: 'p', runs: [{ t: '這是第二段已修正。', color: '#1F3A68', bg: 'rgba(255, 214, 0, .38)', bgDocx: 'FFF2A8' }] },
+  ];
+  const generatedNoTags = [
+    { k: 'p', runs: [{ t: '弟兄們，我們看見神的經綸。', color: '#1F3A68' }] },
+    { k: 'p', runs: [{ t: '這是第二段已修正。', color: '#1F3A68' }] },
+  ];
+  // 舊行為：沒有新底色時，會把 edited 的舊 bg 原樣送回
+  const bounced = transferHighlights(generatedNoTags, edited);
+  assert.equal(bounced[1].runs.some(r => r.bg), true);
+  const cleared = applyAnalysisToEdited(generatedNoTags, edited, false);
+  assert.equal(cleared.every(b => b.runs.every(r => !r.bg && !r.bgDocx)), true);
+  assert.equal(stripHighlights(edited)[1].runs[0].t, '這是第二段已修正。');
+});
+
+test('analysisText 在有已存修改稿時對準修改稿正文，而不是原始合併來源', () => {
+  const p = project();
+  persistMergeResult(p, SRC, [{ j: 0, unit: 0, score: 1, manual: false }]);
+  const edited = applyEditedMarkup(blocks, blocksToMarkup(blocks).replace('第二段逐字稿', '第二段已修正'));
+  persistEditedDoc(p, SRC, edited);
+  const mergeSrc = SRC;
+  const text = analysisText(p, SRC, mergeSrc);
+  assert.match(text, /第二段已修正/);
+  assert.doesNotMatch(text, /第二段逐字稿/);
+  // 沒有修改稿時退回合併來源
+  const q = project();
+  assert.equal(analysisText(q, SRC, mergeSrc), mergeSrc);
 });

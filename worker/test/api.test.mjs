@@ -469,6 +469,20 @@ test('畫面文案使用公開協作，且沒有十字架符號', () => {
   assert.equal(/[✝✞✟†⛪]/.test(text), false);
 });
 
+test('徽章 SVG 與原始碼沒有獨立十字架線條或十字架符號', () => {
+  const root = new URL('../../', import.meta.url);
+  const svgFiles = ['icons/emblem.svg', 'icons/favicon.svg'];
+  const more = ['index.html', 'admin.html', 'page.html', 'css/app.css', 'js/app.js', 'js/ui.js'];
+  const text = [...svgFiles, ...more].map(f => readFileSync(new URL(f, root), 'utf8')).join('\n');
+  assert.equal(/[✝✞✟†⛪]/.test(text), false);
+  assert.doesNotMatch(text, /star of light/);
+  // 舊徽章書本上方的四角星／十字架路徑不得再出現
+  assert.doesNotMatch(text, /L330 196 L376 206 L330 216 L320 262/);
+  const emblem = readFileSync(new URL('icons/emblem.svg', root), 'utf8');
+  assert.match(emblem, /open book/);
+  assert.match(emblem, /waveform/);
+});
+
 test('Gemini 串流轉送：原樣回傳、背景記用量；session 自動延長', async () => {
   const db = fresh(); const env = envOf(db);
   user(db, { id: 'u9', name: 'A', status: 'approved', role: 'user', token: 'tok9' });

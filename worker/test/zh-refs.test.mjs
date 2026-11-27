@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseZhFullRefs, extractRefs } from '../../js/zh-refs.js';
+import { parseZhFullRefs, extractRefs, parseShortRefs, NOTE_REF_RE } from '../../js/zh-refs.js';
 
 function ref(osis, ch, from, to, half = '') {
   return { osis, ch, from, to: to ?? from, half };
@@ -39,5 +39,41 @@ describe('extractRefs 全稱與簡稱並存', () => {
     assert.equal(refs[0].from, 21);
     assert.equal(refs[1].osis, 'Eph');
     assert.equal(refs[1].from, 16);
+  });
+});
+
+describe('簡稱異體與連續多卷引用', () => {
+  it('認得職事常用異體「啓」並解析啓二一18～21', () => {
+    const refs = parseShortRefs('啓二一18～21');
+    assert.equal(refs.length, 1);
+    assert.equal(refs[0].osis, 'Rev');
+    assert.equal(refs[0].ch, 21);
+    assert.equal(refs[0].from, 18);
+    assert.equal(refs[0].to, 21);
+  });
+  it('同一括號裏林前與啓都能抽出，並補到正確書卷', () => {
+    const refs = extractRefs('（林前三12，啓二一18～21，）');
+    assert.equal(refs.length, 2);
+    assert.equal(refs[0].osis, '1Cor');
+    assert.equal(refs[0].ch, 3);
+    assert.equal(refs[0].from, 12);
+    assert.equal(refs[1].osis, 'Rev');
+    assert.equal(refs[1].ch, 21);
+    assert.equal(refs[1].from, 18);
+    assert.equal(refs[1].to, 21);
+  });
+  it('全名異體「啓示錄」', () => {
+    const refs = extractRefs('見啓示錄二十一章十八至二十一節');
+    assert.ok(refs.some(r => r.osis === 'Rev' && r.ch === 21 && r.from === 18 && r.to === 21));
+  });
+});
+
+describe('綱目「與註1」等引註標記', () => {
+  it('與註1、並註2、註1～2 都能對上', () => {
+    const texts = ['與註1', '與註2', '並註1', '註1', '註1～2', '註一'];
+    for (const s of texts) {
+      NOTE_REF_RE.lastIndex = 0;
+      assert.ok(NOTE_REF_RE.test(s), s + ' 應對上');
+    }
   });
 });

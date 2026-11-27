@@ -266,3 +266,51 @@ function applyBgToRuns(runs, needle, style) {
   }
   return out.filter(r => r.t);
 }
+
+/** 去掉所有螢光底色（清除標註時用，避免舊底色被 transferHighlights 送回） */
+export function stripHighlights(blocks) {
+  return cloneBlocks(blocks).map(b => {
+    if (!b.runs) return b;
+    return { ...b, runs: b.runs.map(r => {
+      const n = { ...r };
+      delete n.bg;
+      delete n.bgDocx;
+      return n;
+    }) };
+  });
+}
+
+const TRANSCRIPT_KS = new Set(['p', 'speaker', 'quote']);
+
+export function blocksPlainText(blocks) {
+  return (blocks || []).map(blockText).filter(t => String(t).trim()).join('\n\n');
+}
+
+/** 修改稿裏的逐字稿正文（不含綱目標題、經文附列） */
+export function blocksTranscriptText(blocks) {
+  return (blocks || []).filter(b => TRANSCRIPT_KS.has(b.k)).map(blockText).filter(t => String(t).trim()).join('\n\n');
+}
+
+/**
+ * 重點分析與過期檢查要用的正文：
+ * 若有仍有效的手動修改稿，對準修改稿裏的逐字稿；否則用合併來源。
+ */
+export function analysisText(p, originalText, mergeText) {
+  if (editedDocMatches(p, originalText)) {
+    const spoken = blocksTranscriptText(p.merge.edited.blocks);
+    if (spoken.trim()) return spoken;
+    const all = blocksPlainText(p.merge.edited.blocks);
+    if (all.trim()) return all;
+  }
+  return mergeText || '';
+}
+
+/** 把分析標註套到修改稿：先清掉舊底色，沒有分析時保持乾淨。 */
+export function applyAnalysisToEdited(taggedBlocks, editedBlocks, hasAnalysis) {
+  const cleaned = stripHighlights(editedBlocks);
+  if (!hasAnalysis) return cleaned;
+  return transferHighlights(taggedBlocks, cleaned);
+}
+
+export const UNSAVED_EDIT_TITLE = '目前尚有未儲存的修改';
+export const UNSAVED_EDIT_BODY = '請先儲存或放棄這次修改，再匯出、重新對齊、切換來源或離開此步。';

@@ -1,4 +1,6 @@
 import { todayLocal } from './ui.js';
+import { VERSE_COLOR } from './verse-color.js';
+export { VERSE_COLOR };
 import { isStorageQuotaError, storageError } from './storage-space.js';
 // 設定（localStorage）與聚會專案（IndexedDB）
 const DEFAULTS = {
@@ -26,7 +28,7 @@ const DEFAULTS = {
   matchThreshold: 70,
   keepReadingLine: true,
   vocabExtra: '',
-  colors: { outline: '#000000', verse: '#8B1E1E', transcript: '#1F3A68' },
+  colors: { outline: '#000000', verse: VERSE_COLOR, transcript: '#1F3A68' },
   theme: 'warm',
 };
 

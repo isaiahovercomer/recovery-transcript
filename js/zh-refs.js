@@ -1,6 +1,6 @@
 // 中文全稱經文出處解析（腓立比書一章二十一節上半…），並與簡稱出處一併抽出。
-import { BOOKS } from './books.js';
-import { zhNumToInt, parseRefs, REF_RE } from './text.js';
+import { BOOKS, ZH_NAME_ALIASES, allAbbrs, bookByAbbr } from './books.js';
+import { zhNumToInt, parseRefs } from './text.js';
 
 const NUM = '(?:[一二三四五六七八九十百○〇零]+|\\d+)';
 const HALF = '(?:[上下]半?|半[上下])';
@@ -18,6 +18,10 @@ function aliasesFor(b) {
 }
 
 const NAME_ENTRIES = BOOKS.flatMap(b => aliasesFor(b).map(name => ({ name, book: b })))
+  .concat(Object.entries(ZH_NAME_ALIASES).map(([alias, official]) => {
+    const book = BOOKS.find(b => b.zh === official);
+    return book ? { name: alias, book } : null;
+  }).filter(Boolean))
   .sort((a, b) => b.name.length - a.name.length);
 const BOOK_MAP = Object.fromEntries(NAME_ENTRIES.map(x => [x.name, x.book]));
 const NAME_RE = NAME_ENTRIES.map(x => x.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
@@ -95,13 +99,42 @@ export function extractRefs(text, defaultBook = null) {
     hits.push({ start: m.index, end: m.index + m[0].length, refs, kind: 'full' });
   }
   let last = defaultBook;
-  for (const m of allMatches(REF_RE.source, s)) {
+  for (const m of allMatches(SHORT_REF_SOURCE, s)) {
     if (hits.some(h => overlaps(h.start, h.end, m.index, m.index + m[0].length))) continue;
-    const refs = parseRefs(m[0], last);
+    const refs = parseShortRefs(m[0], last);
     if (!refs.length) continue;
     last = refs[refs.length - 1].osis;
     hits.push({ start: m.index, end: m.index + m[0].length, refs, kind: 'short' });
   }
   hits.sort((a, b) => a.start - b.start);
   return hits.flatMap(h => h.refs);
+}
+
+/* ---------- 簡稱出處（含啓等異體）與「與註1」 ---------- */
+const CH = '[一二三四五六七八九十○〇]+';
+const VS = '\\d+[上下]?(?:[～~]\\d+[上下]?)?';
+const ONE = `(?:${CH})?${VS}(?:節)?`;
+const ABBRS = allAbbrs().map(a => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+const ABBR_ALT = ABBRS.join('|');
+
+/** 與 text.js 的 REF_SOURCE 相同結構，但簡稱含職事異體（啓／啟 等） */
+export const SHORT_REF_SOURCE = `(?:(?:參)?(?:${ABBR_ALT})|(?<=[─—]))${CH}${VS}(?:[，,](?:${ABBR_ALT})?${ONE})*`;
+export const SHORT_REF_RE = new RegExp(SHORT_REF_SOURCE, 'g');
+
+/** 綱目括號內的「與註1」「並註2」「註1～2」等，與經文出處一併標紅 */
+export const NOTE_REF_SOURCE = '(?:[與並及和])?註[一二三四五六七八九十百零〇○\\d]+(?:[～~－—至到][一二三四五六七八九十百零〇○\\d]+)?';
+export const NOTE_REF_RE = new RegExp(NOTE_REF_SOURCE, 'g');
+
+function normalizeShortRefText(str) {
+  let s = String(str || '').replace(/^參/, '');
+  for (const abbr of allAbbrs()) {
+    const official = (bookByAbbr(abbr) || {}).abbr;
+    if (official && official !== abbr) s = s.split(abbr).join(official);
+  }
+  return s;
+}
+
+/** 解析簡稱出處，認得「啓二一18～21」等異體書卷。 */
+export function parseShortRefs(str, defaultBook = null) {
+  return parseRefs(normalizeShortRefText(str), defaultBook);
 }

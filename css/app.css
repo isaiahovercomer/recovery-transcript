@@ -825,3 +825,26 @@ select.chunk-sel { flex: 1 1 auto; min-width: 0; }
 /* 主標題換行時不截斷 */
 .brand-text { line-height: 1.3; }
 
+
+
+/* 聚會標題「⋯ 更多」（改名／刪除），觸控區至少 44×44 */
+.phead-line { display: flex; align-items: flex-start; gap: 4px; }
+.phead-line .ptitle { flex: 1; min-width: 0; }
+.pmore { position: relative; flex: none; }
+.pmore-btn { min-width: 44px; min-height: 44px; padding: 0; border-radius: 12px; font-size: 22px; line-height: 1; font-weight: 700; color: var(--fg2); background: transparent; border: 1px solid transparent; cursor: pointer; }
+.pmore-btn:hover, .pmore-btn[aria-expanded="true"] { background: var(--bg2); border-color: var(--line); color: var(--fg); }
+.pmore-menu { position: absolute; z-index: 30; top: calc(100% + 4px); right: 0; min-width: 10em; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(47,51,67,.16); padding: 6px; display: grid; gap: 2px; }
+.pmore-menu[hidden] { display: none; }
+.pmore-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 10px 12px; min-height: 44px; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; }
+.pmore-menu button:hover { background: var(--bg2); }
+.pmore-menu button.danger { color: var(--danger); }
+
+/* 第 4／5 步編輯中：匯出與切步視覺上鎖定 */
+body.doc-editing .xbar button,
+body.doc-editing .xmenu-btn,
+body.doc-editing .merge-go a,
+body.doc-editing .merge-start,
+body.doc-editing .merge-src-seg button,
+body.doc-editing .stepnav a,
+body.doc-editing .stepbar a { opacity: .45; pointer-events: none; }
+body.doc-editing .doc-edit-bar button { opacity: 1; pointer-events: auto; }

@@ -22,6 +22,4 @@
   <g stroke="#C49356" stroke-width="8" stroke-linecap="round">
     <path d="M348 288 h88"/><path d="M348 314 h88"/><path d="M348 340 h88"/><path d="M348 366 h56"/>
   </g>
-  <!-- star of light above the book -->
-  <path fill="#C49356" d="M320 150 L330 196 L376 206 L330 216 L320 262 L310 216 L264 206 L310 196 Z" transform="translate(0 -2)"/>
 </svg>

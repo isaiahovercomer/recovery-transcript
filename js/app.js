@@ -16,11 +16,12 @@ import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, appl
 import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig } from './merge.js';
 import { mergeHitSummary } from './merge-hits.js';
 import { stepsOf, stepDone, stepUnlocked, resumeStep } from './steps.js';
+import { stageDoneCount } from './stages-core.js';
 import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText,
   mergeSourceLabel, setMergeSource, overridesForMerge,
   markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource, applyPastedTranslation } from './merge-source.js';
 import { hasSavedMerge, savedMergeMatches, savedAlignment, persistMergeResult } from './merge-persist.js';
-import { blocksToMarkup, applyEditedMarkup, persistEditedDoc, editedDocMatches, hasEditedDoc, resolveDocBlocks, transferHighlights } from './doc-edit.js';
+import { blocksToMarkup, applyEditedMarkup, persistEditedDoc, editedDocMatches, hasEditedDoc, resolveDocBlocks, transferHighlights, stripHighlights, analysisText, applyAnalysisToEdited, UNSAVED_EDIT_TITLE, UNSAVED_EDIT_BODY } from './doc-edit.js';
 import { inspectTranslation, beginUnitTranslation, translationResumeHint, countFilled, nextTranslateRetryMs, isFatalTranslateError, shouldStopTranslateRetry, translateRetryStatus, waitTranslateGap, TRANSLATE_UNIT_GAP_MS } from './translate-units.js';
 import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
@@ -43,13 +44,36 @@ import { VERSION } from './version.js';
 import { friendlyErrorMessage } from './friendly-error.js';
 import { setupUpdateBanner } from './update-banner.js';
 import { estimateStorage, storageUsageText } from './storage-space.js';
+import { bindAutosave, flushAllDrafts } from './autosave.js';
+import { hasDownstreamWork, PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK, largeAudioRisk, largeAudioWarning, LARGE_AUDIO_TITLE, LARGE_AUDIO_OK } from './prepare-guard.js';
 export { VERSION };
 const main = () => document.getElementById('main');
 let current = null; // 目前開啟的專案（含 _wholeFile 等執行期資料）
 bindProject(() => current);
 
 /* ================= 路由 ================= */
+let lastHash = location.hash || '#/';
+let activeEditor = null;
+
+async function resolveUnsavedEdit() {
+  if (!activeEditor || !activeEditor.isEditing()) return true;
+  const r = await modal(UNSAVED_EDIT_TITLE, h('p', null, UNSAVED_EDIT_BODY),
+    [['取消', 'stay'], ['放棄修改', 'discard'], ['儲存並繼續', 'save', 'primary']]);
+  if (r === 'save') { await activeEditor.save(); return true; }
+  if (r === 'discard') { activeEditor.cancel(); return true; }
+  return false;
+}
+
 async function route() {
+  await flushAllDrafts();
+  const intended = location.hash || '#/';
+  if (activeEditor && activeEditor.isEditing() && intended !== lastHash) {
+    history.replaceState(null, '', lastHash);
+    const ok = await resolveUnsavedEdit();
+    if (!ok) return;
+    if ((location.hash || '#/') !== intended) { lastHash = intended; location.hash = intended; return; }
+  }
+  lastHash = intended;
   revokeCollabUrls();
   const [, a, b, c] = (location.hash || '#/').split('/');
   window.scrollTo(0, 0);
@@ -257,6 +281,29 @@ function projectCard(p) {
     del);
 }
 
+function moreMenu(items) {
+  const box = h('div.pmore');
+  const btn = h('button.btn.pmore-btn', { type: 'button', 'aria-label': '更多', 'aria-expanded': 'false', title: '更多' }, '⋯');
+  const menu = h('div.pmore-menu', { hidden: true, role: 'menu' });
+  const close = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', onDoc); };
+  const onDoc = ev => { if (!box.contains(ev.target)) close(); };
+  btn.onclick = ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    if (menu.hidden) {
+      menu.hidden = false; btn.setAttribute('aria-expanded', 'true');
+      setTimeout(() => document.addEventListener('click', onDoc), 0);
+    } else close();
+  };
+  for (const it of items) {
+    menu.append(h('button' + (it.danger ? '.danger' : ''), {
+      type: 'button', role: 'menuitem',
+      onclick: ev => { ev.stopPropagation(); close(); it.onclick(); },
+    }, it.label));
+  }
+  box.append(btn, menu);
+  return box;
+}
+
 /* ================= 專案頁：一步步引導 ================= */
 async function viewProject(tab) {
   const p = current;
@@ -282,10 +329,12 @@ async function viewProject(tab) {
   el.append(
     h('div.phead', null,
       h('a.back', { href: '#/' }, '‹ 我的聚會'),
-      h('div.row.wrap', null, h('h1.ptitle', null, p.name),
-        h('span.pmeta', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}　`,
-          h('button.link', { type: 'button', onclick: renameProject }, '改名'), '　',
-          h('button.link.danger', { type: 'button', onclick: deleteProject }, '刪除')))),
+      h('div.phead-line', null, h('h1.ptitle', null, p.name),
+        moreMenu([
+          { label: '改名', onclick: renameProject },
+          { label: '刪除', danger: true, onclick: () => deleteProject(current) },
+        ])),
+      h('div.pmeta', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}`)),
     p.sample ? h('div.notice', null, '這是範例（內容為示範用），每一步的結果與匯出都可以點開來看。範例的錄音只有文字、沒有聲音；要處理自己的錄音，請回首頁建立新的一場。範例不會列在「我的聚會」，隨時可以從首頁的「先看範例」再打開。') : null,
     h('ol.stepbar', null, steps.map(([id, t], n) => {
       const unlocked = p.sample || stepUnlocked(p, id);
@@ -307,6 +356,12 @@ async function viewProject(tab) {
 function docEditor({ preview, getBlocks, onSave, emptyMsg }) {
   const bar = h('div.row.wrap.doc-edit-bar');
   let editing = false, ta = null;
+  const api = {
+    el: bar,
+    cancel: () => cancel(),
+    save: ev => save(ev && ev.currentTarget),
+    isEditing: () => editing,
+  };
   const render = () => {
     if (!editing) bar.replaceChildren(h('button.btn', { type: 'button', onclick: start }, '編輯'));
     else bar.replaceChildren(
@@ -314,6 +369,11 @@ function docEditor({ preview, getBlocks, onSave, emptyMsg }) {
       h('button.btn', { type: 'button', onclick: () => cancel() }, '取消'),
     );
   };
+  function setLock(on) {
+    document.body.classList.toggle('doc-editing', !!on);
+    if (on) activeEditor = api;
+    else if (activeEditor === api) activeEditor = null;
+  }
   function start() {
     const blocks = getBlocks() || [];
     if (!blocks.length) return toast(emptyMsg || '目前沒有可編輯的內容。', 'err');
@@ -323,6 +383,7 @@ function docEditor({ preview, getBlocks, onSave, emptyMsg }) {
     preview.hidden = true;
     preview.after(ta);
     try { ta.focus(); } catch {}
+    setLock(true);
     render();
   }
   async function save(btn) {
@@ -339,10 +400,11 @@ function docEditor({ preview, getBlocks, onSave, emptyMsg }) {
     editing = false;
     if (ta) { ta.remove(); ta = null; }
     preview.hidden = false;
+    setLock(false);
     render();
   }
   render();
-  return { el: bar, cancel, isEditing: () => editing };
+  return api;
 }
 
 /** 對齊存檔後即時更新步驟列與「下一步」，不必整頁重載 */
@@ -842,9 +904,12 @@ function tabAudio(body, mode = 'audio') {
     if (!file) return;
     if (window.__picking) { toast('這段錄音正在處理中，請稍候'); return; }
     if (!await canRun()) return;
-    if (p.audio && Object.keys(p.stages).length && !await confirmBox('換一個音檔？', '換音檔會清除這場聚會目前的逐字稿結果。', '換')) return;
+    if (hasDownstreamWork(p) && !await confirmBox(PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK)) return;
+    else if (p.audio && Object.keys(p.stages || {}).length && !await confirmBox('換一個音檔？', '換音檔會清除這場聚會目前的逐字稿結果。', '換')) return;
     let dur = finiteDuration(file._duration);
     try { dur = dur || finiteDuration(await audioDuration(file)); } catch {}
+    const risk = largeAudioRisk(file, dur);
+    if (risk && !await confirmBox(LARGE_AUDIO_TITLE, largeAudioWarning(risk), LARGE_AUDIO_OK)) return;
     const ac = new AbortController();
     const isCancel = e => !!(e && (e.name === 'AbortError' || ac.signal.aborted || /已取消/.test(e.message || '')));
     info.replaceChildren(h('div.filemeta', null,
@@ -971,12 +1036,13 @@ function tabAudio(body, mode = 'audio') {
       return;
     }
     const n = p.audio.chunks.length;
-    const count = st => (p.stages[st] || []).filter(x => x != null).length;
-    const allDone = count('para') === n;
+    const count = st => stageDoneCount(p, st, n);
+    const rawCount = (p.stages.raw || []).filter(x => x != null).length;
+    const allDone = count('para') === n && n > 0;
     const running = runningPipes.get(p.id);
     const onServer = !!p.pipeline;
-    const runAllBtn = h('button.btn.primary.big', { type: 'button', disabled: !!running || onServer, onclick: () => startAll() },
-      onServer ? '☁ 後端處理中…（看下面的進度，不用再按）' : running ? '⏳ 處理中…（看下面的進度，不用再按）' : allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : count('raw') === n ? '▶ 繼續往下做（去贅字 → 校正 → 分段）' : count('raw') ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
+    const runAllBtn = h('button.btn' + (allDone || running || onServer ? '' : '.primary.big'), { type: 'button', disabled: !!running || onServer, onclick: () => startAll() },
+      onServer ? '☁ 後端處理中…（看下面的進度，不用再按）' : running ? '⏳ 處理中…（看下面的進度，不用再按）' : allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : rawCount === n ? '▶ 繼續往下做（去贅字 → 校正 → 分段）' : rawCount ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
     const canResumeXfer = xferIsActive(p.xfer) && !running && !onServer;
     const xferBox = canResumeXfer ? h('div.notice.warn', null, xferHint(p.xfer),
       h('div.row.wrap', { style: { marginTop: '8px' } },
@@ -1288,7 +1354,11 @@ function tabAudio(body, mode = 'audio') {
       confirmTitle: '清空這段逐字稿？',
       confirmBody: '只會清空目前這一段、目前這個步驟的文字。清空後可自行貼上，或重做這一步。',
     });
-    ta.addEventListener('change', async () => { p.stages[vStage][vChunk] = ta.value; markTranslationStale(p); await save(); toast('已保存修改'); clearTa && clearTa.sync(); });
+    bindAutosave(ta, {
+      write: v => { p.stages[vStage] = p.stages[vStage] || []; p.stages[vStage][vChunk] = v; markTranslationStale(p); },
+      save, delay: 700,
+      onSaved: () => { clearTa && clearTa.sync(); },
+    });
     ta.addEventListener('input', () => clearTa && clearTa.sync());
     const flag = p.flags && p.flags[vStage + vChunk];
     const copyAll = h('button.btn.sm.quiet.field-tool', { type: 'button', title: '複製整份逐字稿' }, '複製全文');
@@ -1327,8 +1397,11 @@ function tabAudio(body, mode = 'audio') {
     const ids = [...new Set((fullText({ ...p, speakers: {} }).match(/^@([^：:\n]{1,20})[：:]/gm) || []).map(x => x.slice(1, -1)))];
     if (!ids.length) return null;
     return h('details.corr', null, h('summary', null, '發言者名稱（把 spk_1 改成真實稱呼）'),
-      h('div.spk', null, ids.map(id => h('label.fld.inline', null, h('span', null, id),
-        h('input.inp.sm', { value: (p.speakers || {})[id] || '', placeholder: '例：王弟兄', onchange: async e => { p.speakers = { ...(p.speakers || {}), [id]: e.target.value.trim() }; await save(); } })))));
+      h('div.spk', null, ids.map(id => {
+        const inp = h('input.inp.sm', { value: (p.speakers || {})[id] || '', placeholder: '例：王弟兄' });
+        bindAutosave(inp, { write: v => { p.speakers = { ...(p.speakers || {}), [id]: v.trim() }; }, save, delay: 700 });
+        return h('label.fld.inline', null, h('span', null, id), inp);
+      })));
   }
 
   /* ---- 書報引用核對 ---- */
@@ -1483,7 +1556,7 @@ function tabAudio(body, mode = 'audio') {
       syncChrome();
     };
     out.addEventListener('input', () => { if (tools.sync) tools.sync(); syncJump(); });
-    out.addEventListener('change', async () => { await applyManual(out.value); });
+    bindAutosave(out, { write: () => {}, save: () => applyManual(out.value), delay: 700 });
     const isCancelErr = e => !!(e && (e.cancelled || e.stopped || e.name === 'AbortError' || /已取消|已停止|已暫停/.test(e.message || '')));
     const pauseBtn = h('button.btn.sm', { type: 'button', hidden: true }, '暫停');
     const go = async (ev, { forceFresh = false } = {}) => {
@@ -1869,11 +1942,16 @@ const sw = (c, t) => h('span.sw', null, h('i', { style: { background: c } }), t)
 async function tabAnalyze(body) {
   const p = current;
   if (!p.audio || !fullText(p)) return body.append(needStep('還沒有逐字稿。請先完成第 2 步。', 'transcript'));
-  const text = mergeText(p);
-  const stale = p.analysis && p.analysis.sig !== sig(text);
+  const mergeSrc = () => mergeText(p);
+  const srcForAnalysis = () => analysisText(p, fullText(p), mergeSrc());
   const preview = h('div.doc.paper.narrow'); const prog = h('div');
   const editNotice = h('div');
+  const staleBox = h('div');
   let blocks = [];
+  const updateStale = () => {
+    const stale = p.analysis && p.analysis.sig !== sig(srcForAnalysis());
+    staleBox.replaceChildren(stale ? h('div.notice.warn', null, '文件在分析後有修改過，標註位置可能錯開，建議重新分析。') : null);
+  };
   const editBar = docEditor({
     preview,
     getBlocks: () => blocks || [],
@@ -1884,6 +1962,7 @@ async function tabAnalyze(body) {
       preview.innerHTML = blocksToHtml(next);
       await save();
       updateEditNotice();
+      updateStale();
     },
   });
   const updateEditNotice = () => {
@@ -1893,15 +1972,18 @@ async function tabAnalyze(body) {
   };
   const draw = async () => {
     if (editBar.isEditing()) editBar.cancel();
-    const alignOpt = savedMergeMatches(p, fullText(p)) ? { alignment: savedAlignment(p) } : {};
-    const generated = p.outline.text.trim() ? (await buildMerged(p, text, alignOpt)).blocks : transcriptBlocks(text, p);
-    if (editedDocMatches(p, fullText(p))) {
-      blocks = transferHighlights(generated, p.merge.edited.blocks);
+    const orig = fullText(p);
+    const corpus = srcForAnalysis();
+    const alignOpt = savedMergeMatches(p, orig) ? { alignment: savedAlignment(p) } : {};
+    if (editedDocMatches(p, orig)) {
+      const tagged = transcriptBlocks(corpus, p);
+      blocks = applyAnalysisToEdited(tagged, p.merge.edited.blocks, !!p.analysis);
     } else {
-      blocks = generated;
+      blocks = p.outline.text.trim() ? (await buildMerged(p, mergeSrc(), alignOpt)).blocks : transcriptBlocks(mergeSrc(), p);
     }
     preview.innerHTML = blocksToHtml(blocks);
     updateEditNotice();
+    updateStale();
   };
   const go = async ev => {
     if (!await canRun()) return;
@@ -1909,7 +1991,7 @@ async function tabAnalyze(body) {
     await withBusy(ev.currentTarget, '正在分析標註…', async () => {
       await busyStart();
       try {
-        await analyze(p, text, (v, t, meta) => {
+        await analyze(p, srcForAnalysis(), (v, t, meta) => {
           if (meta && meta.waiting) {
             pr.startEta({ index: meta.index, total: meta.total, chars: meta.chars, kind: 'analyze', text: t || '正在分析標註…' });
           } else pr.set(v, t || '正在分析標註…');
@@ -1932,8 +2014,13 @@ async function tabAnalyze(body) {
       h('div.legend.big', null, Object.values(HL).map(x => h('span.hl', { style: { background: x.css } }, x.name))),
       h('div.row.wrap', null,
         h('button.btn.primary.big', { type: 'button', onclick: go }, p.analysis ? '重新分析' : '✨ 開始分析'),
-        p.analysis ? h('button.btn', { type: 'button', onclick: async () => { p.analysis = null; await save(); draw(); } }, '清除標註') : null),
-      stale ? h('div.notice.warn', null, '逐字稿在分析後有修改過，標註位置可能錯開，建議重新分析。') : null,
+        p.analysis ? h('button.btn', { type: 'button', onclick: async () => {
+          p.analysis = null;
+          if (editedDocMatches(p, fullText(p))) persistEditedDoc(p, fullText(p), stripHighlights(p.merge.edited.blocks));
+          await save();
+          await draw();
+        } }, '清除標註') : null),
+      staleBox,
       prog,
       h('div.xlabel', null, '匯出（窄邊界）'), exportBar(() => withPhotos(blocks), () => exportBasename(p, 'analysis'), { narrow: true })),
     h('div.row.wrap.doc-edit-bar', null, h('b', null, '文件內容'), editBar.el),
@@ -1964,11 +2051,11 @@ function tabMinutes(body) {
   const drawMin = () => { preview.innerHTML = ta.value.trim() ? blocksToHtml(minutesBlocks(ta.value)) : '<p class="hint">（產生後會在這裏照記要格式排版）</p>'; };
   let tmr = 0;
   ta.addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(drawMin, 400); });
-  ta.addEventListener('change', async () => { p.minutes = ta.value; await save(); drawMin(); });
+  bindAutosave(ta, { write: v => { p.minutes = v; }, save: async () => { await save(); drawMin(); }, delay: 700 });
   const prog = h('div');
   const f = (key, label, ph, wide, rows = 2) => {
     const i = h(wide ? 'textarea.inp' : 'input.inp', { value: p.meeting[key] || '', placeholder: ph, rows: wide ? rows : undefined });
-    i.addEventListener('change', async () => { p.meeting[key] = i.value.trim(); await save(); });
+    bindAutosave(i, { write: v => { p.meeting[key] = v.trim(); }, save, delay: 700 });
     return h('label.fld' + (wide ? '.wide' : ''), null, h('span', null, label), i);
   };
   const go = async ev => {

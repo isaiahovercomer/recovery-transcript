@@ -1,8 +1,8 @@
 // 共用文件模型：綱要／逐字稿／合併稿都轉成 blocks，再輸出成 HTML、TXT、Word
 // block: {k, level?, label?, runs:[{t, color?, italic?, bold?, bg?, u?}], meta?}
 // k: doctitle subject msgno msgtitle reading point p verse quote heading speaker
-import { REF_RE, escapeHtml } from './text.js';
-import { ZH_FULL_REF_RE } from './zh-refs.js';
+import { escapeHtml } from './text.js';
+import { ZH_FULL_REF_RE, SHORT_REF_RE, NOTE_REF_RE } from './zh-refs.js';
 import { settings } from './store.js';
 import { parseOutlineRows } from './outline-parse.js';
 import { ZH_CAP_CHARS } from './zh-cap-num.js';
@@ -26,7 +26,8 @@ function collectRefSpans(text) {
     }
   };
   add(ZH_FULL_REF_RE);
-  add(REF_RE);
+  add(SHORT_REF_RE);
+  add(NOTE_REF_RE);
   hits.sort((a, b) => a.start - b.start);
   return hits;
 }

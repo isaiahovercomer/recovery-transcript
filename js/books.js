@@ -22,3 +22,34 @@ export const BOOKS = [
 export const BY_OSIS = Object.fromEntries(BOOKS.map(b => [b.osis, b]));
 export const BY_ABBR = Object.fromEntries(BOOKS.map(b => [b.abbr, b]));
 export const BY_ZH = Object.fromEntries(BOOKS.map(b => [b.zh, b]));
+
+/** 職事出版與綱目常見異體簡稱 → 正式簡稱（啟 U+555F；啓 U+5553 為職事常用字） */
+export const ABBR_ALIASES = {
+  '啓': '啟',
+};
+
+/** 中文全名異體 → 正式全名 */
+export const ZH_NAME_ALIASES = {
+  '啓示錄': '啟示錄',
+  '曆代志上': '歷代志上',
+  '曆代志下': '歷代志下',
+  '馬拉基書': '瑪拉基書',
+};
+
+export function officialAbbr(abbr) {
+  return ABBR_ALIASES[abbr] || abbr;
+}
+
+export function officialZhName(name) {
+  return ZH_NAME_ALIASES[name] || name;
+}
+
+/** 正式簡稱加上異體，長的在前，供正則使用 */
+export function allAbbrs() {
+  const names = [...BOOKS.map(b => b.abbr), ...Object.keys(ABBR_ALIASES)];
+  return [...new Set(names)].sort((a, b) => b.length - a.length);
+}
+
+export function bookByAbbr(abbr) {
+  return BY_ABBR[officialAbbr(abbr)] || null;
+}

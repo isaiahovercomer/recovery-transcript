@@ -7,10 +7,15 @@ import { ffmpeg, audioDuration } from './audio.js';
 import { fmtTime } from './text.js';
 import { finiteDuration, isWebm, patchWebmDuration, readWebmDuration, joinSlices } from './rec-file.js';
 import { exportBasename, withExt } from './filenames.js';
+import { createWakeLock } from './wake-lock.js';
 
 const META = 'rt-rec';
 const SLICE = 5000;
 let st = null; // 錄音中的狀態
+const wake = createWakeLock();
+const shouldHoldWake = () => !!(st && !st.stopping && !st.paused && !st.broken);
+const syncWake = () => shouldHoldWake() ? wake.request() : wake.release();
+const onWakeVis = () => { if (st) wake.onVisibilityChange(document.visibilityState, shouldHoldWake()); };
 const listeners = new Set();
 
 const loadMeta = () => { try { return JSON.parse(localStorage.getItem(META)); } catch { return null; } };
@@ -52,7 +57,9 @@ export async function startRecording({ pid, name, type, date, onStop }) {
   }
   addEventListener('beforeunload', warnUnload);
   document.addEventListener('visibilitychange', onVisible);
+  document.addEventListener('visibilitychange', onWakeVis);
   showBar(); notify();
+  syncWake();
   return true;
 }
 
@@ -110,6 +117,7 @@ export function togglePause() {
   if (!st || st.broken) return;
   if (st.paused) { st.rec.resume(); st.t0 = Date.now(); st.paused = false; }
   else { st.acc = elapsed(); st.t0 = 0; st.paused = true; st.rec.pause(); }
+  syncWake();
   renderBar();
 }
 
@@ -117,6 +125,7 @@ export function togglePause() {
 export async function stopRecording() {
   if (!st || st.stopping) return;
   st.stopping = true;
+  syncWake();
   const dur = elapsed();
   renderBar('整理錄音中…');
   try { if (st.rec && st.rec.state !== 'inactive') st.rec.stop(); } catch {}
@@ -153,6 +162,8 @@ function cleanup() {
   clearInterval(st.tick);
   removeEventListener('beforeunload', warnUnload);
   document.removeEventListener('visibilitychange', onVisible);
+  document.removeEventListener('visibilitychange', onWakeVis);
+  wake.release();
   if (st.bar) st.bar.remove();
   st = null; notify();
 }
