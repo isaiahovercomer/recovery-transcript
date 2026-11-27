@@ -1,12 +1,13 @@
 // 第 4 步合併對齊：文字相似度，加上口說綱目編號（一大點／一中點／一小點…）強加分錨點
 import { containment, REF_RE } from './text.js';
 import { ZH_FULL_REF_RE } from './zh-refs.js';
+import { ZH_CAP_TOKEN, parseZhCap } from './zh-cap-num.js';
 
 /** 口說命中該點的層級＋序號時的基礎加分，足以單獨通過預設門檻 0.7 */
 export const SPOKEN_ANCHOR_SCORE = 0.9;
 
 const SP = String.raw`[\s　]*`;
-const ZH_CAP = String.raw`(?:拾[壹貳贰參叁叄肆伍陸陆柒捌玖]|[壹貳贰參叁叄肆伍陸陆柒捌玖]拾|[壹貳贰參叁叄肆伍陸陆柒捌玖拾])`;
+const ZH_CAP = ZH_CAP_TOKEN;
 const ZH_PLAIN = String.raw`(?:[一二三四五六七八九]十[一二三四五六七八九]?|十[一二三四五六七八九]|[一二三四五六七八九十])`;
 const EN_ORD = String.raw`(?:twentieth|nineteenth|eighteenth|seventeenth|sixteenth|fifteenth|fourteenth|thirteenth|twelfth|eleventh|tenth|ninth|eighth|seventh|sixth|fifth|fourth|third|second|first|\d{1,2}(?:st|nd|rd|th))`;
 const EN_CARD = String.raw`(?:twenty[\s-]?one|twenty|nineteen|eighteen|seventeen|sixteen|fifteen|fourteen|thirteen|twelve|eleven|ten|nine|eight|seven|six|five|four|three|two|one)`;
@@ -14,9 +15,6 @@ const ROMAN = String.raw`(?:XXX|XX[IVX]|X[IVX]{0,3}|IX|IV|VI{0,3}|I{1,3}|xxx|xx[
 const ARABIC = String.raw`\d{1,2}`;
 const NUM = String.raw`(?:${ZH_CAP}|${ZH_PLAIN}|${EN_ORD}|${EN_CARD}|${ROMAN}|${ARABIC})`;
 
-const ZH_CAP_MAP = {
-  壹: 1, 貳: 2, 贰: 2, 參: 3, 叁: 3, 叄: 3, 肆: 4, 伍: 5, 陸: 6, 陆: 6, 柒: 7, 捌: 8, 玖: 9, 拾: 10,
-};
 const ZH_PLAIN_MAP = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
 const EN_WORD = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
@@ -45,21 +43,6 @@ function parseRoman(s) {
     n += a < b ? -a : a;
   }
   return n >= 1 && n <= 39 ? n : null;
-}
-
-function parseZhCap(s) {
-  const t = String(s || '');
-  if (!t) return null;
-  if (t === '拾') return 10;
-  if (t.startsWith('拾') && t.length > 1) {
-    const ones = ZH_CAP_MAP[t.slice(1)];
-    return ones ? 10 + ones : null;
-  }
-  if (t.endsWith('拾') && t.length > 1) {
-    const tens = ZH_CAP_MAP[t[0]];
-    return tens ? tens * 10 : null;
-  }
-  return ZH_CAP_MAP[t] || null;
 }
 
 function parseZhPlain(s) {

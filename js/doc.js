@@ -4,6 +4,8 @@
 import { REF_RE, escapeHtml } from './text.js';
 import { ZH_FULL_REF_RE } from './zh-refs.js';
 import { settings } from './store.js';
+import { parseOutlineRows } from './outline-parse.js';
+import { ZH_CAP_CHARS } from './zh-cap-num.js';
 
 export const HL = {
   def:  { name: '關鍵發表（定義性文句）', css: 'rgba(255, 214, 0, .38)',   docx: 'FFF2A8' },
@@ -62,45 +64,13 @@ export function suppliedBlocks(blocks) {
 }
 
 /* ---------- 綱要標記文字 ⇄ blocks ---------- */
-const ZH_L1 = /^(拾?[壹貳參肆伍陸柒捌玖拾])[ 　]+/;
-const ZH_L2 = /^([一二三四五六七八九十]{1,3})[ 　]+/;
-const ZH_L3 = /^(\d{1,2})[ 　]+/;
-const ZH_L4 = /^([a-zａ-ｚ])[ 　]+/;
-const ZH_L5 = /^(i{1,3}|iv|vi{0,3}|ix|x{1,2}i{0,3})[ 　]+/;
-const EN_L1 = /^([IVXL]+)\.\s+/;
-const EN_L2 = /^([A-Z])\.\s+/;
-const EN_L3 = /^(\d{1,2})\.\s+/;
-const EN_L4 = /^([a-z])\.\s+/;
-const EN_L5 = /^\((\d{1,2}|[a-z])\)\s+/;
-const prevLetter = l => String.fromCharCode(l.charCodeAt(0) - 1);
-
 export function parseOutline(src) {
-  const blocks = []; let lastL4 = null, depth = 0, lastL2en = null;
-  for (let raw of src.split('\n')) {
-    const line = raw.replace(/^[ 　\t]+/, '').replace(/\s+$/, '');
-    if (!line) continue;
-    let m;
-    if (line.startsWith('# ')) { blocks.push({ k: 'doctitle', runs: [{ t: line.slice(2) }] }); continue; }
-    if (line.startsWith('## ')) { blocks.push({ k: 'msgtitle', runs: [{ t: line.slice(3) }] }); continue; }
-    if (/^(總題|GENERAL SUBJECT)[：:]/i.test(line)) { blocks.push({ k: 'subject', runs: [{ t: line }] }); continue; }
-    if (/^第[一二三四五六七八九十]+篇$|^Message [A-Z][a-z]+/.test(line)) { blocks.push({ k: 'msgno', runs: [{ t: line }] }); continue; }
-    if (/^(讀經|Scripture Reading)[：:]/i.test(line)) { blocks.push({ k: 'reading', runs: [{ t: line, color: settings.get().colors.verse }] }); continue; }
-    let level = 0, label = '', text = line;
-    const tryRe = (re, lv) => { const mm = line.match(re); if (mm) { level = lv; label = mm[1]; text = line.slice(mm[0].length); return true; } return false; };
-    if (tryRe(ZH_L1, 1) || tryRe(ZH_L2, 2) || tryRe(ZH_L3, 3)) {}
-    else if ((m = line.match(ZH_L5)) && !(lastL4 && prevLetter(m[1][0]) === lastL4 && m[1].length === 1) && depth >= 4) { level = 5; label = m[1]; text = line.slice(m[0].length); }
-    else if (tryRe(ZH_L4, 4)) { label = label.replace(/[ａ-ｚ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)); lastL4 = label; }
-    else if ((m = line.match(EN_L1)) && !(lastL2en && m[1].length === 1 && prevLetter(m[1]) === lastL2en)) { level = 1; label = m[1] + '.'; text = line.slice(m[0].length); }
-    else if (tryRe(EN_L2, 2)) { lastL2en = label; label += '.'; }
-    else if (tryRe(EN_L3, 3)) label += '.';
-    else if (tryRe(EN_L4, 4)) label += '.';
-    else if (tryRe(EN_L5, 5)) label = `(${label})`;
-    if (level) {
-      depth = level; if (level < 4) lastL4 = null;
-      blocks.push({ k: 'point', level, label, runs: refRuns(text) });
-    } else {
-      blocks.push({ k: 'text', runs: refRuns(line) });
-    }
+  const blocks = [];
+  for (const row of parseOutlineRows(src)) {
+    if (row.k === 'point') blocks.push({ k: 'point', level: row.level, label: row.label, runs: refRuns(row.text) });
+    else if (row.k === 'reading') blocks.push({ k: 'reading', runs: [{ t: row.text, color: settings.get().colors.verse }] });
+    else if (row.k === 'text') blocks.push({ k: 'text', runs: refRuns(row.text) });
+    else blocks.push({ k: row.k, runs: [{ t: row.text }] });
   }
   return blocks;
 }
@@ -149,7 +119,7 @@ function quoteRuns(t, col) {
 
 /* ---------- 會議歸納總結（純文字）→ blocks ---------- */
 // 「## 」＝小標；行首全形空白數＝層級；壹、／一、／1.／a. 當成標號；【決議】【待辦：…】上色；「A｜B｜C」＝表格列
-const MIN_LABEL = /^(拾?[壹貳參叁肆伍陸柒捌玖拾]{1,2}、|[一二三四五六七八九十]{1,3}、|\d{1,2}[.．]|[a-zａ-ｚ][.．])\s*/;
+const MIN_LABEL = new RegExp(`^(拾?[${ZH_CAP_CHARS}]{1,2}、|[一二三四五六七八九十]{1,3}、|\\d{1,2}[.．]|[a-zａ-ｚ][.．])\\s*`);
 const MIN_TAG = /【(決議|待辦[^】]*)】/g;
 function minuteRuns(text) {
   const out = []; let i = 0, m; MIN_TAG.lastIndex = 0;

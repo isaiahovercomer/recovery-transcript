@@ -1,0 +1,44 @@
+// 綱要標記文字 → 列結構（不含顏色／runs，可在 Node 測試）
+import { ZH_L1_RE } from './zh-cap-num.js';
+
+const ZH_L2 = /^([一二三四五六七八九十]{1,3})[ 　]+/;
+const ZH_L3 = /^(\d{1,2})[ 　]+/;
+const ZH_L4 = /^([a-zａ-ｚ])[ 　]+/;
+const ZH_L5 = /^(i{1,3}|iv|vi{0,3}|ix|x{1,2}i{0,3})[ 　]+/;
+const EN_L1 = /^([IVXL]+)\.\s+/;
+const EN_L2 = /^([A-Z])\.\s+/;
+const EN_L3 = /^(\d{1,2})\.\s+/;
+const EN_L4 = /^([a-z])\.\s+/;
+const EN_L5 = /^\((\d{1,2}|[a-z])\)\s+/;
+const prevLetter = l => String.fromCharCode(l.charCodeAt(0) - 1);
+
+/** 解析綱要標記文字，回傳 {k, text, level?, label?} 列 */
+export function parseOutlineRows(src) {
+  const rows = []; let lastL4 = null, depth = 0, lastL2en = null;
+  for (let raw of String(src || '').split('\n')) {
+    const line = raw.replace(/^[ 　\t]+/, '').replace(/\s+$/, '');
+    if (!line) continue;
+    if (line.startsWith('# ')) { rows.push({ k: 'doctitle', text: line.slice(2) }); continue; }
+    if (line.startsWith('## ')) { rows.push({ k: 'msgtitle', text: line.slice(3) }); continue; }
+    if (/^(總題|GENERAL SUBJECT)[：:]/i.test(line)) { rows.push({ k: 'subject', text: line }); continue; }
+    if (/^第[一二三四五六七八九十]+篇$|^Message [A-Z][a-z]+/.test(line)) { rows.push({ k: 'msgno', text: line }); continue; }
+    if (/^(讀經|Scripture Reading)[：:]/i.test(line)) { rows.push({ k: 'reading', text: line }); continue; }
+    let level = 0, label = '', text = line, m;
+    const tryRe = (re, lv) => { const mm = line.match(re); if (mm) { level = lv; label = mm[1]; text = line.slice(mm[0].length); return true; } return false; };
+    if (tryRe(ZH_L1_RE, 1) || tryRe(ZH_L2, 2) || tryRe(ZH_L3, 3)) {}
+    else if ((m = line.match(ZH_L5)) && !(lastL4 && prevLetter(m[1][0]) === lastL4 && m[1].length === 1) && depth >= 4) { level = 5; label = m[1]; text = line.slice(m[0].length); }
+    else if (tryRe(ZH_L4, 4)) { label = label.replace(/[ａ-ｚ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)); lastL4 = label; }
+    else if ((m = line.match(EN_L1)) && !(lastL2en && m[1].length === 1 && prevLetter(m[1]) === lastL2en)) { level = 1; label = m[1] + '.'; text = line.slice(m[0].length); }
+    else if (tryRe(EN_L2, 2)) { lastL2en = label; label += '.'; }
+    else if (tryRe(EN_L3, 3)) label += '.';
+    else if (tryRe(EN_L4, 4)) label += '.';
+    else if (tryRe(EN_L5, 5)) label = `(${label})`;
+    if (level) {
+      depth = level; if (level < 4) lastL4 = null;
+      rows.push({ k: 'point', level, label, text });
+    } else {
+      rows.push({ k: 'text', text: line });
+    }
+  }
+  return rows;
+}
