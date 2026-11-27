@@ -924,3 +924,54 @@ body.doc-editing .doc-edit-bar button { opacity: 1; pointer-events: auto; }
 @media (min-width: 721px) {
   .onav-fab, .onav-drawer, .onav-backdrop { display: none !important; }
 }
+
+
+/* 第 4／5 步編輯模式：儲存／取消固定在視窗底部，長稿不必拉回頂端 */
+body.doc-editing { padding-bottom: calc(76px + var(--safe-b)); }
+body.doc-editing .doc-edit-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 16px calc(10px + var(--safe-b));
+  background: rgba(255, 253, 248, .96);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -6px 20px rgba(47, 51, 67, .12);
+}
+body.doc-editing .doc-edit-bar .doc-edit-state { font-weight: 700; color: var(--fg2); }
+body.doc-editing .doc-edit-bar button { opacity: 1; pointer-events: auto; min-height: 44px; min-width: 5.5em; }
+
+/* 第 5 步已有標註時，Word／PDF 提高視覺權重 */
+.xbtn-lead {
+  background: var(--chrome);
+  border-color: var(--chrome);
+  color: var(--chrome-fg);
+  font-size: 16px;
+  font-weight: 700;
+  padding: 8px 22px;
+}
+.xbtn-lead:hover { background: #3B4055; border-color: #3B4055; color: #fff; }
+.access-jump { margin-left: 4px; }
+
+/* 對齊結果點選跳到預覽對應段落 */
+.al { cursor: pointer; }
+.al:hover { background: var(--accent-soft); }
+.al button { cursor: pointer; }
+.doc .d-pt { scroll-margin-top: calc(var(--safe-t) + 72px); }
+#collab-settings { scroll-margin-top: calc(var(--safe-t) + 72px); }
+
+.quote-zero { margin: 8px 0 0; }
+.audio-q-hint { margin: 6px 0 0; }
+.merge-jump-foot { display: flex; justify-content: flex-end; margin: 8px 0 4px; }
+.outline-text, .outline-preview { margin: 10px 0 14px; }
+@media (max-width: 560px) {
+  .merge-jump-foot { justify-content: stretch; }
+  .merge-jump-foot .merge-jump { width: 100%; }
+}

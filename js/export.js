@@ -272,6 +272,7 @@ export function exportBar(getBlocks, getName, opts = {}) {
     const grp = document.createElement('div'); grp.className = gcls;
     for (const [label, doing, fn] of grpItems) {
       const b = document.createElement('button'); b.type = 'button'; b.className = bcls; b.textContent = label;
+      if (opts.emphasizeFiles && (label === 'Word' || label === 'PDF')) b.classList.add('xbtn-lead');
       b.onclick = () => runExport(b, label, doing, fn, getBlocks);
       grp.appendChild(b);
     }
@@ -282,6 +283,14 @@ export function exportBar(getBlocks, getName, opts = {}) {
     note.className = 'pub-status';
     note.textContent = opts.pubStatus;
     bar.appendChild(note);
+    if (typeof opts.onAccess === 'function') {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn sm access-jump';
+      b.textContent = opts.accessLabel || '切換權限／協作';
+      b.onclick = ev => { ev.preventDefault(); opts.onAccess(); };
+      bar.appendChild(b);
+    }
   }
   return bar;
 }
