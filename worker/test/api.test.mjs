@@ -233,13 +233,25 @@ test('公開協作權限、上傳與後台管理', async () => {
   }), env));
   assert.equal(part.status, 200);
   const done = await read(await handle(req('/meetings/' + id + '/uploads/' + started.data.uploadId + '/complete', {
-    method: 'POST', token: 'owner-token', body: {},
+    method: 'POST', token: 'owner-token', body: { duration: 3725.44 },
   }), env));
   assert.equal(done.status, 201);
   assert.equal(done.data.uploaderName, '建立者');
+  assert.equal(done.data.duration, 3725.4);
+
+  const single = await read(await handle(req('/meetings/' + id + '/files?duration=61.27', {
+    method: 'POST', token: 'owner-token', raw: audio,
+    headers: { 'content-type': 'audio/mpeg', 'x-file-kind': 'audio', 'x-file-name': encodeURIComponent('短的.mp3') },
+  }), env));
+  assert.equal(single.status, 201);
+  assert.equal(single.data.duration, 61.3);
+  const goneSingle = await handle(req('/meetings/' + id + '/files/' + single.data.id, { method: 'DELETE', token: 'owner-token' }), env);
+  assert.equal(goneSingle.status, 200);
 
   const detail = await read(await handle(req('/meetings/' + id, { token: 'peer-token' }), env));
   assert.equal(detail.data.audioCount, 1);
+  assert.equal(detail.data.files.find(f => f.name === '第一段.mp3').duration, 3725.4);
+  assert.equal(detail.data.files.find(f => f.kind === 'photo').duration, null);
   assert.equal(detail.data.photoCount, 1);
   const fileRes = await handle(req('/meetings/' + id + '/files/' + photo.data.id, { token: 'peer-token' }), env);
   assert.equal(fileRes.status, 200);

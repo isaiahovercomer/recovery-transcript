@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS meeting_files (
   r2_key TEXT NOT NULL,
   uploader_id TEXT NOT NULL,
   uploader_name TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  duration REAL
 );
 CREATE INDEX IF NOT EXISTS idx_meeting_files_meeting ON meeting_files(meeting_id, created_at);
 

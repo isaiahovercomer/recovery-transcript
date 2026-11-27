@@ -2,6 +2,8 @@
 import { h, toast, modal, fmtBytes, todayLocal, progressDock, readBlob } from './ui.js';
 import { projects } from './store.js';
 import { addPhoto } from './photos.js';
+import { audioDuration } from './audio.js';
+import { fmtTime } from './text.js';
 import { api, apiRaw, currentUser, API, authHeader } from './auth.js';
 
 const PART = 8 * 1024 * 1024;
@@ -188,12 +190,16 @@ function xhrSend(path, { method, headers = {}, body, onProgress }) {
     x.send(body);
   });
 }
-export async function uploadMeetingFile(meetingId, file, kind, onProgress) {
+/** duration：錄音總長（秒），清單上顯示；沒給就從檔案讀 */
+export async function uploadMeetingFile(meetingId, file, kind, onProgress, duration = 0) {
   const max = kind === 'photo' ? PHOTO_MAX : AUDIO_MAX;
   if (file.size > max) throw new Error(kind === 'photo' ? '照片超過 20MB' : '錄音超過 512MB');
   if (!file.size) throw new Error('檔案是空的');
   const status = t => onProgress && onProgress(t);
   const label = kindLabel(kind);
+  if (kind === 'audio' && !(duration > 0)) duration = file._duration || await audioDuration(file).catch(() => 0);
+  // 長度放在網址參數（不加新的標頭，舊版後端也不會擋）
+  const durQs = kind === 'audio' && duration > 0 ? '?duration=' + (Math.round(duration * 10) / 10) : '';
   // 右下角進度圈：一兩秒就傳完的小檔不會出現
   const d = progressDock(`上傳${label}：${file.name || label}`, file.size, { verb: '已上傳' });
   const show = sent => { d.set(sent, file.size); status(`正在上傳${label}… ${Math.floor(sent / file.size * 100)}%`); };
@@ -201,7 +207,7 @@ export async function uploadMeetingFile(meetingId, file, kind, onProgress) {
     let out;
     if (file.size <= SINGLE) {
       show(0);
-      out = await xhrSend('/meetings/' + encodeURIComponent(meetingId) + '/files', {
+      out = await xhrSend('/meetings/' + encodeURIComponent(meetingId) + '/files' + durQs, {
         method: 'POST',
         headers: {
           'content-type': file.type || 'application/octet-stream',
@@ -224,7 +230,7 @@ export async function uploadMeetingFile(meetingId, file, kind, onProgress) {
             onProgress: sent => show(i + sent),
           });
         }
-        out = await api('/meetings/' + encodeURIComponent(meetingId) + '/uploads/' + encodeURIComponent(start.uploadId) + '/complete', { method: 'POST', body: {} });
+        out = await api('/meetings/' + encodeURIComponent(meetingId) + '/uploads/' + encodeURIComponent(start.uploadId) + '/complete', { method: 'POST', body: duration > 0 ? { duration } : {} });
       } catch (e) {
         try { await api('/meetings/' + encodeURIComponent(meetingId) + '/uploads/' + encodeURIComponent(start.uploadId), { method: 'DELETE' }); } catch { /* 中止失敗不遮住原本的錯誤 */ }
         throw e;
@@ -236,7 +242,7 @@ export async function uploadMeetingFile(meetingId, file, kind, onProgress) {
 }
 
 function uploaderLine(f) {
-  return `上傳者 ${f.uploaderName || '使用者'}・${fmtStamp(f.createdAt)}・${fmtBytes(f.size || 0)}`;
+  return `上傳者 ${f.uploaderName || '使用者'}・${fmtStamp(f.createdAt)}・${f.duration ? '長 ' + fmtTime(f.duration) + '・' : ''}${fmtBytes(f.size || 0)}`;
 }
 async function downloadSaved(meetingId, file) {
   const blob = await fileBlob(meetingId, file.id, file);

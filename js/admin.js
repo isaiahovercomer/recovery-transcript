@@ -1,5 +1,6 @@
 // 管理後台：金鑰、模型、全體月上限、價格、使用者核准
-import { h, toast, confirmBox, modal } from './ui.js';
+import { h, toast, confirmBox, modal, fmtBytes } from './ui.js';
+import { fmtTime } from './text.js';
 import { api, apiRaw, loadMe, currentUser, googleButton, lineLogin, resumeLineLogin, logout } from './auth.js';
 import { VERSION as APP_VERSION } from './version.js';
 
@@ -319,7 +320,7 @@ function meetingsPanel() {
       h('div.row.wrap', null, h('button.btn.sm.primary', { type: 'button', onclick: save }, '儲存'), h('button.btn.sm', { type: 'button', onclick: () => detail.replaceChildren() }, '關閉')),
       h('h3.sec', null, '錄音與照片'),
       files.length ? h('div.filelist', null, files.map(f => h('div.filerow', null,
-        h('div', null, h('b', null, (f.kind === 'photo' ? '照片　' : '錄音　') + (f.name || '')), h('div.muted', null, `上傳者 ${f.uploaderName || '使用者'}・${fmtStamp(f.createdAt)}`)),
+        h('div', null, h('b', null, (f.kind === 'photo' ? '照片　' : '錄音　') + (f.name || '')), h('div.muted', null, `上傳者 ${f.uploaderName || '使用者'}・${fmtStamp(f.createdAt)}${f.duration ? '・長 ' + fmtTime(f.duration) : ''}${f.size ? '・' + fmtBytes(f.size) : ''}`)),
         h('div.row.wrap', null,
           f.kind === 'photo' ? h('button.btn.sm', { type: 'button', onclick: () => previewAdminFile(m.id, f) }, '預覽') : null,
           h('button.link.danger', { type: 'button', onclick: () => removeAdminFile(m, f) }, '刪除'))))) : h('p.hint', null, '沒有錄音或照片。'));

@@ -675,7 +675,7 @@ function tabAudio(body, mode = 'audio') {
         // 傳壓縮後的版本（小很多，省流量）；沒有壓縮版才傳原檔
         const pb = p.audio.procKey ? await blobs.get(p.audio.procKey) : null;
         const shareFile = pb ? new File([pb], file.name.replace(/\.[^.]+$/, '') + '（壓縮）.ogg', { type: 'audio/ogg' }) : file;
-        uploadMeetingFile(p.serverId, shareFile, 'audio').then(() => toast('錄音已分享給一起配搭的人')).catch(e => toast('分享錄音失敗：' + e.message, 'err'));
+        uploadMeetingFile(p.serverId, shareFile, 'audio', null, p.audio.duration || file._duration || 0).then(() => toast('錄音已分享給一起配搭的人')).catch(e => toast('分享錄音失敗：' + e.message, 'err'));
       }
       pr.done(`完成：${p.audio.chunks.length} 段。接著自動上傳、交給 AI 辨識…`); showInfo();
       // 處理完自動進到第 2 步，上傳並交給後端辨識（之後可以離開畫面）

@@ -124,9 +124,24 @@ export function validatePartSizes(parts) {
   return sorted;
 }
 
+/** 錄音總長（秒）：舊資料庫沒有這欄就自動加（加過了會報錯，略過） */
+const fileColsOk = new WeakSet();
+async function ensureFileCols(env) {
+  if (fileColsOk.has(env.DB)) return;
+  try { await env.DB.prepare('ALTER TABLE meeting_files ADD COLUMN duration REAL').run(); } catch { /* 已經有這欄 */ }
+  fileColsOk.add(env.DB);
+}
+const cleanDuration = v => { const n = Number(v); return Number.isFinite(n) && n > 0 && n < 86400 ? Math.round(n * 10) / 10 : null; };
+async function saveDuration(env, fileId, v) {
+  const d = cleanDuration(v);
+  if (d == null) return null;
+  try { await ensureFileCols(env); await env.DB.prepare('UPDATE meeting_files SET duration = ? WHERE id = ?').bind(d, fileId).run(); return d; }
+  catch { return null; } // 長度只是顯示用，存不進去不影響上傳
+}
+
 function presentFile(f) {
   return {
-    id: f.id, kind: f.kind, name: f.name, mime: f.mime, size: f.size,
+    id: f.id, kind: f.kind, name: f.name, mime: f.mime, size: f.size, duration: f.duration || null,
     uploaderId: f.uploader_id, uploaderName: f.uploader_name || '', createdAt: f.created_at,
   };
 }
@@ -433,7 +448,8 @@ export async function handleMeetings(req, env, user) {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(fileId, id, spec.kind, spec.name, spec.mime, read.bytes.byteLength, key, user.id, textOf(user.name, 80), now),
       env.DB.prepare('UPDATE meetings SET updated_at = ? WHERE id = ?').bind(now, id),
     ]);
-    return json(presentFile({ id: fileId, kind: spec.kind, name: spec.name, mime: spec.mime, size: read.bytes.byteLength, uploader_id: user.id, uploader_name: user.name, created_at: now }), 201);
+    const duration = spec.kind === 'audio' ? await saveDuration(env, fileId, new URL(req.url).searchParams.get('duration')) : null;
+    return json(presentFile({ id: fileId, kind: spec.kind, name: spec.name, mime: spec.mime, size: read.bytes.byteLength, duration, uploader_id: user.id, uploader_name: user.name, created_at: now }), 201);
   }
 
   if (bits.length === 4 && bits[2] === 'files' && req.method === 'GET') {
@@ -522,7 +538,9 @@ export async function handleMeetings(req, env, user) {
         try { await env.FILES.delete(up.r2_key); } catch { /* 清理失敗留給下次 */ }
         return err('儲存檔案資料失敗', 500);
       }
-      return json(presentFile({ id: up.id, kind: up.kind, name: up.name, mime: up.mime, size: sum, uploader_id: up.uploader_id, uploader_name: up.uploader_name, created_at: now }), 201);
+      let duration = null;
+      if (up.kind === 'audio') { let b = {}; try { b = await readJson(req); } catch {} duration = await saveDuration(env, up.id, b && b.duration); }
+      return json(presentFile({ id: up.id, kind: up.kind, name: up.name, mime: up.mime, size: sum, duration, uploader_id: up.uploader_id, uploader_name: up.uploader_name, created_at: now }), 201);
     }
   }
   return err('找不到', 404);
