@@ -47,12 +47,13 @@ import { VERSION } from './version.js';
 import { friendlyErrorMessage } from './friendly-error.js';
 import { setupUpdateBanner } from './update-banner.js';
 import { estimateStorage, storageUsageText } from './storage-space.js';
-import { bindAutosave, flushAllDrafts } from './autosave.js';
+import { bindAutosave, flushAllDrafts, setAutosaveErrorHandler } from './autosave.js';
 import { hasDownstreamWork, PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK, largeAudioRisk, largeAudioWarning, LARGE_AUDIO_TITLE, LARGE_AUDIO_OK } from './prepare-guard.js';
 export { VERSION };
 const main = () => document.getElementById('main');
 let current = null; // 目前開啟的專案（含 _wholeFile 等執行期資料）
 bindProject(() => current);
+setAutosaveErrorHandler(e => toast('自動存檔失敗：' + ((e && e.message) || '請再試一次，或先匯出備份'), 'err'));
 
 /* ================= 路由 ================= */
 let lastHash = location.hash || '#/';
@@ -1042,7 +1043,7 @@ function tabAudio(body, mode = 'audio') {
         p.audio.sourceUrl ? h('p.hint', null, '來源：', p.audio.sourceUrl) : null,
         h('div.xlabel', null, '匯出逐字稿'),
         exportBar(() => withPhotos(parseTranscript(fullText(p))), () => exportBasename(p, 'transcript'))));
-      renderViewer();
+      switchViewer();
       return;
     }
     const n = p.audio.chunks.length;
@@ -1091,7 +1092,7 @@ function tabAudio(body, mode = 'audio') {
         h('span.muted', null, qn ? '換成已出版的原文' : '這次沒有偵測到宣讀書報')) : null,
       count('raw') ? h('div.xlabel', null, '匯出逐字稿（目前最新的版本）') : null,
       count('raw') ? exportBar(() => withPhotos(parseTranscript(fullText(p))), () => exportBasename(p, 'transcript'), { compact: true }) : null));
-    renderViewer();
+    switchViewer();
   }
   function prevStage(id) { return { clean: 'raw', correct: 'clean', para: 'correct' }[id]; }
 
@@ -1339,35 +1340,53 @@ function tabAudio(body, mode = 'audio') {
   }
 
   /* ---- 檢視與校對 ---- */
-  function renderViewer() {
+  let viewerDraft = null;
+  let viewerSwitch = Promise.resolve();
+  async function switchViewer(mutate) {
+    const run = async () => {
+      if (viewerDraft) {
+        const prev = viewerDraft;
+        viewerDraft = null;
+        try { await prev.flush(); } catch { /* 失敗已提示，仍切換畫面以免卡住 */ }
+        prev.detach();
+      }
+      if (mutate) mutate();
+      paintViewer();
+    };
+    viewerSwitch = viewerSwitch.then(run, run);
+    return viewerSwitch;
+  }
+  function paintViewer() {
     viewer.replaceChildren();
     const n = p.audio.chunks.length;
     const avail = [...STAGES.filter(st => st.id !== 'quote' || (p.stages.quote || []).some(x => x != null)).filter(st => (p.stages[st.id] || []).some(x => x != null)).map(st => [st.id, st.name])];
     if (!avail.length) return;
     if (!vStage || !avail.find(a => a[0] === vStage)) vStage = avail[avail.length - 1][0];
-    const stageSel = h('select.inp.sm', { onchange: () => { vStage = stageSel.value; renderViewer(); } }, avail.map(([id, nm]) => h('option', { value: id, selected: id === vStage }, nm)));
-    const chunkSel = h('select.inp.sm.chunk-sel', { onchange: () => { vChunk = +chunkSel.value; renderViewer(); } },
+    const stageSel = h('select.inp.sm', { onchange: () => switchViewer(() => { vStage = stageSel.value; }) }, avail.map(([id, nm]) => h('option', { value: id, selected: id === vStage }, nm)));
+    const chunkSel = h('select.inp.sm.chunk-sel', { onchange: () => switchViewer(() => { vChunk = +chunkSel.value; }) },
       p.audio.chunks.map(c => h('option', { value: c.i, selected: c.i === vChunk }, `第 ${c.i + 1} 段（${fmtTime(c.start)}–${fmtTime(c.start + c.dur)}）`)));
-    const diffT = h('input', { type: 'checkbox', checked: vDiff, onchange: () => { vDiff = diffT.checked; renderViewer(); } });
-    const text = (p.stages[vStage] || [])[vChunk] ?? '';
+    const diffT = h('input', { type: 'checkbox', checked: vDiff, onchange: () => switchViewer(() => { vDiff = diffT.checked; }) });
+    const stage = vStage;
+    const chunkIndex = vChunk;
+    const text = (p.stages[stage] || [])[chunkIndex] ?? '';
     const prevMap = { clean: 'raw', correct: 'clean', para: 'correct', quote: 'para' };
-    const prevText = prevMap[vStage] && (p.stages[prevMap[vStage]] || [])[vChunk];
+    const prevText = prevMap[stage] && (p.stages[prevMap[stage]] || [])[chunkIndex];
     const player = h('audio.player', { controls: true, preload: 'none' });
-    const c = p.audio.chunks[vChunk];
+    const c = p.audio.chunks[chunkIndex];
     if (c.blobKey) blobs.get(c.blobKey).then(b => { if (b) player.src = URL.createObjectURL(b); });
     else if (p._wholeFile) { player.src = URL.createObjectURL(p._wholeFile); player.addEventListener('loadedmetadata', () => { player.currentTime = c.start; }, { once: true }); }
     const ta = h('textarea.editor.tall', { value: text, spellcheck: false });
     const clearTa = textFieldTools({
       getValue: () => ta.value,
-      setValue: async v => { ta.value = v; p.stages[vStage] = p.stages[vStage] || []; p.stages[vStage][vChunk] = v; markTranslationStale(p); await save(); },
+      setValue: async v => { ta.value = v; p.stages[stage] = p.stages[stage] || []; p.stages[stage][chunkIndex] = v; markTranslationStale(p); await save(); },
       focus: () => ta.focus(),
       copyLabel: '複製本段',
       copiedLabel: '已複製本段',
       confirmTitle: '清空這段逐字稿？',
       confirmBody: '只會清空目前這一段、目前這個步驟的文字。清空後可自行貼上，或重做這一步。',
     });
-    bindAutosave(ta, {
-      write: v => { p.stages[vStage] = p.stages[vStage] || []; p.stages[vStage][vChunk] = v; markTranslationStale(p); },
+    viewerDraft = bindAutosave(ta, {
+      write: v => { p.stages[stage] = p.stages[stage] || []; p.stages[stage][chunkIndex] = v; markTranslationStale(p); },
       save, delay: 700,
       onSaved: () => { clearTa && clearTa.sync(); },
     });
@@ -1401,7 +1420,7 @@ function tabAudio(body, mode = 'audio') {
     if (!c || !c.edits.length) return h('p.hint', null, '這一段沒有校正建議。');
     return h('details.corr', { open: true }, h('summary', null, `校正建議 ${c.edits.length} 條（取消勾選＝不採用）`),
       h('ul', null, c.edits.map(e => h('li' + (e.type === 'verse' ? '.verse' : ''), null,
-        h('label', null, h('input', { type: 'checkbox', checked: e.on, onchange: async ev => { e.on = ev.target.checked; applyCorrections(p, vChunk); await save(); renderViewer(); } }),
+        h('label', null, h('input', { type: 'checkbox', checked: e.on, onchange: async ev => { e.on = ev.target.checked; applyCorrections(p, vChunk); await save(); switchViewer(); } }),
           h('del', null, e.from.length > 60 ? e.from.slice(0, 60) + '…' : e.from), ' → ', h('ins', null, e.to.replace(/\n/g, ' ').replace(/\[([^\[\]\n]{1,40})\]/g, '$1').trim().slice(0, 80)),
           h('span.muted', null, '　' + e.why))))));
   }
