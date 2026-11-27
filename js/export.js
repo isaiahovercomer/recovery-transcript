@@ -1,9 +1,10 @@
-// 匯出：TXT、Word（.docx）、PDF（瀏覽器列印另存）、複製（含格式）、分享
+// 匯出：TXT、Word（.docx）、PDF（直接產生 .pdf 下載）、列印、複製（含格式）、分享
 import { blocksToText, blocksToHtml, suppliedBlocks } from './doc.js';
 import { settings } from './store.js';
 import { toast, withBusy } from './ui.js';
 import { publishBlocks } from './publish.js';
 import { safeFileStem } from './filenames.js';
+import { createPdfBlob, pdfFilename, EXPORT_ACTION_LABELS } from './pdf-export.js';
 
 function loadScript(src) {
   return new Promise((res, rej) => {
@@ -150,8 +151,26 @@ export async function exportDocx(blocks, name, opts = {}) {
   } catch (e) { toast('Word 匯出失敗：' + e.message, 'err'); return false; }
 }
 
-/* ---------- PDF：用列印版面另存 PDF（中文字型最穩定） ---------- */
-export function exportPdf(blocks, name, { narrow = false } = {}) {
+/* ---------- PDF：純前端逐頁繪製，直接下載 .pdf（不開列印視窗） ---------- */
+export async function exportPdf(blocks, name, opts = {}) {
+  const s = settings.get();
+  const filename = pdfFilename(name);
+  const onProgress = opts.onProgress;
+  try {
+    const blob = await createPdfBlob(suppliedBlocks(blocks), {
+      paper: s.paper, narrow: !!opts.narrow, fontBody: s.fontBody, title: name,
+    }, onProgress);
+    await downloadOrShare(blob, filename, { mime: 'application/pdf', toastMsg: `已產生 PDF：${filename}` });
+    return true;
+  } catch (e) {
+    console.error(e);
+    toast('無法在此裝置直接產生 PDF，請改按「列印」。' + (e && e.message ? `（${e.message}）` : ''), 'err');
+    return false;
+  }
+}
+
+/* ---------- 列印：開啟系統列印預覽 ---------- */
+export function exportPrint(blocks, name, { narrow = false } = {}) {
   const s = settings.get();
   let root = document.getElementById('print-root');
   if (!root) { root = document.createElement('div'); root.id = 'print-root'; document.body.appendChild(root); }
@@ -164,7 +183,7 @@ export function exportPdf(blocks, name, { narrow = false } = {}) {
   document.body.classList.add('printing');
   const done = () => { document.body.classList.remove('printing'); document.title = old; removeEventListener('afterprint', done); };
   addEventListener('afterprint', done);
-  toast('即將開啟列印視窗：請選「另存為 PDF」即可存檔');
+  toast('即將開啟列印預覽（連接印表機時使用）');
   return new Promise(res => setTimeout(() => { window.print(); setTimeout(done, 1500); res(); }, 60));
 }
 
@@ -203,13 +222,15 @@ export async function shareBlocks(blocks, name, opts = {}) {
 /** 一排匯出按鈕：依屬性分成「下載檔案／傳遞／發佈」三組，全站共用同一套顏色與擺放。
  *  opts.compact 時收成「匯出 ▾」選單（第 2、3 步用）；第 5 步仍用完整按鈕列。 */
 function exportActions(getBlocks, getName, opts = {}) {
+  const L = EXPORT_ACTION_LABELS;
   return [
-    ['TXT', '正在產生文字檔…', () => exportTxt(getBlocks(), getName())],
-    ['Word', '正在產生 Word…', () => exportDocx(getBlocks(), getName(), opts)],
-    ['列印或另存 PDF', '正在準備 PDF…', () => exportPdf(getBlocks(), getName(), opts)],
-    ['複製', '正在複製…', () => copyBlocks(getBlocks())],
-    ['分享', '正在準備分享…', ctl => shareBlocks(getBlocks(), getName(), { ...opts, busy: ctl })],
-    ['發佈為網頁', '正在確認登入與內容…', ctl => publishBlocks(getBlocks(), getName(), { ...opts, busy: ctl })],
+    [L[0], '正在產生文字檔…', () => exportTxt(getBlocks(), getName())],
+    [L[1], '正在產生 Word…', () => exportDocx(getBlocks(), getName(), opts)],
+    [L[2], '正在產生 PDF…', ctl => exportPdf(getBlocks(), getName(), { ...opts, onProgress: ctl && ctl.label })],
+    [L[3], '正在準備列印…', () => exportPrint(getBlocks(), getName(), opts)],
+    [L[4], '正在複製…', () => copyBlocks(getBlocks())],
+    [L[5], '正在準備分享…', ctl => shareBlocks(getBlocks(), getName(), { ...opts, busy: ctl })],
+    [L[6], '正在確認登入與內容…', ctl => publishBlocks(getBlocks(), getName(), { ...opts, busy: ctl })],
   ];
 }
 function runExport(btn, label, doing, fn, getBlocks) {
@@ -242,9 +263,9 @@ export function exportBar(getBlocks, getName, opts = {}) {
   }
   const bar = document.createElement('div'); bar.className = 'xbar';
   const groups = [
-    ['xgrp xgrp-file', 'xbtn xbtn-file', items.slice(0, 3)],
-    ['xgrp xgrp-send', 'xbtn xbtn-send', items.slice(3, 5)],
-    ['xgrp xgrp-pub', 'xbtn xbtn-pub', items.slice(5)],
+    ['xgrp xgrp-file', 'xbtn xbtn-file', items.slice(0, 4)],
+    ['xgrp xgrp-send', 'xbtn xbtn-send', items.slice(4, 6)],
+    ['xgrp xgrp-pub', 'xbtn xbtn-pub', items.slice(6)],
   ];
   for (const [gcls, bcls, grpItems] of groups) {
     const grp = document.createElement('div'); grp.className = gcls;
