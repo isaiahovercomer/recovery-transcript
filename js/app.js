@@ -336,11 +336,12 @@ const isPdf = f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
 function outlineEditor(body, host, { save: doSave, share = null, standalone = false, title = '上傳綱要' }) {
   host.outline = host.outline || { text: '', lang: 'zh', withVerses: false };
   const o = host.outline;
-  const pickFiles = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { const fs = [...pickFiles.files]; pickFiles.value = ''; addFiles(fs); } });
+  // 只收文件類型：Android 才會直接打開「檔案」選擇器（收任何類型時會先跳出相機、相簿）
+  const pickFiles = h('input', { type: 'file', accept: '.pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain', multiple: true, hidden: true, onchange: () => { const fs = [...pickFiles.files]; pickFiles.value = ''; addFiles(fs); } });
   const pickPhotos = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => { const fs = [...pickPhotos.files]; pickPhotos.value = ''; addFiles(fs); } });
   const drop = h('div.drop', { ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
     ondrop: e => { e.preventDefault(); drop.classList.remove('over'); addFiles([...e.dataTransfer.files]); } },
-    h('b', null, '上傳綱要'), h('span', null, 'PDF、Word（.docx）、文字檔或照片；可一次選多個（依檔名順序）'),
+    h('b', null, '上傳綱要'), h('span', null, '「選檔案」選 PDF、Word（.docx）、文字檔；照片請按「拍照／相簿」。可一次選多個（依檔名順序）'),
     h('div.row.wrap.center', null,
       h('button.btn.primary', { type: 'button', onclick: () => pickFiles.click() }, '📄 選檔案'),
       h('button.btn', { type: 'button', onclick: () => pickPhotos.click() }, '📷 拍照／相簿')),
