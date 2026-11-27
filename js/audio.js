@@ -47,11 +47,21 @@ export function audioDuration(file) {
 
 /* ---------- ffmpeg.wasm：轉單聲道 16kHz Opus（2 小時約 20～30MB）並切段 ---------- */
 let _ff = null;
+const ffLog = []; // 最後幾行 ffmpeg 訊息：轉檔失敗時顯示原因
+export const ffTail = (n = 4) => ffLog.slice(-n).join(' ／ ').slice(0, 300);
+/** 把各種錯誤（含 ffmpeg 檔案系統錯誤，沒有 message）變成看得懂的一句話 */
+export function errText(e) {
+  if (!e) return '原因不明';
+  if (e.message) return e.message;
+  if (e.errno != null) return `找不到轉出的檔案（代碼 ${e.errno}）${ffTail() ? '：' + ffTail() : ''}`;
+  try { return typeof e === 'string' ? e : JSON.stringify(e).slice(0, 200); } catch { return String(e); }
+}
 export async function ffmpeg(onLog) {
   if (_ff) return _ff;
   const { FFmpeg } = await import('../vendor/ffmpeg/index.js');
   const { toBlobURL } = await import('../vendor/ffmpeg-util/index.js');
   const ff = new FFmpeg();
+  ff.on('log', ({ message }) => { if (message && !/^\s*(size=|frame=)/.test(message)) { ffLog.push(message.trim()); if (ffLog.length > 30) ffLog.shift(); } });
   const base = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
   onLog && onLog('第一次使用：下載音訊處理元件（約 31MB，之後會快取）…');
   await ff.load({
@@ -104,7 +114,9 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
       } else if (an && an.dfn) note += '（這個瀏覽器不支援新版 AI 降噪，改用 RNNoise）';
       if (!viaDfn) {
         phase = [0.03, 0.8, enhance ? '降噪與壓縮中' : '壓縮中'];
-        await ff.exec(['-i', `/in/${file.name}`, '-vn', ...(filters.length ? ['-af', filters.join(',')] : []), ...OUT, '-y', '/proc.ogg']);
+        ffLog.length = 0;
+        const code = await ff.exec(['-i', `/in/${file.name}`, '-vn', ...(filters.length ? ['-af', filters.join(',')] : []), ...OUT, '-y', '/proc.ogg']);
+        if (code !== 0) throw new Error(`手機轉檔失敗（代碼 ${code}）${ffTail() ? '：' + ffTail() : ''}`);
       }
     } finally { try { await ff.unmount('/in'); } catch {} }
     // 3. 找語句之間的停頓，切在停頓中間
@@ -145,8 +157,14 @@ async function ensureUploaded(p, i, onProgress) {
   const a = p.audio;
   if (a.mode === 'whole') {
     if (a.whole && await fileAlive(a.whole.name)) return a.whole;
+    if (!p._wholeFile && p.recording) { // 網頁錄音：原始錄音存在這台裝置，可以再拿出來
+      const b = await blobs.get(p.recording.key);
+      if (b) p._wholeFile = new File([b], p.recording.name, { type: b.type });
+    }
     if (!p._wholeFile) throw new Error('原始音檔已不在記憶體中：請重新選擇同一個音檔。');
-    a.whole = await uploadFile(p._wholeFile, { name: a.name, onProgress: v => onProgress && onProgress(v * 0.9, `上傳原檔 ${Math.round(v * 100)}%`) });
+    // Gemini 對 webm 用 video/webm 比較穩
+    const mime = /webm/.test(p._wholeFile.type || a.name) ? 'video/webm' : (p._wholeFile.type || undefined);
+    a.whole = await uploadFile(p._wholeFile, { name: a.name, mime, onProgress: v => onProgress && onProgress(v * 0.9, `上傳原檔 ${Math.round(v * 100)}%`) });
     return a.whole;
   }
   const c = a.chunks[i];

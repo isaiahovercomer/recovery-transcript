@@ -11,7 +11,7 @@ import { viewPublicList, viewPublicRead } from './public.js';
 import { urlField, importUrlInto, piecesFromOutline, createProjectsFromPieces } from './source.js';
 import { splitMessages } from './split.js';
 import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, applyCorrections, findQuote,
-  rebuildQuoteStage, translateChunk, makeMinutes, applySpeakers, submitAllRaw, pendingRaw, getRawJob, retryRawJob } from './audio.js';
+  rebuildQuoteStage, translateChunk, makeMinutes, applySpeakers, submitAllRaw, pendingRaw, getRawJob, retryRawJob, errText } from './audio.js';
 import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig } from './merge.js';
 import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
@@ -592,7 +592,17 @@ function tabAudio(body, mode = 'audio') {
     const pr = progress(prog); await busyStart();
     try {
       const cleaned = window.__pendingCleaned; window.__pendingCleaned = false;
-      await prepareAudio(p, file, { compress: compress.checked, enhance: enhance.checked && !cleaned, onProgress: (v, t) => pr.set(v, t) });
+      try {
+        await prepareAudio(p, file, { compress: compress.checked, enhance: enhance.checked && !cleaned, onProgress: (v, t) => pr.set(v, t) });
+      } catch (e) {
+        if (!compress.checked) throw e;
+        // 手機壓縮失敗（舊手機、記憶體不夠、格式特殊…）：改成整個原檔上傳給 AI 依時間聽寫，不必卡住
+        console.warn('本機壓縮失敗，改傳整檔', e);
+        toast('手機壓縮失敗，改成把整個錄音上傳給 AI 辨識：' + errText(e).slice(0, 80), 'err');
+        await prepareAudio(p, file, { compress: false, enhance: false, onProgress: (v, t) => pr.set(v, t) });
+        p.audio.note = '（手機壓縮失敗，改傳整個原檔給 AI 辨識：' + errText(e).slice(0, 120) + '）';
+        await save();
+      }
       const extra = window.__pendingAudioNote;
       window.__pendingAudioNote = '';
       if (extra && p.audio) { p.audio.note = [extra, p.audio.note].filter(Boolean).join(' '); await save(); }
@@ -601,11 +611,13 @@ function tabAudio(body, mode = 'audio') {
         toast('正在把錄音分享給一起配搭的人…');
         uploadMeetingFile(p.serverId, file, 'audio').then(() => toast('錄音已分享給一起配搭的人')).catch(e => toast('分享錄音失敗：' + e.message, 'err'));
       }
-      pr.done(`完成：${p.audio.chunks.length} 段。請按下面的「下一步：逐字稿」`); showInfo();
-      setTimeout(() => route(), 1500);
+      pr.done(`完成：${p.audio.chunks.length} 段。接著自動上傳、交給 AI 辨識…`); showInfo();
+      // 處理完自動進到第 2 步，上傳並交給後端辨識（之後可以離開畫面）
+      window.__autoTranscribe = p.id;
+      setTimeout(() => { location.hash = `#/p/${p.id}/transcript`; }, 1200);
     } catch (e) {
       console.error(e);
-      pr.fail('本機壓縮失敗：' + e.message + '（可取消勾選「本機壓縮」改傳整檔）');
+      pr.fail('處理失敗：' + errText(e) + '（可以按「處理這段錄音」再試一次）');
     } finally { busyEnd(); input.value = ''; }
   }
 
@@ -616,7 +628,7 @@ function tabAudio(body, mode = 'audio') {
     const recHere = rec && rec.pid === p.id;
     body.append(
       recHere ? stepCard('🎙 錄音中', '畫面下方的錄音列會一直顯示。可以換頁、切到別的 App；按「結束並處理」後，照選好的處理方式處理。', qBox)
-      : stepCard('錄音', '直接在網頁錄音，或選擇已有的錄音檔。先選處理方式：快速（直接交給 AI 辨識）或高品質（先在手機降噪）。',
+      : stepCard('錄音', '直接在網頁錄音，或選擇已有的錄音檔。先選處理方式：快速（直接交給 AI 辨識）或高品質（先在手機降噪）。處理完會自動上傳、交給 AI 辨識，不用另外按。',
         qBox,
         h('div.recpick', null,
           recSupported() ? h('button.drop.big.recdrop', { type: 'button', disabled: !!rec, onclick: async () => {
@@ -651,7 +663,18 @@ function tabAudio(body, mode = 'audio') {
     return;
   }
   // mode === 'transcript'
+  if (!p.audio && p.recording) {
+    // 有網頁錄音但還沒處理成功（例如手機壓縮失敗）：直接在這裏處理
+    body.append(stepCard('有一段網頁錄音還沒處理', `「${p.recording.name}」（${fmtTime(p.recording.duration || 0)}）還在這台裝置上，但還沒處理完成，所以還不能轉逐字稿。按下面的按鈕處理；處理完會自動上傳、交給 AI 辨識。`,
+      h('button.btn.primary.big', { type: 'button', onclick: async () => {
+        const b = await blobs.get(p.recording.key); if (!b) return toast('原始錄音已不在這台裝置', 'err');
+        const f = new File([b], p.recording.name, { type: b.type }); f._duration = p.recording.duration;
+        window.__pendingAudio = f; location.hash = `#/p/${p.id}/audio`;
+      } }, '▶ 處理這段錄音')));
+    return;
+  }
   if (!p.audio) { body.append(needStep('還沒有錄音。請先完成第 1 步。', 'audio')); return; }
+  if (window.__autoTranscribe === p.id && p.audio.mode !== 'text') { window.__autoTranscribe = null; setTimeout(() => runPipeline(['raw', 'clean', 'correct', 'para']), 300); }
   body.append(stagesBox, viewer,
     helpBox('說明：每一步做甚麼、怎麼保護原句',
       h('ul.tl', null, STAGES.map(st => h('li', null, h('b', null, st.name), '：', st.desc)),
