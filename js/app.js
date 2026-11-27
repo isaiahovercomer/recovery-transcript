@@ -11,7 +11,7 @@ import { viewPublicList, viewPublicRead } from './public.js';
 import { urlField, importUrlInto, piecesFromOutline, createProjectsFromPieces } from './source.js';
 import { splitMessages } from './split.js';
 import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, applyCorrections, findQuote,
-  rebuildQuoteStage, translateChunk, makeMinutes, applySpeakers, submitAllRaw, pendingRaw, getRawJob, retryRawJob, errText } from './audio.js';
+  rebuildQuoteStage, translateChunk, makeMinutes, applySpeakers, submitAllRaw, pendingRaw, getRawJob, retryRawJob, errText, completeness } from './audio.js';
 import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig } from './merge.js';
 import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
@@ -766,10 +766,11 @@ function tabAudio(body, mode = 'audio') {
     const allDone = count('para') === n;
     const running = runningPipes.get(p.id);
     const runAllBtn = h('button.btn.primary.big', { type: 'button', disabled: !!running, onclick: () => runPipeline(['raw', 'clean', 'correct', 'para']) },
-      running ? '⏳ 處理中…（看下面的進度，不用再按）' : allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : count('raw') ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
+      running ? '⏳ 處理中…（看下面的進度，不用再按）' : allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : count('raw') === n ? '▶ 繼續往下做（去贅字 → 校正 → 分段）' : count('raw') ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
     const qn = (p.quotes || []).length;
     const pend = pendingRaw(p);
     stagesBox.append(stepCard('轉成逐字稿', `共 ${n} 段錄音。按下去會先把錄音上傳、交給後端辨識（各段同時進行；上傳完就可以離開這頁或關掉螢幕），再依序做：去贅字 → 用字與恢復本經文校正 → 分段。`,
+      completeBox(),
       runAllBtn, h('div.pp', null, running ? running.pr.el : null),
       pend.length ? pendingBox(pend) : null,
       h('ol.steps.compact', null, STAGES.filter(st => st.id !== 'quote').map(st => {
@@ -789,6 +790,25 @@ function tabAudio(body, mode = 'audio') {
   }
   function prevStage(id) { return { clean: 'raw', correct: 'clean', para: 'correct' }[id]; }
 
+  /** 完整度：切段有問題（讀不到總長，整段變一段）或某段字數太少，就說清楚怎麼辦 */
+  function completeBox() {
+    const { bad, thin } = completeness(p);
+    const n = p.audio.chunks.length;
+    const back = h('button.btn.sm.primary', { type: 'button', onclick: () => { location.hash = `#/p/${p.id}/audio`; } }, '回第 1 步重新處理錄音');
+    if (bad) return h('div.warnbox', null,
+      h('b', null, '⚠ 這段錄音沒有正確切段，逐字稿很可能不完整'),
+      h('p', null, '處理錄音時讀不到總長度，整段錄音被當成一段（顯示 00:00–00:00），超過 AI 一次能聽的長度，只能聽寫一部分。'),
+      h('p', null, '請回第 1 步按「重新處理錄音」（網頁錄的）或重新選檔。新版會先算出正確長度，切成約 10 分鐘一段，每段都完整辨識。'),
+      back);
+    if (thin.length) return h('div.warnbox', null,
+      h('b', null, `⚠ ${thin.length} 段字數偏少，可能沒聽寫完整`),
+      h('p', null, thin.map(x => `第 ${x.i + 1} 段每分鐘約 ${x.rate} 字`).join('、') + '（一般講話每分鐘約 150～250 字；中間有長時間唱詩、禱告或安靜也會偏少）。'),
+      h('p', null, '可以到下面「檢視與校對」邊聽邊看；要重新辨識，按「逐字辨識」右邊的「重做」。'));
+    const done = (p.stages.raw || []).filter(x => x != null).length;
+    if (done === n && n > 0) return h('p.hint.okline', null, `✓ 完整度檢查：${n} 段都有逐字稿，字數正常。`);
+    return null;
+  }
+
   /** 後端辨識中的段落：狀態、重新檢查、重新辨識 */
   function pendingBox(pend) {
     const list = h('ul.tl'); const at = h('span.muted');
@@ -796,17 +816,27 @@ function tabAudio(body, mode = 'audio') {
       h('b', null, `📤 ${pend.length} 段錄音在後端辨識中`),
       h('div.hint', null, '已上傳，後端會繼續辨識；可以離開這頁或關掉螢幕。回來按上面的「繼續轉成逐字稿」就會取回結果並接著做。'),
       list,
-      h('div.row.wrap', null, h('button.btn.sm', { type: 'button', onclick: () => check(true) }, '🔄 重新檢查狀態'), at));
+      h('div.row.wrap', null,
+        h('button.btn.sm.primary', { type: 'button', disabled: runningPipes.has(p.id), onclick: () => runPipeline(['raw', 'clean', 'correct', 'para']) }, '▶ 取回結果並接著做'),
+        h('button.btn.sm', { type: 'button', onclick: () => check(true) }, '🔄 重新檢查狀態'), at));
     async function check(manual) {
-      const rows = [];
+      const rows = []; let gone = 0;
       for (const r of pend.sort((a, b) => a.i - b.i)) {
         let t, bad = false;
-        try { const j = await getRawJob(r.id); t = jobText(j); bad = j.status === 'error' || j.status === 'stalled'; if (j.status === 'done') t = '辨識完成，按「繼續」取回'; }
-        catch (e) { t = e.network ? '連線不穩，查不到狀態（後端仍在辨識）' : e.message; }
+        try { const j = await getRawJob(r.id); t = jobText(j); bad = j.status === 'error' || j.status === 'stalled'; if (j.status === 'done') t = '辨識完成，按「取回結果並接著做」'; }
+        catch (e) {
+          if (e.status === 404) {
+            // 後端已沒有這個工作（結果已經取回，或重複交辦後被清掉）：拿掉這筆，不再顯示
+            if (p.jobs && p.jobs[r.key] && p.jobs[r.key].id === r.id) { delete p.jobs[r.key]; await save(); }
+            gone++; continue;
+          }
+          t = e.network ? '連線不穩，查不到狀態（後端仍在辨識）' : e.message;
+        }
         rows.push(h('li', null, h('b', null, `第 ${r.i + 1} 段：`), t, bad ? h('button.link', { type: 'button', onclick: async () => {
           try { await retryRawJob(r.id); toast(`第 ${r.i + 1} 段已重新交給後端辨識`); check(); } catch (e) { toast(e.message, 'err'); }
         } }, '　↻ 重新辨識') : null));
       }
+      if (gone && !rows.length) { if (!runningPipes.has(p.id)) renderStages(); return; }
       list.replaceChildren(...rows);
       at.textContent = '更新於 ' + new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       if (manual) toast('已更新狀態');

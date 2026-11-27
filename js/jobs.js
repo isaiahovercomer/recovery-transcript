@@ -9,7 +9,9 @@ async function call(path, { method = 'GET', body } = {}) {
     r = await fetch(API + path, { method, headers: { Authorization: 'Bearer ' + t, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   } catch (e) { throw Object.assign(new Error('連線不穩，連不上後端'), { network: true }); }
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(d.error || ('HTTP ' + r.status)), { status: r.status });
+  // 後端錯誤是 { error: { message, code } }，不能直接當字串（會變成 [object Object]）
+  const msg = d.error && typeof d.error === 'object' ? d.error.message : d.error;
+  if (!r.ok) throw Object.assign(new Error(msg || ('HTTP ' + r.status)), { status: r.status });
   return d;
 }
 export const submitJob = b => call('/jobs', { method: 'POST', body: b });

@@ -340,7 +340,8 @@ export async function stageRaw(p, i, { onProgress } = {}) {
       if (fatal(e)) throw e; // 金鑰、額度問題就不要繞過
       // 專用辨識失敗（模型暫時不可用、格式不支援…）：這一段自動改用 Gemini 聽寫
       eng = 'llm'; text = null;
-      p.flags['raw' + i] = `這一段改用 ${s.models.analyze} 聽寫（專用辨識失敗：${e.message.slice(0, 80)}）`;
+      const why = /token count exceeds|too (long|large)|exceeds the maximum/i.test(e.message || '') ? '這一段錄音太長，超過專用辨識一次能聽的長度' : e.message.slice(0, 80);
+      p.flags['raw' + i] = `這一段改用 ${s.models.analyze} 聽寫（專用辨識失敗：${why}）；改用聽寫時，太長的段落可能沒聽寫完整`;
     }
   }
   if (text == null && eng === 'llm') {
@@ -351,6 +352,23 @@ export async function stageRaw(p, i, { onProgress } = {}) {
   const c = p.audio.chunks[i];
   if (c.overlap && i > 0 && p.stages.raw && p.stages.raw[i - 1]) text = dedupeHead(p.stages.raw[i - 1], text);
   setStage(p, 'raw', i, text);
+}
+
+/**
+ * 逐字稿完整度檢查：每分鐘字數（中文算字、英文算詞）。一般講道每分鐘約 150～250；
+ * 太少表示可能沒聽寫完整。回傳 { bad: 切段有問題, thin: [{ i, rate }] }
+ */
+export function completeness(p) {
+  const a = p.audio; if (!a || a.mode === 'text') return { bad: false, thin: [] };
+  const bad = !(a.duration > 0) || a.chunks.some(c => !(c.dur > 0));
+  const thin = [];
+  for (const c of a.chunks) {
+    const t = (p.stages.raw || [])[c.i]; if (t == null || !(c.dur >= 120)) continue;
+    const units = (t.match(/[\u3400-\u9fff]/g) || []).length + (t.replace(/[\u3400-\u9fff]/g, ' ').match(/[A-Za-z0-9']+/g) || []).length;
+    const rate = units / (c.dur / 60);
+    if (rate < 60) thin.push({ i: c.i, rate: Math.round(rate) });
+  }
+  return { bad, thin };
 }
 
 /** 目前在後端辨識中的段落 */
