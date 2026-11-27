@@ -17,7 +17,7 @@ import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig 
 import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText,
   mergeSourceLabel, setMergeSource, overridesForMerge,
   markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource, applyPastedTranslation } from './merge-source.js';
-import { inspectTranslation, beginUnitTranslation, translationResumeHint, countFilled, nextTranslateRetryMs, isFatalTranslateError } from './translate-units.js';
+import { inspectTranslation, beginUnitTranslation, translationResumeHint, countFilled, nextTranslateRetryMs, isFatalTranslateError, shouldStopTranslateRetry, translateRetryStatus } from './translate-units.js';
 import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
 import { viewTools } from './tools.js';
@@ -36,6 +36,7 @@ import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, re
 import { shareField, requireCollabUser, publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, applyShareMode, uploadMeetingFile } from './collab.js';
 
 import { VERSION } from './version.js';
+import { friendlyErrorMessage } from './friendly-error.js';
 import { setupUpdateBanner } from './update-banner.js';
 import { estimateStorage, storageUsageText } from './storage-space.js';
 export { VERSION };
@@ -1463,14 +1464,16 @@ function tabAudio(body, mode = 'audio') {
                   return;
                 }
                 attempts += 1;
-                if (attempts >= 8 && /沒有可用|未設定金鑰|金鑰無效|invalid.?api.?key|api.?key/i.test(e.message || '')) {
-                  const hint = done ? ` 已暫存 ${done}/${n} 段，可從第 ${Math.min(done + 1, n)} 段繼續。` : '';
-                  pr.fail((e.message || '沒有可用的翻譯金鑰') + hint);
+                if (shouldStopTranslateRetry(e, attempts) || isFatalTranslateError(e)) {
+                  const why = friendlyErrorMessage(e);
+                  const hint = done ? `已暫存 ${done}/${n} 段，可從第 ${Math.min(done + 1, n)} 段按「繼續翻譯」。` : '請稍後再按「繼續翻譯」，或聯絡管理者檢查模型設定。';
+                  pr.fail(why + ' ' + hint);
+                  if (done) toast(`翻譯暫停：${why} 已暫存 ${done}/${n} 段`);
                   return;
                 }
                 const ms = nextTranslateRetryMs(attempts);
                 const sec = Math.max(1, Math.round(ms / 1000));
-                pr.set(done / Math.max(n, 1), `第 ${i + 1}/${n} 段暫時中斷，${sec} 秒後自動續翻…（已保留前面段落）`);
+                pr.set(done / Math.max(n, 1), translateRetryStatus(i + 1, n, sec, e));
                 pr.showResume({ onRetry: () => ctlNet.retryNow(), onCancel: () => { paused = true; ctlNet.cancel('已暫停'); } });
                 try {
                   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {

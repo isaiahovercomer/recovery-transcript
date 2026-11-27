@@ -6,6 +6,7 @@ import { API, session } from './auth.js';
 import { modal } from './ui.js';
 import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, textOnly, DEFAULT_GROQ_TEXT_MODEL } from './ai-chain.js';
 import { isRequestTooLarge, friendlyErrorMessage, textTimeoutMs, inputTextLength } from './friendly-error.js';
+import { consumeGeminiSse, geminiTimeoutError } from './gemini-sse.js';
 import { waitForNetwork, isTransientNetError } from './net-resume.js';
 
 const BASE = API + '/gemini';
@@ -127,45 +128,29 @@ async function generateGemini(parts, opts = {}) {
   const s = settings.get();
   const model = opts.model || s.models.analyze;
   const body = buildBody(parts, opts);
-  const timeoutMs = opts.timeoutMs || GEMINI_TIMEOUT;
+  // idle：多久沒新資料才換備援；max：整次最長（思考模型可能超過 30 秒，串流本來就是為了避開 CF 100 秒上限）
+  const idleMs = opts.timeoutMs || GEMINI_TIMEOUT;
+  const maxMs = opts.maxTimeoutMs || Math.max(idleMs, GEMINI_TIMEOUT);
   const ac = new AbortController();
-  let timedOut = false;
-  const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; ac.abort(); }, timeoutMs) : null;
+  let headerTimedOut = false;
+  const headerTimer = idleMs > 0 ? setTimeout(() => { headerTimedOut = true; ac.abort(); }, idleMs) : null;
   const onAbort = () => ac.abort();
   if (opts.signal) { if (opts.signal.aborted) ac.abort(); else opts.signal.addEventListener('abort', onAbort, { once: true }); }
-  let raw;
   try {
-    // 用串流（SSE）：模型想得久也不會被伺服器的 100 秒等待上限切斷（Cloudflare 524）
     const r = await call(`${BASE}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
       method: 'POST', signal: ac.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
-    raw = await r.text();
+    if (headerTimer) clearTimeout(headerTimer);
+    const out = await consumeGeminiSse(r, { idleMs, maxMs, signal: ac.signal });
+    usage.add(model, out.um);
+    return { text: out.text, sources: out.sources, finish: out.finish };
   } catch (e) {
-    if (timedOut) throw Object.assign(new Error(`Gemini 等待回應超過 ${Math.round(timeoutMs / 1000)} 秒（逾時）`), { status: 524, timeout: true, provider: 'gemini' });
+    if (headerTimedOut) throw geminiTimeoutError(idleMs, 'idle');
     throw e;
   } finally {
-    clearTimeout(timer);
+    if (headerTimer) clearTimeout(headerTimer);
     if (opts.signal) opts.signal.removeEventListener('abort', onAbort);
   }
-  let text = '', finish = '', um = null, feedback = null, got = false; const chunks = [];
-  for (const line of raw.split('\n')) {
-    if (!line.startsWith('data:')) continue;
-    let d; try { d = JSON.parse(line.slice(5)); } catch { continue; }
-    if (d.error) throw new Error('Gemini：' + (d.error.message || JSON.stringify(d.error)).slice(0, 300));
-    if (d.promptFeedback) feedback = d.promptFeedback;
-    if (d.usageMetadata) um = d.usageMetadata;
-    const c = d.candidates && d.candidates[0]; if (!c) continue;
-    got = true;
-    text += (c.content && c.content.parts || []).filter(p => !p.thought && p.text).map(p => p.text).join('');
-    if (c.finishReason) finish = c.finishReason;
-    if (c.groundingMetadata && c.groundingMetadata.groundingChunks) chunks.push(...c.groundingMetadata.groundingChunks);
-  }
-  if (!got) throw new Error('模型沒有回應' + (feedback ? `（${JSON.stringify(feedback)}）` : ''));
-  if (!text && finish) throw new Error('模型停止：' + finish);
-  if (!text || !text.trim()) throw new Error('Gemini 沒有回傳文字' + (finish ? `（${finish}）` : ''));
-  const sources = chunks.map(g => g.web).filter(Boolean).map(w => ({ title: w.title, uri: w.uri }));
-  usage.add(model, um);
-  return { text, sources, finish };
 }
 
 /* ---------- 文字工作：照管理者設定的順序用 Claude → Gemini → Groq；額度不足或逾時自動換下一家並跳出提醒（不用等使用者按） ---------- */

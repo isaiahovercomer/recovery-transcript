@@ -1,4 +1,5 @@
 // 翻譯切段與斷點續翻：把長稿切成可快速完成的單位，逐段存檔，原稿不變就可從中斷處繼續。
+import { friendlyErrorMessage } from './friendly-error.js';
 import { textSig } from './merge-source.js';
 
 /** 中文每段約 1,800 字；英文字元較密，每段約 4,000 字元，避免一篇切成幾十段。 */
@@ -33,6 +34,34 @@ export function isFatalTranslateError(e) {
   if (/儲存空間不夠|QuotaExceeded/i.test(m)) return true;
   if (/金鑰無效|API 金鑰無效|invalid api key|incorrect api key|UNAUTHENTICATED|authentication failed/i.test(m)) return true;
   return false;
+}
+
+/** 這一輪已沒有可改用的模型（或全部都失敗），不該再無聲空轉。 */
+export function isExhaustedTranslateError(e) {
+  const m = String((e && (e.message || e.name)) || e || '');
+  return /沒有可以用的 AI|沒有其他可以改用|沒有可以改用的備援|也沒有其他可以改用/.test(m);
+}
+
+/** 同一段連續失敗太多次，或備援都用盡，就停下來讓使用者看原因後再按繼續。 */
+export function shouldStopTranslateRetry(e, consecutive) {
+  if (isFatalTranslateError(e)) return true;
+  const n = Math.max(0, consecutive | 0);
+  if (isExhaustedTranslateError(e) && n >= 3) return true;
+  if (n >= 5) return true;
+  return false;
+}
+
+/** 狀態列：說明目前卡在哪一段、為甚麼、幾秒後續翻。 */
+export function translateRetryStatus(index, total, waitSec, err) {
+  const i = Math.max(1, index | 0);
+  const n = Math.max(i, total | 0);
+  const sec = Math.max(1, Math.round(Number(waitSec) || 0) || 1);
+  let reason = '';
+  if (err) {
+    const why = friendlyErrorMessage(err).replace(/[。．.]+$/, '');
+    if (why && why !== '這次沒有完成，請再試一次') reason = `（${why}）`;
+  }
+  return `第 ${i}/${n} 段暫時中斷${reason}，${sec} 秒後自動續翻…（已保留前面段落）`;
 }
 
 const joinPara = (a, b) => (a ? a + '\n\n' + b : b);

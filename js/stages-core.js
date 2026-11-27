@@ -8,6 +8,14 @@ import { dedupeHead } from './dsp.js';
 import { markTranslationStale } from './merge-source.js';
 
 /* ---------- Gemini 請求內容 ---------- */
+/** 思考設定：層級用官方小寫（low / medium / high）。附帶 includeThoughts，串流才會在思考期間持續有資料，閒置逾時才不會誤殺。 */
+export function thinkingConfigFor(opts) {
+  if (!opts || !opts.thinking || opts.thinking === true) return null;
+  const level = String(opts.thinking).trim().toLowerCase();
+  if (!level || level === 'off' || level === 'none' || level === 'false') return null;
+  return { thinkingLevel: level, includeThoughts: true };
+}
+
 export function buildBody(parts, opts = {}) {
   const body = {
     contents: [{ role: 'user', parts: parts.map(p => p.text != null ? { text: p.text }
@@ -20,7 +28,8 @@ export function buildBody(parts, opts = {}) {
     body.generationConfig.responseMimeType = 'application/json';
     if (typeof opts.json === 'object') body.generationConfig.responseSchema = opts.json;
   }
-  if (opts.thinking) body.generationConfig.thinkingConfig = { thinkingLevel: opts.thinking };
+  const think = thinkingConfigFor(opts);
+  if (think) body.generationConfig.thinkingConfig = think;
   if (opts.search) body.tools = [{ google_search: {} }];
   return body;
 }
