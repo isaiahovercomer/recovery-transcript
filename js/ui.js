@@ -1,4 +1,6 @@
 // 小工具：建立元素、提示、對話框、進度、按鈕執行中、動向說明、螢幕常亮
+import { stagedEta, formatPct } from './eta-progress.js';
+import { friendlyErrorMessage } from './friendly-error.js';
 
 // append() 遇到 null／false 時略過，不要在畫面上印出「null」
 for (const P of [Element.prototype, DocumentFragment.prototype]) {
@@ -25,7 +27,8 @@ let toastT;
 export function toast(msg, kind = '') {
   let t = document.getElementById('toast');
   if (!t) { t = h('div', { role: 'status', 'aria-live': 'polite' }); t.id = 'toast'; document.body.appendChild(t); }
-  t.className = 'toast show ' + kind; t.textContent = msg;
+  const text = kind === 'err' ? friendlyErrorMessage(msg) : msg;
+  t.className = 'toast show ' + kind; t.textContent = text;
   clearTimeout(toastT); toastT = setTimeout(() => t.className = 'toast', kind === 'err' ? 6000 : 2800);
 }
 
@@ -100,7 +103,7 @@ export async function withBusy(btn, label, fn, { ok = null, err = '', rethrow = 
   } catch (e) {
     if (rethrow) throw e;
     console.error(e);
-    toast(err + errMsg(e), 'err');
+    toast(friendlyErrorMessage(e), 'err');
     return undefined;
   } finally {
     const rest = minMs - (Date.now() - t0);
@@ -137,7 +140,7 @@ export function liveStatus(container, text = '', { hint = '', delay = 0 } = {}) 
     el: box,
     set(t, h2) { if (ended) return; if (t != null) txt.textContent = t; if (h2 !== undefined) { sub.textContent = h2; sub.hidden = !h2; } },
     done(t = '完成') { end('ok', t, container ? 2500 : 2500); },
-    fail(t = '失敗') { end('fail', t, container ? 0 : 8000); },
+    fail(t = '失敗') { end('fail', friendlyErrorMessage(t), container ? 0 : 8000); },
     remove() { ended = true; stop(); box.remove(); },
   };
 }
@@ -166,28 +169,54 @@ export async function promptBox(title, label, value = '') {
  * 自帶轉圈與「已 N 秒」；超過 20 秒沒有新進度會多顯示「仍在進行」，讓人知道沒有卡住。
  */
 export function progress(container, { onCancel = null, text = '準備中…' } = {}) {
-  const fillEl = h('div.prog-fill'), txt = h('div.prog-txt', null, text), elT = h('span.prog-el'), spin = spinner('sm');
+  const fillEl = h('div.prog-fill'), txt = h('div.prog-txt', null, text), pctEl = h('span.prog-pct'), elT = h('span.prog-el'), spin = spinner('sm');
   const x = onCancel ? h('button.prog-x', { type: 'button', title: '停止', 'aria-label': '停止', onclick: () => { x.disabled = true; txt.textContent = '正在停止…'; onCancel(); } }, '✕') : null;
-  const bar = h('div.prog' + (onCancel ? '.has-x' : ''), null, fillEl, spin, txt, elT, x);
+  const bar = h('div.prog' + (onCancel ? '.has-x' : ''), null, fillEl, spin, txt, pctEl, elT, x);
   const acts = h('div.prog-acts', { hidden: true });
   const wrap = h('div.prog-wrap', null, bar, acts);
   container.appendChild(wrap);
-  const t0 = Date.now(); let last = t0, timer = null, gone = 0;
+  const t0 = Date.now(); let last = t0, timer = null, gone = 0, etaTimer = null;
   const paint = () => {
     const s = (Date.now() - t0) / 1000, idle = (Date.now() - last) / 1000;
-    elT.textContent = s >= 3 ? `已 ${fmtElapsed(s)}` + (idle >= 20 ? '・仍在進行' : '') : '';
+    elT.textContent = s >= 3 ? `已 ${fmtElapsed(s)}` + (idle >= 20 && !etaTimer ? '・仍在進行' : '') : '';
   };
   const stop = () => { clearInterval(timer); timer = null; };
-  const start = () => { if (!timer) timer = setInterval(() => { if (!wrap.isConnected) { if (++gone > 30) stop(); return; } gone = 0; paint(); }, 1000); };
+  const start = () => { if (!timer) timer = setInterval(() => { if (!wrap.isConnected) { if (++gone > 30) { stop(); stopEta(); } return; } gone = 0; paint(); }, 1000); };
   start();
   const noX = () => { if (x) x.remove(); bar.classList.remove('has-x'); };
   const hideResume = () => { acts.replaceChildren(); acts.hidden = true; };
+  const showPct = v => {
+    const s = formatPct(v);
+    pctEl.textContent = s;
+    pctEl.hidden = !s;
+  };
+  const apply = (v, t) => {
+    last = Date.now(); start();
+    if (v != null) { fillEl.style.width = Math.round(Math.max(0, Math.min(1, v)) * 100) + '%'; showPct(v); }
+    if (t != null) txt.textContent = t;
+  };
+  const stopEta = () => { if (etaTimer) { clearInterval(etaTimer); etaTimer = null; } };
+  const startEta = (opts = {}) => {
+    stopEta();
+    const tStart = Date.now();
+    const tick = () => {
+      if (!wrap.isConnected) { stopEta(); return; }
+      const elapsed = (Date.now() - tStart) / 1000;
+      const v = stagedEta({ ...opts, elapsed });
+      const label = opts.textFn ? opts.textFn() : opts.text;
+      apply(v, label != null ? label : undefined);
+    };
+    tick();
+    etaTimer = setInterval(tick, 300);
+    return stopEta;
+  };
   return {
     el: wrap,
     bar,
-    set(v, t) { last = Date.now(); start(); if (v != null) fillEl.style.width = Math.round(v * 100) + '%'; if (t != null) txt.textContent = t; },
-    done(t) { stop(); this.set(1, t); wrap.classList.add('ok'); bar.classList.add('ok'); hideResume(); noX(); const s = (Date.now() - t0) / 1000; elT.textContent = s >= 5 ? `用了 ${fmtElapsed(s)}` : ''; },
-    fail(t) { stop(); wrap.classList.add('fail'); bar.classList.add('fail'); txt.textContent = t; elT.textContent = ''; hideResume(); noX(); },
+    set(v, t) { apply(v, t); },
+    startEta, stopEta,
+    done(t) { stopEta(); apply(1, t); wrap.classList.add('ok'); bar.classList.add('ok'); hideResume(); noX(); const s = (Date.now() - t0) / 1000; elT.textContent = s >= 5 ? `用了 ${fmtElapsed(s)}` : ''; },
+    fail(t) { stopEta(); wrap.classList.add('fail'); bar.classList.add('fail'); txt.textContent = friendlyErrorMessage(t); elT.textContent = ''; pctEl.textContent = ''; pctEl.hidden = true; hideResume(); noX(); },
     showResume({ onRetry, onCancel: onAbort } = {}) {
       acts.hidden = false;
       acts.replaceChildren(
@@ -196,7 +225,7 @@ export function progress(container, { onCancel = null, text = '準備中…' } =
       );
     },
     hideResume,
-    remove() { stop(); wrap.remove(); },
+    remove() { stopEta(); stop(); wrap.remove(); },
   };
 }
 
@@ -327,3 +356,42 @@ export function clearTextBtn({ getValue, setValue, confirmTitle = '清空這段�
   return btn;
 }
 
+/** 文字框旁不搶眼的「複製／貼上／清空」：與清空並排。貼上優先讀剪貼簿，權限不夠就聚焦文字框請長按貼上。 */
+export function textFieldTools({ getValue, setValue, focus, confirmTitle, confirmBody, minConfirm = 80 } = {}) {
+  const copyBtn = h('button.btn.sm.quiet.field-tool', { type: 'button', title: '複製這段文字' }, '複製');
+  const pasteBtn = h('button.btn.sm.quiet.field-tool', { type: 'button', title: '貼上文字' }, '貼上');
+  const clearBtn = clearTextBtn({ getValue, setValue, confirmTitle, confirmBody, minConfirm });
+  let copiedT = 0;
+  copyBtn.addEventListener('click', async () => {
+    const cur = String((getValue && getValue()) || '');
+    if (!cur.trim()) { toast('這裏還沒有文字可以複製'); return; }
+    try {
+      await navigator.clipboard.writeText(cur);
+      copyBtn.textContent = '已複製';
+      clearTimeout(copiedT);
+      copiedT = setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = '複製'; }, 1600);
+    } catch {
+      toast('無法自動複製，請長按文字框自行複製', 'err');
+      if (focus) try { focus(); } catch {}
+    }
+  });
+  pasteBtn.addEventListener('click', async () => {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); }
+    catch {
+      toast('瀏覽器沒有允許讀取剪貼簿，請點一下文字框後長按貼上');
+      if (focus) try { focus(); } catch {}
+      return;
+    }
+    if (!String(text || '').trim()) { toast('剪貼簿是空的'); return; }
+    await setValue(String(text));
+    if (clearBtn.sync) clearBtn.sync();
+    toast('已貼上');
+  });
+  const box = h('span.field-tools', null, copyBtn, pasteBtn, clearBtn);
+  box.sync = () => { if (clearBtn.sync) clearBtn.sync(); };
+  box.copyBtn = copyBtn;
+  box.pasteBtn = pasteBtn;
+  box.clearBtn = clearBtn;
+  return box;
+}

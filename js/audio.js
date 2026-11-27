@@ -13,6 +13,8 @@ import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn,
   splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny, cleanupVerseArtifacts } from './text.js';
 import { finiteDuration, isWebm, readWebmDuration } from './rec-file.js';
 import { withNetResume, resumeChunkLoop, createXfer, xferMarkDone, xferSetWaiting, xferClear } from './net-resume.js';
+import { writeTranslationUnit, splitInHalf } from './translate-units.js';
+import { isRequestTooLarge, friendlyErrorMessage, textTimeoutMs } from './friendly-error.js';
 
 export const STAGES = [
   { id: 'raw', name: '逐字辨識', desc: '語音轉文字（原樣保留）' },
@@ -74,9 +76,8 @@ export const ffTail = (n = 4) => ffLog.slice(-n).join(' ／ ').slice(0, 300);
 /** 把各種錯誤（含 ffmpeg 檔案系統錯誤，沒有 message）變成看得懂的一句話 */
 export function errText(e) {
   if (!e) return '原因不明';
-  if (e.message) return e.message;
-  if (e.errno != null) return `找不到轉出的檔案（代碼 ${e.errno}）${ffTail() ? '：' + ffTail() : ''}`;
-  try { return typeof e === 'string' ? e : JSON.stringify(e).slice(0, 200); } catch { return String(e); }
+  if (!e.message && e.errno != null) return friendlyErrorMessage('找不到轉出的檔案，請再試一次。');
+  return friendlyErrorMessage(e);
 }
 export async function ffmpeg(onLog) {
   if (_ff) return _ff;
@@ -610,15 +611,39 @@ function findLoose(text, frag) {
 }
 
 /* ---------- 翻譯（經文段落直接換成另一語言的恢復本） ---------- */
-export async function translateChunk(p, i, dir, { onProvider, signal } = {}) {
+export async function translateUnit(p, unitSrc, dir, index, opts = {}) {
+  const { onProvider, signal, total, depth = 0, _skipWrite = false } = opts;
   const s = settings.get();
-  const src = cleanupVerseArtifacts((latestText(p, i) || '').trim());
+  const src = cleanupVerseArtifacts((unitSrc || '').trim());
   if (!src) throw new Error('這一段沒有可以翻譯的逐字稿');
   const gl = dir === 'zh2en'
     ? '神聖的經綸＝the divine economy；神聖的分賜＝the divine dispensing；召會＝the church；基督的身體＝the Body of Christ；那靈＝the Spirit；賜生命的靈＝the life-giving Spirit；調和的靈＝the mingled spirit；生機的救恩＝organic salvation；變化＝transformation；新耶路撒冷＝the New Jerusalem；神人＝God-man；職事＝the ministry；恢復本＝the Recovery Version；生命讀經＝Life-study'
     : 'the divine economy＝神聖的經綸；dispensing＝分賜；the church＝召會；the Body of Christ＝基督的身體；the Spirit＝那靈；the mingled spirit＝調和的靈；organic salvation＝生機的救恩；transformation＝變化；God-man＝神人；Life-study＝生命讀經';
-  const res = await generate([{ text: src }], { system: P.translate(dir, gl), model: s.models.analyze, thinking: 'low', onProvider, signal });
-  const rawText = (res && typeof res.text === 'string') ? res.text.trim() : '';
+  let rawText;
+  try {
+    const res = await generate([{ text: src }], {
+      system: P.translate(dir, gl), model: s.models.analyze, thinking: 'low', onProvider, signal,
+      timeoutKind: 'translate', timeoutMs: textTimeoutMs(src.length, 'translate'),
+    });
+    rawText = (res && typeof res.text === 'string') ? res.text.trim() : '';
+  } catch (e) {
+    if (isRequestTooLarge(e) && src.length > 400 && depth < 3) {
+      const halves = splitInHalf(src);
+      if (halves.length > 1) {
+        const a = await translateUnit(p, halves[0], dir, index, { ...opts, depth: depth + 1, _skipWrite: true });
+        const b = await translateUnit(p, halves[1], dir, index, { ...opts, depth: depth + 1, _skipWrite: true });
+        const joined = [a, b].filter(x => x && String(x).trim()).join('\n\n').trim();
+        if (!joined) throw e;
+        if (!_skipWrite) {
+          p.translation = p.translation || { dir, chunks: [] };
+          p.translation.dir = dir;
+          writeTranslationUnit(p, index, joined, { total });
+        }
+        return joined;
+      }
+    }
+    throw e;
+  }
   if (!rawText) throw new Error('AI 沒有回傳譯文，請再試一次');
   // 經文段：用原文段的出處，換成另一語言恢復本
   const srcBlocks = src.split(/\n\s*\n/), outBlocks = rawText.split(/\n\s*\n/);
@@ -639,12 +664,19 @@ export async function translateChunk(p, i, dir, { onProvider, signal } = {}) {
   }
   let out = cleanupVerseArtifacts(outBlocks.join('\n\n').trim());
   if (dir === 'en2zh') out = normalizeChinese(out, { wording: s.wording }).trim();
-  out = out.replace(/^> (.*)$/gm, (m, t) => `> ${t}${dir === 'zh2en' ? ' [published English text to be verified]' : '（已出版中文原文待核對）'}`).trim();
+  out = out.replace(/^> (.*)$/gm, (m, t2) => `> ${t2}${dir === 'zh2en' ? ' [published English text to be verified]' : '（已出版中文原文待核對）'}`).trim();
   out = cleanupVerseArtifacts(out);
   if (!out) throw new Error('翻譯結果是空白的，請再試一次');
-  p.translation = p.translation || { dir, chunks: [] };
-  p.translation.dir = dir; p.translation.chunks[i] = out;
+  if (!_skipWrite) {
+    p.translation = p.translation || { dir, chunks: [] };
+    p.translation.dir = dir;
+    writeTranslationUnit(p, index, out, { total });
+  }
   return out;
+}
+/** 依錄音切段翻譯（舊入口）；長稿請改用單位切段 translateUnit */
+export async function translateChunk(p, i, dir, opts = {}) {
+  return translateUnit(p, latestText(p, i), dir, i, opts);
 }
 
 /* ---------- 會議記錄 ---------- */

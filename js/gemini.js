@@ -5,6 +5,7 @@ export { buildBody, parseJSONLoose };
 import { API, session } from './auth.js';
 import { modal } from './ui.js';
 import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, textOnly, DEFAULT_GROQ_TEXT_MODEL } from './ai-chain.js';
+import { isRequestTooLarge, friendlyErrorMessage, textTimeoutMs, inputTextLength } from './friendly-error.js';
 import { waitForNetwork, isTransientNetError } from './net-resume.js';
 
 const BASE = API + '/gemini';
@@ -184,15 +185,15 @@ const esc = s => String(s || '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&
 export function notifyQuotaSwitch(from, to, why, { toLabel = PROVIDER_ZH[to], note = '', key = from + '>' + to, reason = '額度不足' } = {}) {
   if (shown.has(key)) return; shown.add(key);
   modal(`${reason}，已自動切換`,
-    `<p><b>${PROVIDER_ZH[from]} ${esc(reason)}，已自動切換為 ${esc(toLabel)} 繼續處理。</b></p>${note}<p>不用再按任何東西，工作已經接著做了。這次開啟網頁期間都會改用 ${PROVIDER_ZH[to]}；重新整理後會再先試 ${PROVIDER_ZH[from]}。</p><p class="muted">原因：${esc(String(why || '').slice(0, 120))}</p>`,
+    `<p><b>${PROVIDER_ZH[from]} ${esc(reason)}，已自動切換為 ${esc(toLabel)} 繼續處理。</b></p>${note}<p>不用再按任何東西，工作已經接著做了。這次開啟網頁期間都會改用 ${PROVIDER_ZH[to]}；重新整理後會再先試 ${PROVIDER_ZH[from]}。</p>`,
     [['知道了', true, 'primary']], { cls: 'alert' });
 }
 /** 沒有備援可換：清楚告知（不等使用者，錯誤本身仍會丟出去） */
 export function notifyNoBackup(msg, { title = '額度不足，沒有可以改用的 AI' } = {}) {
   if (shown.has(msg)) return; shown.add(msg); setTimeout(() => shown.delete(msg), 4000);
-  modal(title, `<p><b>${esc(msg)}</b></p>`, [['關閉', true, 'primary']], { cls: 'alert' });
+  modal(title, `<p><b>${esc(friendlyErrorMessage(msg))}</b></p>`, [['關閉', true, 'primary']], { cls: 'alert' });
 }
-const POST_TIMEOUT = 85000; // 非串流請求（Claude／Groq）超過 85 秒就先截斷換下一家，不等 Cloudflare 100 秒 524
+const POST_TIMEOUT = 35000; // 文字類非串流預設 35 秒；呼叫端可依字數傳 timeoutMs（25–45 秒），不必傻等 85 秒
 const isTimeoutStatus = st => st === 408 || st === 502 || st === 503 || st === 504 || st === 522 || st === 524 || st === 529;
 const isSwitchableTimeout = e => !!(e && (e.timeout || isTimeoutStatus(e.status) || /逾時|timeout|timed out|overloaded|HTTP 52[249]|HTTP 50[234]/i.test(e.message || '')));
 async function postJSON(path, body, extraHeaders = {}, { signal, timeoutMs = POST_TIMEOUT } = {}) {
@@ -237,6 +238,10 @@ async function generateWith(prov, parts, opts = {}) {
 export async function generate(parts, opts = {}) {
   // 有錄音、圖片、PDF 或要上網搜尋的工作只能用 Gemini
   if (!textOnly(parts, opts)) return generateGemini(parts, opts);
+  const timeoutMs = opts.timeoutMs != null
+    ? opts.timeoutMs
+    : textTimeoutMs(inputTextLength(parts, opts.system), opts.timeoutKind || 'text');
+  opts = { ...opts, timeoutMs };
   const list = chain();
   if (!list.length) return generateGemini(parts, opts);
   for (let k = 0; k < list.length; k++) {
@@ -245,19 +250,21 @@ export async function generate(parts, opts = {}) {
     if (opts.onProvider) { try { opts.onProvider(PROVIDER_ZH[prov], prov); } catch {} }
     try { return await generateWith(prov, parts, opts); }
     catch (e) {
-      const quota = e.quota || isQuotaError(prov, e.status, e.message);
-      const timedOut = !quota && isSwitchableTimeout(e);
-      if (!quota && !timedOut) throw e;
-      const reason = quota ? '額度不足' : '回應逾時或伺服器忙碌';
+      const tooLarge = isRequestTooLarge(e);
+      const quota = !tooLarge && (e.quota || isQuotaError(prov, e.status, e.message));
+      const timedOut = !quota && !tooLarge && isSwitchableTimeout(e);
+      if (!quota && !timedOut && !tooLarge) throw e;
+      const reason = quota ? '額度不足' : tooLarge ? '這次請求太大' : '回應逾時或伺服器忙碌';
       const next = list.slice(k + 1).find(x => !skipped.has(x));
       if (!next) {
+        if (tooLarge) throw Object.assign(new Error('這段文字太長，超過模型單次上限。'), { tooLarge: true, status: e.status, provider: prov });
         const m = quota
           ? `${PROVIDER_ZH[prov]} 額度不足，也沒有其他可以改用的 AI（請聯絡管理者加值或設定其他金鑰）。`
-          : `${PROVIDER_ZH[prov]} ${reason}（${e.message || 'HTTP ' + (e.status || 524)}），也沒有其他可以改用的備援 AI。`;
-        notifyNoBackup(m, { title: quota ? '額度不足，沒有可以改用的 AI' : `${PROVIDER_ZH[prov]} 回應逾時，沒有可以改用的 AI` });
-        throw new Error(m);
+          : `${PROVIDER_ZH[prov]} 回應太久逾時，也沒有其他可以改用的備援 AI。`;
+        notifyNoBackup(m, { title: quota ? '額度不足，沒有可以改用的 AI' : '模型回應逾時，沒有可以改用的 AI' });
+        throw Object.assign(new Error(m), { quota: !!quota, timeout: !!timedOut, provider: prov });
       }
-      skipped.add(prov); // 這次開啟期間不再撞同一家的額度牆或逾時上限
+      if (!tooLarge) skipped.add(prov); // 單次太長不要把這家整場畫叉，下一段可能就過得了
       notifyQuotaSwitch(prov, next, e.message, { reason }); // 不 await：提醒歸提醒，下一圈立刻用下一家接著做
     }
   }

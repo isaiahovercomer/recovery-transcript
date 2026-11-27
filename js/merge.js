@@ -161,10 +161,12 @@ export async function analyze(p, text, onProgress) {
     const part = units.slice(k, k + BATCH);
     const numbered = part.map(u => `[${u.sid}] ${u.t}`).join('\n');
     const note = (prov = currentTextProvider()) => `正在交給 ${prov} 標註重點：已分析 ${k}/${units.length} 句`;
-    onProgress && onProgress(k / units.length, note());
+    const batches = Math.max(1, Math.ceil(units.length / BATCH));
+    const bi = Math.floor(k / BATCH) + 1;
+    onProgress && onProgress(k / units.length, note(), { waiting: true, index: bi, total: batches, chars: numbered.length });
     const { data } = await generateJSON([{ text: numbered }], {
       system: P.analyze, model: settings.get().models.analyze, thinking: 'low',
-      onProvider: nextProv => onProgress && onProgress(k / units.length, note(nextProv)),
+      onProvider: nextProv => onProgress && onProgress(k / units.length, note(nextProv), { waiting: true, index: bi, total: batches, chars: numbered.length }),
     });
     for (const t of data.tags || []) if (HL[t.c] && part.some(u => u.sid === +t.i)) tags[+t.i] = t.c;
   }

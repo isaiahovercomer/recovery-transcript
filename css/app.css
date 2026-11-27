@@ -144,6 +144,8 @@ details.card[open] > summary { margin-bottom: 10px; }
 .prog.fail { background: #F6DCD8; } .prog.fail .prog-fill { display: none; }
 .prog.ok .spin, .prog.fail .spin { display: none; }
 .prog-txt { flex: 1 1 auto !important; min-width: 0; font-size: 13px; line-height: 30px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prog-pct { flex: none !important; font-size: 12px; font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 3.2em; text-align: right; }
+.prog-pct[hidden] { display: none; }
 .prog-el { font-size: 12px; color: var(--fg2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .prog.fail .prog-txt { white-space: normal; line-height: 1.5; padding: 6px 0; color: var(--danger); }
 .prog.fail { height: auto; }
@@ -720,3 +722,24 @@ body.is-busy::before { content: ''; position: fixed; z-index: 300; left: 0; top:
 .qcard .btn.q-miss.busy:hover:disabled { background: var(--warn-bg); color: #7A4A12; }
 .qcard .btn.q-accepted.busy:hover:disabled { background: #2B7A44; color: #fff; }
 .qcard .btn.q-kept.busy:hover:disabled { background: #E8E4DA; color: #3A3834; }
+
+/* 文字框旁複製／貼上／清空 */
+.field-tools { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.btn.field-tool { background: transparent; border: 1px solid transparent; color: var(--muted, #6b6458); font-weight: 500; padding: 4px 10px; }
+.btn.field-tool:hover { border-color: var(--line); color: var(--fg); }
+
+/* 翻譯工具列：帶入合併放在翻譯按鈕旁，鼠尾草綠以和深藍主按鈕區分 */
+.trans-toolbar { align-items: center; gap: 8px; }
+.btn.merge-jump { background: #5E7A5A; color: #fff; border-color: #5E7A5A; }
+.btn.merge-jump:hover { background: #4F684C; border-color: #4F684C; color: #fff; }
+.btn.merge-jump:disabled { background: #D5DDD3; color: #7A8478; border-color: #D5DDD3; cursor: not-allowed; opacity: 1; }
+textarea.trans-edit { min-height: 180px; }
+
+.notice.info { background: var(--accent-soft); color: var(--fg); }
+
+/* 錯誤／警告：一句話、字稍大、行距舒適 */
+.toast.err { font-size: 1.08rem; font-weight: 600; line-height: 1.55; max-width: min(22rem, 90vw); padding: 14px 20px; text-align: center; white-space: normal; }
+.livestat.fail, .livestat.fail .ls-txt { font-size: 1.08rem; font-weight: 600; line-height: 1.55; }
+.prog.fail .prog-txt { font-size: 1.08rem; font-weight: 600; line-height: 1.55; }
+.notice.warn { font-size: 1.05rem; line-height: 1.55; }
+.qcard .qerr { font-size: 1.05rem; line-height: 1.55; }

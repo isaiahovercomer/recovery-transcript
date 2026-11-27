@@ -6,6 +6,7 @@ import {
   defaultMergeSource, resolvedMergeSource, mergeSourceText, mergeSourceLabel,
   setMergeSource, overridesForMerge,
   textSig, markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource,
+  applyPastedTranslation,
 } from '../../js/merge-source.js';
 
 const EN = 'In a verse like Isaiah 54:5, it says, For your Maker is your Husband.';
@@ -96,4 +97,18 @@ test('沒有譯文時不算過時；textSig 對同一段文字穩定', () => {
   assert.equal(translationIsStale({}, 'abc'), false);
   assert.equal(textSig('abc'), textSig('abc'));
   assert.notEqual(textSig('abc'), textSig('abd'));
+});
+
+test('貼上外部譯文後視為完成，可當作翻譯稿使用', () => {
+  const src = 'This is the original English transcript paragraph.';
+  const p = { translation: null };
+  assert.equal(applyPastedTranslation(p, '  這是貼上的譯文。  ', 'en2zh', src), true);
+  assert.equal(p.translation.status, 'done');
+  assert.equal(p.translation.pasted, true);
+  assert.equal(translationText(p), '這是貼上的譯文。');
+  assert.equal(hasTranslation(p), true);
+  assert.equal(translationIsStale(p, src), false);
+  assert.equal(applyPastedTranslation(p, '   ', 'en2zh', src), false);
+  assert.equal(p.translation, null);
+  assert.equal(hasTranslation(p), false);
 });

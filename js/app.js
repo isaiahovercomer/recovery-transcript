@@ -1,5 +1,5 @@
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
-import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn } from './ui.js';
+import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn, textFieldTools } from './ui.js';
 import { settings, projects, blobs } from './store.js';
 import { generateJSON, uploadFile, buildBody, parseJSONLoose, currentTextProvider } from './gemini.js';
 import { submitJob, getJob, retryJob, deleteJob, jobText } from './jobs.js';
@@ -11,12 +11,13 @@ import { viewPublicList, viewPublicRead } from './public.js';
 import { urlField, importUrlInto, piecesFromOutline, createProjectsFromPieces } from './source.js';
 import { splitMessages } from './split.js';
 import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, applyCorrections, findQuote,
-  rebuildQuoteStage, translateChunk, makeMinutes, applySpeakers, submitAllRaw, pendingRaw, getRawJob, retryRawJob, errText, completeness,
+  rebuildQuoteStage, translateChunk, translateUnit, makeMinutes, applySpeakers, submitAllRaw, pendingRaw, getRawJob, retryRawJob, errText, completeness,
   canServerPipeline, startServerPipeline, pullServerPipeline, stopServerPipeline, quoteBookName, stageNote } from './audio.js';
 import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig } from './merge.js';
 import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText,
   mergeSourceLabel, setMergeSource, overridesForMerge,
-  markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource } from './merge-source.js';
+  markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource, applyPastedTranslation } from './merge-source.js';
+import { inspectTranslation, beginUnitTranslation, translationResumeHint, countFilled } from './translate-units.js';
 import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
 import { viewTools } from './tools.js';
@@ -30,7 +31,7 @@ import { quoteEngine } from './audio.js';
 import { startRecording, recording, unfinished, discardRecording, assemble, supported as recSupported, isIOS } from './recorder.js';
 import { exportBasename, withExt } from './filenames.js';
 import { finiteDuration } from './rec-file.js';
-import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint } from './net-resume.js';
+import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint, waitForNetwork, isTransientNetError, cancelledError } from './net-resume.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink } from './auth.js';
 import { shareField, requireCollabUser, publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, applyShareMode, uploadMeetingFile } from './collab.js';
 
@@ -464,9 +465,10 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     pickFiles, pickPhotos);
   const url = standalone ? null : urlField({ placeholder: '綱要 PDF、文字檔或網頁網址', onSubmit: loadOutlineUrl });
   const ta = h('textarea.editor', { spellcheck: false, value: o.text, placeholder: '辨識完成後會出現在這裏，也可以直接貼上綱要文字。\n\n格式：\n# 文件標題\n總題：…\n第一篇\n## 篇題\n讀經：…\n壹　…\n　一　…\n　　1　…\n　　　a　…' });
-  const clearOutline = clearTextBtn({
+  const clearOutline = textFieldTools({
     getValue: () => ta.value,
     setValue: async v => { ta.value = v; o.text = v; await doSave(); await refresh(); },
+    focus: () => ta.focus(),
     confirmTitle: '清空綱要文字？',
     confirmBody: '會清掉「可編輯文字」裏的綱要。上傳的檔案還在，可重新辨識或自行貼上。',
   });
@@ -1081,13 +1083,27 @@ function tabAudio(body, mode = 'audio') {
       }
       for (const st of list) {
         const name = STAGES.find(x => x.id === st).name;
+        const si = list.indexOf(st);
         for (let i = 0; i < n; i++) {
           if (list.length > 1 && p.stages[st] && p.stages[st][i] != null) continue; // 一鍵跑：已完成的段落略過（可接續）
-          pr.set((list.indexOf(st) + i / n) / list.length, stageNote(p, st, i, n));
-          await withNetResume(
-            () => STAGE_FN[st](p, i, { onProgress: (v, t) => pr.set((list.indexOf(st) + (i + v) / n) / list.length, t || stageNote(p, st, i, n)) }),
-            { ctl, signal: ctl.signal, action: '處理', done: i, total: n, current: i + 1, ...hooks },
-          );
+          const note = () => stageNote(p, st, i, n);
+          const useEta = st === 'clean' || st === 'correct' || st === 'para';
+          if (useEta) {
+            pr.startEta({
+              stageIndex: si, stageTotal: list.length, index: i + 1, total: n,
+              chars: (latestText(p, i) || '').length, kind: st, textFn: note,
+            });
+          } else pr.set((si + i / n) / list.length, note());
+          try {
+            await withNetResume(
+              () => STAGE_FN[st](p, i, { onProgress: (v, t) => {
+                if (useEta) { if (t) pr.set(null, t); }
+                else pr.set((si + (i + v) / n) / list.length, t || note());
+              } }),
+              { ctl, signal: ctl.signal, action: '處理', done: i, total: n, current: i + 1, ...hooks },
+            );
+          } finally { pr.stopEta(); }
+          pr.set((si + (i + 1) / n) / list.length, note());
           xferMarkDone(p.xfer, i);
           await save();
         }
@@ -1129,9 +1145,10 @@ function tabAudio(body, mode = 'audio') {
     if (c.blobKey) blobs.get(c.blobKey).then(b => { if (b) player.src = URL.createObjectURL(b); });
     else if (p._wholeFile) { player.src = URL.createObjectURL(p._wholeFile); player.addEventListener('loadedmetadata', () => { player.currentTime = c.start; }, { once: true }); }
     const ta = h('textarea.editor.tall', { value: text, spellcheck: false });
-    const clearTa = clearTextBtn({
+    const clearTa = textFieldTools({
       getValue: () => ta.value,
       setValue: async v => { ta.value = v; p.stages[vStage] = p.stages[vStage] || []; p.stages[vStage][vChunk] = v; markTranslationStale(p); await save(); },
+      focus: () => ta.focus(),
       confirmTitle: '清空這段逐字稿？',
       confirmBody: '只會清空目前這一段、目前這個步驟的文字。清空後可自行貼上，或重做這一步。',
     });
@@ -1212,19 +1229,49 @@ function tabAudio(body, mode = 'audio') {
         h('button.btn.sm' + (q.status === 'rejected' ? '.q-kept' : ''), { type: 'button', onclick: async () => { q.status = 'rejected'; await save(); toast('已保留口述'); redraw(); } }, q.status === 'rejected' ? '已保留口述' : '保留口述')));
   }
 
+
+  async function waitUntilForeground(ctl) {
+    const signal = ctl && ctl.signal;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      await new Promise((res, rej) => {
+        const done = () => {
+          document.removeEventListener('visibilitychange', onVis);
+          window.removeEventListener('online', onVis);
+          if (signal) signal.removeEventListener('abort', onAbort);
+        };
+        const onVis = () => { if (document.visibilityState === 'visible') { done(); res(); } };
+        const onAbort = () => { done(); rej((signal && signal.reason) || cancelledError()); };
+        if (signal && signal.aborted) return onAbort();
+        document.addEventListener('visibilitychange', onVis);
+        window.addEventListener('online', onVis);
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+    return waitForNetwork({ signal, ctl, backoff: 800, settle: 400 });
+  }
+
   /* ---- 翻譯 ---- */
   function translateCard() {
-    const tr = p.translation;
-    // 已手動選過就尊重使用者；否則用上次翻譯方向，再不然依逐字稿自動判斷
-    const dirVal = p.transDirManual || (tr && tr.dir) || detectTransDir(fullText(p));
+    const tr0 = p.translation;
+    const dirVal = p.transDirManual || (tr0 && tr0.dir) || detectTransDir(fullText(p));
     const dir = h('select.inp.sm', { title: p.transDirManual ? '已依你的選擇' : '已依逐字稿自動判斷，可再改' },
       h('option', { value: 'zh2en', selected: dirVal === 'zh2en' }, '中文 → 英文'),
       h('option', { value: 'en2zh', selected: dirVal === 'en2zh' }, '英文 → 中文'));
-    dir.addEventListener('change', async () => { p.transDirManual = dir.value; await save(); });
-    const out = h('div.doc.paper.small');
-    const getText = () => translationText(p);
-    const jump = h('button.btn.sm.primary.merge-jump', { type: 'button', onclick: async ev => {
-      if (!getText()) return toast('請先完成翻譯', 'err');
+    dir.addEventListener('change', async () => { p.transDirManual = dir.value; await save(); syncChrome(); });
+    const out = h('textarea.editor.tall.trans-edit', {
+      spellcheck: false,
+      value: translationText(p),
+      placeholder: '翻譯結果會出現在這裏，也可以直接修改。若站內模型暫時無法使用，可按「複製」把原文譯文拿到其他模型翻譯，再按「貼上」回來。',
+    });
+    const getText = () => (out.value || translationText(p) || '').trim() ? (out.value || translationText(p)) : '';
+    const applyManual = async text => {
+      applyPastedTranslation(p, text, dir.value, fullText(p));
+      out.value = translationText(p);
+      await save();
+      syncChrome();
+    };
+    const jump = h('button.btn.sm.merge-jump', { type: 'button', onclick: async ev => {
+      if (!translationText(p).trim()) return toast('請先完成翻譯，或把譯文貼到下面的文字框', 'err');
       const btn = ev.currentTarget;
       if (isBtnBusy(btn)) return;
       await withBusy(btn, '正在切換…', async () => {
@@ -1235,90 +1282,159 @@ function tabAudio(body, mode = 'audio') {
         location.hash = `#/p/${p.id}/merge`;
       });
     } }, '帶入第 4 步合併');
-    const jumpWrap = h('div.merge-jump-wrap', null, jump,
-      h('p.hint', null, '第 4 步會用這份譯文和綱要對齊，而不是原稿。也可在合併頁改回原稿。'));
+    const jumpHint = h('p.hint.merge-jump-hint', null, '第 4 步會用這份譯文和綱要對齊，而不是原稿。也可在合併頁改回原稿。');
     const syncJump = () => {
-      const has = !!getText();
+      const has = !!translationText(p).trim();
       jump.disabled = !has;
-      jumpWrap.hidden = p.type === 'meeting' || !has;
+      const hide = p.type === 'meeting';
+      jump.hidden = hide;
+      jumpHint.hidden = hide;
     };
     const staleBox = h('div.notice.warn.trans-stale');
     const transBtn = h('button.btn.sm.primary', { type: 'button' }, '開始翻譯');
-    const clearTr = clearTextBtn({
-      getValue: () => getText(),
-      setValue: async () => { p.translation = null; await save(); draw(); },
+    const freshBtn = h('button.btn.sm', { type: 'button', hidden: true }, '重新翻譯');
+    const tools = textFieldTools({
+      getValue: () => out.value,
+      setValue: async v => { await applyManual(v); },
+      focus: () => out.focus(),
       confirmTitle: '清空翻譯結果？',
-      confirmBody: '會清掉目前這份譯文。之後可按「開始翻譯」，依現在的逐字稿重新產生。',
+      confirmBody: '會清掉目前這份譯文（包含自行貼上的內容）。之後可按「開始翻譯」，或再從別處貼上。',
     });
+    const transInfo = () => inspectTranslation(p, fullText(p), dir.value);
     const syncChrome = () => {
-      const has = !!getText();
+      const has = !!translationText(p).trim();
       const stale = translationIsStale(p, fullText(p));
-      transBtn.textContent = has || stale ? '重新翻譯' : '開始翻譯';
-      if (clearTr.sync) clearTr.sync();
-      if (stale && has) {
+      const info = transInfo();
+      freshBtn.hidden = info.mode !== 'resume';
+      staleBox.classList.remove('warn', 'info');
+      if (info.mode === 'resume') {
+        transBtn.textContent = `繼續翻譯（從第 ${info.start + 1}/${info.total} 段）`;
         staleBox.hidden = false;
+        staleBox.classList.add('notice', 'info', 'trans-stale');
+        staleBox.textContent = translationResumeHint(info);
+      } else if (stale && has) {
+        transBtn.textContent = '重新翻譯';
+        staleBox.hidden = false;
+        staleBox.classList.add('notice', 'warn', 'trans-stale');
         staleBox.textContent = '原文已更新，這份譯文可能是舊的。請按「重新翻譯」，會先清空再依目前的逐字稿重新產生。';
       } else {
+        transBtn.textContent = has ? '重新翻譯' : '開始翻譯';
         staleBox.hidden = true;
         staleBox.textContent = '';
+        staleBox.classList.add('notice', 'warn', 'trans-stale');
       }
+      if (tools.sync) tools.sync();
       syncJump();
     };
     const draw = () => {
-      const t = getText();
-      if (!t) { out.innerHTML = '<p class="hint">（翻譯結果）</p>'; syncChrome(); return; }
-      const html = blocksToHtml(parseTranscript(t));
-      if (html && html.replace(/<[^>]+>/g, '').trim()) out.innerHTML = html;
-      else { out.replaceChildren(h('div.trans-plain', { style: { whiteSpace: 'pre-wrap' } }, t)); }
+      out.value = translationText(p);
       syncChrome();
     };
-    const go = async ev => {
-      const btn = ev.currentTarget;
-      if (isBtnBusy(btn)) return;
+    out.addEventListener('input', () => { if (tools.sync) tools.sync(); syncJump(); });
+    out.addEventListener('change', async () => { await applyManual(out.value); });
+    const isCancelErr = e => !!(e && (e.cancelled || e.stopped || e.name === 'AbortError' || /已取消|已停止/.test(e.message || '')));
+    const go = async (ev, { forceFresh = false } = {}) => {
+      const btn = (ev && ev.currentTarget) || transBtn;
+      if (isBtnBusy(transBtn) || isBtnBusy(freshBtn)) return;
       if (!await canRun()) return;
-      const n = p.audio && p.audio.chunks ? p.audio.chunks.length : 0;
+      const src = fullText(p).trim();
+      if (!src) return toast('還沒有可以翻譯的逐字稿', 'err');
+      let info = transInfo();
+      if (forceFresh || info.mode !== 'resume') {
+        info = beginUnitTranslation(p, dir.value, src);
+        out.value = '';
+        await save();
+        draw();
+      }
+      const units = info.units;
+      const n = units.length;
       if (!n) return toast('還沒有可以翻譯的逐字稿', 'err');
-      if (!fullText(p).trim()) return toast('還沒有可以翻譯的逐字稿', 'err');
-      // 預設清空舊譯文，避免留下先前重複的經文或過時段落
-      beginFreshTranslation(p, dir.value);
-      await save();
-      draw();
       card.open = true;
-      card.querySelectorAll(':scope > .prog').forEach(el => el.remove());
-      const pr = progress(card, { text: '準備重新翻譯…' });
+      card.querySelectorAll(':scope > .prog-wrap, :scope > .prog').forEach(el => el.remove());
+      const ctlNet = createResumeCtl();
+      const pr = progress(card, {
+        text: info.start > 0 ? `準備從第 ${info.start + 1}/${n} 段繼續翻譯…` : '準備翻譯…',
+        onCancel: () => ctlNet.cancel('已停止'),
+      });
       await withBusy(btn, '正在翻譯…', async ctl => {
         await busyStart();
         try {
-          for (let i = 0; i < n; i++) {
-            const label = who => `正在用 ${who || currentTextProvider()} 翻譯第 ${i + 1}/${n} 段…`;
-            pr.set(i / n, label());
-            ctl.label(`正在翻譯第 ${i + 1}/${n} 段…`);
-            const piece = await translateChunk(p, i, dir.value, {
-              onProvider: who => { pr.set(i / n, label(who)); ctl.label(`正在用 ${who} 翻譯第 ${i + 1}/${n} 段…`); }
-            });
-            if (!piece || !String(piece).trim()) throw new Error('翻譯結果是空白的，請再試一次');
-            commitTranslationSource(p, fullText(p));
-            await save();
-            draw();
+          for (let i = info.start; i < n; i++) {
+            if (p.translation && p.translation.chunks && String(p.translation.chunks[i] || '').trim()) continue;
+            let who = currentTextProvider();
+            const label = () => `正在用 ${who} 翻譯第 ${i + 1}/${n} 段…`;
+            const runOne = async () => {
+              ctl.label(`正在翻譯第 ${i + 1}/${n} 段…`);
+              pr.hideResume();
+              pr.startEta({ index: i + 1, total: n, chars: (units[i] || '').length, kind: 'translate', textFn: label });
+              const piece = await translateUnit(p, units[i], dir.value, i, {
+                total: n,
+                signal: ctlNet.signal,
+                onProvider: w => { who = w || who; ctl.label(`正在用 ${who} 翻譯第 ${i + 1}/${n} 段…`); },
+              });
+              pr.stopEta();
+              if (!piece || !String(piece).trim()) throw new Error('翻譯結果是空白的，請再試一次');
+              pr.set((i + 1) / n, label());
+              commitTranslationSource(p, src);
+              await save();
+              draw();
+            };
+            while (true) {
+              try {
+                await runOne();
+                break;
+              } catch (e) {
+                pr.stopEta();
+                commitTranslationSource(p, src);
+                await save();
+                draw();
+                const done = countFilled(p.translation && p.translation.chunks, n);
+                if (ctlNet.signal.aborted || isCancelErr(e)) {
+                  pr.fail(done ? `已取消。已暫存 ${done}/${n} 段，可從第 ${Math.min(done + 1, n)} 段繼續。` : '已取消翻譯');
+                  return;
+                }
+                const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+                if (isTransientNetError(e) || hidden) {
+                  pr.set(done / Math.max(n, 1), `翻譯中斷，已暫存 ${done}/${n} 段。等待回到畫面或網路恢復後，從第 ${i + 1} 段繼續…`);
+                  pr.showResume({ onRetry: () => ctlNet.retryNow(), onCancel: () => ctlNet.cancel() });
+                  toast(`已暫存 ${done}/${n} 段，恢復後從第 ${i + 1} 段繼續，不會重翻已完成段落`);
+                  await waitUntilForeground(ctlNet);
+                  continue;
+                }
+                const hint = done ? `已暫存 ${done}/${n} 段，可從第 ${Math.min(done + 1, n)} 段繼續，不會重翻已完成段落。` : '';
+                pr.fail((e.message || '翻譯失敗') + (hint ? ' ' + hint : ''));
+                if (done) toast(`翻譯中斷，已暫存 ${done}/${n} 段，可從中斷處繼續`);
+                return;
+              }
+            }
           }
-          commitTranslationSource(p, fullText(p));
+          commitTranslationSource(p, src);
+          if (p.translation) p.translation.status = 'done';
           await save();
           draw();
           pr.done('翻譯完成（經文已換成另一語言的恢復本；書報引文請另行核對）');
-          toast('翻譯完成，可用下方按鈕帶入第 4 步合併');
+          toast('翻譯完成，可用上方按鈕帶入第 4 步合併');
         } catch (e) {
+          const done = countFilled(p.translation && p.translation.chunks, n);
           pr.fail(e.message || '翻譯失敗');
-          throw e;
-        } finally { busyEnd(); }
+          if (done) toast(`翻譯中斷，已暫存 ${done}/${n} 段，可從中斷處繼續`);
+          else throw e;
+        } finally { pr.stopEta(); busyEnd(); }
       }, { err: '翻譯失敗：', lock: card });
+      syncChrome();
     };
-    transBtn.onclick = go;
-    const card = h('details.card', { open: !!getText() || translationIsStale(p, fullText(p)) },
+    transBtn.onclick = ev => go(ev, { forceFresh: false });
+    freshBtn.onclick = async ev => {
+      if (!await confirmBox('重新翻譯？', '會清空已暫存的譯文，從第 1 段重新翻譯。已完成的段落不會保留。', '重新翻譯')) return;
+      go(ev, { forceFresh: true });
+    };
+    const card = h('details.card', { open: !!translationText(p) || translationIsStale(p, fullText(p)) || transInfo().mode === 'resume' },
       h('summary', null, h('b', null, '翻譯（選用）'), h('span.muted', null, '　依恢復本與職事用語，經文直接換成另一語言的恢復本')),
       staleBox,
-      h('div.row.wrap', null, dir, transBtn, clearTr),
-      out, jumpWrap,
-      exportBar(() => { const t = getText(); const b = t ? parseTranscript(t) : []; return b && b.length ? b : (t ? [{ k: 'p', runs: [{ t }] }] : []); }, () => exportBasename(p, 'translation')));
+      h('div.row.wrap.trans-toolbar', null, dir, transBtn, freshBtn, jump, tools),
+      jumpHint,
+      out,
+      exportBar(() => { const t = translationText(p); const b = t ? parseTranscript(t) : []; return b && b.length ? b : (t ? [{ k: 'p', runs: [{ t }] }] : []); }, () => exportBasename(p, 'translation')));
     draw();
     return card;
   }
@@ -1370,11 +1486,12 @@ async function tabMerge(body) {
   th.onchange = () => { settings.set({ matchThreshold: +th.value }); redraw(); };
   const report = h('div.report'); const preview = h('div.doc.paper.narrow');
   const srcHost = h('div.merge-src-host');
+  const mergeProg = h('div');
   let last = null;
   const lead = h('p.lead.sm', null, '已自動對齊。在「對齊結果」看每一點對到哪一句，對不準的按「改起點」；確定後匯出。');
   body.append(
     stepCard('合併綱要與逐字稿', '',
-      lead, srcHost,
+      lead, srcHost, mergeProg,
       h('div.row.wrap', null, h('span', null, '比對門檻'), th, thv, h('span.legend', null, sw('#000', '綱要'), sw(s.colors.verse, '經文'), sw(s.colors.transcript, '逐字稿'))),
       h('div.xlabel', null, '匯出合併稿（窄邊界）'), exportBar(() => withPhotos(last ? last.blocks : []), () => exportBasename(p, 'merged'), { narrow: true })),
     h('div.split', null,
@@ -1389,7 +1506,19 @@ async function tabMerge(body) {
   await redraw();
   async function redraw() {
     const orig = fullText(p);
-    last = await buildMerged(p, mergeSourceText(p, orig));
+    mergeProg.replaceChildren();
+    const pr = progress(mergeProg, { text: '正在對齊綱要與逐字稿…' });
+    const src = mergeSourceText(p, orig);
+    pr.startEta({ index: 1, total: 1, chars: (src || '').length + ((p.outline && p.outline.text) || '').length, kind: 'merge', text: '正在對齊綱要與逐字稿…' });
+    try {
+      last = await buildMerged(p, src);
+      pr.stopEta();
+      pr.done('對齊完成');
+      setTimeout(() => { if (pr.el && pr.el.isConnected) pr.remove(); }, 1200);
+    } catch (e) {
+      pr.fail(e.message || '對齊失敗');
+      throw e;
+    }
     lead.textContent = `目前採用${mergeSourceLabel(p, orig)}，已自動對齊。在「對齊結果」看每一點對到哪一句，對不準的按「改起點」；確定後匯出。`;
     const picker = mergeSrcPicker(p, { onChange: redraw }); srcHost.replaceChildren(...(picker ? [picker] : []));
     preview.innerHTML = blocksToHtml(last.blocks);
@@ -1438,12 +1567,17 @@ async function tabAnalyze(body) {
     await withBusy(ev.currentTarget, '正在分析標註…', async () => {
       await busyStart();
       try {
-        await analyze(p, text, (v, t) => pr.set(v, t || '正在分析標註…'));
+        await analyze(p, text, (v, t, meta) => {
+          if (meta && meta.waiting) {
+            pr.startEta({ index: meta.index, total: meta.total, chars: meta.chars, kind: 'analyze', text: t || '正在分析標註…' });
+          } else pr.set(v, t || '正在分析標註…');
+        });
+        pr.stopEta();
         await save();
         pr.done(`完成：標註 ${Object.keys(p.analysis.tags).length} 句`);
         await draw();
       } catch (e) { pr.fail(e.message); throw e; }
-      finally { busyEnd(); }
+      finally { pr.stopEta(); busyEnd(); }
     }, { err: '分析失敗：' });
   };
   body.append(
@@ -1468,9 +1602,10 @@ function tabMinutes(body) {
   const p = current;
   p.meeting = p.meeting || {};
   const ta = h('textarea.editor.tall', { value: p.minutes || '', placeholder: '按「產生歸納總結」後會出現在這裏，可以直接修改。' });
-  const clearMin = clearTextBtn({
+  const clearMin = textFieldTools({
     getValue: () => ta.value,
     setValue: async v => { ta.value = v; p.minutes = v; await save(); drawMin(); },
+    focus: () => ta.focus(),
     confirmTitle: '清空歸納總結？',
     confirmBody: '會清掉目前的歸納總結（包含你手動改過的地方）。之後可再按「產生歸納總結」。',
   });
@@ -1494,12 +1629,15 @@ function tabMinutes(body) {
     await withBusy(ev.currentTarget, '正在整理歸納總結…', async ctl => {
       await busyStart();
       try {
-        pr.set(0.1, `正在用 ${currentTextProvider()} 整理歸納總結（長的會議約 1～3 分鐘）…`);
-        await makeMinutes(p, { onProvider: who => { pr.set(0.2, `正在用 ${who} 整理歸納總結（長的會議約 1～3 分鐘）…`); ctl.label(`正在用 ${who} 整理…`); } });
+        let who = currentTextProvider();
+        const label = () => `正在用 ${who} 整理歸納總結（長的會議約 1～3 分鐘）…`;
+        pr.startEta({ index: 1, total: 1, chars: fullText(p).length, kind: 'minutes', textFn: label });
+        await makeMinutes(p, { onProvider: w => { who = w || who; ctl.label(`正在用 ${who} 整理…`); } });
+        pr.stopEta();
         ta.value = p.minutes; await save(); drawMin();
         pr.done('完成，請核對後再發布');
       } catch (e) { pr.fail(e.message); throw e; }
-      finally { busyEnd(); }
+      finally { pr.stopEta(); busyEnd(); }
     }, { err: '產生歸納總結失敗：' });
   };
   const toBlocks = () => minutesBlocks(ta.value);

@@ -17,6 +17,7 @@ export function textOrder(v) {
 export function isQuotaError(provider, status, message) {
   const m = String(message || '');
   if (/本月的總額度已用完/.test(m)) return false; // 這個網站自己的月上限，換哪一家都一樣
+  if (/request too large|tokens per minute|\bTPM\b|context length|prompt is too long|too many tokens/i.test(m)) return false; // 單次太長：應切段或換模型，不是額度用完
   if (status === 402) return true;
   if (provider === 'claude') return /credit balance|billing|insufficient|quota|exceeded your|spend limit/i.test(m) || status === 429 && /rate|limit|quota/i.test(m) && /credit|usage|quota|limit reached/i.test(m);
   if (provider === 'gemini') return status === 429 || /RESOURCE_EXHAUSTED|quota|billing/i.test(m);
@@ -51,7 +52,7 @@ export function groqRequest(parts, opts, model) {
   const messages = [];
   if (opts.system) messages.push({ role: 'system', content: opts.system + (opts.json ? jsonNote : '') });
   messages.push({ role: 'user', content: textOf(parts) + (opts.json && !opts.system ? jsonNote : '') });
-  const b = { model, messages, temperature: opts.temperature ?? 0.2, max_completion_tokens: Math.min(opts.maxTokens || 32000, 32000) };
+  const b = { model, messages, temperature: opts.temperature ?? 0.2, max_completion_tokens: Math.min(opts.maxTokens || 8192, 32000) };
   if (opts.json) b.response_format = { type: 'json_object' };
   return b;
 }

@@ -113,6 +113,27 @@ export function beginFreshTranslation(p, dir) {
 export function commitTranslationSource(p, sourceText) {
   if (!p || !p.translation) return;
   p.translation.stale = false;
-  p.translation.sourceSig = textSig(sourceText);
+  const hash = textSig(sourceText);
+  p.translation.sourceSig = hash;
+  p.translation.sourceHash = hash;
+}
+
+/** 把外部譯文寫進聚會：視為已完成，可立刻帶入合併或匯出，不必先走站內翻譯。 */
+export function applyPastedTranslation(p, text, dir, sourceText) {
+  if (!p) return false;
+  const t = String(text || '');
+  if (!t.trim()) { p.translation = null; return false; }
+  const hash = textSig(sourceText || '');
+  p.translation = {
+    dir: dir || (p.translation && p.translation.dir) || '',
+    chunks: [t.trim()],
+    stale: false,
+    sourceSig: hash,
+    sourceHash: hash,
+    status: 'done',
+    total: 1,
+    pasted: true,
+  };
+  return true;
 }
 
