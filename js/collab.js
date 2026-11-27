@@ -382,10 +382,12 @@ export async function publicSection() {
       h('span.chip', null, `照片 ${m.photoCount || 0}`)),
     h('div.pc-next', null, '打開並一起協作 ›')))) : h('p.hint', null, '目前沒有公開協作的聚會。');
   return h('section', null, head,
-    h('p.hint', null, '這裡是已開放公開協作的聚會，與上方只在這台裝置的私人聚會分開。已登入且已核准的使用者都可以查看、修改基本資料與筆記，並上傳錄音、照片。'),
+    h('p.hint', null, '已開放公開協作的聚會。打開後跟自己的聚會一樣，一步步上傳綱要、錄音、照片並整理；已登入且已核准的使用者都可以一起編輯。'),
     cards);
 }
 
+/** 打開公開協作的聚會：直接進入這台裝置上連結的聚會（第一次打開自動建立），
+ *  跟自己的聚會一樣有 錄音 → 逐字稿 → 綱要 → 合併 → 標註匯出，配搭者分享的錄音與照片顯示在上方。 */
 export async function viewCollab(id, el) {
   el.replaceChildren(h('p.hint', null, '載入中…'));
   let m;
@@ -394,69 +396,12 @@ export async function viewCollab(id, el) {
     el.replaceChildren(h('a.back', { href: '#/' }, '‹ 我的聚會'), h('div.notice.warn', null, e.status === 401 ? '請先登入。' : e.message));
     return;
   }
-  const title = h('input.inp', { value: m.title || '' });
-  const date = h('input.inp', { type: 'date', value: m.date || '' });
-  const type = h('select.inp', null,
-    h('option', { value: 'message', selected: m.type !== 'meeting' }, '聚會信息（一位講者）'),
-    h('option', { value: 'meeting', selected: m.type === 'meeting' }, '交通會議（多人發言）'));
-  const note = h('textarea.inp', { rows: 2, value: m.note || '' });
-  const content = h('textarea.inp', { rows: 5, value: m.content || '' });
-  const pub = h('input', { type: 'checkbox', checked: !!m.public });
-  const filesHost = h('div');
-  const paintFiles = meeting => filesHost.replaceChildren(fileLists(meeting, { onChange: reload }));
-  async function reload() {
-    m = await api('/meetings/' + encodeURIComponent(id));
-    paintFiles(m);
+  let local = (await projects.list()).find(p => p.serverId === m.id && !p.sample);
+  if (!local) {
+    local = await projects.create({ name: m.title || '未命名聚會', date: m.date || todayLocal(), type: m.type || 'message' });
+    local.serverId = m.id;
   }
-  async function save() {
-    const body = { title: title.value.trim() || '未命名聚會', date: date.value, type: type.value, note: note.value.trim(), content: content.value.trim() };
-    if (m.mine) body.public = pub.checked;
-    m = await api('/meetings/' + encodeURIComponent(id), { method: 'PATCH', body });
-    toast('已儲存');
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
-  }
-  pub.onchange = async () => {
-    if (!m.mine) { pub.checked = !!m.public; return; }
-    if (!pub.checked) {
-      const ok = await modal('取消公開協作', '取消後，其他使用者將看不到這場聚會。已上傳的錄音與照片會保留。', [['返回', false], ['取消公開協作', true, 'primary']]);
-      if (!ok) { pub.checked = true; return; }
-    }
-    try { await save(); }
-    catch (e) { pub.checked = !!m.public; toast(e.message, 'err'); }
-  };
-  const locals = (await projects.list()).filter(p => p.serverId === m.id && !p.sample);
-  paintFiles(m);
-  el.replaceChildren(
-    h('a.back', { href: '#/' }, '‹ 我的聚會'),
-    h('div.phead', null, h('h1.ptitle', null, m.title || '未命名聚會'),
-      h('span.pmeta', null, `${m.date || '未填日期'}・${m.type === 'meeting' ? '交通會議' : '聚會信息'}・`, m.mine ? '我建立的' : (m.ownerName || '其他使用者'))),
-    h('section.card', null,
-      h('h2.sec.m0', null, '誰可以看見'),
-      h('p', null,
-        m.public ? h('span.chip.ok', null, '公開協作') : h('span.chip', null, '未開協作'),
-        m.webPublished ? h('span.chip.ok', null, '公開發佈頁面') : h('span.chip', null, '未發佈網頁')),
-      m.webPublished ? h('p', null, h('a', { href: 'page.html?id=' + encodeURIComponent(m.id), target: '_blank', rel: 'noopener' }, '開啟公開閱讀頁')) : h('p.hint', null, '免登入閱讀頁要在這台裝置打開聚會，於匯出區按「發佈為網頁」。'),
-      m.mine ? h('label.tog', null, pub, ' 公開協作（需登入）') : h('p.hint', null, '這場聚會已開放公開協作。你可以修改基本資料、筆記，並上傳錄音與照片。取消公開協作、下架或刪除整場聚會，由建立者或管理者處理。'),
-      m.mine && m.webPublished ? h('button.btn.sm', { type: 'button', onclick: async () => {
-        const ok = await modal('取消發佈', '下架後，免登入的訪客看不到這頁。公開協作不會因此關閉。', [['返回', false], ['下架', true, 'primary']]);
-        if (!ok) return;
-        try {
-          await api('/meetings/' + encodeURIComponent(m.id) + '/page', { method: 'DELETE' });
-          toast('已下架');
-          window.dispatchEvent(new HashChangeEvent('hashchange'));
-        } catch (e) { toast(e.message, 'err'); }
-      } }, '取消發佈網頁') : null,
-      h('div.startgrid', null,
-        h('label.fld', null, h('span', null, '名稱'), title),
-        h('label.fld', null, h('span', null, '日期'), date),
-        h('label.fld', null, h('span', null, '類型'), type)),
-      h('label.fld', null, h('span', null, '備註'), note),
-      h('label.fld', null, h('span', null, '共同筆記'), content),
-      h('div.row.wrap', null,
-        h('button.btn.primary', { type: 'button', onclick: () => save().catch(e => toast(e.message, 'err')) }, '儲存'),
-        locals[0] ? h('a.btn', { href: `#/p/${locals[0].id}/audio` }, '在這台裝置繼續整理') : null)),
-    h('section.card', null,
-      h('h2.sec.m0', null, '一起上傳'),
-      h('p.hint', null, '錄音可以分段上傳。按「用這段錄音整理」會下載到這台裝置，接著走原本的降噪、逐字與整理流程，並標出上傳者與時間。照片可預覽、放大與下載。'),
-      filesHost));
+  applyMeeting(local, m);
+  await projects.save(local);
+  location.replace(`#/p/${local.id}/${local.type === 'meeting' ? 'audio' : 'outline'}`);
 }
