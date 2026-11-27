@@ -545,7 +545,20 @@ function tabAudio(body, mode = 'audio') {
   let vStage = null, vChunk = 0, vDiff = false;
   const input = h('input', { type: 'file', accept: AUDIO_ACCEPT, hidden: true, onchange: () => pick(input.files[0]) });
   const compress = h('input', { type: 'checkbox', checked: true });
-  const enhance = h('input', { type: 'checkbox', checked: true });
+  // 處理方式：快速＝不在手機降噪，直接壓縮切段交給 AI 辨識；高品質＝先在手機 AI 降噪（較久，要留在畫面）。記住上次的選擇
+  const QKEY = 'rt-audio-quality';
+  let quality = 'fast'; try { quality = localStorage.getItem(QKEY) || 'fast'; } catch {}
+  const enhance = h('input', { type: 'checkbox', checked: quality === 'hq' });
+  const qOpt = (val, title, desc) => h('label.qopt' + (quality === val ? '.on' : ''), null,
+    h('input', { type: 'radio', name: 'aq', value: val, checked: quality === val, onchange: () => {
+      quality = val; enhance.checked = val === 'hq'; try { localStorage.setItem(QKEY, val); } catch {}
+      qBox.querySelectorAll('.qopt').forEach(x => x.classList.toggle('on', x.querySelector('input').checked));
+    } }),
+    h('span', null, h('b', null, title), h('small', null, desc)));
+  const qBox = h('div.qbox', null,
+    h('div.xlabel', null, '處理方式'),
+    qOpt('fast', '⚡ 快速：直接交給 AI 辨識', '不在手機降噪，只壓縮、切段（約 1～3 分鐘）就上傳；之後在後端辨識，可以離開畫面。錄音還算清楚時建議用這個。'),
+    qOpt('hq', '✨ 高品質：先在手機 AI 降噪', '用 DeepFilterNet3 降噪、加強說話聲，較清楚；2 小時錄音約 15～60 分鐘，處理時要留在這個畫面。背景很吵時用這個。'));
   const prog = h('div'); const info = h('div.ainfo');
   const showInfo = () => {
     info.replaceChildren();
@@ -602,13 +615,14 @@ function tabAudio(body, mode = 'audio') {
     const rec = recording();
     const recHere = rec && rec.pid === p.id;
     body.append(
-      recHere ? stepCard('🎙 錄音中', '畫面下方的錄音列會一直顯示。可以換頁、切到別的 App；按「結束並處理」後，自動降噪、加強說話聲、壓成小檔並切段。')
-      : stepCard('錄音', '直接在網頁錄音，或選擇已有的錄音檔。完成後自動處理：先擷取約 60 秒判斷噪音，再 AI 降噪、加強說話聲、壓成小檔，並切在語句停頓處。',
+      recHere ? stepCard('🎙 錄音中', '畫面下方的錄音列會一直顯示。可以換頁、切到別的 App；按「結束並處理」後，照選好的處理方式處理。', qBox)
+      : stepCard('錄音', '直接在網頁錄音，或選擇已有的錄音檔。先選處理方式：快速（直接交給 AI 辨識）或高品質（先在手機降噪）。',
+        qBox,
         h('div.recpick', null,
           recSupported() ? h('button.drop.big.recdrop', { type: 'button', disabled: !!rec, onclick: async () => {
             if (p.audio && Object.keys(p.stages).length && !await confirmBox('重新錄音？', '錄完會取代目前的錄音，並清除這場聚會目前的逐字稿結果。', '錄音')) return;
             if (await canRun({ ai: false }) && await recordInto(p)) route();
-          } }, h('b', null, '🎙 直接錄音'), h('span', null, rec ? '另一場聚會正在錄音' : '用這台裝置的麥克風錄；錄完自動降噪')) : null,
+          } }, h('b', null, '🎙 直接錄音'), h('span', null, rec ? '另一場聚會正在錄音' : '用這台裝置的麥克風錄；錄完照上面的處理方式')) : null,
           h('div.drop.big', { onclick: () => input.click() }, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, 'mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'), input)),
         p.serverId && p.collab ? h('p.hint', null, '這場聚會是公開協作：錄好或選好的錄音，會同時分享給一起配搭的人。') : null,
         urlField({ placeholder: 'YouTube 影片網址，或其他文字、PDF、網頁網址', onSubmit: async url => {
@@ -625,8 +639,7 @@ function tabAudio(body, mode = 'audio') {
         recInfo(), prog, info),
       helpBox('進階設定與說明',
         h('div.opts', null,
-          h('label.tog', null, enhance, ' 自動降噪與人聲加強'),
-          h('label.tog', null, compress, ' 本機壓縮、切在語句停頓處')),
+          h('label.tog', null, compress, ' 本機壓縮、切在語句停頓處（關掉＝整個原檔上傳，用 AI 依時間聽寫）')),
         h('ul.tl', null,
           h('li', null, '檔案在你的裝置上處理，2 小時約壓成 20～30MB 再上傳；第一次使用會下載音訊處理元件（約 31MB）。'),
           h('li', null, '直接錄音：錄的是麥克風原音（不套手機通話的降噪，免得吃掉小聲的話和詩歌），每 5 秒存一次；錄完才依整段錄音的噪音程度決定 AI 降噪強度，效果比邊錄邊降噪好，也保留原始錄音可下載。手機放在講台附近、別放口袋，收音最好。'),

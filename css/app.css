@@ -431,3 +431,11 @@ body:has(.recbar) { padding-bottom: 120px; }
 
 /* 後台金鑰：名稱單獨一行 */
 .keyrow .keyname { display: block; font-size: 1.05em; margin-bottom: 4px; }
+
+/* 錄音處理方式 */
+.qbox { display: grid; gap: 8px; margin-bottom: 12px; }
+.qopt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1.5px solid var(--line, #d9d2c3); border-radius: 12px; cursor: pointer; }
+.qopt.on { border-color: var(--gold); background: var(--bg2); }
+.qopt input { margin-top: 4px; accent-color: #A3342B; }
+.qopt span { display: grid; gap: 2px; }
+.qopt small { color: var(--muted, #6b6558); line-height: 1.5; }
