@@ -111,6 +111,11 @@ export function formatRefZh({ osis, ch, from, to }) {
   const c = b.ch === 1 ? '' : intToZhChapter(ch);
   return `${b.abbr}${c}${from}${to && to !== from ? '～' + to : ''}`;
 }
+/** 綱目附經文的標籤：「弗3:16」「弗3:16~19」；只有一章的書「猶24」 */
+export function verseLabel({ osis, ch, from, to }) {
+  const b = BY_OSIS[osis]; if (!b) return '';
+  return `${b.abbr}${b.ch === 1 ? '' : ch + ':'}${from}${to && to !== from ? '~' + to : ''}`;
+}
 export function formatRefEn({ osis, ch, from, to }) {
   const b = BY_OSIS[osis]; if (!b) return '';
   return `${b.en} ${b.ch === 1 ? '' : ch + ':'}${from}${to && to !== from ? '-' + to : ''}`;

@@ -399,3 +399,10 @@ body:has(.recbar) { padding-bottom: 120px; }
   body.reader { background: #fff; }
   body.reader .reader-article { border: 0; box-shadow: none; padding: 0; }
 }
+
+/* 工具頁分頁 */
+.seg { display: flex; gap: 6px; margin: 4px 0 14px; padding: 4px; border-radius: 14px; background: var(--bg2); }
+.seg a { flex: 1; text-align: center; padding: 10px 8px; border-radius: 10px; text-decoration: none; color: inherit; font-weight: 600; }
+.seg a.on { background: var(--card, #fff); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+.row.center { justify-content: center; }
+.drop .row { margin-top: 10px; }

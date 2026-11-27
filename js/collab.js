@@ -243,7 +243,7 @@ export async function importSharedAudio(meeting, file) {
   else location.hash = to;
 }
 
-function fileLists(m, { onChange } = {}) {
+function fileLists(m, { onChange, upload = true } = {}) {
   const audios = (m.files || []).filter(f => f.kind === 'audio');
   const photos = (m.files || []).filter(f => f.kind === 'photo');
   const status = h('div.hint');
@@ -284,19 +284,19 @@ function fileLists(m, { onChange } = {}) {
     }).catch(() => { const btn = fig.querySelector('.thumbbtn'); if (btn) btn.textContent = '無法預覽，請下載'; });
   });
   return h('div', null,
-    h('div.row.wrap', null,
+    upload ? h('div.row.wrap', null,
       h('button.btn.sm.primary', { type: 'button', onclick: () => audioInput.click() }, '上傳錄音'), audioInput,
-      h('button.btn.sm', { type: 'button', onclick: () => photoInput.click() }, '上傳照片'), photoInput),
+      h('button.btn.sm', { type: 'button', onclick: () => photoInput.click() }, '上傳照片'), photoInput) : null,
     status,
-    h('h3.sec', null, '錄音'),
+    h('h3.sec', null, upload ? '錄音' : '一起配搭的人分享的錄音'),
     audios.length ? h('div.filelist', null, audios.map(f => h('div.filerow', null,
       h('div', null, h('b', null, f.name || '錄音'), h('div.muted', null, uploaderLine(f))),
       h('div.row.wrap', null,
         h('button.btn.sm.primary', { type: 'button', onclick: () => importSharedAudio(m, f).catch(e => toast(e.message, 'err')) }, '用這段錄音整理'),
         h('button.btn.sm', { type: 'button', onclick: () => downloadSaved(m.id, f).catch(e => toast(e.message, 'err')) }, '下載'),
-        h('button.link.danger', { type: 'button', onclick: () => remove(f) }, '刪除'))))) : h('p.hint', null, '還沒有錄音。可以分段上傳，整理時會沿用現有的逐字稿流程。'),
-    h('h3.sec', null, '照片'),
-    photos.length ? gallery : h('p.hint', null, '還沒有照片。可以上傳簡報、筆記、黑板或聚會現場的照片，點一下可以放大。'));
+        h('button.link.danger', { type: 'button', onclick: () => remove(f) }, '刪除'))))) : h('p.hint', null, upload ? '還沒有錄音。可以分段上傳，整理時會沿用現有的逐字稿流程。' : '還沒有。在下面第 1 步「錄音」錄好或選好的錄音，會自動分享到這裏。'),
+    h('h3.sec', null, upload ? '照片' : '一起配搭的人分享的照片'),
+    photos.length ? gallery : h('p.hint', null, upload ? '還沒有照片。可以上傳簡報、筆記、黑板或聚會現場的照片，點一下可以放大。' : '還沒有。在下面第 3 步「綱要」上傳的綱要照片，會自動分享到這裏。'));
 }
 
 export function projectCollabCard(p) {
@@ -334,7 +334,7 @@ export function projectCollabCard(p) {
     files.replaceChildren(h('p.hint', null, '載入錄音與照片…'));
     api('/meetings/' + encodeURIComponent(id)).then(m => {
       p._files = m.files || [];
-      files.replaceChildren(fileLists(m, { onChange: reloadFiles }));
+      files.replaceChildren(fileLists(m, { onChange: reloadFiles, upload: false }));
     }).catch(e => files.replaceChildren(h('p.hint', null, e.message)));
   }
   if (p.serverId && currentUser() && currentUser().status === 'approved') fill(p.serverId);

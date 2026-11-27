@@ -1,6 +1,6 @@
 // 綱要＋逐字稿合併；重點標註
 import { parseOutline, parseTranscript, refRuns, HL } from './doc.js';
-import { splitSentences, containment, REF_RE, getVerses, parseRefs, formatRefZh } from './text.js';
+import { splitSentences, containment, REF_RE, getVerses, parseRefs, formatRefZh, verseLabel } from './text.js';
 import { settings } from './store.js';
 import { generateJSON } from './gemini.js';
 import { P } from './prompts.js';
@@ -69,24 +69,31 @@ export function candidates(point, units, n = 8) {
     .sort((a, b) => b.score - a.score).slice(0, n);
 }
 
-/** 綱要 blocks（可附經文） */
+/** 綱要 blocks（可生成綱目附經文）
+ * 依「綱目附經文」標準：每個出處逐節列在該點（或讀經）下面，一節一行「弗3:16　經文」；
+ * 一個出處 10 節以內逐節列出，超過 10 節寫「從畧。」；同一點裏重複的節不再列。 */
 export async function outlineBlocks(outlineText, { withVerses = false } = {}) {
   const blocks = parseOutline(outlineText);
   if (!withVerses) return blocks;
   const out = []; let lastBook = null;
   for (const b of blocks) {
     out.push(b);
-    if (b.k !== 'point') continue;
+    if (b.k !== 'point' && b.k !== 'reading') continue;
     const refs = []; REF_RE.lastIndex = 0; let m;
     const text = b.runs.map(r => r.t).join('');
     while ((m = REF_RE.exec(text))) { const rs = parseRefs(m[0], lastBook); if (rs.length) lastBook = rs[rs.length - 1].osis; refs.push(...rs); }
     if (!refs.length) continue;
-    const lines = [];
-    for (const r of refs.slice(0, 12)) {
-      const vs = await getVerses(r);
-      if (vs.length) lines.push(`${formatRefZh(r)}　${vs.map(v => (vs.length > 1 ? v.n + ' ' : '') + v.zh).join('　')}`);
+    const lines = [], seen = new Set();
+    for (const r of refs.slice(0, 40)) {
+      const to = Math.max(r.from, r.to || r.from);
+      if (to - r.from + 1 > 10) { lines.push(`${verseLabel({ ...r, to })}　從畧。`); continue; }
+      for (const v of await getVerses({ ...r, to })) {
+        const key = `${r.osis}.${r.ch}.${v.n}`;
+        if (seen.has(key)) continue; seen.add(key);
+        lines.push(`${verseLabel({ osis: r.osis, ch: r.ch, from: v.n })}　${v.zh}`);
+      }
     }
-    if (lines.length) out.push({ k: 'verses', level: b.level, runs: [{ t: lines.join('\n'), color: settings.get().colors.verse }] });
+    if (lines.length) out.push({ k: 'verses', level: b.k === 'reading' ? 0 : b.level, runs: [{ t: lines.join('\n'), color: settings.get().colors.verse }] });
   }
   return out;
 }

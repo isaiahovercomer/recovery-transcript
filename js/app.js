@@ -15,11 +15,12 @@ import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig 
 import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
 import { viewTools } from './tools.js';
+import { docxText } from './docx-read.js';
 import { openSample } from './samples.js';
 import { quoteEngine } from './audio.js';
 import { startRecording, recording, unfinished, discardRecording, assemble, supported as recSupported } from './recorder.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink } from './auth.js';
-import { shareField, requireCollabUser, publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, applyShareMode } from './collab.js';
+import { shareField, requireCollabUser, publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, applyShareMode, uploadMeetingFile } from './collab.js';
 
 import { VERSION } from './version.js';
 export { VERSION };
@@ -39,7 +40,7 @@ async function route() {
   if (a === 'read' && b) return viewPublicRead(main(), decodeURIComponent(b));
   if (a === 'settings') return viewSettings();
   if (a === 'help') return viewHelp();
-  if (a === 'tools') return viewTools(main());
+  if (a === 'tools') return viewToolsHub(b);
   if (a === 'c' && b) return viewCollab(decodeURIComponent(b), main());
   if (a === 'p' && b) {
     if (!current || current.id !== b) current = await projects.get(b);
@@ -159,7 +160,7 @@ async function viewHome() {
         flowCard('3', '綱要', '上傳綱要 PDF 或照片，辨識後照特會綱目格式排版。'),
         flowCard('4', '合併', '逐字稿放進念到的綱目點之下；綱要黑、經文暗紅、逐字稿深藍。'),
         flowCard('5', '標註與匯出', '透明螢光底色標出重點，匯出 Word／PDF／TXT。')),
-      h('p.hint', null, '交通會議只有 錄音 → 逐字稿 → 歸納總結 三步。只想把錄音降噪、不做逐字稿，可用上方的「錄音降噪」。')),
+      h('p.hint', null, '交通會議只有 錄音 → 逐字稿 → 歸納總結 三步。只想把錄音降噪、或只想把綱要加上經文，可用上方「工具」裏的「錄音降噪」「生成綱目附經文」。')),
     // 最下面：安裝到手機主畫面（已安裝就不顯示）
     (() => { const b = installButton(); return b ? h('div.installbar', null, b, h('small.hint', null, '安裝後像 App 一樣從主畫面打開，離線也能看已完成的稿件。')) : null; })());
 }
@@ -255,87 +256,160 @@ async function deleteProject() {
 /* ---------- ① 綱要 ---------- */
 function tabOutline(body) {
   const p = current;
-  const input = h('input', { type: 'file', accept: 'application/pdf,image/*', multiple: true, hidden: true, onchange: () => runOcr([...input.files]) });
-  const drop = h('div.drop', { onclick: () => input.click(), ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
-    ondrop: e => { e.preventDefault(); drop.classList.remove('over'); runOcr([...e.dataTransfer.files]); } },
-    h('b', null, '上傳綱要 PDF 或照片'), h('span', null, '可一次選多張（依檔名順序）；手機可直接拍照'), input);
-  const url = urlField({ placeholder: '綱要 PDF、文字檔或網頁網址', onSubmit: loadOutlineUrl });
-  const ta = h('textarea.editor', { spellcheck: false, value: p.outline.text, placeholder: '辨識完成後會出現在這裏，也可以直接貼上綱要文字。\n\n格式：\n# 文件標題\n總題：…\n第一篇\n## 篇題\n讀經：…\n壹　…\n　一　…\n　　1　…\n　　　a　…' });
+  outlineEditor(body, p, {
+    save,
+    share: p.serverId && p.collab ? f => uploadMeetingFile(p.serverId, f, 'photo') : null,
+  });
+}
+
+const OUTLINE_IMG = /^image\//;
+const isDocx = f => /\.docx$/i.test(f.name) || f.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const isTxt = f => /\.(txt|md)$/i.test(f.name) || f.type === 'text/plain';
+const isPdf = f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
+
+/**
+ * 綱要編輯器：上傳（PDF、Word、文字檔、照片）→ 可編輯文字 → 排版預覽（可生成綱目附經文）→ 匯出。
+ * 聚會的第 3 步與「工具 → 生成綱目附經文」共用。host.outline = {text, lang, withVerses}
+ * share(f)：公開協作的聚會，上傳的照片同時分享給配搭的人。standalone：工具頁（不建立聚會、不載網址）。
+ */
+function outlineEditor(body, host, { save: doSave, share = null, standalone = false, title = '上傳綱要' }) {
+  host.outline = host.outline || { text: '', lang: 'zh', withVerses: false };
+  const o = host.outline;
+  const pickFiles = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { const fs = [...pickFiles.files]; pickFiles.value = ''; addFiles(fs); } });
+  const pickPhotos = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => { const fs = [...pickPhotos.files]; pickPhotos.value = ''; addFiles(fs); } });
+  const drop = h('div.drop', { ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
+    ondrop: e => { e.preventDefault(); drop.classList.remove('over'); addFiles([...e.dataTransfer.files]); } },
+    h('b', null, '上傳綱要'), h('span', null, 'PDF、Word（.docx）、文字檔或照片；可一次選多個（依檔名順序）'),
+    h('div.row.wrap.center', null,
+      h('button.btn.primary', { type: 'button', onclick: () => pickFiles.click() }, '📄 選檔案'),
+      h('button.btn', { type: 'button', onclick: () => pickPhotos.click() }, '📷 拍照／相簿')),
+    pickFiles, pickPhotos);
+  const url = standalone ? null : urlField({ placeholder: '綱要 PDF、文字檔或網頁網址', onSubmit: loadOutlineUrl });
+  const ta = h('textarea.editor', { spellcheck: false, value: o.text, placeholder: '辨識完成後會出現在這裏，也可以直接貼上綱要文字。\n\n格式：\n# 文件標題\n總題：…\n第一篇\n## 篇題\n讀經：…\n壹　…\n　一　…\n　　1　…\n　　　a　…' });
   const preview = h('div.doc.paper');
-  const withV = h('input', { type: 'checkbox', checked: p.outline.withVerses });
-  let t;
-  const refresh = async () => { preview.innerHTML = blocksToHtml(await outlineBlocks(ta.value, { withVerses: withV.checked })) || '<p class="hint">（預覽）</p>'; };
-  ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { p.outline.text = ta.value; save(); refresh(); }, 400); });
-  withV.addEventListener('change', () => { p.outline.withVerses = withV.checked; save(); refresh(); });
+  const withV = h('input', { type: 'checkbox', checked: !!o.withVerses });
+  let t, cachedOutline = [];
+  const upd = async () => { cachedOutline = await outlineBlocks(ta.value, { withVerses: withV.checked }); };
+  const refresh = async () => { await upd(); preview.innerHTML = blocksToHtml(cachedOutline) || '<p class="hint">（預覽）</p>'; };
+  ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { o.text = ta.value; doSave(); refresh(); }, 400); });
+  withV.addEventListener('change', () => { o.withVerses = withV.checked; doSave(); refresh(); });
   const prog = h('div');
+  const name = () => (host.name || '綱要') + (withV.checked ? '－綱目附經文' : '－綱要');
   body.append(
-    stepCard('上傳綱要', '綱要的 PDF 或照片（可一次選多張），或貼上 PDF、文字檔、網頁網址。辨識後可在「可編輯文字」修改，「排版預覽」會即時照特會綱目排版。', drop, url, prog,
-      h('div.row.wrap', null, h('label.tog', null, withV, ' 附上恢復本經文')),
-      h('div.xlabel', null, '匯出綱要'), exportBar(() => cachedOutline, () => p.name + '－綱要')),
+    stepCard(title, '綱要的 PDF、Word、文字檔或照片（可一次選多個）' + (standalone ? '' : '，或貼上網址') + '。辨識後可在「可編輯文字」修改，「排版預覽」會即時照特會綱目排版。', drop, url, prog,
+      h('div.row.wrap', null, h('label.tog', null, withV, ' 生成綱目附經文')),
+      h('p.hint', null, '勾選後，綱目每一點（和讀經）引用的經節，會自動查恢復本，逐節列在該點下面（一節一行；一個出處超過 10 節寫「從畧」）。'),
+      share ? h('p.hint', null, '這場聚會是公開協作：上傳的照片會同時分享給一起配搭的人。') : null,
+      h('div.xlabel', null, '匯出'), exportBar(() => cachedOutline, name)),
     h('div.split', null,
       h('div.col', null, h('div.colhead', null, h('b', null, '可編輯文字')), ta),
       h('div.col', null, h('div.colhead', null, h('b', null, '排版預覽')), preview)),
     helpBox('說明：綱要的格式與注意事項',
       h('ul.tl', null,
-        h('li', null, '使用模型：', settings.get().models.ocr, '。辨識後請對照原稿檢查；看不清楚的字會標成〔?〕。'),
+        h('li', null, 'PDF、照片用 AI 辨識（模型：', settings.get().models.ocr, '），請對照原稿檢查；看不清楚的字會標成〔?〕。Word、文字檔直接讀取文字，不用 AI。'),
+        h('li', null, 'Word 檔若用「自動編號」（壹、一、1 是 Word 自己產生的），編號讀不到；請另存成 PDF 再上傳，或在「可編輯文字」補上編號。'),
         h('li', null, '也可以不上傳，直接把綱要文字貼到「可編輯文字」。'),
         h('li', null, '每行開頭：「# 」文件標題、「總題：」、「第一篇」、「## 」篇題、「讀經：」；綱目點以 壹／一／1／a／i 開頭（英文 I. A. 1. a.）。'),
-        h('li', null, '經節出處（如 弗三16～19）會自動標成暗紅色；勾「附上恢復本經文」會把經文附在該點下面。'))));
-  let cachedOutline = [];
-  const upd = async () => { cachedOutline = await outlineBlocks(ta.value, { withVerses: withV.checked }); };
-  ta.addEventListener('input', () => setTimeout(upd, 450)); withV.addEventListener('change', upd); upd();
+        h('li', null, '經節出處（如 弗三16～19）會自動標成暗紅色。勾「生成綱目附經文」，經文取自恢復本，依「綱目附經文」格式：一節一行「弗3:16　經文」，一個出處 10 節以內逐節列出，超過 10 節寫「從畧。」。'))));
   refresh();
 
-  async function runOcr(files) {
-    if (!files.length || !await canRun()) return;
+  async function addFiles(files) {
+    if (!files.length) return;
     files.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }));
+    const bad = files.filter(f => !(isPdf(f) || isDocx(f) || isTxt(f) || OUTLINE_IMG.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name)));
+    if (bad.length) { toast('不支援的檔案：' + bad.map(f => f.name).join('、') + '（可用 PDF、Word .docx、文字檔、照片；舊版 .doc 請另存成 .docx 或 PDF）', 'err'); files = files.filter(f => !bad.includes(f)); }
+    if (!files.length) return;
+    const local = files.filter(f => isDocx(f) || isTxt(f));
+    const ai = files.filter(f => !local.includes(f));
+    if (ai.length && !await canRun()) return;
     const pr = progress(prog); await busyStart();
     try {
-      const parts = []; let total = 0;
-      for (const f of files) total += f.size;
-      for (const [k, f] of files.entries()) {
-        pr.set(k / files.length * 0.5, `讀取 ${f.name}`);
-        if (total > 14 * 1048576) parts.push({ file: await uploadFile(f, { name: f.name }) });
-        else parts.push({ inline: { mime: f.type || 'application/pdf', data: await fileToBase64(f) } });
+      let md = '', lang = o.lang || 'zh', warn = '';
+      for (const f of local) {
+        pr.set(0.05, `讀取 ${f.name}`);
+        if (isTxt(f)) md += (md ? '\n\n' : '') + (await f.text()).trim();
+        else { const r = await docxText(f); md += (md ? '\n\n' : '') + r.text; if (r.numbered > 3) warn = '（這份 Word 用了自動編號，壹、一、1 等編號可能讀不到，請檢查）'; }
       }
-      pr.set(0.6, '辨識中…（一頁約 10～30 秒）');
-      const { data } = await generateJSON([...parts, { text: '請辨識這份綱要。' }], { system: P.ocr, model: settings.get().models.ocr, thinking: 'medium' });
-      let md = outlineToMarkup(data);
-      if (data.lang !== 'en') md = normalizeChinese(md, { wording: false });
-      const pieces = piecesFromOutline(data) || splitMessages(md);
-      if (pieces && pieces.length > 1) {
-        const choice = await modal('這份檔案有多篇信息', h('div', null,
-          h('p', null, `偵測到 ${pieces.length} 篇。可以一鍵建立成多場聚會，並沿用這場的公開或私密設定。`),
-          ...pieces.map(x => h('p', null, h('b', null, x.title || '未命名信息'), `　${x.chars} 字`))),
-        [['取消', null], ['全部留在這場', 'one'], ['一鍵建立多個聚會', 'many', 'primary']]);
-        if (choice === 'many') {
-          const made = await createProjectsFromPieces(pieces, { current: p, target: 'outline' });
-          toast('已依各篇建立 ' + made.length + ' 場聚會');
-          location.hash = '#/';
-          return;
+      if (local.length) md = normalizeChinese(md, { wording: false });
+      if (ai.length) {
+        const parts = []; let total = 0;
+        for (const f of ai) total += f.size;
+        for (const [k, f] of ai.entries()) {
+          pr.set(0.1 + k / ai.length * 0.4, `讀取 ${f.name}`);
+          if (total > 14 * 1048576) parts.push({ file: await uploadFile(f, { name: f.name }) });
+          else parts.push({ inline: { mime: f.type || (isPdf(f) ? 'application/pdf' : 'image/jpeg'), data: await fileToBase64(f) } });
         }
-        if (choice !== 'one') return;
+        pr.set(0.6, '辨識中…（一頁約 10～30 秒）');
+        const { data } = await generateJSON([...parts, { text: '請辨識這份綱要。' }], { system: P.ocr, model: settings.get().models.ocr, thinking: 'medium' });
+        let got = outlineToMarkup(data);
+        if (data.lang !== 'en') got = normalizeChinese(got, { wording: false });
+        lang = data.lang || 'zh';
+        const pieces = standalone ? null : (piecesFromOutline(data) || splitMessages(got));
+        if (pieces && pieces.length > 1) {
+          const choice = await modal('這份檔案有多篇信息', h('div', null,
+            h('p', null, `偵測到 ${pieces.length} 篇。可以一鍵建立成多場聚會，並沿用這場的公開或私密設定。`),
+            ...pieces.map(x => h('p', null, h('b', null, x.title || '未命名信息'), `　${x.chars} 字`))),
+          [['取消', null], ['全部留在這場', 'one'], ['一鍵建立多個聚會', 'many', 'primary']]);
+          if (choice === 'many') {
+            const made = await createProjectsFromPieces(pieces, { current: host, target: 'outline' });
+            toast('已依各篇建立 ' + made.length + ' 場聚會');
+            location.hash = '#/';
+            return;
+          }
+          if (choice !== 'one') return;
+        }
+        md += (md ? '\n\n' : '') + got;
       }
-      if (p.outline.text.trim() && !await confirmBox('取代現有綱要？', '已經有綱要文字。要用這次辨識結果取代嗎？（取消＝接在後面）', '取代')) md = p.outline.text.trim() + '\n\n' + md;
-      p.outline.text = md; p.outline.lang = data.lang || 'zh'; await save();
-      ta.value = md; await upd(); await refresh();
-      pr.done('辨識完成，請檢查一次');
+      if (o.text.trim() && !await confirmBox('取代現有綱要？', '已經有綱要文字。要用這次的結果取代嗎？（取消＝接在後面）', '取代')) md = o.text.trim() + '\n\n' + md;
+      o.text = md; o.lang = lang; await doSave();
+      ta.value = md; await refresh();
+      pr.done((ai.length ? '辨識完成，請檢查一次' : '已讀取，請檢查一次') + warn);
+      if (share) {
+        const imgs = ai.filter(f => !isPdf(f));
+        for (const f of imgs) { try { await share(f); } catch (e) { toast('分享照片失敗：' + e.message, 'err'); } }
+        if (imgs.length) toast('照片已分享給一起配搭的人');
+      }
     } catch (e) { pr.fail(e.message); }
-    finally { busyEnd(); input.value = ''; }
+    finally { busyEnd(); }
   }
-  async function loadOutlineUrl(url) {
+  async function loadOutlineUrl(link) {
     const pr = progress(prog);
     await busyStart();
     try {
-      const r = await importUrlInto({ url, prefer: 'outline', current: p, onProgress: (v, t) => pr.set(v, t) });
+      const r = await importUrlInto({ url: link, prefer: 'outline', current: host, onProgress: (v, x) => pr.set(v, x) });
       if (r.cancelled) { pr.remove(); return; }
       if (r.many) { location.hash = '#/'; return; }
-      ta.value = p.outline.text;
-      await upd(); await refresh();
+      ta.value = host.outline.text;
+      await refresh();
       pr.done('已載入');
     } catch (e) { pr.fail(e.message); }
     finally { busyEnd(); }
   }
+}
+
+/* ---------- 工具：錄音降噪、生成綱目附經文 ---------- */
+const TOOL_OUTLINE = 'rt-tool-outline';
+function viewToolsHub(sub) {
+  current = null;
+  const el = main();
+  const tabs = h('div.seg', { role: 'tablist' },
+    h('a' + (sub !== 'outline' ? '.on' : ''), { href: '#/tools' }, '🎧 錄音降噪'),
+    h('a' + (sub === 'outline' ? '.on' : ''), { href: '#/tools/outline' }, '📖 生成綱目附經文'));
+  const box = h('div');
+  el.replaceChildren(tabs, box);
+  if (sub !== 'outline') { viewTools(box); return; }
+  let st; try { st = JSON.parse(localStorage.getItem(TOOL_OUTLINE)) || {}; } catch { st = {}; }
+  const host = { name: st.name || '綱要', outline: st.outline || { text: '', lang: 'zh', withVerses: true } };
+  const keep = () => { try { localStorage.setItem(TOOL_OUTLINE, JSON.stringify({ name: host.name, outline: host.outline })); } catch {} };
+  const nm = h('input.inp', { value: host.name === '綱要' ? '' : host.name, placeholder: '檔名（例：2026 秋季長老同工訓練 第一篇）', oninput: () => { host.name = nm.value.trim() || '綱要'; keep(); } });
+  box.append(
+    h('h1.pagetitle', null, '生成綱目附經文'),
+    h('p.hint', null, '只有綱目、還沒附經文的綱要：上傳或貼上，就會把每一點引用的經節查恢復本，逐節列在該點下面，可匯出 Word、PDF。不用建立聚會；內容存在這台裝置。'),
+    h('label.fld', null, h('span', null, '名稱'), nm),
+    h('div.row.wrap', null, h('button.btn.sm', { type: 'button', onclick: async () => {
+      if (!host.outline.text.trim() || await confirmBox('清除綱要？', '清掉目前的綱要文字，重新開始。', '清除')) { host.outline.text = ''; host.name = '綱要'; keep(); route(); }
+    } }, '清除，重新開始')));
+  outlineEditor(box, host, { save: keep, standalone: true, title: '上傳綱要' });
 }
 
 /* ---------- ② 錄音逐字稿 ---------- */
@@ -382,6 +456,11 @@ function tabAudio(body, mode = 'audio') {
       const extra = window.__pendingAudioNote;
       window.__pendingAudioNote = '';
       if (extra && p.audio) { p.audio.note = [extra, p.audio.note].filter(Boolean).join(' '); await save(); }
+      // 公開協作的聚會：原始錄音同時分享給一起配搭的人（從共享區拿來的就不重複上傳）
+      if (p.serverId && p.collab && !extra) {
+        toast('正在把錄音分享給一起配搭的人…');
+        uploadMeetingFile(p.serverId, file, 'audio').then(() => toast('錄音已分享給一起配搭的人')).catch(e => toast('分享錄音失敗：' + e.message, 'err'));
+      }
       pr.done(`完成：${p.audio.chunks.length} 段。請按下面的「下一步：逐字稿」`); showInfo();
       setTimeout(() => route(), 1500);
     } catch (e) {
@@ -404,6 +483,7 @@ function tabAudio(body, mode = 'audio') {
             if (await canRun({ ai: false }) && await recordInto(p)) route();
           } }, h('b', null, '🎙 直接錄音'), h('span', null, rec ? '另一場聚會正在錄音' : '用這台裝置的麥克風錄；錄完自動降噪')) : null,
           h('div.drop.big', { onclick: () => input.click() }, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, 'mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'), input)),
+        p.serverId && p.collab ? h('p.hint', null, '這場聚會是公開協作：錄好或選好的錄音，會同時分享給一起配搭的人。') : null,
         urlField({ placeholder: 'YouTube 影片網址，或其他文字、PDF、網頁網址', onSubmit: async url => {
           const pr = progress(prog); await busyStart();
           try {
@@ -812,7 +892,7 @@ const HELP = `
 <ol>
 <li><b>錄音</b>：首頁填名稱、選類型，在現場按「🎙 直接錄音」，或按「🎧 選擇錄音檔，開始」。錄音時畫面下方有錄音列，可以換頁、切到別的 App（iPhone 請用 Safari 開本網站，從主畫面圖示打開的版本切走會停錄）；錄音每 5 秒存在這台裝置，當掉或被關掉，回首頁可以整理已錄到的部分。錄完或選好檔案，程式會在你的裝置上自動 AI 降噪、加強說話聲、壓成小檔，並切在語句停頓處；網頁錄的原始錄音可以下載。</li>
 <li><b>逐字稿</b>：按「▶ 開始轉成逐字稿」，依序做逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。每一步都能檢視、對照上一步的差異、邊聽錄音邊修改；宣讀的書報可「上網查原文」核對。</li>
-<li><b>綱要</b>：上傳綱要 PDF 或照片（也可直接貼文字）→ 檢查修正 → 即時照特會綱目排版（壹、一、1、a、i；經節出處暗紅色）。可勾「附上恢復本經文」。</li>
+<li><b>綱要</b>：上傳綱要 PDF、Word、文字檔或照片（也可直接貼文字）→ 檢查修正 → 即時照特會綱目排版（壹、一、1、a、i；經節出處暗紅色）。可勾「生成綱目附經文」。</li>
 <li><b>合併</b>：自動把逐字稿放到念到的綱目點之下；對不準的點按「改起點」。綱要黑、經文暗紅、逐字稿深藍。</li>
 <li><b>標註匯出</b>：用透明螢光底色標出重點，匯出 Word／PDF／TXT，或複製、分享。</li>
 </ol>
@@ -831,7 +911,8 @@ const HELP = `
 <li>錄音品質很差時：先用降噪工具處理再上傳，例如 Adobe Podcast「Enhance Speech」（網頁版，免費額度）、ElevenLabs Voice Isolator、開源的 Inworld Voice Isolator 或 ClearerVoice。只要前幾分鐘辨識結果明顯錯很多，就值得先處理。</li>
 </ul>
 <h3>錄音品質差或檔案太大</h3>
-<p>只想把錄音降噪、不做逐字稿：按上方「錄音降噪」→「🎧 一鍵處理錄音」選檔案就好：程式先擷取約 60 秒（開頭附近與中段）量出背景噪音、人聲大小、低頻嗡嗡聲，自動決定 AI 降噪強度、加強 3kHz 附近的說話頻段、把忽大忽小的音量拉平，再壓成小檔。處理前後各有 30 秒可試聽。全程在你的裝置上，不上傳。</p>
+<p>只想把錄音降噪、不做逐字稿：按上方「工具」→「錄音降噪」→「🎧 一鍵處理錄音」選檔案就好：程式先擷取約 60 秒（開頭附近與中段）量出背景噪音、人聲大小、低頻嗡嗡聲，自動決定 AI 降噪強度、加強 3kHz 附近的說話頻段、把忽大忽小的音量拉平，再壓成小檔。處理前後各有 30 秒可試聽。全程在你的裝置上，不上傳。</p>
+<p>只有綱目、還沒附經文的綱要：按上方「工具」→「生成綱目附經文」，上傳 PDF、Word、文字檔或照片（或直接貼上），就會把每一點引用的經節查恢復本，逐節列在該點下面（一節一行；一個出處超過 10 節寫「從畧」），可匯出 Word、PDF。不用建立聚會。</p>
 <p>做逐字稿時會自動做同樣的處理，並把長錄音切在語句之間的停頓處（找每 25 分鐘附近最長的停頓），不會切在講話中間，所以不需要重疊。只有在附近完全沒有停頓時才硬切，這時下一段會往前重疊 3 秒，轉成文字後程式會自動去掉重複的字。</p>
 <h3>免費語音辨識（Groq）</h3>
 <p>管理者可以在後台把逐字辨識改用 Groq 的 Whisper（免費），去贅字、校正、分段等後面的步驟仍用 Gemini。Groq 不能分辨發言者，所以交通會議會自動改用 Gemini。Groq 免費額度用完時會停下來告訴你等多久，之後按「繼續轉成逐字稿」就從沒做完的段落接著做。</p>
