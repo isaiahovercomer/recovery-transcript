@@ -863,6 +863,8 @@ function viewToolsHub(sub) {
 function tabAudio(body, mode = 'audio') {
   const p = current; const s = settings.get();
   let vStage = null, vChunk = 0, vDiff = false;
+  let viewerDraft = null;
+  let viewerSwitch = Promise.resolve();
   const input = h('input', { type: 'file', accept: AUDIO_ACCEPT, hidden: true, onchange: () => pick(input.files[0]) });
   const compress = h('input', { type: 'checkbox', checked: true });
   // 處理方式：快速＝不在手機降噪，直接壓縮切段交給 AI 辨識；高品質＝先在手機 AI 降噪（較久，要留在畫面）。記住上次的選擇
@@ -1340,8 +1342,6 @@ function tabAudio(body, mode = 'audio') {
   }
 
   /* ---- 檢視與校對 ---- */
-  let viewerDraft = null;
-  let viewerSwitch = Promise.resolve();
   async function switchViewer(mutate) {
     const run = async () => {
       if (viewerDraft) {

@@ -1,3 +1,9 @@
+# 交接報告（2026-11-28，前台 0.24.4／後端 1.7.0）
+
+**前台 v0.24.4、後端 Cloudflare Worker 1.7.0**。緊接 v0.24.3 的小修正：把 `viewerDraft`／`viewerSwitch` 提前到第 2 步函式開頭初始化，避免第一次畫「轉成逐字稿」時因暫時死區（TDZ）拋出 `Cannot access 'viewerSwitch' before initialization`，導致「檢視與校對」文字框沒有出現。自動存檔三項修正仍與 0.24.3 相同；未改 `js/text.js` 與 `worker/src`。
+
+---
+
 # 交接報告（2026-11-28，前台 0.24.3／後端 1.7.0）
 
 **前台 v0.24.3、後端 Cloudflare Worker 1.7.0**。這一版只改前台（未改 `js/text.js` 與 `worker/src`），修掉 v0.24.2 審查發現的三個自動存檔問題：
