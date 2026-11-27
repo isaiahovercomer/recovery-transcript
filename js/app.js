@@ -8,7 +8,7 @@ import { outlineToMarkup, mergeOutlineParts, blocksToHtml, parseTranscript, minu
 import { exportBar } from './export.js';
 import { bindProject } from './publish.js';
 import { viewPublicList, viewPublicRead } from './public.js';
-import { urlField, importUrlInto, piecesFromOutline, createProjectsFromPieces } from './source.js';
+import { urlField, importUrlInto, piecesFromOutline, createProjectsFromPieces, shareOf } from './source.js';
 import { withHelpHeadingIds, helpTocHtml } from './help-toc.js';
 import { clearLocalCaches, MODEL_CACHE } from './local-cache.js';
 import { splitMessages } from './split.js';
@@ -37,11 +37,11 @@ import { openSample } from './samples.js';
 import { quoteEngine } from './audio.js';
 import { startRecording, recording, unfinished, discardRecording, assemble, supported as recSupported, isIOS } from './recorder.js';
 import { dfnClearCheckpoints } from './dfn.js';
-import { exportBasename, withExt } from './filenames.js';
+import { exportBasename, withExt, extractMessageNo } from './filenames.js';
 import { finiteDuration } from './rec-file.js';
 import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint, waitForNetwork, isTransientNetError, cancelledError } from './net-resume.js';
-import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink } from './auth.js';
-import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, uploadMeetingFile } from './collab.js';
+import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink, api } from './auth.js';
+import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode } from './collab.js';
 
 import { VERSION } from './version.js';
 import { friendlyErrorMessage } from './friendly-error.js';
@@ -51,6 +51,7 @@ import { bindAutosave, flushAllDrafts, setAutosaveErrorHandler } from './autosav
 import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwitchLabel,
   translationAdvance, quoteEntryLabel, quoteEntryView, analysisRerunIsPrimary, shouldConfirmDiscardEdited,
   matchPointInPreviewItems } from './flow-ui.js';
+import { planOutlineDistribution, applyOutlinePlan, summarizeApplyResult, restoreMissingOwnerMeetings, messageLabel } from './outline-split.js';
 import { hasDownstreamWork, PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK, largeAudioRisk, largeAudioWarning, LARGE_AUDIO_TITLE, LARGE_AUDIO_OK } from './prepare-guard.js';
 export { VERSION };
 const main = () => document.getElementById('main');
@@ -599,6 +600,60 @@ async function deleteProject(p) {
   else { toast('已刪除「' + p.name + '」'); route(); }
 }
 
+
+/** 多篇綱要確認清單：本場放入、既有填入、新開、略過。確定後確實寫入 IndexedDB。 */
+async function confirmAndDistributeOutline(host, pieces) {
+  if (!pieces || pieces.length < 2) return false;
+  const list = await projects.list();
+  let selectedN = null;
+  if (host && !extractMessageNo(host.name)) {
+    const sel = h('select.inp', null,
+      h('option', { value: '' }, '請選擇這場是第幾篇'),
+      planOutlineDistribution({ current: host, pieces, list }).options.map(n => h('option', { value: n }, messageLabel(n))));
+    const ok = await modal('這場聚會還沒標篇數', h('div', null,
+      h('p', null, '這份綱要有 ' + pieces.length + ' 篇。請先選「這場是第幾篇」，本場只會放入對應的那一篇，其他篇再分配到既有或新開的聚會。'),
+      h('label.fld', null, h('span', null, '這場是第幾篇'), sel)),
+      [['取消', null], ['下一步', 'ok', 'primary']]);
+    if (ok !== 'ok') return 'cancel';
+    selectedN = +sel.value || null;
+    if (!selectedN) { toast('請先選擇這場是第幾篇', 'err'); return 'cancel'; }
+  }
+  const plan = planOutlineDistribution({ current: host, pieces, list, selectedN });
+  const keepAll = h('input', { type: 'checkbox' });
+  const rowBox = h('div.split-plan-list');
+  const paintRows = () => {
+    const off = keepAll.checked;
+    rowBox.replaceChildren(...plan.rows.map(row => {
+      const locked = off || row.action === 'skip';
+      const cb = h('input', { type: 'checkbox', checked: !off && row.checked, disabled: locked, onchange: ev => { row.checked = ev.target.checked; } });
+      const head = row.action === 'current' ? '本場放入：' + row.label
+        : row.action === 'fill' ? '放入既有：' + row.projectName
+        : row.action === 'create' ? '新開：' + row.projectName
+        : '略過（已有綱要）：' + row.projectName;
+      return h('label.split-plan-row' + (row.action === 'skip' ? '.muted' : ''), null,
+        cb, h('span', null, head, h('small.hint', null, row.note + (row.title && row.title !== row.label ? '　' + String(row.title).slice(0, 40) : ''))));
+    }));
+  };
+  keepAll.addEventListener('change', paintRows);
+  paintRows();
+  const ok = await modal('這份綱要有多篇信息', h('div', null,
+    h('p', null, `偵測到 ${pieces.length} 篇。請確認要怎麼分配（可個別取消勾選）。公開或私密設定會沿用目前這場。`),
+    rowBox,
+    h('label.tog', null, keepAll, ' 不要分篇，全部留在這場')),
+    [['取消', null], ['確定', 'ok', 'primary']]);
+  if (ok !== 'ok') return 'cancel';
+  if (keepAll.checked) return false;
+  const result = await applyOutlinePlan(plan, {
+    current: host,
+    list,
+    createProject: d => projects.create(d),
+    saveProject: p => projects.save(p),
+    applyShare: host ? (p => applyShareMode(p, shareOf(host))) : null,
+  });
+  toast(summarizeApplyResult(result));
+  return 'done';
+}
+
 /* ---------- ① 綱要 ---------- */
 function tabOutline(body) {
   const p = current;
@@ -649,7 +704,16 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
   const syncOutlineStep = () => { if (!standalone) refreshStepbar(host, 'outline'); };
   const commitOutline = async () => { o.text = ta.value; await doSave(); await refresh(); syncOutlineStep(); };
   ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(commitOutline, 400); });
-  ta.addEventListener('paste', () => { clearTimeout(t); t = setTimeout(commitOutline, 50); });
+  ta.addEventListener('paste', () => { clearTimeout(t); t = setTimeout(async () => {
+    if (!standalone) {
+      const pieces = splitMessages(ta.value);
+      if (pieces && pieces.length > 1) {
+        const r = await confirmAndDistributeOutline(host, pieces);
+        if (r === 'done') { ta.value = o.text || ''; await refresh(); syncOutlineStep(); return; }
+      }
+    }
+    await commitOutline();
+  }, 80); });
   withV.addEventListener('change', () => { o.withVerses = withV.checked; doSave(); refresh(); });
   const prog = h('div');
   const name = () => exportBasename(host, withV.checked ? 'outlineVerses' : 'outline');
@@ -798,24 +862,25 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
       let got = outlineToMarkup(data);
       if (data.lang !== 'en') got = normalizeChinese(got, { wording: false });
       const lang = data.lang || 'zh';
-      const pieces = standalone ? null : (piecesFromOutline(data) || splitMessages(got));
       o.job = null; await doSave(); prog.replaceChildren();
+      await finishOutline((job.local ? job.local + '\n\n' : '') + got, lang, '辨識完成，請檢查一次' + (job.warn || ''), data);
+    }
+  }
+  async function finishOutline(md, lang, doneText, data) {
+    if (!standalone) {
+      const pieces = (data && piecesFromOutline(data)) || splitMessages(md);
       if (pieces && pieces.length > 1) {
-        const choice = await modal('這份檔案有多篇信息', h('div', null,
-          h('p', null, `偵測到 ${pieces.length} 篇。可以一鍵建立成多場聚會，並沿用這場的公開或私密設定。`),
-          ...pieces.map(x => h('p', null, h('b', null, x.title || '未命名信息'), `　${x.chars} 字`))),
-        [['全部留在這場', 'one'], ['一鍵建立多個聚會', 'many', 'primary']]);
-        if (choice === 'many') {
-          const made = await createProjectsFromPieces(pieces, { current: host, target: 'outline' });
-          toast('已依各篇建立 ' + made.length + ' 場聚會');
-          location.hash = '#/';
+        const r = await confirmAndDistributeOutline(host, pieces);
+        if (r === 'cancel') return;
+        if (r === 'done') {
+          ta.value = o.text || '';
+          await refresh();
+          syncOutlineStep();
+          const pr = progress(prog); pr.done(doneText || '已依各篇分配完成');
           return;
         }
       }
-      await finishOutline((job.local ? job.local + '\n\n' : '') + got, lang, '辨識完成，請檢查一次' + (job.warn || ''));
     }
-  }
-  async function finishOutline(md, lang, doneText) {
     if (o.text.trim() && !await confirmBox('取代現有綱要？', '已經有綱要文字。要用這次的結果取代嗎？（取消＝接在後面）', '取代')) md = o.text.trim() + '\n\n' + md;
     o.text = md; o.lang = lang; await doSave();
     ta.value = md; await refresh();
@@ -828,8 +893,15 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     const pr = progress(prog);
     await busyStart();
     try {
-      const r = await importUrlInto({ url: link, prefer: 'outline', current: host, onProgress: (v, x) => pr.set(v, x) });
+      const r = await importUrlInto({ url: link, prefer: 'outline', current: host, onProgress: (v, x) => pr.set(v, x), onDistributeOutline: pieces => confirmAndDistributeOutline(host, pieces) });
       if (r.cancelled) { pr.remove(); return; }
+      if (r.distributed) {
+        ta.value = host.outline.text || '';
+        await refresh();
+        syncOutlineStep();
+        pr.done('已依各篇分配完成');
+        return;
+      }
       if (r.many) { location.hash = '#/'; return; }
       ta.value = host.outline.text;
       await refresh();
@@ -2296,7 +2368,7 @@ const HELP = `
 <ol>
 <li><b>錄音</b>：首頁填名稱、選類型，按「🎧 選擇錄音檔」（主按鈕）或「🎙 直接錄音」。選檔後會顯示檔名、大小、長度與「取消」；處理完成後顯示已切成幾段，再按底部「下一步：逐字稿 ›」（不會自動跳走）。處理方式可選「快速（安靜場合）」或「高品質（現場較吵雜）」。錄音時畫面下方有錄音列，可以換頁（iPhone 請用 Safari 開本網站）。網頁錄的原始錄音可以下載。誰可以看見這場聚會，在第 1 步或最後匯出、發佈時再選。</li>
 <li><b>逐字稿</b>：按「▶ 開始轉成逐字稿」，依序做逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。每一步都能檢視、對照上一步的差異、邊聽錄音邊修改，也可按「複製全文」。宣讀的書報可「上網查原文」核對。翻譯會依中英文自動切成 1～3 個大段（中文約 12,000 字、英文約 24,000 字元；未完成的舊切段仍可按原切法續翻），並以較快的模型即時把譯文顯示在翻譯框。按「開始翻譯」後會持續跑到全部完成；段與段之間會稍等 2 秒。暫時斷線、切到背景或達到頻率限制時會自動等待再續翻，並顯示簡短原因。也可把全文複製到其他模型翻譯後貼回來。進行中可按「暫停」。</li>
-<li><b>綱要</b>：上傳綱要 PDF、Word、文字檔或照片（也可直接貼文字）→ 檢查修正 → 即時照特會綱目排版（壹、一、1、a、i；經節出處暗紅色，簡稱如「弗三16」或全稱如「腓立比書一章二十一節上半」都可以）。可勾「生成綱目附經文」。第 2、3 步的 TXT／Word／PDF／複製／系統分享／發佈為網頁收在「匯出 ▾」選單；第 4 步可「略過標註直接匯出」，完整按鈕列與「發佈為網頁」（公開閱讀頁）在第 5 步。</li>
+<li><b>綱要</b>：上傳綱要 PDF、Word、文字檔或照片（也可直接貼文字）→ 檢查修正 → 即時照特會綱目排版（壹、一、1、a、i；經節出處暗紅色，簡稱如「弗三16」或全稱如「腓立比書一章二十一節上半」都可以）。可勾「生成綱目附經文」。若上傳或貼上的是全套多篇綱要，會先列出確認清單：本場只放入名稱對應的那一篇，其他篇依特會名稱模糊相符分配到既有聚會（已有綱要的會略過），沒有對應場次就自動新開並存進本機。第 2、3 步的 TXT／Word／PDF／複製／系統分享／發佈為網頁收在「匯出 ▾」選單；第 4 步可「略過標註直接匯出」，完整按鈕列與「發佈為網頁」（公開閱讀頁）在第 5 步。</li>
 <li><b>合併</b>：先確認要用原稿還是翻譯稿，再按「開始對齊」。完成後顯示實際對齊點數（例如「已對齊 3 / 5 點（2 點未念到）」），全部未念到時不會寫「對齊完成 100%」。對不準的點按「改起點」。綱要黑、經文暗紅、逐字稿深藍。</li>
 <li><b>標註匯出</b>：用透明螢光底色標出重點，匯出 Word／PDF／TXT，或複製、分享。iPhone 匯出 Word、TXT 或 PDF 時會開分享選單，可存到檔案或傳到其他 App；Android 與電腦按「PDF」會直接下載 .pdf 檔。若要連接印表機，請按「列印」開啟系統列印預覽。</li>
 </ol>
@@ -2327,7 +2399,7 @@ const HELP = `
 <li>建立聚會時可以選「只給自己參看」「公開協作（需登入）」或「公開發佈為網頁（免登入可閱覽）」。只給自己參看的聚會與草稿不會出現在公開列表。</li>
 <li>匯出區的「發佈為網頁」會把目前這份稿發佈成獨立閱讀頁，連結可分享。同一場可以再發佈更新，也可以隨時下架。</li>
 <li>上方「公開信息與記錄」不必登入，可依類別與關鍵字閱讀已發佈的聚會信息逐字稿與會議記錄。</li>
-<li>錄音旁可貼 YouTube、PDF、文字檔或網頁網址。YouTube 會先取公開字幕（繁體優先），沒有字幕時才用 Gemini 整理。PDF 會先擷取文字，掃描頁再做 OCR。一份檔案若有多篇信息，會先讓你確認再拆成多場聚會。</li>
+<li>錄音旁可貼 YouTube、PDF、文字檔或網頁網址。YouTube 會先取公開字幕（繁體優先），沒有字幕時才用 Gemini 整理。PDF 會先擷取文字，掃描頁再做 OCR。一份檔案若有多篇信息，會先列出確認清單再依篇數分配或新開聚會（已有綱要的場次會略過）。</li>
 <li>公開協作開啟後，名稱、備註、共同筆記、錄音與照片會存到後端，已登入且已核准的使用者可以一起編輯。免登入訪客看不到錄音。逐字稿整理結果仍先存在這台裝置，要公開閱讀需再按「發佈為網頁」。</li>
 <li>送到 AI 的音訊與文字只交給 Google Gemini 處理（選用 Groq 時，逐字辨識的音訊送到 Groq；選用 Claude 時，書報搜尋送到 Anthropic）。</li>
 <li>換手機或清除瀏覽器資料會讓專案消失，重要的稿件請匯出 Word 保存。</li>
@@ -2356,10 +2428,24 @@ function paintNavAccount() {
   if (u.status !== 'approved') a.append(h('span.nav-badge', null, u.status === 'disabled' ? '已停用' : '待核准'));
 }
 
+async function restoreOwnerMeetingsIfNeeded() {
+  const u = currentUser();
+  if (!u || u.status !== 'approved') return;
+  const data = await api('/meetings');
+  const remote = (data && data.meetings) || [];
+  const r = await restoreMissingOwnerMeetings({
+    local: await projects.list(),
+    remote,
+    createProject: d => projects.create(d),
+    saveProject: p => projects.save(p),
+  });
+  if (r.added) toast(`已從後端補回 ${r.added} 場聚會（名稱與日期）。若當初是「只給自己參看」，或這台裝置的本機資料已被清除，綱要文字無法從雲端還原。`);
+}
 (async () => {
   try { await resumeLineLogin(); } catch (e) { toast('LINE 登入失敗：' + e.message, 'err'); }
   try { await loadMe(); } catch (e) { toast('連不上伺服器：' + e.message, 'err'); }
   paintNavAccount();
+  try { await restoreOwnerMeetingsIfNeeded(); } catch { /* 離線或未核准就略過 */ }
   route();
 })();
 setupUpdateBanner();

@@ -154,7 +154,7 @@ function fillTranscript(p, text, meta) {
   const t = String(text || '').trim();
   p.stages = { raw: [t], clean: [t], correct: [t], para: [t] };
 }
-function shareOf(p) {
+export function shareOf(p) {
   if (!p) return { mode: 'private', alsoCollab: false };
   if (p.webPublished || p.webIntent) return { mode: 'web', alsoCollab: !!p.collab };
   if (p.collab) return { mode: 'collab', alsoCollab: true };
@@ -191,7 +191,7 @@ export async function createProjectsFromPieces(pieces, { current, target, share,
 }
 
 /** 載入網址。回傳 { cancelled, many, count, opened, target }。 */
-export async function importUrlInto({ url, prefer = 'auto', current = null, share = null, name = '', date = '', type = 'message', onProgress } = {}) {
+export async function importUrlInto({ url, prefer = 'auto', current = null, share = null, name = '', date = '', type = 'message', onProgress, onDistributeOutline } = {}) {
   if (!url) { toast('請貼上網址', 'err'); return { cancelled: true }; }
   if (!await requireUser()) return { cancelled: true };
   onProgress && onProgress(0.1, '正在由後端抓取網址（YouTube 字幕、PDF 或網頁，通常幾秒到半分鐘）…');
@@ -218,14 +218,21 @@ export async function importUrlInto({ url, prefer = 'auto', current = null, shar
   let pieces = (outline && piecesFromOutline(outline)) || splitMessages(text) || await maybeAiSplit(text, onProgress);
   if (!pieces || pieces.length < 2) pieces = [{ title: got.title || name || '', text, chars: text.length, page: 0, line: 0 }];
   if (pieces.length > 1) {
-    const choice = await confirmSplit(pieces);
-    if (!choice) return { cancelled: true };
-    if (choice === 'many') {
-      const made = await createProjectsFromPieces(pieces, { current, target, share, name, date, type, meta, onProgress });
-      toast('已建立 ' + made.length + ' 場聚會');
-      return { many: true, count: made.length, opened: made[0], target };
+    if (target === 'outline' && typeof onDistributeOutline === 'function') {
+      const distributed = await onDistributeOutline(pieces);
+      if (distributed === 'cancel') return { cancelled: true };
+      if (distributed === 'done') return { distributed: true, many: true, opened: current, target };
+      text = pieces.map(p => p.text).join('\n\n');
+    } else {
+      const choice = await confirmSplit(pieces);
+      if (!choice) return { cancelled: true };
+      if (choice === 'many') {
+        const made = await createProjectsFromPieces(pieces, { current, target, share, name, date, type, meta, onProgress });
+        toast('已建立 ' + made.length + ' 場聚會');
+        return { many: true, count: made.length, opened: made[0], target };
+      }
+      text = pieces.map(p => p.text).join('\n\n');
     }
-    text = pieces.map(p => p.text).join('\n\n');
   }
   const host = current || await projects.create({ name: pieces[0].title || name || got.title || '未命名聚會', date: date || todayLocal(), type });
   if (target === 'transcript') {

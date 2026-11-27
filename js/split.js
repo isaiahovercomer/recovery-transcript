@@ -1,6 +1,6 @@
 // 把含有多篇信息的文字拆開。純函式，不碰網路與畫面。
 
-const HEAD = /^(?:#{1,3}[ \t]*)?(?:第[ \t]*[0-9０-９一二三四五六七八九十百]+[ \t]*篇|篇[ \t]*[0-9０-９一二三四五六七八九十]+|message[ \t]+\d+|msg\.?[ \t]*\d+)/i;
+const HEAD = /^(?:#{1,3}[ \t]*)?(?:第[ \t]*[0-9０-９一二三四五六七八九十百]+[ \t]*篇|篇[ \t]*[0-9０-９一二三四五六七八九十]+|message[ \t]+(?:no\.?[ \t]*)?(?:\d+|i{1,3}|iv|vi{0,3}|ix|xi{0,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)|msg\.?[ \t]*\d+)/i;
 
 function linesOf(text) {
   const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');

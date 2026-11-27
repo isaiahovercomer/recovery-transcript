@@ -975,3 +975,8 @@ body.doc-editing .doc-edit-bar button { opacity: 1; pointer-events: auto; min-he
   .merge-jump-foot { justify-content: stretch; }
   .merge-jump-foot .merge-jump { width: 100%; }
 }
+
+.split-plan-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 12px; max-height: 46vh; overflow: auto; }
+.split-plan-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 4px; }
+.split-plan-row.muted { opacity: .78; }
+.split-plan-row small.hint { display: block; font-weight: 400; }
