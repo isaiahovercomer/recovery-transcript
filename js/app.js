@@ -75,6 +75,9 @@ async function finishRecording(file, m) {
   if (location.hash === to) route(); else location.hash = to;
 }
 
+/** 正在跑「轉成逐字稿」的聚會：同一場只跑一份（避免連按好幾次跑出好幾條一樣的進度） */
+const runningPipes = new Map(); // p.id → { pr, stop }
+
 /** 把檔案存到手機／電腦（下載） */
 function saveBlob(b, name) {
   const a = h('a', { href: URL.createObjectURL(b), download: name }); document.body.append(a); a.click();
@@ -761,12 +764,13 @@ function tabAudio(body, mode = 'audio') {
     const n = p.audio.chunks.length;
     const count = st => (p.stages[st] || []).filter(x => x != null).length;
     const allDone = count('para') === n;
-    const runAllBtn = h('button.btn.primary.big', { type: 'button', onclick: () => runPipeline(['raw', 'clean', 'correct', 'para']) },
-      allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : count('raw') ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
+    const running = runningPipes.get(p.id);
+    const runAllBtn = h('button.btn.primary.big', { type: 'button', disabled: !!running, onclick: () => runPipeline(['raw', 'clean', 'correct', 'para']) },
+      running ? '⏳ 處理中…（看下面的進度，不用再按）' : allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : count('raw') ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
     const qn = (p.quotes || []).length;
     const pend = pendingRaw(p);
     stagesBox.append(stepCard('轉成逐字稿', `共 ${n} 段錄音。按下去會先把錄音上傳、交給後端辨識（各段同時進行；上傳完就可以離開這頁或關掉螢幕），再依序做：去贅字 → 用字與恢復本經文校正 → 分段。`,
-      runAllBtn, h('div.pp', null),
+      runAllBtn, h('div.pp', null, running ? running.pr.el : null),
       pend.length ? pendingBox(pend) : null,
       h('ol.steps.compact', null, STAGES.filter(st => st.id !== 'quote').map(st => {
         const c = count(st.id);
@@ -812,13 +816,22 @@ function tabAudio(body, mode = 'audio') {
   }
 
   async function runPipeline(list) {
+    if (runningPipes.has(p.id)) { toast('已經在處理了，請看下面的進度'); return; }
     if (!await canRun()) return;
-    const box = stagesBox.querySelector('.pp'); const pr = progress(box); await busyStart();
+    // 按「✕」停止：不再等下去（後端已在辨識的段落會繼續，之後按「繼續」取回）
+    let stopIt; const stopped = new Promise((_, rej) => { stopIt = () => { const e = new Error('已停止'); e.stopped = true; rej(e); }; });
+    stopped.catch(() => {});
+    const box = stagesBox.querySelector('.pp'); box.replaceChildren();
+    const pr = progress(box, { onCancel: () => stopIt() });
+    const race = x => Promise.race([x, stopped]);
+    runningPipes.set(p.id, { pr, stop: stopIt });
+    const btn = stagesBox.querySelector('.btn.big'); if (btn) { btn.disabled = true; btn.textContent = '⏳ 處理中…（看下面的進度，不用再按）'; }
+    await busyStart();
     const n = p.audio.chunks.length;
     try {
       if (list.includes('raw')) {
         // 先把要辨識的段落全部上傳、交給後端（各段同時辨識；之後斷線也不影響）
-        const sent = await submitAllRaw(p, { all: list.length === 1, onProgress: (v, t) => pr.set(v * 0.1, t) });
+        const sent = await race(submitAllRaw(p, { all: list.length === 1, onProgress: (v, t) => pr.set(v * 0.1, t) }));
         if (sent) toast(`已把 ${sent} 段交給後端辨識，可以離開這頁；回來按「繼續」取回結果`);
       }
       for (const st of list) {
@@ -826,20 +839,28 @@ function tabAudio(body, mode = 'audio') {
         for (let i = 0; i < n; i++) {
           if (list.length > 1 && p.stages[st] && p.stages[st][i] != null) continue; // 一鍵跑：已完成的段落略過（可接續）
           pr.set((list.indexOf(st) + i / n) / list.length, `${name}：第 ${i + 1}/${n} 段`);
-          await STAGE_FN[st](p, i, { onProgress: (v, t) => pr.set((list.indexOf(st) + (i + v) / n) / list.length, `${name}：第 ${i + 1}/${n} 段 ${t || ''}`) });
+          await race(STAGE_FN[st](p, i, { onProgress: (v, t) => pr.set((list.indexOf(st) + (i + v) / n) / list.length, `${name}：第 ${i + 1}/${n} 段 ${t || ''}`) }));
           await save();
         }
       }
       pr.done('完成'); toast('處理完成');
     } catch (e) {
       console.error(e); await save();
-      if (e.network || navigator.onLine === false) {
+      if (e.stopped) {
+        pr.fail('已停止。已完成的部分都已保存；已交給後端的段落會繼續辨識，之後按「繼續轉成逐字稿」取回。');
+      } else if (e.network || navigator.onLine === false) {
         // 斷網：網路一恢復就自動接著做（還在這一頁的話）
         pr.fail('網路斷了，已完成的部分都已保存；網路恢復後會自動接著做（不用重按）');
         addEventListener('online', () => setTimeout(() => { if (stagesBox.isConnected && !isBusy()) { toast('網路恢復了，接著處理…'); runPipeline(list); } }, 2000), { once: true });
       } else pr.fail(e.message + '（已完成的部分都已保存，可再按一次接續）');
     }
-    finally { busyEnd(); renderStages(); }
+    finally {
+      runningPipes.delete(p.id); busyEnd();
+      const failed = pr.el.classList.contains('fail');
+      if (stagesBox.isConnected) { renderStages(); if (failed) stagesBox.querySelector('.pp')?.append(pr.el); }
+      // 中途離開又回來（畫面換了一份）：重新整理這一頁，顯示最新結果
+      else if (location.hash.startsWith(`#/p/${p.id}/transcript`)) window.dispatchEvent(new HashChangeEvent('hashchange'));
+    }
   }
 
   /* ---- 檢視與校對 ---- */

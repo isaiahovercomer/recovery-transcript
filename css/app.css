@@ -467,3 +467,6 @@ body:has(.recbar) { padding-bottom: 120px; }
 .pd-item.ok .pd-ring .arc { stroke: #7FC79A; } .pd-item.ok .pd-ring .pct { color: #7FC79A; } .pd-item.ok .pd-bar i { background: #7FC79A; }
 .pd-item.fail { background: var(--danger); } .pd-item.fail .pd-ring .pct { color: #fff; font-size: 18px; } .pd-item.fail .pd-ring .arc { stroke: #fff; }
 @media (prefers-reduced-motion: reduce) { .pd-item.indet .pd-ring svg, .pd-item.indet .pd-bar i { animation-duration: 3s; } }
+.prog.has-x .prog-txt { padding-right: 44px; }
+.prog-x { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 30px; height: 26px; border: 0; border-radius: 8px; background: rgba(47, 51, 67, .12); color: var(--fg); font-size: 14px; line-height: 1; cursor: pointer; }
+.prog-x:hover { background: rgba(47, 51, 67, .22); } .prog-x:disabled { opacity: .4; }

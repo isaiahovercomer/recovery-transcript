@@ -47,15 +47,18 @@ export async function promptBox(title, label, value = '') {
   return r === 'ok' ? inp.value.trim() : null;
 }
 
-/** 進度列：p.set(0~1, '文字') */
-export function progress(container) {
-  const bar = h('div.prog', null, h('div.prog-fill'), h('div.prog-txt'));
+/** 進度列：p.set(0~1, '文字')；給 onCancel 時右邊有「✕」可以停止 */
+export function progress(container, { onCancel = null } = {}) {
+  const fillEl = h('div.prog-fill'), txt = h('div.prog-txt');
+  const x = onCancel ? h('button.prog-x', { type: 'button', title: '停止', 'aria-label': '停止', onclick: () => { x.disabled = true; txt.textContent = '正在停止…'; onCancel(); } }, '✕') : null;
+  const bar = h('div.prog' + (onCancel ? '.has-x' : ''), null, fillEl, txt, x);
   container.appendChild(bar);
+  const noX = () => { if (x) x.remove(); bar.classList.remove('has-x'); };
   return {
     el: bar,
-    set(v, txt) { bar.firstChild.style.width = Math.round(v * 100) + '%'; if (txt != null) bar.lastChild.textContent = txt; },
-    done(txt) { this.set(1, txt); bar.classList.add('ok'); },
-    fail(txt) { bar.classList.add('fail'); bar.lastChild.textContent = txt; },
+    set(v, t) { fillEl.style.width = Math.round(v * 100) + '%'; if (t != null) txt.textContent = t; },
+    done(t) { this.set(1, t); bar.classList.add('ok'); noX(); },
+    fail(t) { bar.classList.add('fail'); txt.textContent = t; noX(); },
     remove() { bar.remove(); },
   };
 }
