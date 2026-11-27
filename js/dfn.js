@@ -72,6 +72,13 @@ const CK = 'rt-dfn-ck'; // localStorage：{ 前綴: { n 片數, at 時間 } }
 const ckLoad = () => { try { return JSON.parse(localStorage.getItem(CK)) || {}; } catch { return {}; } };
 const ckSave = m => { try { localStorage.setItem(CK, JSON.stringify(m)); } catch {} };
 async function ckDrop(prefix, n) { for (let i = 0; i < n; i++) { try { await blobs.remove(`${prefix}:${i}`); } catch {} } const m = ckLoad(); delete m[prefix]; ckSave(m); }
+/** 清掉本機所有降噪斷點與已載入的模型（不刪聚會） */
+export async function dfnClearCheckpoints() {
+  const m = ckLoad();
+  for (const [k, v] of Object.entries(m)) await ckDrop(k, v.n || 0);
+  assets = null;
+}
+
 /** 清掉 3 天以上沒接續的舊進度 */
 async function ckSweep(keep) {
   const m = ckLoad();

@@ -184,8 +184,29 @@ export function mountOutlineNav(article, { blocks, root } = {}) {
   const track = el('div', 'onav-track');
   const nav = el('nav', 'outline-nav', { 'aria-label': '綱目導覽' });
   nav.append(track, tip);
-  (root || article.parentNode || document.body).append(nav);
+  const host = root || article.parentNode || document.body;
+  const fab = el('button', 'onav-fab', { type: 'button', 'aria-label': '目錄', 'aria-expanded': 'false', text: '目錄' });
+  const backdrop = el('button', 'onav-backdrop', { type: 'button', 'aria-label': '關閉目錄' });
+  backdrop.hidden = true;
+  const drawer = el('div', 'onav-drawer', { role: 'dialog', 'aria-label': '綱目目錄' });
+  drawer.hidden = true;
+  const drawerHead = el('div', 'onav-drawer-head');
+  const drawerClose = el('button', 'onav-drawer-close', { type: 'button', 'aria-label': '關閉目錄', text: '關閉' });
+  drawerHead.append(el('b', '', { text: '目錄' }), drawerClose);
+  const drawerList = el('div', 'onav-drawer-list', { role: 'list' });
+  drawer.append(drawerHead, drawerList);
+  host.append(nav, fab, backdrop, drawer);
   document.body.classList.add('has-onav');
+
+  function setDrawer(open) {
+    fab.setAttribute('aria-expanded', open ? 'true' : 'false');
+    drawer.hidden = !open;
+    backdrop.hidden = !open;
+    document.body.classList.toggle('onav-drawer-open', open);
+  }
+  fab.addEventListener('click', () => setDrawer(true));
+  drawerClose.addEventListener('click', () => setDrawer(false));
+  backdrop.addEventListener('click', () => setDrawer(false));
 
   let currentIndex = (resolveCurrent(points, points[0].index) || points[0]).index;
   let visible = pickNavItems(points, { currentIndex });
@@ -222,6 +243,17 @@ export function mountOutlineNav(article, { blocks, root } = {}) {
       if (on) btn.setAttribute('aria-current', 'location');
       const lab = el('span', 'onav-lab', { text: p.label || '•' });
       btn.append(lab);
+      return btn;
+    }));
+    drawerList.replaceChildren(...points.map(p => {
+      const on = p.index === currentIndex;
+      const btn = el('button', 'onav-drawer-item ' + (p.kind === 'major' ? 'onav-major' : 'onav-minor') + (on ? ' on' : ''), {
+        type: 'button',
+        'data-index': String(p.index),
+      });
+      if (on) btn.setAttribute('aria-current', 'location');
+      btn.append(el('span', 'onav-lab', { text: p.label || '•' }), el('span', 'onav-drawer-title', { text: p.title || p.summary || '' }));
+      btn.addEventListener('click', () => { go(p, 'smooth'); setDrawer(false); });
       return btn;
     }));
   }
@@ -325,7 +357,11 @@ export function mountOutlineNav(article, { blocks, root } = {}) {
     mo.disconnect();
     window.removeEventListener('scroll', onScroll);
     window.removeEventListener('resize', onScroll);
+    setDrawer(false);
     nav.remove();
+    fab.remove();
+    backdrop.remove();
+    drawer.remove();
     document.body.classList.remove('has-onav');
     ac.abort();
   }

@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
   EXPORT_ACTION_LABELS, pdfFilename, wrapStyledRuns, approximateMeasure,
-  layoutDocument, buildPdfFromJpegPages, fontCss, pdfRenderParams,
+  layoutDocument, buildPdfFromJpegPages, fontCss, pdfRenderParams, resolvePdfMode,
   PDF_TARGET_BYTES, PDF_MIN_DPI, PDF_MAX_DPI, PDF_MIN_QUALITY, PDF_MAX_QUALITY,
+  PDF_LITE_MIN_DPI, PDF_LITE_MAX_DPI, PDF_LITE_MIN_QUALITY, PDF_LITE_MAX_QUALITY, PDF_LITE_PAGE_HINT,
 } from '../../js/pdf-export.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -140,4 +141,25 @@ test('pdfRenderParams：即使第一頁偏大，也不再降到模糊的下限�
   assert.ok(p.dpi >= PDF_MIN_DPI && p.dpi <= PDF_MAX_DPI);
   assert.ok(p.quality >= PDF_MIN_QUALITY && p.quality <= PDF_MAX_QUALITY);
   assert.ok(p.dpi >= 144 && p.quality >= 0.80);
+});
+
+test('resolvePdfMode：未指定或未知值都走清晰預設', () => {
+  assert.equal(resolvePdfMode(), 'sharp');
+  assert.equal(resolvePdfMode('sharp'), 'sharp');
+  assert.equal(resolvePdfMode('lite'), 'lite');
+  assert.equal(resolvePdfMode('auto'), 'sharp');
+  assert.equal(PDF_LITE_PAGE_HINT, 25);
+});
+
+test('pdfRenderParams lite：可降到約 108 dpi／0.68，好讓長合訂本靠近 3MB', () => {
+  const short = pdfRenderParams(3, { mode: 'lite' });
+  const long = pdfRenderParams(40, { mode: 'lite' });
+  assert.equal(short.mode, 'lite');
+  assert.ok(short.dpi <= PDF_LITE_MAX_DPI && short.dpi >= PDF_LITE_MIN_DPI);
+  assert.ok(short.quality <= PDF_LITE_MAX_QUALITY && short.quality >= PDF_LITE_MIN_QUALITY);
+  assert.equal(long.dpi, PDF_LITE_MIN_DPI);
+  assert.equal(long.quality, PDF_LITE_MIN_QUALITY);
+  const squeezed = pdfRenderParams(40, { mode: 'lite', sampleBytes: 400 * 1024, sampleDpi: 120, sampleQuality: 0.75, targetBytes: PDF_TARGET_BYTES });
+  assert.ok(squeezed.dpi >= PDF_LITE_MIN_DPI && squeezed.dpi <= PDF_LITE_MAX_DPI);
+  assert.ok(squeezed.quality >= PDF_LITE_MIN_QUALITY && squeezed.quality <= PDF_LITE_MAX_QUALITY);
 });

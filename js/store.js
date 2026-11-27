@@ -26,6 +26,7 @@ const DEFAULTS = {
   bookMark: '《》',                // 《》 | none
   wording: true,
   matchThreshold: 70,
+  pdfMode: 'sharp',              // sharp（清晰預設）| lite（輕量約 3MB）
   keepReadingLine: true,
   vocabExtra: '',
   colors: { outline: '#000000', verse: VERSE_COLOR, transcript: '#1F3A68' },
@@ -131,4 +132,5 @@ export const blobs = {
   put(key, blob) { return tx('blobs', 'readwrite', s => s.put(blob, key)); },
   get(key) { return tx('blobs', 'readonly', s => s.get(key)); },
   remove(key) { return tx('blobs', 'readwrite', s => s.delete(key)); },
+  keys() { return tx('blobs', 'readonly', s => s.getAllKeys()); },
 };

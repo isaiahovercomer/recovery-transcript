@@ -5,6 +5,7 @@ import { blocksToHtml, blocksToText } from './doc.js';
 import { mountOutlineNav } from './outline-nav.js';
 import { exportBasename, withExt } from './filenames.js';
 import { exportPdf } from './export.js';
+import { hideEmptyMinuteMeta } from './minute-meta.js';
 
 const HEX = /^#[0-9a-fA-F]{3,8}$/;
 const RGBA = /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(?:,\s*(?:0|1|0?\.\d+))?\s*\)$/;
@@ -46,6 +47,7 @@ export function showDate(s) {
   const [y, m, d] = s.split('-');
   return `${y}年${Number(m)}月${Number(d)}日`;
 }
+
 export function pageHref(id) {
   return 'page.html?id=' + encodeURIComponent(id);
 }
@@ -109,7 +111,7 @@ export async function viewPublicRead(el, id, { standalone = false } = {}) {
       h('div.notice.warn', null, e.status === 404 ? '找不到這篇公開頁面，或是已經下架。' : e.message));
     return;
   }
-  const blocks = safeBlocks(page.blocks);
+  const blocks = hideEmptyMinuteMeta(safeBlocks(page.blocks));
   const link = new URL(pageHref(page.id), location.href).href;
   document.title = (page.title || '公開頁面') + '｜主恢復信息逐字稿與會議記錄';
   const article = h('article.reader-article.doc');
@@ -124,7 +126,7 @@ export async function viewPublicRead(el, id, { standalone = false } = {}) {
       h('h1.reader-title', null, page.title || '未命名')),
     h('div.reader-tools.xbar', null,
       h('div.xgrp.xgrp-file', null,
-        h('button.xbtn.xbtn-file', { type: 'button', onclick: () => { downloadText(page, blocks); toast('已產生文字檔，開始下載'); } }, '下載文字'),
+        h('button.xbtn.xbtn-file', { type: 'button', onclick: () => { downloadText(page, blocks); toast('已產生 TXT，開始下載'); } }, 'TXT'),
         h('button.xbtn.xbtn-file', { type: 'button', onclick: async ev => {
           const btn = ev.currentTarget;
           btn.disabled = true;
@@ -135,7 +137,7 @@ export async function viewPublicRead(el, id, { standalone = false } = {}) {
         h('button.xbtn.xbtn-file', { type: 'button', onclick: () => { toast('即將開啟列印預覽（連接印表機時使用）'); setTimeout(() => window.print(), 80); } }, '列印')),
       h('div.xgrp.xgrp-send', null,
         h('button.xbtn.xbtn-send', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(link); toast('已複製連結'); } catch { toast('無法複製，請自行選取連結', 'err'); } } }, '複製連結'),
-        h('a.xbtn.xbtn-send', { href: link, target: '_blank', rel: 'noopener' }, '分享頁'))),
+        h('a.xbtn.xbtn-send', { href: link, target: '_blank', rel: 'noopener' }, standalone ? '在新分頁開啟' : '開啟公開閱讀頁'))),
     article,
   ];
   if (photos.length) nodes.push(h('section.reader-photos', null, h('h2.sec', null, '聚會照片'), h('div.gallery', null, photos)));

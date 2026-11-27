@@ -61,7 +61,7 @@ export async function publishBlocks(blocks, _name, opts = {}) {
   const show = h('input', { type: 'checkbox' });
   const kind = opts.kind || (p.type === 'meeting' ? 'minutes' : 'transcript');
   const ok = await modal('發佈為網頁', h('div', null,
-    h('p', null, '把目前這份內容發佈成免登入就能閱讀的網頁，並出現在「公開信息與記錄」。同一場聚會再發佈會更新同一頁。'),
+    h('p', null, '發佈後免登入即可公開閱讀，並出現在「公開信息與記錄」。同一場聚會再發佈會更新同一頁。'),
     h('p', null, '標題：', p.name || '未命名聚會'),
     h('p', null, '類別：', kind === 'minutes' ? '會議記錄' : '聚會信息逐字稿'),
     photos.length ? h('label.tog', null, show, ' 一併顯示已上傳的照片（不含錄音）') : h('p.hint', null, '這場聚會還沒有可公開的照片。錄音不會出現在免登入頁面。')),
@@ -88,7 +88,7 @@ export async function publishBlocks(blocks, _name, opts = {}) {
   try {
     const input = h('input.inp', { value: link, readOnly: true });
     await modal('已發佈', h('div', null,
-      h('p', null, '這頁不需要登入就能閱讀，可以把連結分享出去。'),
+      h('p', null, '已發佈為公開閱讀頁。免登入即可公開閱讀，可以把連結分享出去。'),
       input,
       h('div.row.wrap', null,
         h('button.btn', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(link); toast('已複製連結'); } catch { toast('無法複製', 'err'); } } }, '複製連結'),

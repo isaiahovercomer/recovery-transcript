@@ -9,6 +9,7 @@ import { CORPUS_TERMS } from './vocab.js';
 import { analyzeAudio, detectSilences, chooseCuts, chunkBounds, dedupeHead, DEFAULT_CHUNK_MIN } from './dsp.js';
 import { filterAsrGlossary, detectTranscriptAnomaly, sanitizeTranscript, auditRawChunks } from './transcript-guard.js';
 import { dfnRun, dfnSupported } from './dfn.js';
+import { trimGlossary, glossaryLang } from './glossary-trim.js';
 import { coreClean, coreCorrect, corePara, applyCorrections, setStage, finishRaw } from './stages-core.js';
 import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, parseRefs, findHymn,
   splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny, cleanupVerseArtifacts } from './text.js';
@@ -258,7 +259,7 @@ function glossaryList(p, n = 400) {
   for (const t of [...splitWords(s.vocabExtra), ...splitWords(s.sharedVocab), ...inOutline, ...builtIn]) {
     if (!seen.has(t)) { seen.add(t); out.push(t); if (out.length >= n) break; }
   }
-  return out;
+  return trimGlossary(out, { maxItems: n, lang: glossaryLang(p) });
 }
 /** 給語音辨識用的詞彙：去掉「阿們」等短語，避免誘發重複幻覺 */
 export function asrGlossary(p, n = 400) {

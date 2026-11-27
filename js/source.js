@@ -11,7 +11,7 @@ import { extractPdfText, renderThinPages } from './pdftext.js';
 import { needsAiSplit, splitByStarts, splitMessages } from './split.js';
 import { applyShareMode } from './collab.js';
 
-export function urlField({ placeholder, onSubmit }) {
+export function urlField({ placeholder, onSubmit, hint } = {}) {
   const input = h('input.inp', { type: 'url', placeholder: placeholder || 'https://…', inputmode: 'url', autocomplete: 'off' });
   const btn = h('button.btn', { type: 'button', onclick: () => go() }, '從網址載入');
   // 按下去立刻變成「正在載入網址…」並鎖住（也不能再改網址），載入完或失敗都會還原
@@ -27,7 +27,7 @@ export function urlField({ placeholder, onSubmit }) {
   return h('div.urlbox', null,
     h('label.fld', null, h('span', null, '網頁連結'), input),
     h('div.row.wrap', null, btn),
-    h('small.hint', null, '可貼 YouTube（watch、youtu.be、live、shorts）、PDF、文字檔或網頁網址。由後端抓取公開網址，不接受內網或本機位址。'));
+    h('small.hint', null, hint || '可貼 YouTube（watch、youtu.be、live、shorts）、PDF、文字檔或網頁網址。由後端抓取公開網址，不接受內網或本機位址。'));
 }
 
 export function looksLikeOutline(text) {

@@ -12,23 +12,45 @@ export const PAPER_PT = {
 };
 const TEXT_START = { 1: 2.3, 2: 3, 3: 4, 4: 5, 5: 6 };
 const LABEL_W = { 1: 2.3, 2: 2, 3: 2, 4: 2, 5: 2 };
-/** 以文字清晰為先：固定在 144–150 dpi、JPEG 0.80–0.82，避免繁中邊緣發糊。 */
+/** 以文字清晰為先：預設固定在 144–150 dpi、JPEG 0.80–0.82，避免繁中邊緣發糊。 */
 export const PDF_TARGET_BYTES = 3 * 1024 * 1024;
 export const PDF_MIN_DPI = 144;
 export const PDF_MAX_DPI = 150;
 export const PDF_MIN_QUALITY = 0.80;
 export const PDF_MAX_QUALITY = 0.82;
+/** 輕量模式：給長合訂本傳 LINE 用，可降到約 3MB（字稍軟）。 */
+export const PDF_LITE_MIN_DPI = 108;
+export const PDF_LITE_MAX_DPI = 120;
+export const PDF_LITE_MIN_QUALITY = 0.68;
+export const PDF_LITE_MAX_QUALITY = 0.75;
+export const PDF_LITE_PAGE_HINT = 25;
+
+export function resolvePdfMode(mode) {
+  return mode === 'lite' ? 'lite' : 'sharp';
+}
 
 /**
- * 依頁數決定渲染 DPI 與 JPEG quality，全程維持清晰下限，不再為縮小檔案而降到模糊。
+ * 依頁數與模式決定渲染 DPI 與 JPEG quality。
+ * sharp（預設）：全程維持清晰下限。lite：可靠近約 3MB 目標下修。
  */
 export function pdfRenderParams(pageCount, opts = {}) {
   const n = Math.max(1, Math.round(Number(pageCount) || 1));
   const target = opts.targetBytes || PDF_TARGET_BYTES;
-  let dpi, quality;
-  if (n <= 6) { dpi = 150; quality = 0.82; }
-  else if (n <= 12) { dpi = 148; quality = 0.81; }
-  else { dpi = 144; quality = 0.80; }
+  const mode = resolvePdfMode(opts.mode);
+  let dpi, quality, minDpi, maxDpi, minQ, maxQ;
+  if (mode === 'lite') {
+    minDpi = PDF_LITE_MIN_DPI; maxDpi = PDF_LITE_MAX_DPI;
+    minQ = PDF_LITE_MIN_QUALITY; maxQ = PDF_LITE_MAX_QUALITY;
+    if (n <= 6) { dpi = 120; quality = 0.75; }
+    else if (n <= 12) { dpi = 114; quality = 0.72; }
+    else { dpi = 108; quality = 0.68; }
+  } else {
+    minDpi = PDF_MIN_DPI; maxDpi = PDF_MAX_DPI;
+    minQ = PDF_MIN_QUALITY; maxQ = PDF_MAX_QUALITY;
+    if (n <= 6) { dpi = 150; quality = 0.82; }
+    else if (n <= 12) { dpi = 148; quality = 0.81; }
+    else { dpi = 144; quality = 0.80; }
+  }
 
   const sampleBytes = opts.sampleBytes | 0;
   const sampleDpi = Number(opts.sampleDpi) || 0;
@@ -38,14 +60,14 @@ export function pdfRenderParams(pageCount, opts = {}) {
     const budget = (target * 0.92) / n;
     dpi = Math.min(dpi, sampleDpi);
     quality = Math.min(quality, sampleQuality);
-    while (pred(dpi, quality) > budget && (dpi > PDF_MIN_DPI || quality > PDF_MIN_QUALITY)) {
-      if (quality > PDF_MIN_QUALITY + 0.01) quality = Math.max(PDF_MIN_QUALITY, Math.round((quality - 0.03) * 100) / 100);
-      else dpi = Math.max(PDF_MIN_DPI, dpi - 4);
+    while (pred(dpi, quality) > budget && (dpi > minDpi || quality > minQ)) {
+      if (quality > minQ + 0.01) quality = Math.max(minQ, Math.round((quality - 0.03) * 100) / 100);
+      else dpi = Math.max(minDpi, dpi - 4);
     }
   }
-  dpi = Math.max(PDF_MIN_DPI, Math.min(PDF_MAX_DPI, Math.round(dpi)));
-  quality = Math.max(PDF_MIN_QUALITY, Math.min(PDF_MAX_QUALITY, Math.round(quality * 100) / 100));
-  return { dpi, quality, scale: dpi / 72 };
+  dpi = Math.max(minDpi, Math.min(maxDpi, Math.round(dpi)));
+  quality = Math.max(minQ, Math.min(maxQ, Math.round(quality * 100) / 100));
+  return { dpi, quality, scale: dpi / 72, mode };
 }
 
 function margins(narrow) {
@@ -474,7 +496,8 @@ export async function createPdfBlob(blocks, opts = {}, onProgress) {
   };
   const laid = layoutDocument(blocks, { ...opts, measure });
   const total = laid.pages.length;
-  let params = pdfRenderParams(total);
+  const pdfMode = resolvePdfMode(opts.pdfMode || opts.mode);
+  let params = pdfRenderParams(total, { mode: pdfMode });
   let scale = params.scale;
   let cw = Math.max(1, Math.round(laid.paper.w * scale));
   let ch = Math.max(1, Math.round(laid.paper.h * scale));
@@ -568,7 +591,7 @@ export async function createPdfBlob(blocks, opts = {}, onProgress) {
     // 第一頁編碼後依實測大小微調，讓長文靠近約 3MB 目標
     if (i === 0 && total > 1 && !probed) {
       probed = true;
-      const adjusted = pdfRenderParams(total, { sampleBytes: jpeg.byteLength, sampleDpi: params.dpi, sampleQuality: params.quality });
+      const adjusted = pdfRenderParams(total, { mode: pdfMode, sampleBytes: jpeg.byteLength, sampleDpi: params.dpi, sampleQuality: params.quality });
       if (adjusted.dpi !== params.dpi || adjusted.quality !== params.quality) {
         if (adjusted.dpi !== params.dpi) resizeCanvas(adjusted);
         else params = adjusted;

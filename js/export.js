@@ -159,6 +159,7 @@ export async function exportPdf(blocks, name, opts = {}) {
   try {
     const blob = await createPdfBlob(suppliedBlocks(blocks), {
       paper: s.paper, narrow: !!opts.narrow, fontBody: s.fontBody, title: name,
+      pdfMode: opts.pdfMode || s.pdfMode || 'sharp',
     }, onProgress);
     await downloadOrShare(blob, filename, { mime: 'application/pdf', toastMsg: `已產生 PDF：${filename}` });
     return true;
@@ -242,7 +243,7 @@ export function exportBar(getBlocks, getName, opts = {}) {
   const items = exportActions(getBlocks, getName, opts);
   if (opts.compact) {
     const box = document.createElement('div'); box.className = 'xmenu';
-    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn xmenu-btn'; btn.textContent = '匯出 ▾';
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn xmenu-btn'; btn.textContent = opts.compactLabel || '匯出 ▾';
     const list = document.createElement('div'); list.className = 'xmenu-list';
     const close = () => { box.classList.remove('open'); document.removeEventListener('click', onDoc); };
     const onDoc = ev => { if (!box.contains(ev.target)) close(); };
@@ -275,6 +276,12 @@ export function exportBar(getBlocks, getName, opts = {}) {
       grp.appendChild(b);
     }
     bar.appendChild(grp);
+  }
+  if (opts.pubStatus) {
+    const note = document.createElement('span');
+    note.className = 'pub-status';
+    note.textContent = opts.pubStatus;
+    bar.appendChild(note);
   }
   return bar;
 }

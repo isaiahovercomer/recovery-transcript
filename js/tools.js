@@ -130,7 +130,8 @@ export function viewTools(main) {
 
   main.replaceChildren(
     h('h1.pagetitle', null, '錄音降噪（只處理錄音）'),
-    h('p.lead', null, '選好檔案就自動處理：先擷取約 60 秒判斷噪音和人聲大小，再決定降噪強度、加強說話頻段、把音量拉平，最後壓成小檔。檔案只在這台裝置處理，不會上傳。'),
+    h('p.lead', null, '只作單純降噪壓檔用；要轉逐字稿請直接回「聚會」第 1 步一次完成，不必重複跑兩次。'),
+    h('p.hint', null, '選好檔案就自動處理：先擷取約 60 秒判斷噪音和人聲大小，再決定降噪強度、加強說話頻段、把音量拉平，最後壓成小檔。檔案只在這台裝置處理，不會上傳。'),
     h('div.card', null,
       h('div.drop.big', { onclick: () => pick.click() }, h('b', null, '🎧 一鍵處理錄音'), h('span', null, '選擇錄音或影片檔（mp3、m4a、wav、mp4…）'), pick),
       info, judge, prog,
