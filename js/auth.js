@@ -4,9 +4,20 @@ import { settings } from './store.js';
 export const API = 'https://recovery-transcript-api.isaiah-overcomer.workers.dev';
 const SKEY = 'rt.session';
 
+// 登入憑證存兩處（localStorage＋cookie，60 天）：有些瀏覽器關掉會清其中一處，另一處還在就不用重新登入
+const CPATH = location.pathname.replace(/[^/]*$/, '') || '/';
+function readCookie() { const m = document.cookie.match(new RegExp('(?:^|; )' + SKEY.replace('.', '\\.') + '=([^;]*)')); return m ? decodeURIComponent(m[1]) : ''; }
+function writeCookie(t) {
+  try { document.cookie = `${SKEY}=${t ? encodeURIComponent(t) : ''}; path=${CPATH}; max-age=${t ? 60 * 86400 : 0}; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`; } catch {}
+}
 export const session = {
-  get() { try { return localStorage.getItem(SKEY) || ''; } catch { return ''; } },
-  set(t) { try { t ? localStorage.setItem(SKEY, t) : localStorage.removeItem(SKEY); } catch {} },
+  get() {
+    let t = '';
+    try { t = localStorage.getItem(SKEY) || ''; } catch {}
+    if (!t) { t = readCookie(); if (t) try { localStorage.setItem(SKEY, t); } catch {} }
+    return t;
+  },
+  set(t) { try { t ? localStorage.setItem(SKEY, t) : localStorage.removeItem(SKEY); } catch {} writeCookie(t); },
 };
 export const authHeader = () => { const t = session.get(); return t ? { Authorization: 'Bearer ' + t } : {}; };
 
@@ -100,9 +111,23 @@ export async function lineLogin({ link = false } = {}) {
   if (!L.isLoggedIn()) { L.login({ redirectUri: location.origin + location.pathname }); return null; } // 會離開頁面，回來後由 resumeLineLogin 接續
   return finishLine(L, link);
 }
+const RKEY = 'rt.line.refresh';
 async function finishLine(L, link) {
   const token = L.getIDToken();
   if (!token) throw new Error('LINE 沒有回傳身分（請確認 LIFF 有 openid 權限）');
+  // LINE 給的身分憑證約 1 小時就過期，舊的會被後端拒絕：過期就重新向 LINE 拿一次（不用再按）
+  let exp = 0; try { exp = (L.getDecodedIDToken() || {}).exp || 0; } catch {}
+  if (exp && exp * 1000 < Date.now() + 60000) {
+    let last = 0; try { last = +sessionStorage.getItem(RKEY) || 0; } catch {}
+    if (Date.now() - last > 120000) {
+      try { sessionStorage.setItem(RKEY, String(Date.now())); sessionStorage.setItem(LKEY, JSON.stringify({ link, back: location.hash || '#/' })); } catch {}
+      try { L.logout(); } catch {}
+      L.login({ redirectUri: location.origin + location.pathname });
+      return null; // 會離開頁面，回來後由 resumeLineLogin 接續
+    }
+    throw new Error('LINE 登入逾時，請關掉這個頁面再從 LINE 打開一次');
+  }
+  try { sessionStorage.removeItem(RKEY); } catch {}
   try { sessionStorage.removeItem(LKEY); } catch {}
   return exchange('line', token, link);
 }

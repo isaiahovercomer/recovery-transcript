@@ -138,8 +138,11 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
       p.blobKeys.push(key);
       chunks.push({ i, start: b.start, dur: (b.end || duration) - b.start, overlap: b.overlap, blobKey: key, file: null });
     }
+    // 壓縮後的整檔也留一份：公開協作分享錄音時傳這個（2 小時約 20MB），不傳幾百 MB 的原檔
+    let procKey = null;
+    try { const all = await ff.readFile('/proc.ogg'); procKey = `${p.id}:proc`; await blobs.put(procKey, new Blob([all.buffer], { type: 'audio/ogg' })); p.blobKeys.push(procKey); } catch { procKey = null; }
     try { await ff.deleteFile('/proc.ogg'); } catch {}
-    p.audio = { name: file.name, size: file.size, duration, mode: 'chunks', chunks, note,
+    p.audio = { name: file.name, size: file.size, duration, mode: 'chunks', chunks, note, procKey,
       cutInfo: cuts.map(c => c.overlap ? `${fmtTime(c.at)} 硬切（前後重疊 3 秒）` : `${fmtTime(c.at)} 停頓 ${c.pause.toFixed(1)} 秒處`) };
   } else {
     // 不壓縮：整檔上傳一次，之後依時間區段聽寫（僅適用 Gemini 聽寫引擎）

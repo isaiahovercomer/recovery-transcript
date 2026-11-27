@@ -12,7 +12,7 @@ const deps = { getKey: async () => 'k', record: async (_e, u, r) => used.push({ 
 function envOf() {
   const env = { DB: d1(new DatabaseSync(':memory:')) };
   const Runner = makeJobRunner(deps); const objs = new Map();
-  env.JOBS = { idFromName: n => n, get: id => {
+  env.JOBS = { idFromName: n => n, get: (id, opts) => { env.hints = (env.hints || []).concat(opts && opts.locationHint);
     if (!objs.has(id)) { const store = new Map(); objs.set(id, new Runner({ storage: { put: async (k, v) => store.set(k, v), get: async k => store.get(k), setAlarm: async t => { env.alarms.push({ id, t }); } } }, env)); }
     const o = objs.get(id); return { fetch: (u, init) => o.fetch(new Request(u, init)), alarm: () => o.alarm() };
   } };

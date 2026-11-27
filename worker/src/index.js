@@ -10,7 +10,7 @@ import { handleIngest } from './ingest.js';
 import { handleJobs, sweepJobs, makeJobRunner } from './jobs.js';
 import { notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.5.0';
+export const VERSION = '1.5.2';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -92,8 +92,14 @@ const isAdminEmail = (env, email) => !!email && (env.ADMIN_EMAILS || '').toLower
 async function sessionUser(env, req) {
   const m = (req.headers.get('Authorization') || '').match(/^Bearer\s+(\S+)/);
   if (!m) return null;
-  const row = await env.DB.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?').bind(m[1], now()).first();
-  return row || null;
+  const row = await env.DB.prepare('SELECT u.*, s.expires_at AS s_exp FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?').bind(m[1], now()).first();
+  if (!row) return null;
+  // 有在用就自動延長：剩不到 45 天時延回 60 天（60 天內用過一次就不用重新登入）
+  if (row.s_exp - now() < 45 * 864e5) {
+    try { await env.DB.prepare('UPDATE sessions SET expires_at = ? WHERE token = ?').bind(now() + SESSION_DAYS * 864e5, m[1]).run(); } catch {}
+  }
+  delete row.s_exp;
+  return row;
 }
 async function identitiesOf(env, uid) {
   const { results } = await env.DB.prepare('SELECT provider, email, name, picture FROM identities WHERE user_id = ? ORDER BY created_at').bind(uid).all();

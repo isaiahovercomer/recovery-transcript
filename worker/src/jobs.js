@@ -26,8 +26,10 @@ async function ensure(env) {
 }
 
 /** 叫醒這個工作的 Durable Object，讓它在背景執行 */
+// 固定放在美國西部的機房：Gemini 不服務香港等地區，背景工作若被放在離台灣近的香港機房會被拒絕
+// （「User location is not supported」）。名稱加上 @wnam，舊的（可能在香港）就不再使用
 async function kick(env, id, delay = 0) {
-  const stub = env.JOBS.get(env.JOBS.idFromName(id));
+  const stub = env.JOBS.get(env.JOBS.idFromName(id + '@wnam'), { locationHint: 'wnam' });
   await stub.fetch('https://job/start', { method: 'POST', body: JSON.stringify({ id, delay }) });
 }
 
@@ -105,7 +107,8 @@ export async function runJob(env, id, deps) {
   if (!r.ok) {
     const msg = (d.error && d.error.message) || text.slice(0, 300);
     const expired = /file.*(not exist|not found|expired|permission)/i.test(msg);
-    return fail(expired ? '上傳的檔案已過期（超過 48 小時），請重新上傳。' : `Gemini ${r.status}：${msg.slice(0, 300)}`, !expired && (r.status === 429 || r.status >= 500));
+    const region = /location is not supported/i.test(msg);
+    return fail(expired ? '上傳的檔案已過期（超過 48 小時），請重新上傳。' : region ? '伺服器所在地區被 Gemini 拒絕，請按「重新辨識」（已改到美國機房）' : `Gemini ${r.status}：${msg.slice(0, 300)}`, region || (!expired && (r.status === 429 || r.status >= 500)));
   }
   const u = d.usageMetadata || {};
   try {

@@ -256,9 +256,13 @@ function photoCard(p) {
     let n = 0;
     for (const f of files) {
       status.textContent = `處理照片 ${++n}/${files.length}…`;
-      try { await addPhoto(p, f); }
+      let ent;
+      try { ent = await addPhoto(p, f); }
       catch (e) { toast(e.message, 'err'); continue; }
-      if (shared) uploadMeetingFile(p.serverId, f, 'photo').catch(e => toast('分享照片失敗：' + e.message, 'err'));
+      if (shared) { // 分享縮小後的版本（約 300KB），不傳幾 MB 的原圖
+        const b = await blobs.get(ent.key);
+        uploadMeetingFile(p.serverId, b ? new File([b], ent.name + '.jpg', { type: 'image/jpeg' }) : f, 'photo').catch(e => toast('分享照片失敗：' + e.message, 'err'));
+      }
     }
     status.textContent = '';
     await save(); await refreshCache(); render();
@@ -587,9 +591,11 @@ function tabAudio(body, mode = 'audio') {
   };
   showInfo();
   async function pick(file) {
-    if (!file || !await canRun({ ai: false })) return;
+    if (!file) return;
+    if (window.__picking) { toast('這段錄音正在處理中，請稍候'); return; }
+    if (!await canRun({ ai: false })) return;
     if (p.audio && Object.keys(p.stages).length && !await confirmBox('換一個音檔？', '換音檔會清除這場聚會目前的逐字稿結果。', '換')) return;
-    const pr = progress(prog); await busyStart();
+    const pr = progress(prog); await busyStart(); window.__picking = true;
     try {
       const cleaned = window.__pendingCleaned; window.__pendingCleaned = false;
       try {
@@ -609,7 +615,10 @@ function tabAudio(body, mode = 'audio') {
       // 公開協作的聚會：原始錄音同時分享給一起配搭的人（從共享區拿來的就不重複上傳）
       if (p.serverId && p.collab && !extra) {
         toast('正在把錄音分享給一起配搭的人…');
-        uploadMeetingFile(p.serverId, file, 'audio').then(() => toast('錄音已分享給一起配搭的人')).catch(e => toast('分享錄音失敗：' + e.message, 'err'));
+        // 傳壓縮後的版本（小很多，省流量）；沒有壓縮版才傳原檔
+        const pb = p.audio.procKey ? await blobs.get(p.audio.procKey) : null;
+        const shareFile = pb ? new File([pb], file.name.replace(/\.[^.]+$/, '') + '（壓縮）.ogg', { type: 'audio/ogg' }) : file;
+        uploadMeetingFile(p.serverId, shareFile, 'audio').then(() => toast('錄音已分享給一起配搭的人')).catch(e => toast('分享錄音失敗：' + e.message, 'err'));
       }
       pr.done(`完成：${p.audio.chunks.length} 段。接著自動上傳、交給 AI 辨識…`); showInfo();
       // 處理完自動進到第 2 步，上傳並交給後端辨識（之後可以離開畫面）
@@ -618,7 +627,7 @@ function tabAudio(body, mode = 'audio') {
     } catch (e) {
       console.error(e);
       pr.fail('處理失敗：' + errText(e) + '（可以按「處理這段錄音」再試一次）');
-    } finally { busyEnd(); input.value = ''; }
+    } finally { busyEnd(); input.value = ''; window.__picking = false; }
   }
 
   const stagesBox = h('div.stages'); const viewer = h('div');
