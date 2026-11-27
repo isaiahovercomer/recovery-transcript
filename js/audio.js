@@ -10,7 +10,7 @@ import { analyzeAudio, detectSilences, chooseCuts, dedupeHead } from './dsp.js';
 import { dfnRun, dfnSupported } from './dfn.js';
 import { coreClean, coreCorrect, corePara, applyCorrections, setStage, finishRaw } from './stages-core.js';
 import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, parseRefs, findHymn,
-  splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny } from './text.js';
+  splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny, cleanupVerseArtifacts } from './text.js';
 
 export const STAGES = [
   { id: 'raw', name: '逐字辨識', desc: '語音轉文字（原樣保留）' },
@@ -555,7 +555,7 @@ function findLoose(text, frag) {
 /* ---------- 翻譯（經文段落直接換成另一語言的恢復本） ---------- */
 export async function translateChunk(p, i, dir, { onProvider, signal } = {}) {
   const s = settings.get();
-  const src = (latestText(p, i) || '').trim();
+  const src = cleanupVerseArtifacts((latestText(p, i) || '').trim());
   if (!src) throw new Error('這一段沒有可以翻譯的逐字稿');
   const gl = dir === 'zh2en'
     ? '神聖的經綸＝the divine economy；神聖的分賜＝the divine dispensing；召會＝the church；基督的身體＝the Body of Christ；那靈＝the Spirit；賜生命的靈＝the life-giving Spirit；調和的靈＝the mingled spirit；生機的救恩＝organic salvation；變化＝transformation；新耶路撒冷＝the New Jerusalem；神人＝God-man；職事＝the ministry；恢復本＝the Recovery Version；生命讀經＝Life-study'
@@ -580,9 +580,10 @@ export async function translateChunk(p, i, dir, { onProvider, signal } = {}) {
     }
     if (parts.length) outBlocks[k] = '~ ' + parts.join(dir === 'zh2en' ? ' ' : '');
   }
-  let out = outBlocks.join('\n\n').trim();
+  let out = cleanupVerseArtifacts(outBlocks.join('\n\n').trim());
   if (dir === 'en2zh') out = normalizeChinese(out, { wording: s.wording }).trim();
   out = out.replace(/^> (.*)$/gm, (m, t) => `> ${t}${dir === 'zh2en' ? ' [published English text to be verified]' : '（已出版中文原文待核對）'}`).trim();
+  out = cleanupVerseArtifacts(out);
   if (!out) throw new Error('翻譯結果是空白的，請再試一次');
   p.translation = p.translation || { dir, chunks: [] };
   p.translation.dir = dir; p.translation.chunks[i] = out;

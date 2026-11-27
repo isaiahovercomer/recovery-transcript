@@ -1,6 +1,23 @@
-# 交接報告（2026-11-27，前台 0.22.3／後端 1.7.0）
+# 交接報告（2026-11-27，前台 0.22.4／後端 1.7.0）
 
-**前台 v0.22.3、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/`，後端版本不動）；GitHub Pages 由 `main` 自動發佈。
+**前台 v0.22.4、後端 Cloudflare Worker 1.7.0**。這一版改了前後台共用的 `js/stages-core.js`、`js/text.js`、`js/prompts.js`（前台校正與翻譯立刻生效；後端自動處理要等下次部署 Worker 才會帶上同一份修正）。GitHub Pages 由 `main` 自動發佈。0.22.3 已上線，這次經文修正必須升到 0.22.4，否則 Service Worker 快取不會更新。
+
+## 0.22.4 這一版改了甚麼（前台，共用校正邏輯）
+
+修好「英文逐字稿被插入中文經文、同一節重複兩次並留下孤立引號，翻譯後還帶著重複」。
+
+**根因：**
+1. `coreCorrect` 一律把宣讀的經文換成 **中文** 恢復本（`~ ${v.zh}（${formatRefZh(ref)}）`），不管逐字稿是中文還是英文。語料其實有英文恢復本（`getVerses` 的 `en`）。
+2. 同一節可能被插兩次：偵測把「Isaiah 54:5, it says」和後面念出的經文內文都當成 spoken；LLM 校正原則也曾要求「改成恢復本原文」，程式又再插一次。`applyCorrections` 用 `split/join` 各自替換，兩側引號沒被納入 `from`，就留下孤立的 `"`。
+3. 翻譯只是依樣把已重複的 `~` 段換成另一語言恢復本，沒有去重，所以中文譯文也重複。
+
+**修法：**
+- 依講者正文的中英比例判斷語言；英文信息插入英文恢復本（`Isa. 54:5`），中文信息插入中文恢復本。沒有該語言正文就 **不要** 改用另一種語言硬插，維持講者念的原文。
+- 同一處經文只插一次；只提到出處、沒念內文的不換；靠近的 spoken 片段與兩側引號合成一段再替換。
+- 模型校正清單不再整段改寫經文（交給程式）；若英文稿的 edits 出現大段中文會被丟掉。
+- `cleanupVerseArtifacts` 合併連續重複的經文段並清掉孤立引號，校正套用後與翻譯進／出都跑一次。已產生的英文稿若要從根改正文語言，請 **重做「用字與語料校正」**（從去贅字／原文重跑，不是只看譯文）。只再按「開始翻譯」也能去掉譯文裏的重複段。
+
+新增測試 `worker/test/verses.test.mjs`（8 項）。
 
 ## 0.22.3 這一版改了甚麼（前台）
 
@@ -19,9 +36,9 @@
 | 項目 | 狀態 |
 |---|---|
 | 程式 | GitHub `isaiahovercomer/recovery-transcript`，分支 `main` |
-| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.3** |
-| 後端 | https://recovery-transcript-api.isaiah-overcomer.workers.dev/health 回 `"version":"1.7.0"`（已部署，不用再部署） |
-| 後端測試 | `cd worker && npm ci && npm test` → 23 項全過 |
+| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.4** |
+| 後端 | https://recovery-transcript-api.isaiah-overcomer.workers.dev/health 回 `"version":"1.7.0"`。這次沒改 `worker/src`，後端版本不變；但自動處理用的 `js/stages-core.js` 已修正，**下次部署 Worker 才會套用到後端管線**。前台手動重做校正不必等後端。 |
+| 後端測試 | `cd worker && npm ci && npm test` → 31 項全過 |
 | 部署憑證 | 要再部署後端時才需要 Cloudflare API Token。**Token 不在這個 repo 裏，向使用者索取，只放在環境變數，不要寫進任何檔案或 commit。** |
 
 ## 0.22.1 這一版改了甚麼（前台）

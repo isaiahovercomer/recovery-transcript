@@ -120,6 +120,105 @@ export function formatRefEn({ osis, ch, from, to }) {
   const b = BY_OSIS[osis]; if (!b) return '';
   return `${b.en} ${b.ch === 1 ? '' : ch + ':'}${from}${to && to !== from ? '-' + to : ''}`;
 }
+
+/** 依漢字與拉丁字母比例判斷主要語言（略過 ~／> 經文、引文行，避免已插入的經文干擾判斷） */
+export function textLang(text) {
+  const s = String(text || '').replace(/^[>~][^\n]*/gm, '');
+  const han = (s.match(/[\u4e00-\u9fff\u3400-\u4dbf]/g) || []).length;
+  const latin = (s.match(/[A-Za-z]/g) || []).length;
+  if (latin > han) return 'en';
+  if (han > latin) return 'zh';
+  return latin > 0 ? 'en' : 'zh';
+}
+
+/** 組成「~ 恢復本經文（出處）」一行；英文稿用英文恢復本，沒有該語言正文就回空字串（不要改用另一種語言硬插） */
+export function formatVerseLine(ref, { zh = '', en = '' } = {}, lang = 'zh') {
+  if (lang === 'en') {
+    const body = String(en || '').trim();
+    if (!body) return '';
+    return `~ ${body} (${formatRefEn(ref)})`;
+  }
+  const body = String(zh || '').trim();
+  if (!body) return '';
+  return `~ ${body}（${formatRefZh(ref)}）`;
+}
+
+/** 講者只提到出處、沒有念出經文內文時，不應整段換成恢復本 */
+export function isCitationSpoken(spoken) {
+  const s = String(spoken || '').replace(/\s+/g, ' ').trim()
+    .replace(/^["“”'‘’「」『』]+|["“”'‘’「」『』]+$/g, '').trim();
+  if (s.length < 8) return true;
+  if (s.length > 56) return false;
+  if (/^(?:(?:in|from|see|cf\.?|consider)\s+(?:a\s+verse\s+like\s+)?)?[A-Za-z][A-Za-z0-9. ]+\d+\s*[:：.]\s*\d+(?:\s*[-–—~～]\s*\d+)?(?:\s*[,，]?\s*it\s+says)?[,.，。]?$/i.test(s)) return true;
+  if (/^(?:在)?[\u4e00-\u9fff]{1,10}(?:第)?[零〇一二三四五六七八九十百\d]+(?:章)?[零〇一二三四五六七八九十百\d]+(?:[～~\-至到]*[零〇一二三四五六七八九十百\d]+)?(?:節)?(?:這樣的經文)?(?:[裏里])?(?:說|講)?[：:，,。]?$/.test(s)) return true;
+  return false;
+}
+
+function verseCore(s) {
+  return String(s || '')
+    .replace(/^~\s*/, '')
+    .replace(/[「」『』"“”'‘’]/g, '')
+    .replace(/\s+/g, '')
+    .trim();
+}
+
+/** 合併連續重複的經文段，並清掉夾在中間的孤立引號 */
+export function cleanupVerseArtifacts(text) {
+  if (!text) return text;
+  let t = String(text).replace(/\r\n/g, '\n');
+
+  // 『經文』／「經文」（可跨行）後面又緊跟同一段時，只留前面帶引號的那一次
+  t = t.replace(/([『「])[ \t]*\n?([^『「』」\n]{20,})\n?[ \t]*([』」])[ \t]*\n+(?:~[ \t]*)?\2[ \t]*(?=\n|$)/g, '$1\n$2\n$3');
+
+  const isQuoteOnly = s => /^[ \t]*["“”'‘’「」『』]+[ \t]*$/.test(s);
+  const isClosingCjk = s => /^[ \t]*[」』]+[ \t]*$/.test(s);
+  const unmatchedOpen = lines => {
+    const s = lines.join('\n');
+    return (s.match(/[『「]/g) || []).length > (s.match(/[』」]/g) || []).length;
+  };
+
+  const paras = t.split(/\n\s*\n/).map(p => p.replace(/^\s+|\s+$/g, ''));
+  const kept = [];
+  for (const p of paras) {
+    if (!p) continue;
+    if (isQuoteOnly(p) && !(isClosingCjk(p) && unmatchedOpen(kept))) continue;
+    const c = verseCore(p);
+    if (!c && isQuoteOnly(p)) { kept.push(p); continue; }
+    if (!c) continue;
+    if (kept.length) {
+      const prev = kept[kept.length - 1];
+      const pc = verseCore(prev);
+      if (c === pc) continue;
+      if (c.length >= 20 && pc.includes(c)) continue;
+      if (pc.length >= 20 && c.includes(pc) && /^\s*~\s/.test(prev)) kept.pop();
+    }
+    kept.push(p);
+  }
+  t = kept.join('\n\n');
+
+  // 同一段裏相鄰行重複（中間可夾孤立引號；成對的中文收引號要保留）
+  const lines = t.split('\n');
+  const out = [];
+  for (const ln of lines) {
+    if (isQuoteOnly(ln)) {
+      if (isClosingCjk(ln) && unmatchedOpen(out)) out.push(ln);
+      continue;
+    }
+    const c = verseCore(ln);
+    if (c && c.length >= 20) {
+      let prevCore = '';
+      for (let j = out.length - 1; j >= 0; j--) {
+        if (!out[j].trim() || isQuoteOnly(out[j])) continue;
+        prevCore = verseCore(out[j]);
+        break;
+      }
+      if (prevCore && (c === prevCore || prevCore.includes(c))) continue;
+    }
+    out.push(ln);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export function bookFromAny(name) {
   if (!name) return null;
   return BY_OSIS[name] || BY_ABBR[name] || BY_ZH[name] || BOOKS.find(b => b.en.replace('.', '') === name.replace('.', '')) || null;

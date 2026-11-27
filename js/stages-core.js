@@ -3,7 +3,7 @@
 // ai：{ generate(parts, opts) → { text }, generateJSON(parts, opts) → { data } }
 // cfg：{ models: { light, analyze }, wording, glossary: [詞彙] }
 import { P } from './prompts.js';
-import { normalizeChinese, ministryWording, getVerses, formatRefZh, findHymn, splitSentences, insertedWords, bookFromAny } from './text.js';
+import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, formatVerseLine, textLang, isCitationSpoken, cleanupVerseArtifacts, findHymn, splitSentences, insertedWords, bookFromAny } from './text.js';
 import { dedupeHead } from './dsp.js';
 
 /* ---------- Gemini 請求內容 ---------- */
@@ -69,7 +69,8 @@ export async function coreCorrect(p, i, { ai, cfg }) {
   const s = cfg;
   let src = p.stages.clean ? p.stages.clean[i] : p.stages.raw[i];
   src = normalizeChinese(src, { wording: s.wording });
-  // a. 偵測經文、詩歌、書報
+  // a. 偵測經文、詩歌、書報。語言以講者正文為準（略過已有的經文行），英文信息只用英文恢復本。
+  const lang = textLang(src);
   const { data: det } = await ai.generateJSON([{ text: src }], { system: P.detect, model: s.models.analyze, thinking: 'low' });
   const verses = [];
   for (const v of (det.verses || []).slice(0, 40)) {
@@ -83,29 +84,76 @@ export async function coreCorrect(p, i, { ai, cfg }) {
     const hy = await findHymn(hm.kind === 'ts' ? 'ts' : 'ch', hm.num); if (hy) hymns.push(hy);
   }
   let ctx = '';
-  if (verses.length) ctx += '\n【恢復本經文】\n' + verses.map(v => `${formatRefZh(v.ref)}　${v.zh}`).join('\n');
+  if (verses.length) {
+    ctx += '\n【恢復本經文】\n' + verses.map(v => lang === 'en'
+      ? `${formatRefEn(v.ref)}  ${v.en || '（語料沒有英文經文，請不要改寫或插入中文經文）'}`
+      : `${formatRefZh(v.ref)}　${v.zh}`).join('\n');
+  }
   if (hymns.length) ctx += '\n【詩歌原文】\n' + hymns.map(hy => `${hy.zhTitle}\n` + hy.stanzas.map(st => st.zh.join('')).join('\n')).join('\n');
   ctx += '\n【職事常用詞】' + (cfg.glossary || []).join('、');
-  // b. 取得更正清單
-  const { data } = await ai.generateJSON([{ text: src }], { system: P.correct(ctx), model: s.models.analyze, thinking: 'low' });
+  // b. 取得更正清單（經文整段改寫交給下面程式處理，避免模型再插一次）
+  const { data } = await ai.generateJSON([{ text: src }], { system: P.correct(ctx, lang), model: s.models.analyze, thinking: 'low' });
   const edits = (data.edits || []).filter(e => e.from && e.to != null && e.from !== e.to && src.includes(e.from))
-    .map(e => ({ type: 'word', from: e.from, to: s.wording ? ministryWording(e.to).text : e.to, why: e.why || '', on: true }));
-  // c. 宣讀的經文：整段換成恢復本原文，另成一段（暗紅色）
+    .map(e => ({ type: 'word', from: e.from, to: s.wording ? ministryWording(e.to).text : e.to, why: e.why || '', on: true }))
+    .filter(e => !(lang === 'en' && /[\u4e00-\u9fff]{8,}/.test(e.to)));
+  // c. 宣讀的經文：依逐字稿語言換成對應恢復本，同一處只插一次；只提到出處、沒念內文的不換
+  const byRef = new Map();
   for (const v of verses) {
-    if (!v.spoken || v.spoken.length < 6 || !src.includes(v.spoken)) continue;
-    edits.push({ type: 'verse', from: v.spoken, to: `\n\n~ ${v.zh}（${formatRefZh(v.ref)}）\n\n`, why: `宣讀 ${formatRefZh(v.ref)}，改用恢復本原文`, on: true, ref: v.ref });
+    const k = `${v.ref.osis}.${v.ref.ch}.${v.ref.from}-${v.ref.to}`;
+    if (!byRef.has(k)) byRef.set(k, { ref: v.ref, zh: v.zh, en: v.en, spokens: [] });
+    const rec = byRef.get(k);
+    if (v.spoken && src.includes(v.spoken) && !isCitationSpoken(v.spoken)) rec.spokens.push(v.spoken);
+  }
+  const usedFrom = new Set();
+  for (const rec of byRef.values()) {
+    const line = formatVerseLine(rec.ref, rec, lang);
+    if (!line) continue; // 沒有該語言正文就不動原稿
+    const to = `\n\n${line}\n\n`;
+    const why = lang === 'en'
+      ? `宣讀 ${formatRefEn(rec.ref)}，改用英文恢復本原文`
+      : `宣讀 ${formatRefZh(rec.ref)}，改用恢復本原文`;
+    for (const from of mergeSpokenSpans(src, rec.spokens)) {
+      if (from.length < 8 || usedFrom.has(from)) continue;
+      if (edits.some(e => e.from.includes(from) || from.includes(e.from))) {
+        // 若模型已對重疊片段做了用字修正，仍用程式的經文段覆蓋該宣讀範圍
+      }
+      usedFrom.add(from);
+      edits.push({ type: 'verse', from, to, why, on: true, ref: rec.ref });
+    }
   }
   p.corrections[i] = { base: src, edits };
   p.quotes = (p.quotes || []).filter(q => q.chunk !== i).concat((det.books || []).filter(b => b.spoken && b.spoken.length > 10)
     .map(b => ({ chunk: i, title: b.title || '', hint: b.hint || '', spoken: b.spoken, status: 'todo' })));
   applyCorrections(p, i);
 }
+/** 把同一處經文、位置靠近的 spoken 片段合成一段，並把兩側殘留引號一併納入，免得留下孤立的 " */
+export function mergeSpokenSpans(src, spokens, gap = 16) {
+  const spans = (spokens || []).map(s => {
+    const i = src.indexOf(s);
+    return i < 0 ? null : { i, j: i + s.length };
+  }).filter(Boolean).sort((a, b) => a.i - b.i);
+  if (!spans.length) return [];
+  const clusters = [];
+  let cur = { ...spans[0] };
+  for (const sp of spans.slice(1)) {
+    if (sp.i <= cur.j + gap) cur.j = Math.max(cur.j, sp.j);
+    else { clusters.push(cur); cur = { ...sp }; }
+  }
+  clusters.push(cur);
+  const q = /["“”'‘’「」『』]/;
+  return clusters.map(({ i, j }) => {
+    while (i > 0 && q.test(src[i - 1])) i--;
+    while (j < src.length && q.test(src[j])) j++;
+    return src.slice(i, j);
+  });
+}
+
 export function applyCorrections(p, i) {
   const c = p.corrections[i]; if (!c) return;
   let t = c.base;
   // 長的先換（避免短字串先吃掉長字串的一部分）
   for (const e of [...c.edits].filter(e => e.on).sort((a, b) => b.from.length - a.from.length)) t = t.split(e.from).join(e.to);
-  setStage(p, 'correct', i, t.replace(/\n{3,}/g, '\n\n').trim());
+  setStage(p, 'correct', i, cleanupVerseArtifacts(t.replace(/\n{3,}/g, '\n\n').trim()));
 }
 
 /* ---------- ④ 分段（模型只回答「哪幾句開新段」，文字由程式保留） ---------- */
