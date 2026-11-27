@@ -11,7 +11,8 @@ import { viewPublicList, viewPublicRead } from './public.js';
 import { urlField, importUrlInto, piecesFromOutline, createProjectsFromPieces } from './source.js';
 import { splitMessages } from './split.js';
 import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, applyCorrections, findQuote,
-  rebuildQuoteStage, translateChunk, makeMinutes, applySpeakers, submitAllRaw, pendingRaw, getRawJob, retryRawJob, errText, completeness } from './audio.js';
+  rebuildQuoteStage, translateChunk, makeMinutes, applySpeakers, submitAllRaw, pendingRaw, getRawJob, retryRawJob, errText, completeness,
+  canServerPipeline, startServerPipeline, pullServerPipeline, stopServerPipeline } from './audio.js';
 import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig } from './merge.js';
 import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
@@ -236,8 +237,7 @@ async function viewProject(tab) {
         h('span.pmeta', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}　`,
           h('button.link', { type: 'button', onclick: renameProject }, '改名'), '　',
           h('button.link.danger', { type: 'button', onclick: deleteProject }, '刪除')))),
-    p.sample ? h('div.notice', null, '這是範例（內容為示範用），每一步的結果與匯出都可以點開來看。範例的錄音只有文字、沒有聲音；要處理自己的錄音，請回首頁建立新的一場。範例不會列在「我的聚會」，隨時可以從首頁的「先看範例」再打開。') : projectCollabCard(p),
-    p.sample ? null : photoCard(p),
+    p.sample ? h('div.notice', null, '這是範例（內容為示範用），每一步的結果與匯出都可以點開來看。範例的錄音只有文字、沒有聲音；要處理自己的錄音，請回首頁建立新的一場。範例不會列在「我的聚會」，隨時可以從首頁的「先看範例」再打開。') : null,
     h('ol.stepbar', null, steps.map(([id, t], n) => h('li' + (n === k ? '.on' : '') + (stepDone(p, id) ? '.done' : ''), null,
       h('a', { href: `#/p/${p.id}/${id}` }, h('span.num', null, stepDone(p, id) && n !== k ? '✓' : n + 1), h('span.lbl', null, t))))),
     h('div.tabbody'),
@@ -245,7 +245,27 @@ async function viewProject(tab) {
       prev ? h('a.btn', { href: `#/p/${p.id}/${prev[0]}` }, '‹ 上一步：' + prev[1]) : h('span'),
       next ? h('a.btn.primary', { href: `#/p/${p.id}/${next[0]}` }, '下一步：' + next[1] + ' ›') : h('a.btn', { href: '#/' }, '完成，回到我的聚會')));
   const body = el.querySelector('.tabbody');
-  ({ audio: b => tabAudio(b, 'audio'), transcript: b => tabAudio(b, 'transcript'), outline: tabOutline, merge: tabMerge, analyze: tabAnalyze, minutes: tabMinutes }[tab])(body);
+  await ({ audio: b => tabAudio(b, 'audio'), transcript: b => tabAudio(b, 'transcript'), outline: tabOutline, merge: tabMerge, analyze: tabAnalyze, minutes: tabMinutes }[tab])(body);
+  if (!p.sample && (tab === 'merge' || tab === 'analyze' || tab === 'minutes')) body.append(attachNote(p));
+}
+/** 第 1 步的「黑板與圖表照片」：有照片就展開，沒有就收起來 */
+function photoSection(p) {
+  const n = (p.photos || []).length;
+  return h('details.fold' + (n ? '' : ''), { open: n > 0 },
+    h('summary', null, `📷 黑板與圖表照片${n ? `（${n} 張）` : ''}`, h('span.muted', null, '　拍下的照片會附在匯出的最後')),
+    photoCard(p));
+}
+/** 第 1 步的「誰可以看見、一起配搭」：預設收起來 */
+function collabSection(p) {
+  const mode = p.webPublished || p.webIntent ? '公開發佈' : p.collab ? '公開協作' : '只給自己（私密）';
+  return h('details.fold', null,
+    h('summary', null, '👥 誰可以看見、一起配搭', h('span.muted', null, `　目前：${mode}`)),
+    projectCollabCard(p));
+}
+/** 匯出步驟：一行說明有幾張附圖，照片在第 1 步管理 */
+function attachNote(p) {
+  const n = (p.photos || []).length;
+  return h('p.hint', null, `📎 附圖：${n ? `${n} 張黑板與圖表照片會附在匯出的 Word、PDF 最後` : '沒有黑板與圖表照片'}（在第 1 步「`, h('a', { href: `#/p/${p.id}/audio` }, '錄音'), '」拍照或選照片）');
 }
 /* ---------- 黑板與圖表照片：匯出時附在最後的「附圖」 ---------- */
 let photoCache = [];
@@ -691,6 +711,11 @@ function tabAudio(body, mode = 'audio') {
   }
 
   const stagesBox = h('div.stages'); const viewer = h('div');
+  // 後端自動處理的狀態（renderStages 一開始就會用到，要先宣告）
+  const ALL = ['raw', 'clean', 'correct', 'para'];
+  let pollT = null, lastView = null;
+  const STAGE_ZH = { raw: '逐字辨識中', rawwait: '辨識好了，整理中', clean: '去贅字中', correct: '校正中', para: '分段中', done: '✓ 完成', error: '✕ 失敗' };
+  const STAGE_W = { raw: 0, rawwait: .2, clean: .25, correct: .5, para: .75, done: 1, error: 1 };
   if (mode === 'audio') {
     if (window.__pendingAudio) { const f = window.__pendingAudio; window.__pendingAudio = null; setTimeout(() => pick(f), 50); }
     const rec = recording();
@@ -718,6 +743,9 @@ function tabAudio(body, mode = 'audio') {
           finally { busyEnd(); }
         } }),
         recInfo(), prog, info),
+      // 黑板照片、分享設定只放在第 1 步（聚會進行中最常用），其他步驟不重複出現
+      p.sample ? null : photoSection(p),
+      p.sample ? null : collabSection(p),
       helpBox('進階設定與說明',
         h('div.opts', null,
           h('label.tog', null, compress, ' 本機壓縮、切在語句停頓處（關掉＝整個原檔上傳，用 AI 依時間聽寫）')),
@@ -743,7 +771,7 @@ function tabAudio(body, mode = 'audio') {
     return;
   }
   if (!p.audio) { body.append(needStep('還沒有錄音。請先完成第 1 步。', 'audio')); return; }
-  if (window.__autoTranscribe === p.id && p.audio.mode !== 'text') { window.__autoTranscribe = null; setTimeout(() => runPipeline(['raw', 'clean', 'correct', 'para']), 300); }
+  if (window.__autoTranscribe === p.id && p.audio.mode !== 'text') { window.__autoTranscribe = null; setTimeout(() => startAll(), 300); }
   body.append(stagesBox, viewer,
     helpBox('說明：每一步做甚麼、怎麼保護原句',
       h('ul.tl', null, STAGES.map(st => h('li', null, h('b', null, st.name), '：', st.desc)),
@@ -765,13 +793,17 @@ function tabAudio(body, mode = 'audio') {
     const count = st => (p.stages[st] || []).filter(x => x != null).length;
     const allDone = count('para') === n;
     const running = runningPipes.get(p.id);
-    const runAllBtn = h('button.btn.primary.big', { type: 'button', disabled: !!running, onclick: () => runPipeline(['raw', 'clean', 'correct', 'para']) },
-      running ? '⏳ 處理中…（看下面的進度，不用再按）' : allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : count('raw') === n ? '▶ 繼續往下做（去贅字 → 校正 → 分段）' : count('raw') ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
+    const onServer = !!p.pipeline;
+    const runAllBtn = h('button.btn.primary.big', { type: 'button', disabled: !!running || onServer, onclick: () => startAll() },
+      onServer ? '☁ 後端處理中…（看下面的進度，不用再按）' : running ? '⏳ 處理中…（看下面的進度，不用再按）' : allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : count('raw') === n ? '▶ 繼續往下做（去贅字 → 校正 → 分段）' : count('raw') ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
     const qn = (p.quotes || []).length;
     const pend = pendingRaw(p);
-    stagesBox.append(stepCard('轉成逐字稿', `共 ${n} 段錄音。按下去會先把錄音上傳、交給後端辨識（各段同時進行；上傳完就可以離開這頁或關掉螢幕），再依序做：去贅字 → 用字與恢復本經文校正 → 分段。`,
+    stagesBox.append(stepCard('轉成逐字稿', canServerPipeline(p)
+      ? `共 ${n} 段錄音。按下去會把錄音上傳，交給後端依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。上傳完就可以離開這頁、關掉螢幕或用手機做別的事；全部做完會用 LINE 通知你，回來打開就會自動取回。`
+      : `共 ${n} 段錄音。按下去會依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段（Groq 辨識是手機直接送，處理時請留在這個畫面）。`,
       completeBox(),
       runAllBtn, h('div.pp', null, running ? running.pr.el : null),
+      onServer ? serverBox() : lastServerNote(),
       pend.length ? pendingBox(pend) : null,
       h('ol.steps.compact', null, STAGES.filter(st => st.id !== 'quote').map(st => {
         const c = count(st.id);
@@ -779,7 +811,7 @@ function tabAudio(body, mode = 'audio') {
         return h('li.step' + (c === n ? '.done' : ''), null,
           h('div.step-main', null, h('b', null, st.name)),
           h('span.step-count', null, `${c}/${n}`),
-          c ? h('button.link', { type: 'button', disabled: !ready, onclick: () => runPipeline([st.id]) }, '重做') : null);
+          c ? h('button.link', { type: 'button', disabled: !ready || onServer, onclick: () => runPipeline([st.id]) }, '重做') : null);
       })),
       count('correct') ? h('div.row.wrap', null,
         h('button.btn', { type: 'button', onclick: openQuotes }, `📖 核對宣讀的書報（${qn} 處）`),
@@ -845,7 +877,94 @@ function tabAudio(body, mode = 'audio') {
     return box;
   }
 
+  /* ---- 後端自動處理：上傳完交給後端，離開頁面也繼續；這頁開著時每幾秒取回進度與結果 ---- */
+  async function startAll() {
+    if (p.pipeline) { toast('後端已經在處理了，請看下面的進度'); return; }
+    if (runningPipes.has(p.id)) { toast('已經在處理了，請看下面的進度'); return; }
+    if (!canServerPipeline(p)) return runPipeline(ALL);
+    if (!await canRun()) return;
+    const box = stagesBox.querySelector('.pp'); box.replaceChildren();
+    const pr = progress(box);
+    runningPipes.set(p.id, { pr, stop: () => {} });
+    const btn = stagesBox.querySelector('.btn.big'); if (btn) { btn.disabled = true; btn.textContent = '⏳ 上傳中…（上傳完就可以離開）'; }
+    await busyStart();
+    let ok = false;
+    try {
+      const r = await startServerPipeline(p, { onProgress: (v, t) => pr.set(v, t + '（上傳完就可以離開這頁）') });
+      ok = true;
+      if (r) toast('已交給後端處理：可以離開這頁或關掉螢幕，做完會用 LINE 通知你');
+      else toast('每一段都已經完成了');
+    } catch (e) {
+      console.error(e);
+      if (e.status === 404 && !p.pipeline) {
+        // 後端還是舊版（沒有自動處理）：改用原來的方式在這台裝置上接著做
+        runningPipes.delete(p.id); busyEnd(); ok = false;
+        pr.remove(); renderStages();
+        return runPipeline(ALL);
+      }
+      pr.fail((e.network || navigator.onLine === false ? '網路斷了：' : '交給後端失敗：') + e.message + '（已上傳的段落會保留，再按一次會接著傳）');
+    } finally {
+      if (!runningPipes.has(p.id) && !ok && !pr.el.isConnected) return; // 已改用原來的方式
+      runningPipes.delete(p.id); busyEnd();
+      if (stagesBox.isConnected) { const failed = !ok; renderStages(); if (failed) stagesBox.querySelector('.pp')?.append(pr.el); }
+      if (ok) poll();
+    }
+  }
+  async function poll() {
+    clearTimeout(pollT);
+    if (!stagesBox.isConnected || !p.pipeline) return;
+    try {
+      const v = await pullServerPipeline(p);
+      lastView = v;
+      if (v && v.status !== 'running') {
+        if (v.status === 'done') toast(v.error ? `後端處理完成（${v.error}）` : '後端處理完成：逐字稿都做好了');
+        else if (v.status === 'error') toast('後端處理停止：' + (v.error || ''), 'err');
+        renderStages(); return;
+      }
+      // 正在編輯逐字稿時不要整個重畫（會蓋掉還沒存的修改），只更新進度
+      const editing = viewer.contains(document.activeElement);
+      if (v && v.changed && !editing) renderStages();
+      else { const sb = stagesBox.querySelector('.srvbox'); if (sb) sb.replaceWith(serverBox()); }
+    } catch (e) {
+      const sb = stagesBox.querySelector('.srvbox .srvmsg'); if (sb) sb.textContent = (e.network ? '連線不穩，稍後再查（後端仍在處理）' : e.message);
+    }
+    if (p.pipeline) pollT = setTimeout(poll, document.visibilityState === 'visible' ? 6000 : 30000);
+  }
+  function serverBox() {
+    const v = lastView && lastView.chunks ? lastView : null;
+    const n = v ? v.chunks.length : (p.pipeline.n || p.audio.chunks.length);
+    const done = v ? v.chunks.filter(c => c.stage === 'done').length : 0;
+    const frac = v && n ? v.chunks.reduce((a, c) => a + (STAGE_W[c.stage] ?? 0), 0) / n : 0;
+    const bar = h('div.prog', null, h('div.prog-fill', { style: { width: Math.round(frac * 100) + '%' } }),
+      h('div.prog-txt', null, v ? `後端處理中：${done}/${n} 段完成（${Math.round(frac * 100)}%）` : '後端處理中…正在查詢進度'));
+    return h('div.jobbox.srvbox', null,
+      h('b', null, '☁ 已交給後端處理'),
+      h('div.hint', null, '可以離開這頁、關掉螢幕或用手機做別的事，不會中斷。全部做完會用 LINE 通知你（用 LINE 登入、並加入官方帳號好友才收得到）；回來打開這頁就會自動取回結果。'),
+      bar,
+      v ? h('ul.tl', null, v.chunks.map(c => h('li', null, h('b', null, `第 ${c.i + 1} 段：`),
+        STAGE_ZH[c.stage] || c.stage,
+        c.stage === 'raw' && c.mode === 'llm' ? '（改用聽寫）' : '',
+        c.error ? h('span.muted', null, `　${c.stage === 'error' ? '' : '暫時失敗，稍後自動重試：'}${c.error}`) : null))) : null,
+      h('div.srvmsg.muted'),
+      h('div.row.wrap', null,
+        h('button.btn.sm', { type: 'button', onclick: () => { toast('更新中…'); poll(); } }, '🔄 重新整理'),
+        h('button.btn.sm', { type: 'button', onclick: async () => {
+          if (!await confirmBox('停止後端處理？', '已經做好的段落會保留；沒做完的停下來，之後可以再按「繼續」。', '停止')) return;
+          try { await stopServerPipeline(p); toast('已停止'); poll(); } catch (e) { toast(e.message, 'err'); }
+        } }, '✕ 停止')));
+  }
+  function lastServerNote() {
+    const L = p.lastPipeline; if (!L || Date.now() - L.at > 3 * 86400e3) return null;
+    const nt = L.notify;
+    return h('div.hint', null,
+      L.status === 'done' ? '☁ 上次由後端處理完成。' : L.status === 'stopped' ? '☁ 上次後端處理已停止。' : `☁ 上次後端處理停止：${L.error || ''}`,
+      L.failed && L.failed.length ? ` 失敗的段落：${L.failed.map(f => `第 ${f.i + 1} 段（${f.error}）`).join('；')}，可以按「繼續」重做。` : '',
+      nt ? (nt.ok ? ' LINE 通知已送出。' : ` LINE 通知沒送出：${nt.error}`) : '');
+  }
+  if (p.pipeline) setTimeout(poll, 200);
+
   async function runPipeline(list) {
+    if (p.pipeline) { toast('後端正在處理這場，請看下面的進度'); return; }
     if (runningPipes.has(p.id)) { toast('已經在處理了，請看下面的進度'); return; }
     if (!await canRun()) return;
     // 按「✕」停止：不再等下去（後端已在辨識的段落會繼續，之後按「繼續」取回）

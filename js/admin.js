@@ -92,12 +92,17 @@ function modelsCard() {
   const engine = sel(c.engine, [['transcribe', 'Gemini 專用語音辨識（' + c.models.transcribe + '）'], ['llm', 'Gemini 聽寫（困難工作的模型）'], ['groq', 'Groq 免費辨識' + (S.keys.groq ? '' : '（要先設定 Groq 金鑰）')]]);
   const groqModel = sel(c.groqModel, [['whisper-large-v3', 'whisper-large-v3（較準，建議）'], ['whisper-large-v3-turbo', 'whisper-large-v3-turbo（較快）']]);
   const claudeModel = h('input.inp', { value: c.claudeModel });
+  const textOrderSel = sel(c.textOrder || 'claude,gemini,groq', [
+    ['claude,gemini,groq', 'Claude → Gemini → Groq（建議）'], ['gemini,claude,groq', 'Gemini → Claude → Groq'],
+    ['gemini,groq,claude', 'Gemini → Groq → Claude'], ['claude,groq,gemini', 'Claude → Groq → Gemini'], ['gemini', '只用 Gemini']]);
+  const groqTextModel = h('input.inp', { value: c.groqTextModel || 'openai/gpt-oss-120b' });
   const qe = sel(c.quoteEngine, [['auto', '自動（有 Claude 金鑰就用 Claude）'], ['claude', 'Claude：只搜指定網站並讀整頁'], ['gemini', 'Gemini：Google 搜尋（無法限定網站）']]);
   const domains = h('textarea.inp', { rows: 4, value: c.quoteDomains });
   const fld = (label, input, hint) => h('label.fld', null, h('span', null, label), input, hint ? h('small.hint', null, hint) : null);
   const save = () => post('/admin/config', {
     models: Object.fromEntries(Object.entries(m).map(([k, i]) => [k, i.value.trim()])),
     engine: engine.value, groqModel: groqModel.value, claudeModel: claudeModel.value.trim(), quoteEngine: qe.value, quoteDomains: domains.value,
+    textOrder: textOrderSel.value, groqTextModel: groqTextModel.value.trim(),
   });
   const preset = k => { const p = PRESETS[k]; for (const key in p.models) m[key].value = p.models[key]; engine.value = k === 'free' && S.keys.groq ? 'groq' : p.engine; qe.value = p.quoteEngine; toast('已填入，按「儲存」才會生效'); };
   return h('div.card', null, h('h2.sec.m0', null, '模型（所有使用者共用）'),
@@ -108,7 +113,8 @@ function modelsCard() {
     fld('綱要 OCR', m.ocr), fld('語音辨識（專用）', m.transcribe, '每次最多 1 小時（會議分辨發言者時 30 分鐘）'),
     fld('簡單工作（去贅字、分段）', m.light), fld('困難工作（校正、引用、翻譯、標註、聽寫）', m.analyze),
     fld('逐字辨識用', engine, '交通會議一律用 Gemini 專用語音辨識（要分辨發言者）'),
-    fld('Groq 模型', groqModel), fld('書報原文搜尋', qe), fld('Claude 模型', claudeModel),
+    fld('文字工作先用哪一家 AI', textOrderSel, '去贅字、校正、分段、歸納總結、翻譯等純文字工作照這個順序；某一家額度不足時，網頁上會跳出詢問要不要換下一家；後端自動處理沒人可問，會自動換並在 LINE 通知裏說明。只有設定了金鑰的才會用。錄音辨識、綱要 OCR 仍用 Gemini。'),
+    fld('Groq 模型', groqModel), fld('Groq 文字模型（額度不足時備用）', groqTextModel), fld('書報原文搜尋', qe), fld('Claude 模型', claudeModel),
     fld('只搜這些網站（每行一個網域）', domains),
     h('button.btn.primary', { type: 'button', onclick: save }, '儲存模型設定'));
 }

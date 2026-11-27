@@ -382,7 +382,7 @@ body:has(.recbar) { padding-bottom: 120px; }
 .choice small.hint { font-weight: 400; }
 .urlbox { margin-top: 12px; padding-top: 8px; border-top: 1px dashed var(--line); }
 .kindbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
-.reader { max-width: 860px; }
+main.reader { max-width: 900px; } /* 只限制閱讀區的寬度（body 也有 reader 這個 class，不能套到整頁） */
 .reader-title { font: 700 clamp(26px, 4vw, 34px)/1.35 var(--serif-zh); margin: 8px 0 0; }
 .reader-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); }
 .reader-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
@@ -473,3 +473,10 @@ body:has(.recbar) { padding-bottom: 120px; }
 .warnbox { margin: 12px 0; padding: 12px 14px; border-radius: 12px; background: var(--warn-bg); color: #7A4A12; border-left: 4px solid #D9A466; }
 .warnbox p { margin: 6px 0; font-size: 14.5px; line-height: 1.6; }
 .hint.okline { color: var(--ok); margin: 8px 0; }
+/* 第 1 步的收合區（黑板照片、分享設定） */
+details.fold { margin: 14px 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--card); }
+details.fold > summary { cursor: pointer; padding: 12px 16px; font-weight: 600; list-style: none; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before { content: '▸'; display: inline-block; width: 1.1em; color: var(--accent); transition: transform .2s var(--ease); }
+details.fold[open] > summary::before { transform: rotate(90deg); }
+details.fold > .card { margin: 0; border: 0; box-shadow: none; border-top: 1px dashed var(--line); border-radius: 0 0 var(--r) var(--r); }

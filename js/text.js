@@ -6,11 +6,11 @@ const CORPUS_BASE = 'https://isaiahovercomer.github.io/hymn-translation/data/';
 /* ---------- 簡轉繁（OpenCC s2t，不做臺灣詞彙在地化） ---------- */
 let _s2t = null, _t2s = null;
 export function s2t(text) {
-  if (!_s2t) _s2t = window.OpenCC ? window.OpenCC.Converter({ from: 'cn', to: 't' }) : (x => x);
+  if (!_s2t) _s2t = globalThis.OpenCC ? globalThis.OpenCC.Converter({ from: 'cn', to: 't' }) : (x => x);
   return _s2t(text);
 }
 export function t2s(text) {
-  if (!_t2s) _t2s = window.OpenCC ? window.OpenCC.Converter({ from: 't', to: 'cn' }) : (x => x);
+  if (!_t2s) _t2s = globalThis.OpenCC ? globalThis.OpenCC.Converter({ from: 't', to: 'cn' }) : (x => x);
   return _t2s(text);
 }
 
@@ -212,13 +212,13 @@ export function containment(p, w) {
 
 /* ---------- 差異顯示（diff-match-patch） ---------- */
 export function diffHtml(a, b) {
-  const D = window.diff_match_patch; if (!D) return escapeHtml(b);
+  const D = globalThis.diff_match_patch; if (!D) return escapeHtml(b);
   const dmp = new D(); const d = dmp.diff_main(a, b); dmp.diff_cleanupSemantic(d);
   return d.map(([op, t]) => op === 0 ? escapeHtml(t) : op === -1 ? `<del>${escapeHtml(t)}</del>` : `<ins>${escapeHtml(t)}</ins>`).join('');
 }
 /** 統計插入的實義字（不含標點空白）——用來警示 AI 是否偷加字 */
 export function insertedWords(a, b) {
-  const D = window.diff_match_patch; if (!D) return '';
+  const D = globalThis.diff_match_patch; if (!D) return '';
   const dmp = new D(); const d = dmp.diff_main(a, b); dmp.diff_cleanupSemantic(d);
   return d.filter(([op]) => op === 1).map(([, t]) => norm(t)).join('');
 }

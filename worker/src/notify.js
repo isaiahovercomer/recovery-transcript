@@ -214,3 +214,19 @@ export function schedulePendingNotice(ctx, env, info) {
     console.log(JSON.stringify({ level: 'error', event: 'pending_notice', error: String(e && e.message || e) }));
   }
 }
+
+/** 推一則 LINE 訊息給某個使用者（用管理後台設定的官方帳號 Channel Access Token）。回傳 { ok, error } */
+export async function pushLine(env, to, text) {
+  const token = await readSecret(env, 'notify:lineToken');
+  if (!token) return { ok: false, error: '管理者還沒有設定 LINE 官方帳號（Channel Access Token）' };
+  try {
+    const r = await fetch('https://api.line.me/v2/bot/message/push', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify({ to, messages: [{ type: 'text', text: String(text).slice(0, 4900) }] }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) return { ok: false, error: await errorText(r) };
+    return { ok: true };
+  } catch (e) { return { ok: false, error: String(e && e.message || e).slice(0, 180) }; }
+}

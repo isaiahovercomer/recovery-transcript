@@ -8,9 +8,10 @@ import { handleMeetings, handleAdminMeetings, cleanupUploads } from './meetings.
 import { handlePublicPages, handlePageWrite, handleAdminPages } from './pages.js';
 import { handleIngest } from './ingest.js';
 import { handleJobs, sweepJobs, makeJobRunner } from './jobs.js';
+import { handlePipelines, runPipeline, sweepPipelines } from './pipeline.js';
 import { notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.5.4';
+export const VERSION = '1.7.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -22,6 +23,8 @@ const DEFAULT_CONFIG = {
   engine: 'transcribe',            // transcribe | llm | groq
   groqModel: 'whisper-large-v3',
   claudeModel: 'claude-sonnet-5-5',
+  textOrder: 'claude,gemini,groq',   // 文字工作（去贅字、校正、分段、歸納…）先用哪一家；額度不足就換下一家
+  groqTextModel: 'openai/gpt-oss-120b',
   quoteEngine: 'auto',             // auto | claude | gemini
   quoteDomains: 'lsmchinese.org\nbibleread.online\nbibletool.online\nministrybooks.org',
   sharedVocab: '',                 // 管理者共用詞彙（每行一個），套用到所有使用者
@@ -34,6 +37,7 @@ const DEFAULT_CONFIG = {
     'gemini-3.8-flash': { in: 0.75, out: 3.75 },
     'gemini-3.5-flash-lite': { in: 0.1, out: 0.4 },
     'claude-sonnet-5-5': { in: 3, out: 15, webSearch: 10 },
+    'openai/gpt-oss-120b': { in: 0.15, out: 0.6 },
     'whisper-large-v3': { in: 0, out: 0 },
     'whisper-large-v3-turbo': { in: 0, out: 0 },
   },
@@ -191,7 +195,7 @@ async function meOf(env, uid) {
     const have = {};
     for (const k of KEY_NAMES) have[k] = !!(await getSetting(env, 'key:' + k));
     const spent = await monthCost(env);
-    out.config = { models: c.models, engine: c.engine, groqModel: c.groqModel, claudeModel: c.claudeModel, quoteEngine: c.quoteEngine, quoteDomains: c.quoteDomains, sharedVocab: c.sharedVocab, have };
+    out.config = { models: c.models, engine: c.engine, groqModel: c.groqModel, claudeModel: c.claudeModel, textOrder: c.textOrder, groqTextModel: c.groqTextModel, quoteEngine: c.quoteEngine, quoteDomains: c.quoteDomains, sharedVocab: c.sharedVocab, have };
     out.quota = { paused: c.cap > 0 && spent >= c.cap, percent: c.cap > 0 ? Math.min(100, Math.round(spent / c.cap * 100)) : 0 };
   }
   return out;
@@ -272,7 +276,7 @@ async function proxyGroq(env, req, user, path) {
   const key = await getKey(env, 'groq');
   if (!key) return err('管理者還沒有設定 Groq 金鑰。', 503);
   const sub = path.replace(/^\/groq/, '');
-  if (!/^\/(audio\/transcriptions|models)$/.test(sub)) return err('不允許的網址', 400);
+  if (!/^\/(audio\/transcriptions|models|chat\/completions)$/.test(sub)) return err('不允許的網址', 400);
   const h = copyHeaders(req, ['content-type']); h.set('Authorization', 'Bearer ' + key);
   const body = req.method === 'GET' ? undefined : await req.arrayBuffer();
   const r = await fetch(GROQ + sub, { method: req.method, headers: h, body });
@@ -281,6 +285,12 @@ async function proxyGroq(env, req, user, path) {
     await record(env, user, { provider: 'groq', model: c.groqModel, kind: 'transcribe', extra: body ? body.byteLength : 0 });
   }
   const out = copyHeaders(r, ['content-type', 'retry-after']);
+  if (sub === '/chat/completions') {
+    // 文字工作（Claude、Gemini 額度不足時改用）：記錄用量
+    const text = await r.text();
+    if (r.ok) { try { const d = JSON.parse(text); const u = d.usage || {}; await record(env, user, { provider: 'groq', model: d.model || 'groq', kind: 'text', inTok: u.prompt_tokens || 0, outTok: u.completion_tokens || 0 }); } catch {} }
+    return new Response(text, { status: r.status, headers: out });
+  }
   return new Response(r.body, { status: r.status, headers: out });
 }
 
@@ -297,7 +307,7 @@ async function proxyClaude(env, req, user, path) {
   if (r.ok && sub === '/v1/messages') {
     try {
       const d = JSON.parse(text); const u = d.usage || {};
-      await record(env, user, { provider: 'claude', model: d.model || JSON.parse(body).model, kind: 'search',
+      await record(env, user, { provider: 'claude', model: d.model || JSON.parse(body).model, kind: /"tools"/.test(body) ? 'search' : 'text',
         inTok: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), outTok: u.output_tokens || 0,
         extra: (u.server_tool_use && u.server_tool_use.web_search_requests) || 0 });
     } catch {}
@@ -402,7 +412,7 @@ export async function handle(req, env, ctx) {
     }
     if (path === '/admin/config') {
       const c = await getConfig(env);
-      const allowed = ['models', 'engine', 'groqModel', 'claudeModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'cap', 'prices'];
+      const allowed = ['models', 'engine', 'groqModel', 'claudeModel', 'textOrder', 'groqTextModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'cap', 'prices'];
       for (const k of allowed) if (k in b) c[k] = b[k];
       c.cap = Math.max(0, +c.cap || 0);
       await setSetting(env, 'config', JSON.stringify(c));
@@ -436,6 +446,16 @@ export async function handle(req, env, ctx) {
     return handleJobs(env, req, user, path);
   }
 
+  /* 後端自動處理（逐字稿一條龍）：辨識 → 去贅字 → 校正 → 分段，做完 LINE 通知 */
+  if (path === '/pipelines' || path.startsWith('/pipelines/')) {
+    if (user.status !== 'approved') return err(user.status === 'disabled' ? '你的帳號已被停用' : '等待管理者核准後才能使用', 403, { code: user.status });
+    if (path === '/pipelines' && req.method === 'POST') {
+      const c = await getConfig(env);
+      if (c.cap > 0 && await monthCost(env) >= c.cap) return err('本月的總額度已用完，請聯絡管理者。', 402, { code: 'quota' });
+    }
+    return handlePipelines(env, req, user, path);
+  }
+
   /* API 轉送：只有核准的使用者，且未超過全體月上限 */
   const isProxy = path.startsWith('/gemini/') || path === '/gupload' || path.startsWith('/groq/') || path.startsWith('/claude/');
   if (!isProxy) return err('找不到', 404);
@@ -461,6 +481,8 @@ export default {
   async scheduled(e, env) {
     try { await sweepJobs(env); }
     catch (x) { console.log(JSON.stringify({ level: 'error', event: 'sweep_jobs', error: String(x && x.message || x) })); }
+    try { await sweepPipelines(env); }
+    catch (x) { console.log(JSON.stringify({ level: 'error', event: 'sweep_pipelines', error: String(x && x.message || x) })); }
     if (e && e.cron && e.cron !== '17 19 * * *') return;
     await env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now()).run();
     try { await cleanupUploads(env); }
@@ -469,4 +491,4 @@ export default {
 };
 
 /** 背景工作的 Durable Object（綱要辨識在這裏跑，不受前台連線影響） */
-export const JobRunner = makeJobRunner({ getKey, record, getConfig, monthCost });
+export const JobRunner = makeJobRunner({ getKey, record, getConfig, monthCost, pipeline: runPipeline });

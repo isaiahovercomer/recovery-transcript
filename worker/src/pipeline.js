@@ -1,0 +1,367 @@
+// 後端自動處理（逐字稿一條龍）：手機把切好的錄音段落上傳到 Gemini 後，交一個「處理流程」給後端，
+// 後端依序做 逐字辨識 → 去贅字 → 用字與語料校正 → 分段，每做完一步就存在 D1。
+// 手機離開頁面、關螢幕、斷網都不影響；回來打開會自動取回結果。全部做完用 LINE 通知。
+// 去贅字／校正／分段用的是和前台同一份程式（js/stages-core.js），結果和在手機上做的一樣。
+import '../../js/opencc-global.js';
+import { json, err } from './http.js';
+import { createJob, readJob, requeueJob, kick } from './jobs.js';
+import { pushLine } from './notify.js';
+import { buildBody, parseJSONLoose, finishRaw, coreClean, coreCorrect, corePara } from '../../js/stages-core.js';
+import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, textOnly, DEFAULT_GROQ_TEXT_MODEL } from '../../js/ai-chain.js';
+
+const GEMINI = 'https://generativelanguage.googleapis.com';
+export const APP_URL = 'https://isaiahovercomer.github.io/recovery-transcript/';
+const MAX_SPEC = 1500 * 1024;
+const MAX_TRIES = 3;
+const KEEP_MS = 7 * 24 * 3600 * 1000;
+const STALL_MS = 16 * 60 * 1000;
+const NEXT = { clean: 'correct', correct: 'para', para: 'done' };
+const now = () => Date.now();
+const rid = (n = 12) => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
+
+const ensured = new WeakSet();
+export async function ensurePipelines(env) {
+  if (ensured.has(env.DB)) return;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pipelines (
+    id TEXT PRIMARY KEY, user_id TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'running',
+    spec TEXT NOT NULL, n INTEGER NOT NULL, error TEXT, notify TEXT,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, finished_at INTEGER)`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pipeline_chunks (
+    pid TEXT NOT NULL, i INTEGER NOT NULL, stage TEXT NOT NULL DEFAULT 'raw', raw_spec TEXT, raw_job TEXT, raw_mode TEXT,
+    data TEXT NOT NULL DEFAULT '{}', error TEXT, attempts INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL, PRIMARY KEY (pid, i))`).run();
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_pipelines_user ON pipelines(user_id, created_at)').run();
+  ensured.add(env.DB);
+}
+
+/* ---------- 路由：/pipelines ---------- */
+function viewPipeline(pl, rows, { withData = true } = {}) {
+  const t = now();
+  return {
+    id: pl.id, label: pl.label, status: pl.status, n: pl.n, error: pl.error || '', notify: pl.notify ? JSON.parse(pl.notify) : null,
+    createdAt: pl.created_at, updatedAt: pl.updated_at, finishedAt: pl.finished_at, now: t,
+    chunks: rows.map(r => {
+      const d = JSON.parse(r.data || '{}');
+      return { i: r.i, stage: r.stage, mode: r.raw_mode || '', error: r.error || '', attempts: r.attempts, updatedAt: r.updated_at,
+        ...(withData ? { data: d } : {}) };
+    }),
+  };
+}
+
+export async function handlePipelines(env, req, user, path) {
+  await ensurePipelines(env);
+  if (path === '/pipelines' && req.method === 'POST') {
+    const raw = await req.text();
+    if (raw.length > MAX_SPEC) return err('內容太大', 413);
+    let b; try { b = JSON.parse(raw); } catch { return err('格式錯誤'); }
+    const chunks = Array.isArray(b.chunks) ? b.chunks : [];
+    if (!chunks.length || chunks.length > 60) return err('段落數不正確');
+    const cfg = b.cfg || {};
+    if (!cfg.models || !/^[\w.\-]{2,80}$/.test(String(cfg.models.light || '')) || !/^[\w.\-]{2,80}$/.test(String(cfg.models.analyze || ''))) return err('模型設定不正確');
+    for (const c of chunks) {
+      if (c.raw == null && !(c.tx || c.llm)) return err(`第 ${(c.i | 0) + 1} 段缺少辨識內容`);
+      for (const k of ['tx', 'llm']) if (c[k] && (!/^[\w.\-]{2,80}$/.test(String(c[k].model || '')) || !c[k].body)) return err('辨識設定不正確');
+    }
+    const id = 'p' + rid(12), t = now();
+    const spec = {
+      type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80),
+      cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600) },
+      chunks: chunks.map(c => ({ i: c.i | 0, start: +c.start || 0, dur: +c.dur || 0, overlap: +c.overlap || 0 })),
+    };
+    const stmts = [env.DB.prepare('INSERT INTO pipelines (id, user_id, label, status, spec, n, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, user.id, String(b.label || spec.name).slice(0, 200), 'running', JSON.stringify(spec), chunks.length, t, t)];
+    for (const c of chunks) {
+      const has = c.raw != null && String(c.raw).trim();
+      const data = has ? { raw: String(c.raw) } : { flags: c.rawFlag ? { ['raw' + (c.i | 0)]: String(c.rawFlag).slice(0, 300) } : {} };
+      stmts.push(env.DB.prepare('INSERT INTO pipeline_chunks (pid, i, stage, raw_spec, data, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(id, c.i | 0, has ? 'clean' : 'raw', has ? null : JSON.stringify({ tx: c.tx || null, llm: c.llm || null }), JSON.stringify(data), t));
+    }
+    await env.DB.batch(stmts);
+    await kick(env, id);
+    return json({ id, status: 'running' });
+  }
+  const m = path.match(/^\/pipelines\/(p[0-9a-f]{24})$/);
+  if (!m) return err('找不到', 404);
+  const pl = await env.DB.prepare('SELECT * FROM pipelines WHERE id = ?').bind(m[1]).first();
+  if (!pl || (pl.user_id !== user.id && user.role !== 'admin')) return err('找不到這個處理流程（可能已超過 7 天被清除）', 404);
+  if (req.method === 'DELETE') {
+    // 停止：還在跑就標成已停止（已完成的段落保留，前台取回後再刪）；已結束就直接刪掉
+    if (pl.status === 'running') {
+      await env.DB.prepare("UPDATE pipelines SET status = 'stopped', updated_at = ?, finished_at = ? WHERE id = ?").bind(now(), now(), pl.id).run();
+    } else {
+      await env.DB.batch([env.DB.prepare('DELETE FROM pipeline_chunks WHERE pid = ?').bind(pl.id), env.DB.prepare('DELETE FROM pipelines WHERE id = ?').bind(pl.id)]);
+    }
+    return json({ ok: true });
+  }
+  // 太久沒動（Durable Object 沒被叫醒）就再叫一次
+  if (pl.status === 'running' && now() - pl.updated_at > 60 * 1000) { try { await kick(env, pl.id); } catch {} }
+  const { results } = await env.DB.prepare('SELECT * FROM pipeline_chunks WHERE pid = ? ORDER BY i').bind(pl.id).all();
+  return json(viewPipeline(pl, results));
+}
+
+/* ---------- 後端呼叫 Gemini（串流，不會被 100 秒上限切斷） ---------- */
+function makeAI(env, deps, pl, tag, conf = {}, notes = []) {
+  let k = 0;
+  const rec = (provider, model, inTok, outTok) => deps.record(env, { id: pl.user_id }, { ref: `pl:${pl.id}:${tag}:${k++}:${rid(4)}`, provider, model, kind: 'pipeline', inTok, outTok }).catch(() => {});
+  const gemini = async (parts, opts = {}) => {
+    const key = await deps.getKey(env, 'gemini');
+    if (!key) throw Object.assign(new Error('管理者還沒有設定 Gemini 金鑰。'), { fatal: true });
+    const model = opts.model;
+    const body = buildBody(parts, opts);
+    let r;
+    try {
+      r = await fetch(`${GEMINI}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body) });
+    } catch (e) { throw new Error('連不上 Gemini：' + (e && e.message || e)); }
+    if (!r.ok) {
+      const t = await r.text().catch(() => '');
+      let d = {}; try { d = JSON.parse(t); if (Array.isArray(d)) d = d[0] || {}; } catch {}
+      const msg = ((d.error && d.error.message) || t).slice(0, 300);
+      if (isQuotaError('gemini', r.status, msg) && (r.status !== 429 || /quota|RESOURCE_EXHAUSTED|billing/i.test(msg))) throw new QuotaError('gemini', msg);
+      throw Object.assign(new Error(`Gemini ${r.status}：${msg}`), { status: r.status });
+    }
+    let out = '', finish = '', u = {}, streamErr = '';
+    const txt = await r.text();
+    for (const line of txt.split('\n')) {
+      if (!line.startsWith('data:')) continue;
+      let d; try { d = JSON.parse(line.slice(5).trim()); } catch { continue; }
+      if (d.error) { streamErr = d.error.message || JSON.stringify(d.error); continue; }
+      const c = d.candidates && d.candidates[0];
+      if (c) {
+        out += (c.content && c.content.parts || []).filter(p => !p.thought && p.text).map(p => p.text).join('');
+        if (c.finishReason) finish = c.finishReason;
+      }
+      if (d.usageMetadata) u = d.usageMetadata;
+    }
+    await rec('gemini', model, u.promptTokenCount || 0, (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0));
+    if (streamErr) throw new Error('Gemini：' + streamErr.slice(0, 300));
+    if (!out && finish) throw new Error('模型停止：' + finish);
+    if (!out) throw new Error('模型沒有回應');
+    return { text: out };
+  };
+  const other = async (prov, parts, opts) => {
+    const key = await deps.getKey(env, prov === 'claude' ? 'anthropic' : 'groq');
+    const model = prov === 'claude' ? (conf.claudeModel || 'claude-sonnet-5-5') : (conf.groqTextModel || DEFAULT_GROQ_TEXT_MODEL);
+    const req = prov === 'claude' ? claudeRequest(parts, opts, model) : groqRequest(parts, opts, model);
+    let r;
+    try {
+      r = prov === 'claude'
+        ? await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(req) })
+        : await fetch('https://api.groq.com/openai/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key }, body: JSON.stringify(req) });
+    } catch (e) { throw new Error(`連不上 ${PROVIDER_ZH[prov]}：` + (e && e.message || e)); }
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const msg = String((d.error && (d.error.message || d.error)) || ('HTTP ' + r.status));
+      if (isQuotaError(prov, r.status, msg)) throw new QuotaError(prov, msg);
+      throw Object.assign(new Error(`${PROVIDER_ZH[prov]} ${r.status}：${msg.slice(0, 300)}`), { status: r.status });
+    }
+    const o = prov === 'claude' ? claudeText(d) : groqText(d);
+    await rec(prov, d.model || model, o.inTok, o.outTok);
+    if (!o.text) throw new Error(`${PROVIDER_ZH[prov]} 沒有回應` + (o.finish ? `（${o.finish}）` : ''));
+    return { text: o.text };
+  };
+  // 文字工作照管理者設定的順序（預設 Claude → Gemini → Groq）；額度不足就自動換下一家（背景處理沒人可問）
+  const generate = async (parts, opts = {}) => {
+    if (!textOnly(parts, opts)) return gemini(parts, opts);
+    const keys = { claude: !!(await deps.getKey(env, 'anthropic').catch(() => '')), gemini: !!(await deps.getKey(env, 'gemini').catch(() => '')), groq: !!(await deps.getKey(env, 'groq').catch(() => '')) };
+    const list = textOrder(conf.textOrder).filter(x => keys[x]);
+    if (!list.length) return gemini(parts, opts);
+    let lastQuota = null;
+    for (const prov of list) {
+      try { return prov === 'gemini' ? await gemini(parts, opts) : await other(prov, parts, opts); }
+      catch (e) {
+        if (!e.quota) throw e;
+        lastQuota = e;
+        if (!notes.includes(prov)) notes.push(prov);
+      }
+    }
+    throw Object.assign(new Error(`${lastQuota.message}；其他 AI 也都額度不足`), { fatal: true });
+  };
+  return { generate, generateJSON: async (parts, opts = {}) => { const { text } = await generate(parts, { ...opts, json: opts.json || true }); return { data: parseJSONLoose(text) }; } };
+}
+
+/* ---------- 用 D1 的段落資料組出共用核心要的「聚會」物件 ---------- */
+function buildProject(spec, rows) {
+  const p = { type: spec.type, name: spec.name, audio: { chunks: spec.chunks.map(c => ({ ...c })) },
+    stages: { raw: [], clean: [], correct: [], para: [] }, corrections: [], quotes: [], flags: {} };
+  for (const r of rows) {
+    const d = JSON.parse(r.data || '{}');
+    for (const st of ['raw', 'clean', 'correct', 'para']) if (d[st] != null) p.stages[st][r.i] = d[st];
+    if (d.correction) p.corrections[r.i] = d.correction;
+    if (d.quotes) p.quotes.push(...d.quotes);
+    Object.assign(p.flags, d.flags || {});
+  }
+  return p;
+}
+function chunkData(p, i, keep = {}) {
+  const pick = st => (p.stages[st] || [])[i];
+  const flags = {};
+  for (const k of ['raw' + i, 'clean' + i]) if (p.flags[k]) flags[k] = p.flags[k];
+  const d = { ...keep, raw: pick('raw'), clean: pick('clean'), correct: pick('correct'), para: pick('para'), flags };
+  if (p.corrections[i]) d.correction = p.corrections[i];
+  const q = p.quotes.filter(x => x.chunk === i); if (q.length) d.quotes = q;
+  for (const k of Object.keys(d)) if (d[k] == null) delete d[k];
+  return d;
+}
+async function saveChunk(env, pid, i, fields) {
+  const sets = [], vals = [];
+  for (const [k, v] of Object.entries(fields)) { sets.push(`${k} = ?`); vals.push(v != null && typeof v === 'object' ? JSON.stringify(v) : v); }
+  sets.push('updated_at = ?'); vals.push(now());
+  await env.DB.prepare(`UPDATE pipeline_chunks SET ${sets.join(', ')} WHERE pid = ? AND i = ?`).bind(...vals, pid, i).run();
+}
+const fatalErr = e => e && (e.fatal || e.status === 401 || e.status === 403 || /金鑰|額度/.test(e.message || ''));
+
+/* ---------- 一步一步做（在 Durable Object 的 alarm 裏；每次只做一小步，做完存起來再排下一次） ---------- */
+export async function runPipeline(env, id, deps) {
+  await ensurePipelines(env);
+  const pl = await env.DB.prepare('SELECT * FROM pipelines WHERE id = ?').bind(id).first();
+  if (!pl || pl.status !== 'running') return {};
+  await env.DB.prepare('UPDATE pipelines SET updated_at = ? WHERE id = ?').bind(now(), id).run();
+  const spec = JSON.parse(pl.spec);
+  const stop = async msg => {
+    await env.DB.prepare("UPDATE pipelines SET status = 'error', error = ?, updated_at = ?, finished_at = ? WHERE id = ?").bind(msg, now(), now(), id).run();
+    await notify(env, pl, spec, { error: msg });
+    return {};
+  };
+  const c = await deps.getConfig(env);
+  if (c.cap > 0 && await deps.monthCost(env) >= c.cap) return stop('本月的總額度已用完，請聯絡管理者。');
+
+  let { results: rows } = await env.DB.prepare('SELECT * FROM pipeline_chunks WHERE pid = ? ORDER BY i').bind(id).all();
+  let waiting = false;
+
+  // 1. 逐字辨識：還沒交辦的交給後端工作（各段同時辨識），已交辦的查結果
+  for (const r of rows) {
+    if (r.stage !== 'raw' && r.stage !== 'rawwait') continue;
+    const d = JSON.parse(r.data || '{}');
+    if (r.stage === 'raw') {
+      const rs = JSON.parse(r.raw_spec || '{}');
+      if (!r.raw_job) {
+        const mode = rs.tx ? 'tx' : 'llm';
+        const jid = await createJob(env, pl.user_id, { ...rs[mode], label: `${pl.label}：第 ${r.i + 1} 段` });
+        await saveChunk(env, id, r.i, { raw_job: jid, raw_mode: mode });
+        waiting = true; continue;
+      }
+      const j = await readJob(env, r.raw_job);
+      let text = null, failMsg = '';
+      if (!j) failMsg = '後端找不到這段的辨識工作';
+      else if (j.status === 'done') {
+        if (r.raw_mode === 'tx') {
+          try {
+            const o = JSON.parse(j.result || '{}');
+            text = spec.type === 'meeting' && o.segments && o.segments.length ? o.segments.map(sg => `@${sg.speaker}：${sg.text}`).join('\n') : o.text;
+          } catch { text = null; }
+          if (!text || !text.trim()) { text = null; failMsg = '專用辨識沒有回傳文字'; }
+        } else text = j.result || '';
+      } else if (j.status === 'error') failMsg = j.error || '辨識失敗';
+      else if (j.status === 'stalled') {
+        if (!d._kicked) { await requeueJob(env, r.raw_job); d._kicked = 1; await saveChunk(env, id, r.i, { data: d }); waiting = true; continue; }
+        failMsg = '後端辨識卡住了';
+      } else { waiting = true; continue; }
+
+      if (text == null) {
+        if (/金鑰|額度/.test(failMsg)) return stop(failMsg);
+        if (r.raw_mode === 'tx' && rs.llm) {
+          // 專用辨識失敗：這一段改用 Gemini 聽寫（和前台一樣）
+          const why = /token count exceeds|too (long|large)|exceeds the maximum/i.test(failMsg) ? '這一段錄音太長，超過專用辨識一次能聽的長度' : failMsg.slice(0, 80);
+          d.flags = { ...(d.flags || {}), ['raw' + r.i]: `這一段改用 ${rs.llm.model} 聽寫（專用辨識失敗：${why}）` };
+          delete d._kicked;
+          const jid = await createJob(env, pl.user_id, { ...rs.llm, label: `${pl.label}：第 ${r.i + 1} 段（聽寫）` });
+          await saveChunk(env, id, r.i, { raw_job: jid, raw_mode: 'llm', data: d });
+          waiting = true; continue;
+        }
+        await saveChunk(env, id, r.i, { stage: 'error', error: '逐字辨識失敗：' + failMsg.slice(0, 300) });
+        continue;
+      }
+      delete d._kicked;
+      d._rawText = text;
+      await saveChunk(env, id, r.i, { stage: 'rawwait', data: d });
+    }
+  }
+  // 辨識好的段落：上一段也好了才整理（要去掉和上一段重疊的開頭）
+  ({ results: rows } = await env.DB.prepare('SELECT * FROM pipeline_chunks WHERE pid = ? ORDER BY i').bind(id).all());
+  {
+    const p = buildProject(spec, rows);
+    for (const r of rows) {
+      if (r.stage !== 'rawwait') continue;
+      const ch = spec.chunks.find(x => x.i === r.i) || {};
+      const prev = rows.find(x => x.i === r.i - 1);
+      if (ch.overlap && prev && (prev.stage === 'raw' || prev.stage === 'rawwait')) continue; // 等上一段
+      const d = JSON.parse(r.data || '{}');
+      finishRaw(p, r.i, d._rawText || '');
+      delete d._rawText;
+      await saveChunk(env, id, r.i, { stage: 'clean', data: chunkData(p, r.i, { flags: d.flags }) });
+    }
+  }
+
+  // 2. 去贅字 → 校正 → 分段：每次做一段的一步（照段落順序）
+  ({ results: rows } = await env.DB.prepare('SELECT * FROM pipeline_chunks WHERE pid = ? ORDER BY i').bind(id).all());
+  const todo = rows.find(r => NEXT[r.stage] && r.retry_at <= now());
+  if (todo) {
+    const p = buildProject(spec, rows);
+    const quotaNotes = [];
+    const ai = makeAI(env, deps, pl, `${todo.i}:${todo.stage}`, c, quotaNotes);
+    const fn = { clean: coreClean, correct: coreCorrect, para: corePara }[todo.stage];
+    try {
+      await fn(p, todo.i, { ai, cfg: spec.cfg });
+      const prevNote = JSON.parse(todo.data || '{}').aiNote || [];
+      const aiNote = [...new Set([...prevNote, ...quotaNotes])];
+      await saveChunk(env, id, todo.i, { stage: NEXT[todo.stage], data: { ...chunkData(p, todo.i), ...(aiNote.length ? { aiNote } : {}) }, attempts: 0, error: null, retry_at: 0 });
+    } catch (e) {
+      if (fatalErr(e)) return stop(e.message);
+      const attempts = todo.attempts + 1;
+      if (attempts >= MAX_TRIES) await saveChunk(env, id, todo.i, { stage: 'error', error: `${{ clean: '去贅字', correct: '校正', para: '分段' }[todo.stage]}失敗：${String(e.message || e).slice(0, 300)}`, attempts });
+      else await saveChunk(env, id, todo.i, { attempts, error: String(e.message || e).slice(0, 300), retry_at: now() + 15000 * attempts });
+    }
+    return { retryIn: 300 };
+  }
+  if (rows.some(r => NEXT[r.stage])) return { retryIn: 5000 }; // 有段落在等重試
+
+  // 3. 全部做完（或失敗）：收尾、通知
+  if (rows.every(r => r.stage === 'done' || r.stage === 'error')) {
+    const bad = rows.filter(r => r.stage === 'error').length;
+    const status = bad === rows.length ? 'error' : 'done';
+    await env.DB.prepare('UPDATE pipelines SET status = ?, error = ?, updated_at = ?, finished_at = ? WHERE id = ?')
+      .bind(status, bad ? `${bad} 段失敗` : null, now(), now(), id).run();
+    await notify(env, pl, spec, { bad, n: rows.length });
+    return {};
+  }
+  return { retryIn: waiting ? 8000 : 2000 };
+}
+
+/** 做完用 LINE 通知（用 LINE 登入過的人才有；官方帳號要先加好友） */
+async function notify(env, pl, spec, { bad = 0, n = pl.n, error = '' } = {}) {
+  let res;
+  let switched = [];
+  try {
+    const { results } = await env.DB.prepare('SELECT data FROM pipeline_chunks WHERE pid = ?').bind(pl.id).all();
+    for (const r of results) { try { switched.push(...(JSON.parse(r.data || '{}').aiNote || [])); } catch {} }
+    switched = [...new Set(switched)];
+  } catch {}
+  try {
+    const idn = await env.DB.prepare("SELECT sub FROM identities WHERE user_id = ? AND provider = 'line' LIMIT 1").bind(pl.user_id).first();
+    if (!idn) res = { ok: false, error: '沒有用 LINE 登入過，無法用 LINE 通知' };
+    else {
+      const link = APP_URL + (spec.localId ? `#/p/${spec.localId}/transcript` : '');
+      const text = error
+        ? `⚠ 逐字稿處理停止：${pl.label}\n原因：${error}\n${link}`
+        : `✅ 逐字稿完成：${pl.label}\n共 ${n} 段${bad ? `，其中 ${bad} 段失敗（可在網頁上重做）` : '，去贅字、校正、分段都做好了'}。` +
+          (switched.length ? `\n（${switched.map(x => PROVIDER_ZH[x]).join('、')} 額度不足，已自動改用下一家 AI）` : '') +
+          `\n打開網頁就會自動取回：\n${link}`;
+      res = await pushLine(env, idn.sub, text);
+    }
+  } catch (e) { res = { ok: false, error: String(e && e.message || e).slice(0, 180) }; }
+  await env.DB.prepare('UPDATE pipelines SET notify = ? WHERE id = ?').bind(JSON.stringify({ ...res, at: now() }), pl.id).run();
+}
+
+/** 排程：清掉 7 天前的流程；太久沒動的叫醒 */
+export async function sweepPipelines(env) {
+  await ensurePipelines(env);
+  const old = now() - KEEP_MS;
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM pipeline_chunks WHERE pid IN (SELECT id FROM pipelines WHERE created_at < ?)').bind(old),
+    env.DB.prepare('DELETE FROM pipelines WHERE created_at < ?').bind(old),
+  ]);
+  const { results } = await env.DB.prepare("SELECT id FROM pipelines WHERE status = 'running' AND updated_at < ? LIMIT 50").bind(now() - 2 * 60 * 1000).all();
+  for (const r of results) { try { await kick(env, r.id); } catch {} }
+}
+export { STALL_MS };

@@ -32,3 +32,10 @@ export function jobText(j) {
     default: return j.status;
   }
 }
+
+/** 後端自動處理流程（逐字稿一條龍）：start → 回傳 { id }；get → 各段進度與結果；stop → 停止或刪除 */
+export const pipelineApi = {
+  start: b => call('/pipelines', { method: 'POST', body: b }),
+  get: id => call('/pipelines/' + id),
+  stop: id => call('/pipelines/' + id, { method: 'DELETE' }),
+};

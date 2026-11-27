@@ -12,7 +12,7 @@ const now = () => Date.now();
 const rid = (n = 16) => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
 
 const ensured = new WeakSet();
-async function ensure(env) {
+export async function ensure(env) {
   if (ensured.has(env.DB)) return;
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'ocr', label TEXT NOT NULL DEFAULT '',
@@ -28,7 +28,7 @@ async function ensure(env) {
 /** 叫醒這個工作的 Durable Object，讓它在背景執行 */
 // 固定放在美國西部的機房：Gemini 不服務香港等地區，背景工作若被放在離台灣近的香港機房會被拒絕
 // （「User location is not supported」）。名稱加上 @wnam，舊的（可能在香港）就不再使用
-async function kick(env, id, delay = 0) {
+export async function kick(env, id, delay = 0) {
   const stub = env.JOBS.get(env.JOBS.idFromName(id + '@wnam'), { locationHint: 'wnam' });
   await stub.fetch('https://job/start', { method: 'POST', body: JSON.stringify({ id, delay }) });
 }
@@ -75,6 +75,26 @@ export async function handleJobs(env, req, user, path) {
   // 排隊太久（Durable Object 沒被叫醒）就再叫一次
   if (j.status === 'queued' && now() - j.updated_at > 60 * 1000) { try { await kick(env, j.id); } catch {} }
   return json(view(j, true));
+}
+
+/** 交辦一個工作（後端自動處理流程也用這個） */
+export async function createJob(env, userId, { kind, model, body, label = '' }) {
+  await ensure(env);
+  const id = 'j' + rid(12), t = now();
+  await env.DB.prepare('INSERT INTO jobs (id, user_id, kind, label, model, body, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, userId, kind, String(label).slice(0, 200), model, typeof body === 'string' ? body : JSON.stringify(body), 'queued', t, t).run();
+  await kick(env, id);
+  return id;
+}
+/** 讀工作（含卡住判斷） */
+export async function readJob(env, id) {
+  await ensure(env);
+  const j = await env.DB.prepare('SELECT * FROM jobs WHERE id = ?').bind(id).first();
+  return j ? view(j, true) : null;
+}
+export async function requeueJob(env, id) {
+  await env.DB.prepare("UPDATE jobs SET status = 'queued', result = NULL, error = NULL, ext = NULL, attempts = 0, started_at = NULL, finished_at = NULL, updated_at = ? WHERE id = ?").bind(now(), id).run();
+  await kick(env, id);
 }
 
 /** 真正執行（在 Durable Object 的 alarm 裏）。回傳 {retryIn} 表示要稍後重試 */
@@ -243,7 +263,8 @@ export function makeJobRunner(deps) {
     async alarm() {
       const id = await this.state.storage.get('id');
       if (!id) return;
-      const r = await runJob(this.env, id, deps);
+      // p 開頭的是「後端自動處理流程」（逐字稿一條龍），其他是單一工作
+      const r = id.startsWith('p') && deps.pipeline ? await deps.pipeline(this.env, id, deps) : await runJob(this.env, id, deps);
       if (r.retryIn) await this.state.storage.setAlarm(Date.now() + r.retryIn);
     }
   };

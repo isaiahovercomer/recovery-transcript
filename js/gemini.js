@@ -1,6 +1,10 @@
 // Gemini API：經後端轉送（金鑰只在後端，由管理者設定）
 import { settings } from './store.js';
+import { buildBody, parseJSONLoose } from './stages-core.js';
+export { buildBody, parseJSONLoose };
 import { API, session } from './auth.js';
+import { modal } from './ui.js';
+import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, textOnly, DEFAULT_GROQ_TEXT_MODEL } from './ai-chain.js';
 
 const BASE = API + '/gemini';
 
@@ -24,6 +28,7 @@ async function call(url, opts = {}, { retries = 3 } = {}) {
     try { msg = JSON.parse(body).error.message; } catch {}
     last = new Error(r.status === 401 || r.status === 402 || r.status === 403 ? msg.slice(0, 300) : `Gemini ${r.status}：${msg.slice(0, 400)}`);
     last.status = r.status;
+    if (r.status === 429 && isQuotaError('gemini', 429, msg) && /quota|RESOURCE_EXHAUSTED|billing/i.test(msg)) throw Object.assign(last, { quota: true, provider: 'gemini' }); // 額度用完：重試也沒用，直接問要不要換別家
     if (r.status === 429 || r.status >= 500) { await sleep(4000 * (i + 1)); continue; }
     throw last;
   }
@@ -117,24 +122,7 @@ export async function fileAlive(name) {
  * 回傳 {text, sources:[{title,uri}]}
  */
 /** 組成 generateContent 的請求內容（直接呼叫與背景工作共用） */
-export function buildBody(parts, opts = {}) {
-  const body = {
-    contents: [{ role: 'user', parts: parts.map(p => p.text != null ? { text: p.text }
-      : p.inline ? { inline_data: { mime_type: p.inline.mime, data: p.inline.data } }
-      : { file_data: { mime_type: p.file.mime, file_uri: p.file.uri } }) }],
-    generationConfig: { temperature: opts.temperature ?? 0.2, maxOutputTokens: opts.maxTokens || 65536 },
-  };
-  if (opts.system) body.systemInstruction = { parts: [{ text: opts.system }] };
-  if (opts.json && !opts.search) {
-    body.generationConfig.responseMimeType = 'application/json';
-    if (typeof opts.json === 'object') body.generationConfig.responseSchema = opts.json;
-  }
-  if (opts.thinking) body.generationConfig.thinkingConfig = { thinkingLevel: opts.thinking };
-  if (opts.search) body.tools = [{ google_search: {} }];
-  return body;
-}
-
-export async function generate(parts, opts = {}) {
+async function generateGemini(parts, opts = {}) {
   const s = settings.get();
   const model = opts.model || s.models.analyze;
   const body = buildBody(parts, opts);
@@ -163,22 +151,71 @@ export async function generate(parts, opts = {}) {
   return { text, sources, finish };
 }
 
+/* ---------- 文字工作：照管理者設定的順序用 Claude → Gemini → Groq；額度不足時問要不要換下一家 ---------- */
+const skipped = new Set();          // 這次開啟期間已經換掉的（額度不足）
+const asking = new Map();           // 同一家同時有好幾個請求失敗時，只問一次
+function chain() {
+  const s = settings.get();
+  const have = { claude: !!s.anthropicKey, gemini: !!s.apiKey, groq: !!s.groqKey };
+  return textOrder(s.textOrder).filter(x => have[x] && !skipped.has(x));
+}
+async function askSwitch(from, to, why) {
+  if (!asking.has(from)) {
+    asking.set(from, modal(`${PROVIDER_ZH[from]} 的額度不足`,
+      `<p>${PROVIDER_ZH[from]} 回報額度不足或用量已達上限，這一步沒辦法用 ${PROVIDER_ZH[from]} 做。</p><p>要改用 <b>${PROVIDER_ZH[to]}</b> 繼續嗎？（這次開啟網頁期間都會改用；重新整理後會再先試 ${PROVIDER_ZH[from]}）</p><p class="muted">原因：${String(why || '').replace(/[<>&]/g, '').slice(0, 200)}</p>`,
+      [['停止', false], [`改用 ${PROVIDER_ZH[to]}`, true, 'primary']]).then(ok => { if (ok) skipped.add(from); return ok; }).finally(() => setTimeout(() => asking.delete(from), 500)));
+  }
+  return asking.get(from);
+}
+async function postJSON(path, body, extraHeaders = {}) {
+  let r;
+  try { r = await fetch(API + path, { method: 'POST', headers: { ...auth(), 'content-type': 'application/json', ...extraHeaders }, body: JSON.stringify(body) }); }
+  catch { throw Object.assign(new Error('連線不穩，連不上伺服器'), { network: true }); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const msg = (d.error && (d.error.message || d.error)) || ('HTTP ' + r.status);
+    return { error: String(msg), status: r.status };
+  }
+  return { data: d };
+}
+async function generateWith(prov, parts, opts) {
+  const s = settings.get();
+  if (prov === 'gemini') return generateGemini(parts, opts);
+  if (prov === 'claude') {
+    const { data, error, status } = await postJSON('/claude/v1/messages', claudeRequest(parts, opts, s.claudeModel), { 'anthropic-version': '2023-06-01' });
+    if (error) { if (isQuotaError('claude', status, error)) throw new QuotaError('claude', error); throw Object.assign(new Error('Claude：' + error.slice(0, 300)), { status }); }
+    const o = claudeText(data); if (!o.text) throw new Error('Claude 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
+    return { text: o.text, sources: [], finish: o.finish };
+  }
+  const { data, error, status } = await postJSON('/groq/chat/completions', groqRequest(parts, opts, s.groqTextModel || DEFAULT_GROQ_TEXT_MODEL));
+  if (error) { if (isQuotaError('groq', status, error)) throw new QuotaError('groq', error); throw Object.assign(new Error('Groq：' + error.slice(0, 300)), { status }); }
+  const o = groqText(data); if (!o.text) throw new Error('Groq 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
+  return { text: o.text, sources: [], finish: o.finish };
+}
+export async function generate(parts, opts = {}) {
+  // 有錄音、圖片、PDF 或要上網搜尋的工作只能用 Gemini
+  if (!textOnly(parts, opts)) return generateGemini(parts, opts);
+  const list = chain();
+  if (!list.length) return generateGemini(parts, opts);
+  for (let k = 0; k < list.length; k++) {
+    const prov = list[k];
+    if (skipped.has(prov)) continue;
+    try { return await generateWith(prov, parts, opts); }
+    catch (e) {
+      const quota = e.quota || isQuotaError(prov, e.status, e.message);
+      if (!quota) throw e;
+      const next = list.slice(k + 1).find(x => !skipped.has(x));
+      if (!next) throw new Error(`${PROVIDER_ZH[prov]} 額度不足，也沒有其他可以改用的 AI（請聯絡管理者加值或設定其他金鑰）。`);
+      if (!await askSwitch(prov, next, e.message)) throw new Error(`${PROVIDER_ZH[prov]} 額度不足，已停止。`);
+    }
+  }
+  throw new Error('沒有可以用的 AI');
+}
+
 export async function generateJSON(parts, opts = {}) {
   const { text, sources } = await generate(parts, { ...opts, json: opts.json || true });
   return { data: parseJSONLoose(text), sources };
 }
-export function parseJSONLoose(t) {
-  try { return JSON.parse(t); } catch {}
-  const m = t.match(/```(?:json)?\s*([\s\S]*?)```/); if (m) { try { return JSON.parse(m[1]); } catch {} }
-  const a = t.indexOf('{'), b = t.lastIndexOf('}');
-  const a2 = t.indexOf('['), b2 = t.lastIndexOf(']');
-  const cands = [];
-  if (a >= 0 && b > a) cands.push(t.slice(a, b + 1));
-  if (a2 >= 0 && b2 > a2) cands.push(t.slice(a2, b2 + 1));
-  for (const c of cands) { try { return JSON.parse(c); } catch {} }
-  throw new Error('模型回傳的 JSON 無法解析：' + t.slice(0, 200));
-}
-
 /* ---------- 專用語音轉文字：Interactions API（gemini-3.5-transcribe） ---------- */
 /**
  * opts: {vocab:string[], diarize:boolean, smart:boolean, languages:string[]}
