@@ -346,6 +346,30 @@ async function canRun({ ai = true } = {}) {
   if (u.quota && u.quota.paused) { await modal('本月額度已用完', '本月的總額度已用完，請聯絡管理者。'); return false; }
   return true;
 }
+/** 書報引用各狀態的筆數（todo／found／notfound／accepted／rejected） */
+function quoteCounts(qs) {
+  const c = { total: (qs || []).length, accepted: 0, found: 0, notfound: 0, rejected: 0, todo: 0, done: 0 };
+  for (const q of qs || []) {
+    if (q.status === 'accepted') c.accepted++;
+    else if (q.status === 'found') c.found++;
+    else if (q.status === 'notfound') c.notfound++;
+    else if (q.status === 'rejected') c.rejected++;
+    else c.todo++;
+  }
+  c.done = c.total - c.todo;
+  return c;
+}
+/** 主畫面入口按鈕文字：還沒查過只寫總處數；有進度就標出已核對與各狀態筆數 */
+function quoteEntryLabel(qs) {
+  const c = quoteCounts(qs);
+  if (!c.total || !c.done) return `📖 核對宣讀的書報（${c.total} 處）`;
+  const bits = [];
+  if (c.accepted) bits.push(`採用 ${c.accepted}`);
+  if (c.found) bits.push(`已查到 ${c.found}`);
+  if (c.notfound) bits.push(`未找到 ${c.notfound}`);
+  if (c.rejected) bits.push(`保留口述 ${c.rejected}`);
+  return `📖 核對宣讀的書報（已核對 ${c.done}/${c.total}：${bits.join('、')}）`;
+}
 /** 依逐字稿中文／英文字母比例判斷翻譯方向：中文為主預設中翻英，英文為主預設英翻中 */
 function detectTransDir(text) {
   const s = String(text || '');
@@ -822,7 +846,7 @@ function tabAudio(body, mode = 'audio') {
           c ? h('button.link', { type: 'button', disabled: !ready || onServer, onclick: () => runPipeline([st.id]) }, '重做') : null);
       })),
       count('correct') ? h('div.row.wrap', null,
-        h('button.btn', { type: 'button', onclick: openQuotes }, `📖 核對宣讀的書報（${qn} 處）`),
+        h('button.btn.quote-entry', { type: 'button', onclick: openQuotes }, quoteEntryLabel(p.quotes || [])),
         h('span.muted', null, qn ? '換成已出版的原文' : '這次沒有偵測到宣讀書報')) : null,
       count('raw') ? h('div.xlabel', null, '匯出逐字稿（目前最新的版本）') : null,
       count('raw') ? exportBar(() => withPhotos(parseTranscript(fullText(p))), () => p.name + '－逐字稿') : null));
@@ -1073,7 +1097,11 @@ function tabAudio(body, mode = 'audio') {
     const qs = p.quotes || [];
     if (!qs.length) return modal('書報引用核對', '還沒有偵測到宣讀書報的地方。請先完成「用字與語料校正」（那一步會順便找出宣讀的經文與書報）。');
     const wrap = h('div.qlist');
-    const draw = () => { wrap.replaceChildren(...qs.map((q, k) => quoteCard(q, k, draw))); };
+    const paintQuoteEntry = () => {
+      const btn = stagesBox.querySelector('.quote-entry');
+      if (btn) btn.textContent = quoteEntryLabel(p.quotes || []);
+    };
+    const draw = () => { wrap.replaceChildren(...qs.map((q, k) => quoteCard(q, k, draw))); paintQuoteEntry(); };
     draw();
     await modal(`書報引用核對（${qs.length} 處）`, h('div', null,
       h('p.hint', null, `AI 會在指定網站找已出版的原文（目前用 ${quoteEngine() === 'claude' ? 'Claude，只搜指定網站；Claude 額度不足時會自動改用 Gemini 的 Google 搜尋並跳出提醒，那時不再限於指定網站' : 'Gemini 的 Google 搜尋，無法限定網站'}）。找到後請對照，按「採用」才會放進逐字稿（書名用《》、內文『』斜體）。找不到時可以自己貼上原文。`), wrap));
@@ -1089,7 +1117,7 @@ function tabAudio(body, mode = 'audio') {
       h('a', { href: 'https://bibleread.online/', target: '_blank', rel: 'noopener' }, 'bibleread.online'), '・',
       h('a', { href: 'https://bibletool.online/', target: '_blank', rel: 'noopener' }, 'bibletool.online'));
     return h('div.qcard.' + q.status, null,
-      h('div.row', null, h('b', null, `${k + 1}. ${q.title || '（未說書名）'}`), h('span.chip' + (q.status === 'accepted' ? '.ok' : ''), null, { todo: '未查', found: '找到候選', notfound: '沒找到', accepted: '已採用', rejected: '保留口述' }[q.status])),
+      h('div.row', null, h('b', null, `${k + 1}. ${q.title || '（未說書名）'}`), h('span.chip' + (q.status === 'accepted' ? '.ok' : q.status === 'notfound' ? '.warn' : q.status === 'found' ? '.ok' : ''), null, { todo: '未查', found: '已查到', notfound: '未找到', accepted: '已採用', rejected: '已保留口述' }[q.status] || '未查')),
       h('div.muted', null, '講者念的：', q.spoken.slice(0, 160) + (q.spoken.length > 160 ? '…' : '')),
       r.engine ? h('div.muted', null, '搜尋：', r.engine === 'claude' ? 'Claude（只搜指定網站）' : 'Gemini（Google 搜尋）', r.offsite ? h('b', { style: { color: 'var(--danger)' } }, '　⚠ 來源不在指定網站，請特別核對') : '') : null,
       r.found ? h('div.muted', null, '找到：', r.title || '', r.where ? `（${r.where}）` : '', r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, ' 來源') : '', r.confidence != null ? `　可信度 ${Math.round(r.confidence * 100)}%` : '') : null,
@@ -1097,18 +1125,18 @@ function tabAudio(body, mode = 'audio') {
       own, links,
       statusHost,
       h('div.row', null,
-        h('button.btn.sm', { type: 'button', onclick: async ev => {
+        h('button.btn.sm' + (q.status === 'notfound' ? '.q-miss' : (q.status === 'found' || r.text || r.found) ? '.q-found' : ''), { type: 'button', onclick: async ev => {
           const st = liveStatus(statusHost, `正在上網查${quoteBookName(q)}原文…`, { hint: '通常要 20～60 秒' });
-          const ok = await withBusy(ev.currentTarget, r.text ? '正在重新查…' : '正在上網查原文…', async () => {
+          const ok = await withBusy(ev.currentTarget, (q.status === 'found' || q.status === 'notfound' || r.text) ? '正在重新查…' : '正在上網查原文…', async () => {
             await findQuote(q, { onStatus: (msg, hint) => st.set(msg, hint) });
             await save();
             st.remove();
           }, { err: '查原文失敗：' });
           if (ok === undefined && statusHost.querySelector('.livestat.fail')) return; // 失敗已顯示，先不要重畫以免訊息消失
           redraw();
-        } }, r.text ? '重新查' : '上網查原文'),
-        h('button.btn.sm.primary', { type: 'button', onclick: async () => { if (!own.value.trim()) return toast('請先填入原文', 'err'); q.useText = own.value.trim(); q.status = 'accepted'; await save(); toast('已採用，會放進逐字稿'); redraw(); } }, '採用'),
-        h('button.btn.sm', { type: 'button', onclick: async () => { q.status = 'rejected'; await save(); toast('已保留口述'); redraw(); } }, '保留口述')));
+        } }, q.status === 'notfound' ? '未找到 · 重查' : (q.status === 'found' || r.text || r.found) ? '已查到 · 重查' : '上網查原文'),
+        h('button.btn.sm' + (q.status === 'accepted' ? '.q-accepted' : '.primary'), { type: 'button', onclick: async () => { if (!own.value.trim()) return toast('請先填入原文', 'err'); q.useText = own.value.trim(); q.status = 'accepted'; await save(); toast('已採用，會放進逐字稿'); redraw(); } }, q.status === 'accepted' ? '已採用' : '採用'),
+        h('button.btn.sm' + (q.status === 'rejected' ? '.q-kept' : ''), { type: 'button', onclick: async () => { q.status = 'rejected'; await save(); toast('已保留口述'); redraw(); } }, q.status === 'rejected' ? '已保留口述' : '保留口述')));
   }
 
   /* ---- 翻譯 ---- */

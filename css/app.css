@@ -551,3 +551,18 @@ body.is-busy::before { content: ''; position: fixed; z-index: 300; left: 0; top:
 
 .qstat { margin-top: 6px; }
 .qstat .livestat { margin: 4px 0 0; }
+
+/* 核對宣讀的書報：入口進度與卡片按鈕狀態 */
+.btn.quote-entry { white-space: normal; text-align: start; line-height: 1.4; height: auto; max-width: 100%; overflow-wrap: anywhere; }
+.qcard .btn.q-found { background: #E6F0EA; border-color: #B6C9BE; color: #2C5844; }
+.qcard .btn.q-found:hover { background: #D8E7DE; border-color: #3E7A5C; color: #24563F; }
+.qcard .btn.q-miss { background: var(--warn-bg); border-color: rgba(122, 74, 18, .4); color: #7A4A12; }
+.qcard .btn.q-miss:hover { background: #F4D9B0; }
+.qcard .btn.q-accepted { background: #2B7A44; border-color: #2B7A44; color: #fff; }
+.qcard .btn.q-accepted:hover { background: #24683A; border-color: #24683A; color: #fff; }
+.qcard .btn.q-kept { background: #E8E4DA; border-color: #8E8574; color: #3A3834; }
+.qcard .btn.q-kept:hover { background: #DDD8CC; }
+.qcard .btn.q-found.busy:hover:disabled { background: #E6F0EA; color: #2C5844; }
+.qcard .btn.q-miss.busy:hover:disabled { background: var(--warn-bg); color: #7A4A12; }
+.qcard .btn.q-accepted.busy:hover:disabled { background: #2B7A44; color: #fff; }
+.qcard .btn.q-kept.busy:hover:disabled { background: #E8E4DA; color: #3A3834; }

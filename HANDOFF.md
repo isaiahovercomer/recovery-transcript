@@ -1,6 +1,11 @@
-# 交接報告（2026-11-27，前台 0.22.2／後端 1.7.0）
+# 交接報告（2026-11-27，前台 0.22.3／後端 1.7.0）
 
-**前台 v0.22.2、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/`，後端版本不動）；GitHub Pages 由 `main` 自動發佈。
+**前台 v0.22.3、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/`，後端版本不動）；GitHub Pages 由 `main` 自動發佈。
+
+## 0.22.3 這一版改了甚麼（前台）
+
+1. **「核對宣讀的書報」入口按鈕**顯示核對進度：還沒查過只寫「（N 處）」；有進度就寫「已核對 x/N：採用 a、已查到 b、未找到 c、保留口述 d」（沒有的狀態不列出）。手機上按鈕會換行，不撐爆版面。在浮動視窗裏按採用／重查／保留口述時，主畫面按鈕會立刻更新，不用關掉視窗。
+2. **書報核對視窗內的操作按鈕**直接顯示狀態：「上網查原文」在已查到時改為「已查到 · 重查」（柔和綠）、未找到時改為「未找到 · 重查」（柔和警示色）；「採用／已採用」（綠色選中）、「保留口述／已保留口述」（淺褐選中）。卡片標題旁的狀態標籤一併對齊用詞。
 
 ## 0.22.2 這一版改了甚麼（前台）
 
@@ -14,7 +19,7 @@
 | 項目 | 狀態 |
 |---|---|
 | 程式 | GitHub `isaiahovercomer/recovery-transcript`，分支 `main` |
-| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.2** |
+| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.3** |
 | 後端 | https://recovery-transcript-api.isaiah-overcomer.workers.dev/health 回 `"version":"1.7.0"`（已部署，不用再部署） |
 | 後端測試 | `cd worker && npm ci && npm test` → 23 項全過 |
 | 部署憑證 | 要再部署後端時才需要 Cloudflare API Token。**Token 不在這個 repo 裏，向使用者索取，只放在環境變數，不要寫進任何檔案或 commit。** |
