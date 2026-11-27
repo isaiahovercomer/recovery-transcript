@@ -3,7 +3,7 @@ import { h, toast, confirmBox, modal } from './ui.js';
 import { api, apiRaw, loadMe, currentUser, googleButton, lineLogin, resumeLineLogin, logout } from './auth.js';
 import { VERSION as APP_VERSION } from './version.js';
 
-const ADMIN_VERSION = '1.3.0';
+const ADMIN_VERSION = '1.3.1';
 const $main = () => document.getElementById('main');
 let S = null; // 後端狀態
 
@@ -52,7 +52,9 @@ function keysCard() {
       const inp = h('input.inp', { type: 'password', placeholder: K.ph, autocomplete: 'off' });
       const cur = S.keys[K.k];
       return h('div.keyrow', null,
-        h('div.row.wrap', null, h('b', null, K.name), cur ? h('span.chip.ok', null, '已設定 ' + cur) : h('span.chip', null, '未設定'),
+        // 名稱一行；狀態與申請連結固定在下一行（三個金鑰排版一致）
+        h('b.keyname', null, K.name),
+        h('div.row.wrap', null, cur ? h('span.chip.ok', null, '已設定 ' + cur) : h('span.chip', null, '未設定'),
           h('a.link', { href: K.url, target: '_blank', rel: 'noopener' }, '申請金鑰 ↗')),
         h('small.hint', null, K.hint),
         h('div.row.wrap', null, inp,
