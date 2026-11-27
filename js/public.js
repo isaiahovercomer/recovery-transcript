@@ -1,5 +1,5 @@
 // 免登入的公開信息與記錄：列表與閱讀頁。
-import { h, toast } from './ui.js';
+import { h, toast, loadingEl } from './ui.js';
 import { API } from './auth.js';
 import { blocksToHtml, blocksToText } from './doc.js';
 
@@ -58,14 +58,14 @@ async function getJson(path) {
 }
 
 export async function viewPublicList(el) {
-  el.replaceChildren(h('p.hint', null, '載入中…'));
+  el.replaceChildren(loadingEl('正在載入公開列表…'));
   let kind = 'all';
   let q = '';
   const input = h('input.inp', { placeholder: '搜尋標題、日期或內容', value: '' });
   const host = h('div');
   const filters = h('div.kindbar');
   async function load() {
-    host.replaceChildren(h('p.hint', null, '載入中…'));
+    host.replaceChildren(loadingEl(q ? '正在搜尋…' : '正在載入公開列表…'));
     try {
       const data = await getJson('/public/pages?kind=' + encodeURIComponent(kind) + '&q=' + encodeURIComponent(q));
       const pages = data.pages || [];
@@ -97,7 +97,7 @@ function card(p) {
 }
 
 export async function viewPublicRead(el, id, { standalone = false } = {}) {
-  el.replaceChildren(h('p.hint', null, '載入中…'));
+  el.replaceChildren(loadingEl('正在載入這篇公開頁面…'));
   let page;
   try { page = await getJson('/public/pages/' + encodeURIComponent(id)); }
   catch (e) {
@@ -119,11 +119,13 @@ export async function viewPublicRead(el, id, { standalone = false } = {}) {
     h('header.reader-head', null,
       h('div.reader-meta', null, h('span.chip.ok', null, kindLabel(page.kind)), h('span', null, showDate(page.date))),
       h('h1.reader-title', null, page.title || '未命名')),
-    h('div.reader-tools', null,
-      h('button.btn', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(link); toast('已複製連結'); } catch { toast('無法複製，請自行選取連結', 'err'); } } }, '複製連結'),
-      h('button.btn', { type: 'button', onclick: () => window.print() }, '列印'),
-      h('button.btn', { type: 'button', onclick: () => downloadText(page.title, blocks) }, '下載文字'),
-      h('a.btn', { href: link, target: '_blank', rel: 'noopener' }, '分享頁')),
+    h('div.reader-tools.xbar', null,
+      h('div.xgrp.xgrp-file', null,
+        h('button.xbtn.xbtn-file', { type: 'button', onclick: () => { downloadText(page.title, blocks); toast('已產生文字檔，開始下載'); } }, '下載文字'),
+        h('button.xbtn.xbtn-file', { type: 'button', onclick: () => { toast('正在開啟列印視窗：可選「另存為 PDF」'); setTimeout(() => window.print(), 80); } }, '列印')),
+      h('div.xgrp.xgrp-send', null,
+        h('button.xbtn.xbtn-send', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(link); toast('已複製連結'); } catch { toast('無法複製，請自行選取連結', 'err'); } } }, '複製連結'),
+        h('a.xbtn.xbtn-send', { href: link, target: '_blank', rel: 'noopener' }, '分享頁'))),
     article,
   ];
   if (photos.length) nodes.push(h('section.reader-photos', null, h('h2.sec', null, '聚會照片'), h('div.gallery', null, photos)));

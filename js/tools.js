@@ -1,5 +1,5 @@
 // 本機工具：降噪＋壓縮（檔案只在這台裝置處理，不上傳）
-import { h, toast, progress, busyStart, busyEnd, fmtBytes, modal } from './ui.js';
+import { h, toast, progress, busyStart, busyEnd, fmtBytes, modal, spinner, withBusy } from './ui.js';
 import { ffmpeg, audioDuration } from './audio.js';
 import { analyzeAudio, ensureModel } from './dsp.js';
 import { dfnRun, dfnSupported } from './dfn.js';
@@ -59,7 +59,7 @@ async function autoFilters(ff, file, duration) {
 
 /* ---------- 畫面 ---------- */
 export function viewTools(main) {
-  let file = null, result = null, duration = 0;
+  let file = null, result = null, duration = 0, running = false;
   const pick = h('input', { type: 'file', accept: 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr', hidden: true, onchange: () => { setFile(pick.files[0]); pick.value = ''; } });
   const info = h('div.ainfo');
   const den = h('select.inp', null, Object.entries(DENOISE).map(([k, v]) => h('option', { value: k, selected: k === 'auto' }, v.name)));
@@ -69,13 +69,16 @@ export function viewTools(main) {
 
   async function setFile(f) {
     if (!f) return; file = f; result = null; res.replaceChildren(); judge.replaceChildren();
+    info.replaceChildren(h('b', null, f.name), `　${fmtBytes(f.size)}　`, spinner('sm'), ' 正在讀取長度…');
     duration = await audioDuration(f);
     info.replaceChildren(h('b', null, f.name), `　${fmtBytes(f.size)}${duration ? '・' + fmtTime(duration) : ''}`);
     run();
   }
   async function run() {
     if (!file) return pick.click();
-    const pr = progress(prog); await busyStart();
+    if (running) { toast('正在處理中，請稍候'); return; }
+    running = true;
+    const pr = progress(prog, { text: '準備處理錄音…' }); await busyStart();
     try {
       const ff = await ffmpeg(t => pr.set(0, t));
       await ensureModel(ff);
@@ -101,7 +104,7 @@ export function viewTools(main) {
       pr.done(`完成：${fmtBytes(file.size)} → ${fmtBytes(result.size)}`);
       showResult();
     } catch (e) { console.error(e); pr.fail(e.message + '（手機記憶體不足時，請改用電腦，或先剪短）'); }
-    finally { busyEnd(); }
+    finally { busyEnd(); running = false; }
   }
   function showResult() {
     const url = URL.createObjectURL(result);
@@ -120,6 +123,7 @@ export function viewTools(main) {
     if (r !== 'ok') return;
     let id = sel.value;
     if (!id) id = (await projects.create({ name: result.name.replace(/\.[^.]+$/, ''), type: 'message' })).id;
+    toast('已準備好，正在帶你到處理畫面');
     window.__pendingAudio = result; window.__pendingCleaned = true;
     location.hash = `#/p/${id}/audio`;
   }
@@ -134,7 +138,7 @@ export function viewTools(main) {
         h('label.fld', null, h('span', null, '降噪'), den),
         h('label.tog', null, voice, ' 人聲加強（選「自動判斷」時一律會做）'),
         h('label.fld', null, h('span', null, '輸出格式'), out),
-        h('button.btn.sm', { type: 'button', onclick: run }, '用這些設定重新處理')),
+        h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在處理…', run) }, '用這些設定重新處理')),
       h('p.hint', null, '第一次使用會下載音訊處理元件（約 31MB）。2 小時的錄音在電腦上約需幾分鐘；手機較慢，處理時請保持畫面開著。處理好後也可以按「直接拿去做逐字稿」。在「我的聚會」裏上傳錄音時，會自動做同樣的處理。')),
     res,
     h('h2.sec', null, '其他也不用上傳的工具'),

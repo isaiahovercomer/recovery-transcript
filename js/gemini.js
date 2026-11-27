@@ -122,15 +122,31 @@ export async function fileAlive(name) {
  * 回傳 {text, sources:[{title,uri}]}
  */
 /** 組成 generateContent 的請求內容（直接呼叫與背景工作共用） */
+const GEMINI_TIMEOUT = 180000; // 串流請求最多等 3 分鐘，避免網路掛起時進度列永遠停住
 async function generateGemini(parts, opts = {}) {
   const s = settings.get();
   const model = opts.model || s.models.analyze;
   const body = buildBody(parts, opts);
-  // 用串流（SSE）：模型想得久也不會被伺服器的 100 秒等待上限切斷（Cloudflare 524）
-  const r = await call(`${BASE}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
-    method: 'POST', signal: opts.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
-  const raw = await r.text();
+  const timeoutMs = opts.timeoutMs || GEMINI_TIMEOUT;
+  const ac = new AbortController();
+  let timedOut = false;
+  const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; ac.abort(); }, timeoutMs) : null;
+  const onAbort = () => ac.abort();
+  if (opts.signal) { if (opts.signal.aborted) ac.abort(); else opts.signal.addEventListener('abort', onAbort, { once: true }); }
+  let raw;
+  try {
+    // 用串流（SSE）：模型想得久也不會被伺服器的 100 秒等待上限切斷（Cloudflare 524）
+    const r = await call(`${BASE}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+      method: 'POST', signal: ac.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    raw = await r.text();
+  } catch (e) {
+    if (timedOut) throw Object.assign(new Error(`Gemini 等待回應超過 ${Math.round(timeoutMs / 1000)} 秒（逾時）`), { status: 524, timeout: true, provider: 'gemini' });
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    if (opts.signal) opts.signal.removeEventListener('abort', onAbort);
+  }
   let text = '', finish = '', um = null, feedback = null, got = false; const chunks = [];
   for (const line of raw.split('\n')) {
     if (!line.startsWith('data:')) continue;
@@ -146,15 +162,18 @@ async function generateGemini(parts, opts = {}) {
   }
   if (!got) throw new Error('模型沒有回應' + (feedback ? `（${JSON.stringify(feedback)}）` : ''));
   if (!text && finish) throw new Error('模型停止：' + finish);
+  if (!text || !text.trim()) throw new Error('Gemini 沒有回傳文字' + (finish ? `（${finish}）` : ''));
   const sources = chunks.map(g => g.web).filter(Boolean).map(w => ({ title: w.title, uri: w.uri }));
   usage.add(model, um);
   return { text, sources, finish };
 }
 
-/* ---------- 文字工作：照管理者設定的順序用 Claude → Gemini → Groq；額度不足時自動換下一家並跳出提醒（不用等使用者按） ---------- */
-const skipped = new Set();          // 這次開啟期間已經換掉的（額度不足）
+/* ---------- 文字工作：照管理者設定的順序用 Claude → Gemini → Groq；額度不足或逾時自動換下一家並跳出提醒（不用等使用者按） ---------- */
+const skipped = new Set();          // 這次開啟期間已經換掉的（額度不足或非串流逾時）
 const shown = new Set();            // 已經提醒過的（同一家同時有好幾個請求失敗時，只提醒一次）
 export const isSkipped = p => skipped.has(p);
+/** 現在文字工作實際會先交給哪一家（進度列顯示用；已換掉的不算） */
+export function currentTextProvider() { const l = chain(); return l.length ? PROVIDER_ZH[l[0]] : 'Gemini'; }
 export const markSkipped = p => { skipped.add(p); };
 function chain() {
   const s = settings.get();
@@ -163,40 +182,57 @@ function chain() {
 }
 const esc = s => String(s || '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 /** 醒目提醒視窗：不等使用者按，呼叫後馬上回來，工作立刻用下一家接著做 */
-export function notifyQuotaSwitch(from, to, why, { toLabel = PROVIDER_ZH[to], note = '', key = from + '>' + to } = {}) {
+export function notifyQuotaSwitch(from, to, why, { toLabel = PROVIDER_ZH[to], note = '', key = from + '>' + to, reason = '額度不足' } = {}) {
   if (shown.has(key)) return; shown.add(key);
-  modal('額度不足，已自動切換',
-    `<p><b>${PROVIDER_ZH[from]} 額度不足，已自動切換為 ${esc(toLabel)} 繼續處理。</b></p>${note}<p>不用再按任何東西，工作已經接著做了。這次開啟網頁期間都會改用 ${PROVIDER_ZH[to]}；重新整理後會再先試 ${PROVIDER_ZH[from]}。</p><p class="muted">原因：${esc(String(why || '').slice(0, 120))}</p>`,
+  modal(`${reason}，已自動切換`,
+    `<p><b>${PROVIDER_ZH[from]} ${esc(reason)}，已自動切換為 ${esc(toLabel)} 繼續處理。</b></p>${note}<p>不用再按任何東西，工作已經接著做了。這次開啟網頁期間都會改用 ${PROVIDER_ZH[to]}；重新整理後會再先試 ${PROVIDER_ZH[from]}。</p><p class="muted">原因：${esc(String(why || '').slice(0, 120))}</p>`,
     [['知道了', true, 'primary']], { cls: 'alert' });
 }
 /** 沒有備援可換：清楚告知（不等使用者，錯誤本身仍會丟出去） */
-export function notifyNoBackup(msg) {
+export function notifyNoBackup(msg, { title = '額度不足，沒有可以改用的 AI' } = {}) {
   if (shown.has(msg)) return; shown.add(msg); setTimeout(() => shown.delete(msg), 4000);
-  modal('額度不足，沒有可以改用的 AI', `<p><b>${esc(msg)}</b></p>`, [['關閉', true, 'primary']], { cls: 'alert' });
+  modal(title, `<p><b>${esc(msg)}</b></p>`, [['關閉', true, 'primary']], { cls: 'alert' });
 }
-async function postJSON(path, body, extraHeaders = {}) {
-  let r;
-  try { r = await fetch(API + path, { method: 'POST', headers: { ...auth(), 'content-type': 'application/json', ...extraHeaders }, body: JSON.stringify(body) }); }
-  catch { throw Object.assign(new Error('連線不穩，連不上伺服器'), { network: true }); }
-  const d = await r.json().catch(() => ({}));
+const POST_TIMEOUT = 85000; // 非串流請求（Claude／Groq）超過 85 秒就先截斷換下一家，不等 Cloudflare 100 秒 524
+const isTimeoutStatus = st => st === 408 || st === 502 || st === 503 || st === 504 || st === 522 || st === 524 || st === 529;
+const isSwitchableTimeout = e => !!(e && (e.timeout || isTimeoutStatus(e.status) || /逾時|timeout|timed out|overloaded|HTTP 52[249]|HTTP 50[234]/i.test(e.message || '')));
+async function postJSON(path, body, extraHeaders = {}, { signal, timeoutMs = POST_TIMEOUT } = {}) {
+  const ac = new AbortController();
+  let timedOut = false;
+  const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; ac.abort(); }, timeoutMs) : null;
+  const onAbort = () => ac.abort();
+  if (signal) { if (signal.aborted) ac.abort(); else signal.addEventListener('abort', onAbort, { once: true }); }
+  let r, raw = '';
+  try {
+    r = await fetch(API + path, { method: 'POST', signal: ac.signal, headers: { ...auth(), 'content-type': 'application/json', ...extraHeaders }, body: JSON.stringify(body) });
+    raw = await r.text();
+  } catch (e) {
+    if (timedOut) return { error: `等待回應超過 ${Math.round(timeoutMs / 1000)} 秒（逾時）`, status: 524, timeout: true };
+    if (signal && signal.aborted) throw new Error('已取消');
+    throw Object.assign(new Error('連線不穩，連不上伺服器'), { network: true });
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+  let d = {}; try { d = JSON.parse(raw); } catch {}
   if (!r.ok) {
-    const msg = (d.error && (d.error.message || d.error)) || ('HTTP ' + r.status);
-    return { error: String(msg), status: r.status };
+    const msg = (d.error && (d.error.message || d.error)) || (r.status === 524 ? '伺服器等待回應逾時（HTTP 524）' : ('HTTP ' + r.status));
+    return { error: String(msg), status: r.status, timeout: isTimeoutStatus(r.status) };
   }
   return { data: d };
 }
-async function generateWith(prov, parts, opts) {
+async function generateWith(prov, parts, opts = {}) {
   const s = settings.get();
   if (prov === 'gemini') return generateGemini(parts, opts);
   if (prov === 'claude') {
-    const { data, error, status } = await postJSON('/claude/v1/messages', claudeRequest(parts, opts, s.claudeModel), { 'anthropic-version': '2023-06-01' });
-    if (error) { if (isQuotaError('claude', status, error)) throw new QuotaError('claude', error); throw Object.assign(new Error('Claude：' + error.slice(0, 300)), { status }); }
-    const o = claudeText(data); if (!o.text) throw new Error('Claude 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
+    const { data, error, status, timeout } = await postJSON('/claude/v1/messages', claudeRequest(parts, opts, s.claudeModel), { 'anthropic-version': '2023-06-01' }, { signal: opts.signal, timeoutMs: opts.timeoutMs });
+    if (error) { if (isQuotaError('claude', status, error)) throw new QuotaError('claude', error); throw Object.assign(new Error('Claude：' + error.slice(0, 300)), { status, timeout, provider: 'claude' }); }
+    const o = claudeText(data); if (!o.text || !o.text.trim()) throw new Error('Claude 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
     return { text: o.text, sources: [], finish: o.finish };
   }
-  const { data, error, status } = await postJSON('/groq/chat/completions', groqRequest(parts, opts, s.groqTextModel || DEFAULT_GROQ_TEXT_MODEL));
-  if (error) { if (isQuotaError('groq', status, error)) throw new QuotaError('groq', error); throw Object.assign(new Error('Groq：' + error.slice(0, 300)), { status }); }
-  const o = groqText(data); if (!o.text) throw new Error('Groq 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
+  const { data, error, status, timeout } = await postJSON('/groq/chat/completions', groqRequest(parts, opts, s.groqTextModel || DEFAULT_GROQ_TEXT_MODEL), {}, { signal: opts.signal, timeoutMs: opts.timeoutMs });
+  if (error) { if (isQuotaError('groq', status, error)) throw new QuotaError('groq', error); throw Object.assign(new Error('Groq：' + error.slice(0, 300)), { status, timeout, provider: 'groq' }); }
+  const o = groqText(data); if (!o.text || !o.text.trim()) throw new Error('Groq 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
   return { text: o.text, sources: [], finish: o.finish };
 }
 export async function generate(parts, opts = {}) {
@@ -207,14 +243,23 @@ export async function generate(parts, opts = {}) {
   for (let k = 0; k < list.length; k++) {
     const prov = list[k];
     if (skipped.has(prov)) continue;
+    if (opts.onProvider) { try { opts.onProvider(PROVIDER_ZH[prov], prov); } catch {} }
     try { return await generateWith(prov, parts, opts); }
     catch (e) {
       const quota = e.quota || isQuotaError(prov, e.status, e.message);
-      if (!quota) throw e;
+      const timedOut = !quota && isSwitchableTimeout(e);
+      if (!quota && !timedOut) throw e;
+      const reason = quota ? '額度不足' : '回應逾時或伺服器忙碌';
       const next = list.slice(k + 1).find(x => !skipped.has(x));
-      if (!next) { const m = `${PROVIDER_ZH[prov]} 額度不足，也沒有其他可以改用的 AI（請聯絡管理者加值或設定其他金鑰）。`; notifyNoBackup(m); throw new Error(m); }
-      skipped.add(prov); // 這次開啟期間不再撞同一家的額度牆
-      notifyQuotaSwitch(prov, next, e.message); // 不 await：提醒歸提醒，下一圈立刻用下一家接著做
+      if (!next) {
+        const m = quota
+          ? `${PROVIDER_ZH[prov]} 額度不足，也沒有其他可以改用的 AI（請聯絡管理者加值或設定其他金鑰）。`
+          : `${PROVIDER_ZH[prov]} ${reason}（${e.message || 'HTTP ' + (e.status || 524)}），也沒有其他可以改用的備援 AI。`;
+        notifyNoBackup(m, { title: quota ? '額度不足，沒有可以改用的 AI' : `${PROVIDER_ZH[prov]} 回應逾時，沒有可以改用的 AI` });
+        throw new Error(m);
+      }
+      skipped.add(prov); // 這次開啟期間不再撞同一家的額度牆或逾時上限
+      notifyQuotaSwitch(prov, next, e.message, { reason }); // 不 await：提醒歸提醒，下一圈立刻用下一家接著做
     }
   }
   throw new Error('沒有可以用的 AI');

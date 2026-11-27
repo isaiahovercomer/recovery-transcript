@@ -1,7 +1,7 @@
 // 網頁直接錄音：錄麥克風原音（不套瀏覽器的通話降噪，免得把小聲的話和詩歌吃掉），
 // 每 5 秒存進 IndexedDB（當掉、被關掉也留得住）；錄完自動交給「AI 降噪＋人聲加強＋壓縮切段」。
 // 切到別的 App 時盡量繼續錄；被系統中斷就記下缺口，回到畫面時自動接續。
-import { h, toast, modal } from './ui.js';
+import { h, toast, modal, spinner } from './ui.js';
 import { blobs } from './store.js';
 import { ffmpeg } from './audio.js';
 import { fmtTime } from './text.js';
@@ -37,8 +37,11 @@ export async function startRecording({ pid, name, onStop }) {
   if (st) { toast('已經在錄音中'); return false; }
   if (!supported()) { await modal('這個瀏覽器不能錄音', '請改用 Chrome（Android、電腦）或 Safari（iPhone）開本網站。'); return false; }
   st = { m: { pid, name, parts: [], acc: 0, gaps: [], startedAt: Date.now() }, acc: 0, t0: 0, paused: false, onStop, chain: Promise.resolve() };
-  try { await openPart(); }
+  // 瀏覽器正在跳出「允許使用麥克風」的詢問時，畫面上要有說明（不然像沒按到）
+  const askT = setTimeout(() => toast('正在開啟麥克風…若瀏覽器跳出詢問，請按「允許」'), 900);
+  try { await openPart(); clearTimeout(askT); }
   catch (e) {
+    clearTimeout(askT);
     st = null;
     await modal('無法使用麥克風', e && e.name === 'NotAllowedError'
       ? '麥克風權限被拒絕。請在瀏覽器網址列左邊的「網站設定」把麥克風改成允許，再按一次錄音。'
@@ -216,7 +219,7 @@ function renderBar(msg) {
   st.lvlEl = h('i');
   const state = msg ? msg : st.broken ? (st.needTap ? '錄音被系統中斷' : '接續錄音中…') : st.paused ? '已暫停' : st.muted ? '麥克風被系統暫停' : '錄音中';
   b.append(
-    h('span.rec-dot' + (st.paused || st.broken || msg ? '.off' : ''), { 'aria-hidden': 'true' }),
+    msg ? spinner('sm') : h('span.rec-dot' + (st.paused || st.broken ? '.off' : ''), { 'aria-hidden': 'true' }),
     h('span.rec-state', null, state), st.timeEl,
     h('span.rec-lvl', { 'aria-hidden': 'true' }, st.lvlEl),
     msg ? null : h('span.rec-btns', null,

@@ -1,7 +1,7 @@
 // 匯出：TXT、Word（.docx）、PDF（瀏覽器列印另存）、複製（含格式）、分享
 import { blocksToText, blocksToHtml, suppliedBlocks } from './doc.js';
 import { settings } from './store.js';
-import { toast } from './ui.js';
+import { toast, withBusy } from './ui.js';
 import { publishBlocks } from './publish.js';
 
 function loadScript(src) {
@@ -22,6 +22,7 @@ const safe = s => (s || '未命名').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80)
 
 export function exportTxt(blocks, name) {
   download(new Blob(['﻿' + blocksToText(blocks)], { type: 'text/plain;charset=utf-8' }), safe(name) + '.txt');
+  toast(`已產生文字檔，開始下載：${safe(name)}.txt`);
 }
 
 /* ---------- Word ---------- */
@@ -118,8 +119,8 @@ export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
   return D.Packer.toBlob(doc);
 }
 export async function exportDocx(blocks, name, opts = {}) {
-  try { download(await buildDocx(blocks, { name, ...opts }), safe(name) + '.docx'); }
-  catch (e) { toast('Word 匯出失敗：' + e.message, 'err'); }
+  try { download(await buildDocx(blocks, { name, ...opts }), safe(name) + '.docx'); toast(`已產生 Word，開始下載：${safe(name)}.docx`); return true; }
+  catch (e) { toast('Word 匯出失敗：' + e.message, 'err'); return false; }
 }
 
 /* ---------- PDF：用列印版面另存 PDF（中文字型最穩定） ---------- */
@@ -136,8 +137,8 @@ export function exportPdf(blocks, name, { narrow = false } = {}) {
   document.body.classList.add('printing');
   const done = () => { document.body.classList.remove('printing'); document.title = old; removeEventListener('afterprint', done); };
   addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 1500); }, 60);
-  toast('在列印視窗選「另存為 PDF」即可存檔');
+  toast('正在開啟列印視窗：請選「另存為 PDF」即可存檔');
+  return new Promise(res => setTimeout(() => { window.print(); setTimeout(done, 1500); res(); }, 60));
 }
 
 /* ---------- 複製（純文字＋含顏色的 HTML，貼到 Word 會保留顏色） ---------- */
@@ -158,32 +159,46 @@ export async function copyBlocks(blocks) {
 /* ---------- 分享：手機會跳出分享選單（LINE、郵件…），可帶 Word 檔 ---------- */
 export async function shareBlocks(blocks, name, opts = {}) {
   const text = blocksToText(blocks);
+  const busy = opts.busy; // 按鈕的執行中控制：產生檔案時顯示執行中，跳出系統分享選單後就還原（換使用者操作）
   try {
     if (navigator.canShare) {
+      busy && busy.label('正在產生 Word…');
       const blob = await buildDocx(blocks, { name, ...opts });
       const file = new File([blob], safe(name) + '.docx', { type: blob.type });
-      if (navigator.canShare({ files: [file] })) { await navigator.share({ title: name, files: [file] }); return; }
+      if (navigator.canShare({ files: [file] })) { busy && busy.release(); await navigator.share({ title: name, files: [file] }); return; }
     }
-    if (navigator.share) { await navigator.share({ title: name, text: text.slice(0, 60000) }); return; }
+    if (navigator.share) { busy && busy.release(); await navigator.share({ title: name, text: text.slice(0, 60000) }); return; }
+    busy && busy.label('正在複製…');
     await copyBlocks(blocks);
   } catch (e) { if (e.name !== 'AbortError') toast('分享失敗：' + e.message, 'err'); }
 }
 
-/** 一排匯出按鈕 */
+/** 一排匯出按鈕：依屬性分成「下載檔案／傳遞／發佈」三組，全站共用同一套顏色與擺放 */
 export function exportBar(getBlocks, getName, opts = {}) {
   const bar = document.createElement('div'); bar.className = 'xbar';
-  const items = [
-    ['TXT', () => exportTxt(getBlocks(), getName())],
-    ['Word', () => exportDocx(getBlocks(), getName(), opts)],
-    ['PDF', () => exportPdf(getBlocks(), getName(), opts)],
-    ['複製', () => copyBlocks(getBlocks())],
-    ['分享', () => shareBlocks(getBlocks(), getName(), opts)],
-    ['發佈為網頁', () => publishBlocks(getBlocks(), getName(), opts)],
+  // [組 class, 按鈕 class, [按鈕字, 按下去立刻顯示的動詞, 動作]]
+  const groups = [
+    ['xgrp xgrp-file', 'xbtn xbtn-file', [
+      ['TXT', '正在產生文字檔…', () => exportTxt(getBlocks(), getName())],
+      ['Word', '正在產生 Word…', () => exportDocx(getBlocks(), getName(), opts)],
+      ['PDF', '正在準備 PDF…', () => exportPdf(getBlocks(), getName(), opts)],
+    ]],
+    ['xgrp xgrp-send', 'xbtn xbtn-send', [
+      ['複製', '正在複製…', () => copyBlocks(getBlocks())],
+      ['分享', '正在準備分享…', ctl => shareBlocks(getBlocks(), getName(), { ...opts, busy: ctl })],
+    ]],
+    ['xgrp xgrp-pub', 'xbtn xbtn-pub', [
+      ['發佈為網頁', '正在確認登入與內容…', ctl => publishBlocks(getBlocks(), getName(), { ...opts, busy: ctl })],
+    ]],
   ];
-  for (const [label, fn] of items) {
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'xbtn'; b.textContent = label;
-    b.onclick = () => { const bl = getBlocks(); if (!bl || !bl.length) return toast('目前沒有內容可以匯出', 'err'); fn(); };
-    bar.appendChild(b);
+  for (const [gcls, bcls, items] of groups) {
+    const grp = document.createElement('div'); grp.className = gcls;
+    for (const [label, doing, fn] of items) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = bcls; b.textContent = label;
+      b.onclick = () => { const bl = getBlocks(); if (!bl || !bl.length) return toast('目前沒有內容可以匯出', 'err'); return withBusy(b, doing, fn, { err: `${label}失敗：` }); };
+      grp.appendChild(b);
+    }
+    bar.appendChild(grp);
   }
   return bar;
 }

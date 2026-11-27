@@ -1,4 +1,4 @@
-// 小工具：建立元素、提示、對話框、進度、螢幕常亮
+// 小工具：建立元素、提示、對話框、進度、按鈕執行中、動向說明、螢幕常亮
 
 // append() 遇到 null／false 時略過，不要在畫面上印出「null」
 for (const P of [Element.prototype, DocumentFragment.prototype]) {
@@ -29,6 +29,119 @@ export function toast(msg, kind = '') {
   clearTimeout(toastT); toastT = setTimeout(() => t.className = 'toast', kind === 'err' ? 6000 : 2800);
 }
 
+/* ================= 即時回饋：按鈕按下立刻看得到、說清楚現在在做什麼 =================
+ * spinner()        純 CSS 小轉圈
+ * withBusy(btn, '正在校正…', async ctl => {…}, opts)   按鈕立刻變成「轉圈＋動詞」並鎖住，成功失敗都一定恢復
+ * busyOn / busyLabel / busyOff                          不包函式時手動切換（例如長流程中途換字）
+ * liveStatus(container|null, '正在…', {hint})          動向說明列：轉圈＋文字＋「已等 8 秒」；container 給 null 就浮在畫面下方
+ * loadingEl('載入中…')                                  載入中的一行（含轉圈）
+ * progress()（下面）                                    進度列：自帶轉圈、經過時間、久沒更新時顯示「仍在進行」
+ */
+export const spinner = (cls = '') => h('i.spin' + (cls ? '.' + cls : ''), { 'aria-hidden': 'true' });
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+/** 經過時間：8 秒、2 分 05 秒、1 小時 3 分 */
+export function fmtElapsed(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  if (sec < 60) return sec + ' 秒';
+  const m = Math.floor(sec / 60), s = sec % 60;
+  if (m < 60) return `${m} 分${s ? ' ' + String(s).padStart(2, '0') + ' 秒' : ''}`;
+  return `${Math.floor(m / 60)} 小時 ${m % 60} 分`;
+}
+const errMsg = e => (e && e.message) || (typeof e === 'string' ? e : '原因不明');
+export const loadingEl = (text = '載入中…') => h('p.hint.loading', { role: 'status' }, spinner('sm'), h('span', null, text));
+
+const SAVED = new WeakMap(); // 按鈕 → 原本的內容與 disabled（還原用）
+/** 按鈕改成「轉圈＋文字」並鎖住（已經是執行中就只換字） */
+export function busyOn(btn, label) {
+  if (!btn) return;
+  if (SAVED.has(btn)) { busyLabel(btn, label); return; }
+  SAVED.set(btn, { kids: [...btn.childNodes], disabled: btn.disabled });
+  btn.replaceChildren(spinner(), h('span.busy-label', null, label));
+  btn.classList.add('busy'); btn.disabled = true; btn.setAttribute('aria-busy', 'true');
+}
+/** 執行中的按鈕換一句說明（沒在執行中就等於 busyOn） */
+export function busyLabel(btn, label) {
+  if (!btn) return;
+  const el = SAVED.has(btn) && btn.querySelector(':scope > .busy-label');
+  if (el) el.textContent = label; else busyOn(btn, label);
+}
+/** 還原按鈕（沒在執行中就什麼都不做） */
+export function busyOff(btn) {
+  const s = btn && SAVED.get(btn); if (!s) return;
+  SAVED.delete(btn);
+  btn.replaceChildren(...s.kids);
+  btn.classList.remove('busy'); btn.disabled = s.disabled; btn.removeAttribute('aria-busy');
+}
+export const isBtnBusy = btn => !!btn && SAVED.has(btn);
+/** 鎖住一個區塊裏的其他按鈕（不含停止鈕），回傳解鎖函式 */
+function lockAll(box, except) {
+  const list = [...box.querySelectorAll('button:not(.prog-x)')].filter(b => b !== except && !b.disabled);
+  list.forEach(b => { b.disabled = true; });
+  return () => list.forEach(b => { b.disabled = false; });
+}
+/**
+ * 包住一個會等的動作：按下去立刻「轉圈＋動詞」並鎖住防連點；做完（成功或失敗）一定還原。
+ *   fn(ctl)：ctl.label(t) 換字、ctl.release() 先還原（例如接下來要等使用者操作）、ctl.hold(t) 再變回執行中
+ *   opts.ok：成功後的 toast（字串或 r => 字串）；opts.err：失敗 toast 的開頭（例如「Word 匯出失敗：」）
+ *   opts.rethrow：失敗時丟出去（不 toast，由呼叫者處理）；opts.lock：同時鎖住這個區塊裏的其他按鈕
+ *   opts.minMs：太快做完也至少讓人看到這麼久（預設 0.45 秒），不然像沒按到
+ * 失敗回傳 undefined；已經在執行中再按會直接略過。
+ */
+export async function withBusy(btn, label, fn, { ok = null, err = '', rethrow = false, lock = null, minMs = 450 } = {}) {
+  if (btn && SAVED.has(btn)) return undefined;
+  const t0 = Date.now();
+  busyOn(btn, label);
+  const unlock = lock ? lockAll(lock, btn) : null;
+  const ctl = { label: t => busyLabel(btn, t), release: () => busyOff(btn), hold: t => busyOn(btn, t) };
+  try {
+    const r = await fn(ctl);
+    if (ok) toast(typeof ok === 'function' ? ok(r) : ok);
+    return r;
+  } catch (e) {
+    if (rethrow) throw e;
+    console.error(e);
+    toast(err + errMsg(e), 'err');
+    return undefined;
+  } finally {
+    const rest = minMs - (Date.now() - t0);
+    if (rest > 0 && btn && SAVED.has(btn)) await sleepMs(rest);
+    busyOff(btn);
+    if (unlock) unlock();
+  }
+}
+
+/**
+ * 動向說明列：s = liveStatus(box, '正在用 Claude 查《書名》原文…', { hint: '通常 20～60 秒' })
+ * s.set('新的一句', 新的小字?)、s.done('完成')、s.fail('失敗原因')、s.remove()。
+ * 超過 3 秒會顯示「已等 N 秒」。container 給 null 就浮在畫面下方（沒有固定位置的操作用）。
+ * opts.delay：很快就做完的就不出現（毫秒）。計時器在 done／fail／remove 都會清掉。
+ */
+export function liveStatus(container, text = '', { hint = '', delay = 0 } = {}) {
+  const txt = h('span.ls-txt', null, text), el = h('span.ls-el'), sub = h('div.ls-hint', null, hint);
+  const spin = spinner('sm');
+  const box = h('div.livestat' + (container ? '' : '.livefloat'), { role: 'status', 'aria-live': 'polite' }, h('div.ls-row', null, spin, txt, el), sub);
+  sub.hidden = !hint; box.hidden = delay > 0;
+  (container || document.body).appendChild(box);
+  const t0 = Date.now(); let timer = null, gone = 0, showT = null, ended = false;
+  if (delay > 0) showT = setTimeout(() => { box.hidden = false; }, delay);
+  const paint = () => { const s = (Date.now() - t0) / 1000; el.textContent = s >= 3 ? `已等 ${fmtElapsed(s)}` : ''; };
+  const stop = () => { clearInterval(timer); timer = null; clearTimeout(showT); };
+  timer = setInterval(() => { if (!box.isConnected) { if (++gone > 60) stop(); return; } gone = 0; paint(); }, 1000);
+  const end = (cls, t, keep) => {
+    if (ended) return; ended = true; stop(); clearTimeout(showT);
+    box.hidden = false; box.classList.add(cls); txt.textContent = t; sub.hidden = true;
+    const s = (Date.now() - t0) / 1000; el.textContent = cls === 'ok' && s >= 5 ? `用了 ${fmtElapsed(s)}` : '';
+    if (keep > 0) setTimeout(() => box.remove(), keep);
+  };
+  return {
+    el: box,
+    set(t, h2) { if (ended) return; if (t != null) txt.textContent = t; if (h2 !== undefined) { sub.textContent = h2; sub.hidden = !h2; } },
+    done(t = '完成') { end('ok', t, container ? 2500 : 2500); },
+    fail(t = '失敗') { end('fail', t, container ? 0 : 8000); },
+    remove() { ended = true; stop(); box.remove(); },
+  };
+}
+
 // opts.cls：加在外框與視窗上的 class（例如 'alert' 會比一般視窗更前面、上緣有醒目色條）
 export function modal(title, body, buttons = [['關閉', null]], opts = {}) {
   return new Promise(res => {
@@ -48,19 +161,30 @@ export async function promptBox(title, label, value = '') {
   return r === 'ok' ? inp.value.trim() : null;
 }
 
-/** 進度列：p.set(0~1, '文字')；給 onCancel 時右邊有「✕」可以停止 */
-export function progress(container, { onCancel = null } = {}) {
-  const fillEl = h('div.prog-fill'), txt = h('div.prog-txt');
+/**
+ * 進度列：p.set(0~1, '文字')；給 onCancel 時右邊有「✕」可以停止。
+ * 自帶轉圈與「已 N 秒」；超過 20 秒沒有新進度會多顯示「仍在進行」，讓人知道沒有卡住。
+ */
+export function progress(container, { onCancel = null, text = '準備中…' } = {}) {
+  const fillEl = h('div.prog-fill'), txt = h('div.prog-txt', null, text), elT = h('span.prog-el'), spin = spinner('sm');
   const x = onCancel ? h('button.prog-x', { type: 'button', title: '停止', 'aria-label': '停止', onclick: () => { x.disabled = true; txt.textContent = '正在停止…'; onCancel(); } }, '✕') : null;
-  const bar = h('div.prog' + (onCancel ? '.has-x' : ''), null, fillEl, txt, x);
+  const bar = h('div.prog' + (onCancel ? '.has-x' : ''), null, fillEl, spin, txt, elT, x);
   container.appendChild(bar);
+  const t0 = Date.now(); let last = t0, timer = null, gone = 0;
+  const paint = () => {
+    const s = (Date.now() - t0) / 1000, idle = (Date.now() - last) / 1000;
+    elT.textContent = s >= 3 ? `已 ${fmtElapsed(s)}` + (idle >= 20 ? '・仍在進行' : '') : '';
+  };
+  const stop = () => { clearInterval(timer); timer = null; };
+  const start = () => { if (!timer) timer = setInterval(() => { if (!bar.isConnected) { if (++gone > 30) stop(); return; } gone = 0; paint(); }, 1000); };
+  start();
   const noX = () => { if (x) x.remove(); bar.classList.remove('has-x'); };
   return {
     el: bar,
-    set(v, t) { fillEl.style.width = Math.round(v * 100) + '%'; if (t != null) txt.textContent = t; },
-    done(t) { this.set(1, t); bar.classList.add('ok'); noX(); },
-    fail(t) { bar.classList.add('fail'); txt.textContent = t; noX(); },
-    remove() { bar.remove(); },
+    set(v, t) { last = Date.now(); start(); fillEl.style.width = Math.round(v * 100) + '%'; if (t != null) txt.textContent = t; },
+    done(t) { stop(); this.set(1, t); bar.classList.add('ok'); noX(); const s = (Date.now() - t0) / 1000; elT.textContent = s >= 5 ? `用了 ${fmtElapsed(s)}` : ''; },
+    fail(t) { stop(); bar.classList.add('fail'); txt.textContent = t; elT.textContent = ''; noX(); },
+    remove() { stop(); bar.remove(); },
   };
 }
 
@@ -141,18 +265,18 @@ export async function fetchBlobWithProgress(label, getResponse, sizeHint = 0) {
   } catch (e) { d.fail('下載失敗：' + (e.message || e)); throw e; }
 }
 
-/* 長時間工作：螢幕常亮＋離開前提醒 */
+/* 長時間工作：螢幕常亮＋離開前提醒＋畫面最上緣的流動細條（body.is-busy） */
 let lock = null, busy = 0;
 const beforeUnload = e => { e.preventDefault(); e.returnValue = ''; };
 export async function busyStart() {
   busy++;
-  if (busy === 1) addEventListener('beforeunload', beforeUnload);
+  if (busy === 1) { addEventListener('beforeunload', beforeUnload); document.body.classList.add('is-busy'); } // 畫面最上緣出現流動細條，看得出「正在做事」
   try { if ('wakeLock' in navigator && !lock) lock = await navigator.wakeLock.request('screen'); } catch {}
 }
 export const isBusy = () => busy > 0;
 export function busyEnd() {
   busy = Math.max(0, busy - 1);
-  if (!busy) { removeEventListener('beforeunload', beforeUnload); if (lock) { lock.release().catch(() => {}); lock = null; } }
+  if (!busy) { removeEventListener('beforeunload', beforeUnload); document.body.classList.remove('is-busy'); if (lock) { lock.release().catch(() => {}); lock = null; } }
 }
 document.addEventListener('visibilitychange', async () => {
   if (busy && document.visibilityState === 'visible' && !lock) { try { lock = await navigator.wakeLock.request('screen'); } catch {} }

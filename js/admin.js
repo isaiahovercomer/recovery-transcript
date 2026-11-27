@@ -1,5 +1,5 @@
 // 管理後台：金鑰、模型、全體月上限、價格、使用者核准
-import { h, toast, confirmBox, modal, fmtBytes } from './ui.js';
+import { h, toast, confirmBox, modal, fmtBytes, withBusy, loadingEl } from './ui.js';
 import { fmtTime } from './text.js';
 import { api, apiRaw, loadMe, currentUser, googleButton, lineLogin, resumeLineLogin, logout } from './auth.js';
 import { VERSION as APP_VERSION } from './version.js';
@@ -24,9 +24,11 @@ let meetState = { q: '', pub: 'all', web: 'all' };
 const PNAME = { google: 'Google', line: 'LINE' };
 
 async function load() { S = await api('/admin/state'); render(); }
-async function post(path, body, msg = '已儲存') {
-  try { S = await api(path, { method: 'POST', body }); toast(msg); render(); }
-  catch (e) { toast(e.message, 'err'); }
+/** 送出後台設定。給 btn 時按鈕立刻變成「轉圈＋label」並鎖住，成功失敗都會還原；失敗一定 toast，不會沒反應 */
+async function post(path, body, msg = '已儲存', btn = null, label = '正在儲存…') {
+  const run = async () => { S = await api(path, { method: 'POST', body }); toast(msg); render(); };
+  try { if (btn) await withBusy(btn, label, run, { rethrow: true }); else await run(); }
+  catch (e) { toast('沒有儲存成功：' + e.message, 'err'); }
 }
 
 function render() {
@@ -59,9 +61,9 @@ function keysCard() {
           h('a.link', { href: K.url, target: '_blank', rel: 'noopener' }, '申請金鑰 ↗')),
         h('small.hint', null, K.hint),
         h('div.row.wrap', null, inp,
-          h('button.btn.sm.primary', { type: 'button', onclick: () => { if (!inp.value.trim()) return toast('請先貼上金鑰', 'err'); post('/admin/keys', { [K.k]: inp.value.trim() }, '金鑰已儲存（已加密）'); } }, '儲存'),
-          cur ? h('button.btn.sm', { type: 'button', onclick: async e => { e.target.disabled = true; try { await api('/admin/test', { method: 'POST', body: { name: K.k } }); toast('可以用'); } catch (er) { toast('有問題：' + er.message, 'err'); } e.target.disabled = false; } }, '測試') : null,
-          cur ? h('button.btn.sm', { type: 'button', onclick: async () => { if (await confirmBox('刪除金鑰？', `刪除後所有人都不能用 ${K.name}。`, '刪除')) post('/admin/keys', { [K.k]: '' }, '已刪除'); } }, '刪除') : null));
+          h('button.btn.sm.primary', { type: 'button', onclick: e => { if (!inp.value.trim()) return toast('請先貼上金鑰', 'err'); post('/admin/keys', { [K.k]: inp.value.trim() }, '金鑰已儲存（已加密）', e.currentTarget, '正在加密儲存金鑰…'); } }, '儲存'),
+          cur ? h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在測試金鑰…', async () => { await api('/admin/test', { method: 'POST', body: { name: K.k } }); }, { ok: `${K.name.replace(/（.*）/, '')} 的金鑰可以用`, err: `${K.name.replace(/（.*）/, '')} 的金鑰有問題：` }) }, '測試') : null,
+          cur ? h('button.btn.sm', { type: 'button', onclick: async e => { const btn = e.currentTarget; if (await confirmBox('刪除金鑰？', `刪除後所有人都不能用 ${K.name}。`, '刪除')) post('/admin/keys', { [K.k]: '' }, '金鑰已刪除', btn, '正在刪除金鑰…'); } }, '刪除') : null));
     }));
 }
 
@@ -72,7 +74,7 @@ function quotaCard() {
   const pct = c.cap > 0 ? Math.min(100, S.total / c.cap * 100) : 0;
   return h('div.card', null, h('h2.sec.m0', null, '全體每月總上限'),
     h('div.row.wrap', null, h('span', null, '每月最多'), cap, h('span', null, '美元（0 = 不限制）'),
-      h('button.btn.sm.primary', { type: 'button', onclick: () => post('/admin/config', { cap: +cap.value }) }, '儲存')),
+      h('button.btn.sm.primary', { type: 'button', onclick: e => post('/admin/config', { cap: +cap.value }, '已儲存每月總上限', e.currentTarget) }, '儲存')),
     h('p', null, `本月（${S.month}，台北時間）已用 `, h('b', null, usd(S.total)), c.cap > 0 ? `／${usd(c.cap)}（${pct.toFixed(0)}%）` : '',
       c.cap > 0 && S.total >= c.cap ? h('b', { style: { color: 'var(--danger)' } }, '　已暫停，所有人都不能再送出新的工作') : null),
     c.cap > 0 ? h('div.bar', null, h('i', { style: { width: pct + '%' } })) : null,
@@ -99,11 +101,11 @@ function modelsCard() {
   const qe = sel(c.quoteEngine, [['auto', '自動（有 Claude 金鑰就用 Claude）'], ['claude', 'Claude：只搜指定網站並讀整頁（額度不足會自動改用 Gemini）'], ['gemini', 'Gemini：Google 搜尋（無法限定網站）']]);
   const domains = h('textarea.inp', { rows: 4, value: c.quoteDomains });
   const fld = (label, input, hint) => h('label.fld', null, h('span', null, label), input, hint ? h('small.hint', null, hint) : null);
-  const save = () => post('/admin/config', {
+  const save = btn => post('/admin/config', {
     models: Object.fromEntries(Object.entries(m).map(([k, i]) => [k, i.value.trim()])),
     engine: engine.value, groqModel: groqModel.value, claudeModel: claudeModel.value.trim(), quoteEngine: qe.value, quoteDomains: domains.value,
     textOrder: textOrderSel.value, groqTextModel: groqTextModel.value.trim(),
-  });
+  }, '模型設定已儲存', btn);
   const preset = k => { const p = PRESETS[k]; for (const key in p.models) m[key].value = p.models[key]; engine.value = k === 'free' && S.keys.groq ? 'groq' : p.engine; qe.value = p.quoteEngine; toast('已填入，按「儲存」才會生效'); };
   return h('div.card', null, h('h2.sec.m0', null, '模型（所有使用者共用）'),
     h('datalist#gmodels', null, Object.keys(c.prices).filter(x => x.startsWith('gemini')).map(x => h('option', { value: x }))),
@@ -116,7 +118,7 @@ function modelsCard() {
     fld('文字工作先用哪一家 AI', textOrderSel, '去贅字、校正、分段、歸納總結、翻譯等純文字工作照這個順序；某一家額度不足時，網頁上會自動換下一家繼續處理，並跳出醒目提醒（不用按確認）；後端自動處理也會自動換，並在 LINE 通知裏說明。查原文用 Claude 時額度不足，會自動改用 Gemini 的 Google 搜尋（Groq 不能上網搜尋）。只有設定了金鑰的才會用。錄音辨識、綱要 OCR 仍用 Gemini。'),
     fld('Groq 模型', groqModel), fld('Groq 文字模型（額度不足時備用）', groqTextModel), fld('書報原文搜尋', qe), fld('Claude 模型', claudeModel),
     fld('只搜這些網站（每行一個網域）', domains),
-    h('button.btn.primary', { type: 'button', onclick: save }, '儲存模型設定'));
+    h('button.btn.primary', { type: 'button', onclick: e => save(e.currentTarget) }, '儲存模型設定'));
 }
 
 /* ---------- 共用詞彙 ---------- */
@@ -130,7 +132,7 @@ function vocabCard() {
   return h('div.card', null, h('h2.sec.m0', null, '共用詞彙（所有使用者）'),
     h('p.hint', null, '語音辨識與用字校正時會優先參考這些詞：地方召會、會所、人名、地名、書名、特會名稱等容易聽錯的詞。系統已內建約 980 個職事常用詞（取自歷年特會綱目、講臺信息與晨興聖言），這裏不必重複。順序越前面越優先；詞太多時，辨識引擎只會用前面幾百個。'),
     ta, info,
-    h('button.btn.primary', { type: 'button', onclick: () => post('/admin/config', { sharedVocab: ta.value }) }, '儲存共用詞彙'));
+    h('button.btn.primary', { type: 'button', onclick: e => post('/admin/config', { sharedVocab: ta.value }, '共用詞彙已儲存', e.currentTarget) }, '儲存共用詞彙'));
 }
 
 /* ---------- 審核通知 ---------- */
@@ -145,20 +147,20 @@ function notifyCard() {
   const to = h('input.inp', { value: n.to || '', placeholder: '管理者信箱，多個用逗號分開' });
   const hook = h('input.inp', { value: n.webhookUrl || '', placeholder: 'https://…' });
   const secret = h('input.inp', { type: 'password', autocomplete: 'off', placeholder: n.webhookSecret ? '已設定 ' + n.webhookSecret + '，留白表示不改' : '選填 Bearer Secret' });
-  const save = () => {
+  const save = btn => {
     const body = { lineUserId: lineUser.value.trim(), from: from.value.trim(), to: to.value.trim(), webhookUrl: hook.value.trim() };
     if (lineToken.value.trim()) body.lineToken = lineToken.value.trim();
     if (resend.value.trim()) body.resendKey = resend.value.trim();
     if (secret.value.trim()) body.webhookSecret = secret.value.trim();
-    post('/admin/notify', body, '審核通知已儲存');
+    post('/admin/notify', body, '審核通知已儲存', btn);
   };
-  const wipe = (field, label) => h('button.btn.sm', { type: 'button', onclick: () => post('/admin/notify', { [field]: '' }, '已清除' + label) }, '清除');
+  const wipe = (field, label) => h('button.btn.sm', { type: 'button', onclick: e => post('/admin/notify', { [field]: '' }, '已清除' + label, e.currentTarget, '正在清除…') }, '清除');
   const test = async () => {
     try {
       const r = await api('/admin/notify-test', { method: 'POST', body: {} });
       const lines = (r.results || []).map(x => h('p', null, x.channel, '：', x.ok ? '已送出' : ('失敗：' + (x.error || '沒有送出'))));
       modal('測試通知', h('div', null, lines.length ? lines : h('p', null, '沒有送出')));
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) { toast('測試通知失敗：' + e.message, 'err'); }
   };
   return h('div.card', null, h('h2.sec.m0', null, '審核通知設定'),
     h('p.hint', null, '新使用者第一次登入、成為待核准時，後端會在背景送出通知，不會拖慢登入，也不會因為通知失敗而讓登入失敗。同一人一小時內不會重複寄。三個管道可以一起用，有填完整就會寄。金鑰加密存在後端，這裡只顯示末 4 碼。'),
@@ -174,8 +176,8 @@ function notifyCard() {
     h('label.fld', null, h('span', null, 'Webhook URL'), hook),
     h('label.fld', null, h('span', null, 'Bearer Secret（選填）'), secret, n.webhookSecret ? wipe('webhookSecret', ' Webhook Secret') : null),
     h('div.row.wrap', null,
-      h('button.btn.primary', { type: 'button', onclick: save }, '儲存通知設定'),
-      h('button.btn', { type: 'button', onclick: test }, '發送測試通知')));
+      h('button.btn.primary', { type: 'button', onclick: e => save(e.currentTarget) }, '儲存通知設定'),
+      h('button.btn', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在送出測試通知…', test, { minMs: 600 }) }, '發送測試通知')));
 }
 
 /* ---------- 聚會管理 ---------- */
@@ -192,67 +194,66 @@ function meetingsPanel() {
   const table = h('div');
   const detail = h('div.detailbox');
   const selected = new Set();
-  async function reload() {
+  async function reload(announce = false) {
     meetState = { q: q.value.trim(), pub: pub.value, web: web.value };
-    table.replaceChildren(h('p.hint', null, '載入中…'));
+    table.replaceChildren(loadingEl(announce || meetState.q ? '正在搜尋聚會…' : '正在載入聚會清單…'));
     detail.replaceChildren();
     try {
       const d = await api('/admin/meetings?q=' + encodeURIComponent(meetState.q) + '&pub=' + encodeURIComponent(meetState.pub) + '&web=' + encodeURIComponent(meetState.web));
       selected.clear();
       table.replaceChildren(meetingTable(d.meetings || [], selected, { reload, detail, truncated: !!d.truncated }));
-    } catch (e) { table.replaceChildren(h('div.notice.warn', null, e.message)); }
+      if (announce === true) toast(`找到 ${(d.meetings || []).length} 場聚會`);
+    } catch (e) { table.replaceChildren(h('div.notice.warn', null, '讀取聚會失敗：' + e.message)); if (announce === true) toast('搜尋失敗：' + e.message, 'err'); }
   }
   async function run(path, body, msg) {
     await api(path, { method: 'POST', body: { ...body, q: meetState.q, pub: meetState.pub, web: meetState.web } });
     toast(msg);
     await reload();
   }
-  q.addEventListener('change', reload);
-  pub.addEventListener('change', reload);
-  web.addEventListener('change', reload);
+  q.addEventListener('change', () => reload());
+  pub.addEventListener('change', () => reload());
+  web.addEventListener('change', () => reload());
   const box = h('div', null,
     h('h1.pagetitle', null, '聚會管理'),
     h('p.hint', null, '列出存在後端的聚會。可以搜尋、切換公開協作、上架或下架免登入閱讀頁、修改標題與備註，以及刪除個別錄音、照片或整場聚會。刪除會一併清掉關聯的檔案與資料列。只給自己參看、尚未發佈的聚會不會出現在公開列表。'),
-    h('div.row.wrap.filters', null, q, pub, web, h('button.btn.sm.primary', { type: 'button', onclick: reload }, '搜尋'),
-      h('button.btn.sm', { type: 'button', onclick: () => batchVis(true) }, '設為公開協作'),
-      h('button.btn.sm', { type: 'button', onclick: () => batchVis(false) }, '取消公開協作'),
-      h('button.btn.sm', { type: 'button', onclick: () => batchPage(true) }, '上架公開網頁'),
-      h('button.btn.sm', { type: 'button', onclick: () => batchPage(false) }, '下架公開網頁'),
-      h('button.btn.sm', { type: 'button', onclick: batchDelete }, '刪除選取')),
+    h('div.row.wrap.filters', null, q, pub, web, h('button.btn.sm.primary', { type: 'button', onclick: e => withBusy(e.currentTarget, '搜尋中…', () => reload(true)) }, '搜尋'),
+      h('button.btn.sm', { type: 'button', onclick: e => batchVis(true, e.currentTarget) }, '設為公開協作'),
+      h('button.btn.sm', { type: 'button', onclick: e => batchVis(false, e.currentTarget) }, '取消公開協作'),
+      h('button.btn.sm', { type: 'button', onclick: e => batchPage(true, e.currentTarget) }, '上架公開網頁'),
+      h('button.btn.sm', { type: 'button', onclick: e => batchPage(false, e.currentTarget) }, '下架公開網頁'),
+      h('button.btn.sm', { type: 'button', onclick: e => batchDelete(e.currentTarget) }, '刪除選取')),
     table, detail);
-  async function batchVis(on) {
+  async function batchVis(on, btn) {
     const ids = [...selected];
     if (!ids.length) return toast('請先勾選聚會', 'err');
     const ok = await modal(on ? '設為公開協作' : '取消公開協作', h('p', null, on ? `把選取的 ${ids.length} 場聚會設為公開協作？已核准的使用者都可以查看並一起編輯。` : `取消選取的 ${ids.length} 場聚會的公開協作？其他使用者將看不到。`), [['取消', false], ['確定', true, 'primary']]);
     if (!ok) return;
-    try { await run('/admin/meetings/visibility', { ids, public: on }, on ? '已設為公開協作' : '已取消公開協作'); }
-    catch (e) { toast(e.message, 'err'); }
+    await withBusy(btn, on ? '正在設為公開協作…' : '正在取消公開協作…', () => run('/admin/meetings/visibility', { ids, public: on }, `${on ? '已設為公開協作' : '已取消公開協作'}（${ids.length} 場）`), { err: '操作失敗：' });
   }
   async function batchOnePage(m) {
     const on = !m.webPublished;
     const r = await api('/admin/meetings/page', { method: 'POST', body: { ids: [m.id], published: on } });
-    toast(on ? '已上架公開網頁' : '已下架公開網頁');
     if (on && r.skipped && r.skipped.length) toast('這場還沒有可上架的內容，請先由匯出區發佈為網頁', 'err');
+    else toast(on ? '已上架公開網頁' : '已下架公開網頁');
     await reload();
   }
-  async function batchPage(on) {
+  async function batchPage(on, btn) {
     const ids = [...selected];
     if (!ids.length) return toast('請先勾選聚會', 'err');
     const ok = await modal(on ? '上架公開網頁' : '下架公開網頁', h('p', null, on ? `把選取的 ${ids.length} 場裡，已經有內容的公開頁上架？還沒發佈過內容的會略過。` : `下架選取的 ${ids.length} 場公開網頁？訪客將無法再免登入閱讀。`), [['取消', false], ['確定', true, 'primary']]);
     if (!ok) return;
-    try {
+    await withBusy(btn, on ? '正在上架公開網頁…' : '正在下架公開網頁…', async () => {
       const r = await api('/admin/meetings/page', { method: 'POST', body: { ids, published: on, q: meetState.q, pub: meetState.pub, web: meetState.web } });
       toast(on ? (r.skipped && r.skipped.length ? `已上架 ${r.published} 場，${r.skipped.length} 場還沒有內容` : '已上架公開網頁') : '已下架公開網頁');
       await reload();
-    } catch (e) { toast(e.message, 'err'); }
+    }, { err: '操作失敗：' });
   }
-  async function batchDelete() {
+  async function batchDelete(btn) {
     const ids = [...selected];
     if (!ids.length) return toast('請先勾選聚會', 'err');
     const ok = await modal('刪除選取的聚會', h('p', null, `確定刪除選取的 ${ids.length} 場聚會？錄音、照片與資料列會一併刪除，無法復原。`), [['取消', false], ['刪除', true, 'primary']]);
     if (!ok) return;
-    try { await run('/admin/meetings/delete', { ids }, '已刪除'); }
-    catch (e) { toast(e.message, 'err'); }
+    await withBusy(btn, '正在刪除…', () => run('/admin/meetings/delete', { ids }, `已刪除 ${ids.length} 場聚會`), { err: '刪除失敗：' });
   }
   reload();
   return box;
@@ -279,10 +280,10 @@ function meetingsPanel() {
         h('td', null, String(m.audioCount || 0)),
         h('td', null, String(m.photoCount || 0)),
         h('td', null, h('div.row.wrap', null,
-          h('button.btn.sm', { type: 'button', onclick: () => openMeeting(m.id) }, '整理'),
+          h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '載入中…', () => openMeeting(m.id)) }, '整理'),
           m.webPublished ? h('a.btn.sm', { href: 'page.html?id=' + encodeURIComponent(m.id), target: '_blank', rel: 'noopener' }, '開啟公開頁') : null,
-          h('button.btn.sm', { type: 'button', onclick: async () => { try { await run('/admin/meetings/visibility', { ids: [m.id], public: !m.public }, m.public ? '已取消公開協作' : '已設為公開協作'); } catch (e) { toast(e.message, 'err'); } } }, m.public ? '取消公開協作' : '設為公開協作'),
-          h('button.btn.sm', { type: 'button', onclick: async () => { try { await batchOnePage(m); } catch (e) { toast(e.message, 'err'); } } }, m.webPublished ? '下架網頁' : '上架網頁'))));
+          h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在更新…', () => run('/admin/meetings/visibility', { ids: [m.id], public: !m.public }, m.public ? '已取消公開協作' : '已設為公開協作'), { err: '操作失敗：' }) }, m.public ? '取消公開協作' : '設為公開協作'),
+          h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, m.webPublished ? '正在下架…' : '正在上架…', () => batchOnePage(m), { err: '操作失敗：' }) }, m.webPublished ? '下架網頁' : '上架網頁'))));
     });
     return h('div', null,
       ctx.truncated ? h('p.hint', null, '只顯示前 200 場，請用搜尋縮小範圍。') : null,
@@ -291,12 +292,12 @@ function meetingsPanel() {
         h('tbody', null, body))) : h('p.hint', null, '沒有符合的聚會。'));
   }
   async function openMeeting(id) {
-    detail.replaceChildren(h('p.hint', null, '載入中…'));
+    detail.replaceChildren(loadingEl('正在載入這場聚會…'));
     try {
       const m = await api('/admin/meetings/' + encodeURIComponent(id));
       detail.replaceChildren(meetingDetail(m));
       detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    } catch (e) { detail.replaceChildren(h('div.notice.warn', null, e.message)); }
+    } catch (e) { detail.replaceChildren(h('div.notice.warn', null, '載入失敗：' + e.message)); toast('載入失敗：' + e.message, 'err'); }
   }
   function meetingDetail(m) {
     const title = h('input.inp', { value: m.title || '' });
@@ -306,13 +307,13 @@ function meetingsPanel() {
     const type = h('select.inp', null,
       h('option', { value: 'message', selected: m.type !== 'meeting' }, '聚會信息'),
       h('option', { value: 'meeting', selected: m.type === 'meeting' }, '交通會議'));
-    const save = async () => {
-      try {
+    const save = async btn => {
+      await withBusy(btn, '正在儲存…', async () => {
         const next = await api('/admin/meetings/update', { method: 'POST', body: { id: m.id, title: title.value.trim(), note: note.value, content: content.value, date: date.value, type: type.value } });
         toast('已儲存');
         await reload();
         detail.replaceChildren(meetingDetail(next));
-      } catch (e) { toast(e.message, 'err'); }
+      }, { err: '儲存失敗：' });
     };
     const files = m.files || [];
     return h('section.card', null,
@@ -323,32 +324,33 @@ function meetingsPanel() {
       h('div.row.wrap', null, h('label.fld', null, h('span', null, '日期'), date), h('label.fld', null, h('span', null, '類型'), type)),
       h('label.fld', null, h('span', null, '備註'), note),
       h('label.fld', null, h('span', null, '共同筆記'), content),
-      h('div.row.wrap', null, h('button.btn.sm.primary', { type: 'button', onclick: save }, '儲存'), h('button.btn.sm', { type: 'button', onclick: () => detail.replaceChildren() }, '關閉')),
+      h('div.row.wrap', null, h('button.btn.sm.primary', { type: 'button', onclick: e => save(e.currentTarget) }, '儲存'), h('button.btn.sm', { type: 'button', onclick: () => detail.replaceChildren() }, '關閉')),
       h('h3.sec', null, '錄音與照片'),
       files.length ? h('div.filelist', null, files.map(f => h('div.filerow', null,
         h('div', null, h('b', null, (f.kind === 'photo' ? '照片　' : '錄音　') + (f.name || '')), h('div.muted', null, `上傳者 ${f.uploaderName || '使用者'}・${fmtStamp(f.createdAt)}${f.duration ? '・長 ' + fmtTime(f.duration) : ''}${f.size ? '・' + fmtBytes(f.size) : ''}`)),
         h('div.row.wrap', null,
-          f.kind === 'photo' ? h('button.btn.sm', { type: 'button', onclick: () => previewAdminFile(m.id, f) }, '預覽') : null,
-          h('button.link.danger', { type: 'button', onclick: () => removeAdminFile(m, f) }, '刪除'))))) : h('p.hint', null, '沒有錄音或照片。'));
+          f.kind === 'photo' ? h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在載入照片…', ctl => previewAdminFile(m.id, f, ctl)) }, '預覽') : null,
+          h('button.link.danger', { type: 'button', onclick: e => removeAdminFile(m, f, e.currentTarget) }, '刪除'))))) : h('p.hint', null, '沒有錄音或照片。'));
   }
-  async function removeAdminFile(m, f) {
+  async function removeAdminFile(m, f, btn) {
     const ok = await modal('刪除' + (f.kind === 'photo' ? '照片' : '錄音'), h('p', null, '確定刪除「', f.name || '檔案', '」？'), [['取消', false], ['刪除', true, 'primary']]);
     if (!ok) return;
-    try {
+    await withBusy(btn, '正在刪除…', async () => {
       const next = await api('/admin/meetings/files/delete', { method: 'POST', body: { meetingId: m.id, fileIds: [f.id] } });
       toast('已刪除');
       detail.replaceChildren(meetingDetail(next));
-    } catch (e) { toast(e.message, 'err'); }
+    }, { err: '刪除失敗：' });
   }
 }
 
-async function previewAdminFile(meetingId, file) {
+async function previewAdminFile(meetingId, file, ctl = null) {
   try {
     const r = await apiRaw('/admin/meetings/' + encodeURIComponent(meetingId) + '/files/' + encodeURIComponent(file.id));
     const url = URL.createObjectURL(await r.blob());
+    ctl && ctl.release(); // 下載好了、視窗要打開，按鈕先還原
     await modal(file.name || '照片', h('div', null, h('img.lightbox-img', { src: url, alt: file.name || '照片' })));
     URL.revokeObjectURL(url);
-  } catch (e) { toast(e.message, 'err'); }
+  } catch (e) { toast('無法預覽：' + e.message, 'err'); }
 }
 
 /* ---------- 使用者 ---------- */
@@ -358,7 +360,7 @@ function usersCard() {
     h('p.hint', null, '新使用者用 Google 或 LINE 登入後會出現在這裏，按「核准」才能使用。同一個人綁定兩種登入方式只算一個人。'),
     S.users.length ? h('div.ulist', null, [...S.users].sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1)).map(u => { // 等待核准的排最前面
       const note = h('input.inp.sm', { value: u.note || '', placeholder: '備註（例：哪個會所）' });
-      note.onchange = () => post('/admin/user', { id: u.id, note: note.value });
+      note.onchange = () => post('/admin/user', { id: u.id, note: note.value }, '已儲存備註');
       const chip = { approved: h('span.chip.ok', null, '已核准'), pending: h('span.chip.warn', null, '等待核准'), disabled: h('span.chip', null, '已停用') }[u.status];
       const self = me && me.id === u.id;
       return h('div.urow' + (u.status === 'pending' ? '.pending' : ''), null,
@@ -367,10 +369,10 @@ function usersCard() {
         h('div.muted', null, u.identities.map(i => `${PNAME[i.provider] || i.provider}${i.email ? '：' + i.email : i.name ? '：' + i.name : ''}`).join('　'),
           `　加入 ${fmtDate(u.created_at)}・最近 ${fmtDate(u.last_seen)}・本月 ${u.usage.calls} 次 ${usd(u.usage.cost)}`),
         h('div.row.wrap', null, note,
-          u.status !== 'approved' ? h('button.btn.sm.primary', { type: 'button', onclick: () => post('/admin/user', { id: u.id, status: 'approved' }, '已核准') }, '核准') : null,
-          u.status !== 'disabled' && !self ? h('button.btn.sm', { type: 'button', onclick: () => post('/admin/user', { id: u.id, status: 'disabled' }, '已停用') }, '停用') : null,
-          !self ? h('button.btn.sm', { type: 'button', onclick: () => post('/admin/user', { id: u.id, role: u.role === 'admin' ? 'user' : 'admin' }) }, u.role === 'admin' ? '取消管理者' : '設為管理者') : null,
-          !self ? h('button.link', { type: 'button', onclick: async () => { if (await confirmBox('刪除這位使用者？', '會刪掉他的登入方式；用量紀錄保留。他之後再登入會變成新的申請。', '刪除')) post('/admin/user', { id: u.id, delete: true }, '已刪除'); } }, '刪除') : null));
+          u.status !== 'approved' ? h('button.btn.sm.primary', { type: 'button', onclick: e => post('/admin/user', { id: u.id, status: 'approved' }, `已核准 ${u.name || '使用者'}`, e.currentTarget, '正在核准…') }, '核准') : null,
+          u.status !== 'disabled' && !self ? h('button.btn.sm', { type: 'button', onclick: e => post('/admin/user', { id: u.id, status: 'disabled' }, `已停用 ${u.name || '使用者'}`, e.currentTarget, '正在停用…') }, '停用') : null,
+          !self ? h('button.btn.sm', { type: 'button', onclick: e => post('/admin/user', { id: u.id, role: u.role === 'admin' ? 'user' : 'admin' }, u.role === 'admin' ? '已取消管理者' : '已設為管理者', e.currentTarget, '正在更新…') }, u.role === 'admin' ? '取消管理者' : '設為管理者') : null,
+          !self ? h('button.link', { type: 'button', onclick: async e => { const btn = e.currentTarget; if (await confirmBox('刪除這位使用者？', '會刪掉他的登入方式；用量紀錄保留。他之後再登入會變成新的申請。', '刪除')) post('/admin/user', { id: u.id, delete: true }, '已刪除這位使用者', btn, '正在刪除…'); } }, '刪除') : null));
     })) : h('p.hint', null, '還沒有使用者。'));
 }
 
@@ -383,20 +385,20 @@ function pricesCard() {
     tbody.append(h('tr', null, cell(r.model, '15em'), cell(r.in, '6em'), cell(r.out, '6em'), cell(r.webSearch, '6em')));
   };
   rows.forEach(addRow);
-  const save = () => {
+  const save = btn => {
     const prices = {};
     for (const tr of tbody.children) {
       const [m, i, o, w] = [...tr.querySelectorAll('input')].map(x => x.value.trim());
       if (m) prices[m] = { in: +i || 0, out: +o || 0, ...(+w ? { webSearch: +w } : {}) };
     }
-    post('/admin/config', { prices });
+    post('/admin/config', { prices }, '價格已儲存', btn);
   };
   return h('details.card', null, h('summary', null, h('b', null, '價格表（用來估算費用）')),
     h('p.hint', null, '美元／每百萬 tokens；搜尋為美元／每千次。Google 或 Anthropic 調價時在這裏改。新模型請按「加一列」。'),
     h('table.tbl', null, h('thead', null, h('tr', null, ['模型', '輸入', '輸出（含思考）', '網頁搜尋'].map(t => h('th', null, t)))), tbody),
     h('div.row.wrap', null,
       h('button.btn.sm', { type: 'button', onclick: () => addRow({ model: '', in: 0, out: 0, webSearch: 0 }) }, '加一列'),
-      h('button.btn.sm.primary', { type: 'button', onclick: save }, '儲存價格')));
+      h('button.btn.sm.primary', { type: 'button', onclick: e => save(e.currentTarget) }, '儲存價格')));
 }
 
 /* ---------- 登入 ---------- */
@@ -404,9 +406,9 @@ function loginView(msg) {
   const el = $main(); el.replaceChildren();
   const g = h('div.gbtn');
   const done = () => start();
-  googleButton(g, { onDone: done, onError: e => toast(e.message, 'err') }).catch(e => toast(e.message, 'err'));
+  googleButton(g, { onStart: () => toast('正在登入…'), onDone: done, onError: e => toast('登入失敗：' + e.message, 'err') }).catch(e => toast('Google 登入載入失敗：' + e.message, 'err'));
   el.append(h('h1.pagetitle', null, '管理後台'), h('div.card', null, h('p', null, msg),
-    h('div.loginrow', null, g, h('button.btn.line', { type: 'button', onclick: async () => { try { if (await lineLogin()) done(); } catch (e) { toast(e.message, 'err'); } } }, '用 LINE 登入'))));
+    h('div.loginrow', null, g, h('button.btn.line', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在前往 LINE 登入…', async () => { if (await lineLogin()) done(); }, { err: 'LINE 登入失敗：' }) }, '用 LINE 登入'))));
 }
 async function start() {
   try { await resumeLineLogin(); } catch (e) { toast('LINE 登入失敗：' + e.message, 'err'); }
@@ -415,10 +417,10 @@ async function start() {
   if (!me) return loginView('請用管理者帳號登入。');
   if (me.role !== 'admin') {
     $main().replaceChildren(h('h1.pagetitle', null, '管理後台'), h('div.card', null, h('p', null, `${me.name}，你不是管理者。`),
-      h('div.row.wrap', null, h('a.btn', { href: './' }, '回到逐字稿生成器'), h('button.btn.sm', { type: 'button', onclick: async () => { await logout(); start(); } }, '換帳號登入'))));
+      h('div.row.wrap', null, h('a.btn', { href: './' }, '回到逐字稿生成器'), h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在登出…', async () => { await logout(); start(); }, { err: '登出失敗：' }) }, '換帳號登入'))));
     return;
   }
-  try { await load(); } catch (e) { toast(e.message, 'err'); }
+  try { await load(); } catch (e) { $main().replaceChildren(h('div.notice.warn', null, '讀取後台資料失敗：' + e.message)); toast('讀取後台資料失敗：' + e.message, 'err'); }
 }
 document.getElementById('ver').textContent = `前台 v${APP_VERSION}・後台 v${ADMIN_VERSION}`;
 addEventListener('hashchange', () => { if (S) render(); });

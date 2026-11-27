@@ -1,7 +1,7 @@
 // 錄音處理：本機壓縮切段（ffmpeg.wasm）→ 上傳 → 逐字 → 去贅字 → 語料校正 → 分段 → 書報核對 → 翻譯
 import { settings, projects, blobs } from './store.js';
 import { fetchBlobWithProgress } from './ui.js';
-import { uploadFile, fileAlive, generate, generateJSON, transcribe, transcribeBody, buildBody, isSkipped, markSkipped, notifyQuotaSwitch, notifyNoBackup } from './gemini.js';
+import { uploadFile, fileAlive, generate, generateJSON, transcribe, transcribeBody, buildBody, isSkipped, markSkipped, notifyQuotaSwitch, notifyNoBackup, currentTextProvider } from './gemini.js';
 import { isQuotaError } from './ai-chain.js';
 import { submitJob, getJob, retryJob, deleteJob, jobText, pipelineApi } from './jobs.js';
 import { P } from './prompts.js';
@@ -195,14 +195,14 @@ async function ensureUploaded(p, i, onProgress) {
     if (!p._wholeFile) throw new Error('原始音檔已不在記憶體中：請重新選擇同一個音檔。');
     // Gemini 對 webm 用 video/webm 比較穩
     const mime = /webm/.test(p._wholeFile.type || a.name) ? 'video/webm' : (p._wholeFile.type || undefined);
-    a.whole = await uploadFile(p._wholeFile, { name: a.name, mime, onProgress: (v, note) => onProgress && onProgress(v * 0.9, note || `上傳原檔 ${Math.round(v * 100)}%`) });
+    a.whole = await uploadFile(p._wholeFile, { name: a.name, mime, onProgress: (v, note) => onProgress && onProgress(v * 0.9, note || `正在上傳原檔到伺服器 ${Math.round(v * 100)}%`) });
     return a.whole;
   }
   const c = a.chunks[i];
   if (c.file && await fileAlive(c.file.name)) return c.file;
   const blob = await blobs.get(c.blobKey);
   if (!blob) throw new Error(`第 ${i + 1} 段音訊不見了，請重新處理音檔。`);
-  c.file = await uploadFile(blob, { mime: 'audio/ogg', name: `${a.name}-${i + 1}`, onProgress: (v, note) => onProgress && onProgress(v * 0.9, note || `上傳 ${Math.round(v * 100)}%`) });
+  c.file = await uploadFile(blob, { mime: 'audio/ogg', name: `${a.name}-${i + 1}`, onProgress: (v, note) => onProgress && onProgress(v * 0.9, note || `正在上傳錄音到伺服器 ${Math.round(v * 100)}%`) });
   return c.file;
 }
 
@@ -302,9 +302,10 @@ export async function submitAllRaw(p, { all = false, onProgress } = {}) {
   for (const [k, i] of todo.entries()) {
     const key = 'raw' + i + (eng === 'llm' ? 'L' : '');
     if (p.jobs && (p.jobs['raw' + i] || p.jobs['raw' + i + 'L'])) continue;
-    onProgress && onProgress(k / todo.length, `上傳並交給後端：第 ${i + 1}/${n} 段`);
+    onProgress && onProgress(k / todo.length, `第 ${i + 1}/${n} 段：準備上傳錄音…`);
     await jobFor(p, key, async () => {
-      const file = await ensureUploaded(p, i, (v, t) => onProgress && onProgress((k + v) / todo.length, `上傳並交給後端：第 ${i + 1}/${n} 段 ${t || ''}`));
+      const file = await ensureUploaded(p, i, (v, t) => onProgress && onProgress((k + v) / todo.length, `第 ${i + 1}/${n} 段：${t || ''}`));
+      onProgress && onProgress((k + 0.95) / todo.length, `第 ${i + 1}/${n} 段：錄音已上傳，正在交給後端辨識…`);
       return eng === 'llm' ? llmJob(p, i, file) : txJob(p, file);
     });
     sent++;
@@ -390,14 +391,14 @@ export async function startServerPipeline(p, { onProgress } = {}) {
     const raw = (p.stages.raw || [])[i];
     const base = { i, start: c.start, dur: c.dur, overlap: c.overlap || 0 };
     if (raw != null) { chunks.push({ ...base, raw }); continue; }
-    onProgress && onProgress(k / todo.length, `上傳第 ${i + 1}/${n} 段錄音`);
-    const file = await ensureUploaded(p, i, (v, t) => onProgress && onProgress((k + v) / todo.length, `上傳第 ${i + 1}/${n} 段錄音 ${t || ''}`));
+    onProgress && onProgress(k / todo.length, `第 ${i + 1}/${n} 段：準備上傳錄音…`);
+    const file = await ensureUploaded(p, i, (v, t) => onProgress && onProgress((k + v) / todo.length, `第 ${i + 1}/${n} 段：${t || ''}`));
     await projects.save(p);
     const llm = llmJob(p, i, file);
     chunks.push({ ...base, llm, ...(eng === 'transcribe' ? { tx: txJob(p, file) } : {}),
       rawFlag: p.type === 'meeting' && s.engine === 'groq' ? 'Groq 不能分辨發言者，交通會議這一段改用 Gemini 專用辨識' : '' });
   }
-  onProgress && onProgress(1, '交給後端…');
+  onProgress && onProgress(1, '錄音都上傳好了，正在把處理工作交給後端…');
   const { id } = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, cfg: coreCfg(p), chunks });
   p.pipeline = { id, at: Date.now(), n: todo.length };
   await projects.save(p);
@@ -446,11 +447,19 @@ export { getJob as getRawJob, retryJob as retryRawJob };
 /* ---------- ③ 用字與語料校正（AI 只提出替換清單，程式套用） ---------- */
 /* ---------- ④ 分段（模型只回答「哪幾句開新段」，文字由程式保留） ---------- */
 export const frontAI = { generate, generateJSON };
+function frontAIFor(onProgress) {
+  if (!onProgress) return frontAI;
+  const onProvider = () => { try { onProgress(0.3, ''); } catch {} };
+  return {
+    generate: (parts, opts = {}) => generate(parts, { onProvider, ...opts }),
+    generateJSON: (parts, opts = {}) => generateJSON(parts, { onProvider, ...opts }),
+  };
+}
 /** 給共用核心的設定（後端處理時由前台一起送過去） */
 export function coreCfg(p) { const s = settings.get(); return { models: { light: s.models.light, analyze: s.models.analyze }, wording: !!s.wording, glossary: glossaryList(p, 500) }; }
-export const stageClean = (p, i) => coreClean(p, i, { ai: frontAI, cfg: coreCfg(p) });
-export const stageCorrect = (p, i) => coreCorrect(p, i, { ai: frontAI, cfg: coreCfg(p) });
-export const stagePara = (p, i) => corePara(p, i, { ai: frontAI, cfg: coreCfg(p) });
+export const stageClean = (p, i, { onProgress } = {}) => coreClean(p, i, { ai: frontAIFor(onProgress), cfg: coreCfg(p) });
+export const stageCorrect = (p, i, { onProgress } = {}) => coreCorrect(p, i, { ai: frontAIFor(onProgress), cfg: coreCfg(p) });
+export const stagePara = (p, i, { onProgress } = {}) => corePara(p, i, { ai: frontAIFor(onProgress), cfg: coreCfg(p) });
 export { applyCorrections, setStage, finishRaw };
 
 /* ---------- ⑤ 書報引用核對（上網找已出版原文；由使用者決定採用） ---------- */
@@ -458,20 +467,37 @@ export const quoteDomains = () => settings.get().quoteDomains.split(/[\s,，、]
 const quoteEngineCfg = () => { const s = settings.get(); return s.quoteEngine === 'auto' ? (s.anthropicKey ? 'claude' : 'gemini') : s.quoteEngine; };
 // 實際會用哪一家：設定是 Claude，但這次已因額度不足換掉 Claude 又有 Gemini 金鑰時，就是 Gemini（Groq 不能上網搜尋，查原文不會用）
 export const quoteEngine = () => { const e = quoteEngineCfg(); return e === 'claude' && isSkipped('claude') && settings.get().apiKey ? 'gemini' : e; };
-export async function findQuote(q) {
+/** 書名（給畫面上的動向說明用）：有書名用《》，沒有就說「這段書報引文」 */
+export const quoteBookName = q => (q && q.title ? `《${String(q.title).replace(/^《|》$/g, '')}》` : '這段書報引文');
+const QUOTE_NAME = { claude: 'Claude', gemini: 'Gemini' };
+/**
+ * 上網查一處書報原文。onStatus(文字, 小字)：每個階段都回報現在在做什麼——
+ * 「正在用 Claude 上網查《書名》原文」→（額度不足時）「改用 Gemini 的 Google 搜尋」→「正在整理查到的結果」
+ */
+export async function findQuote(q, { onStatus } = {}) {
   const domains = quoteDomains();
   const prompt = P.findQuote(q, domains);
-  let engine = quoteEngine(), switched = engine !== quoteEngineCfg() ? 'skip' : '';
+  let engine = quoteEngine(), switched = engine !== quoteEngineCfg() ? 'skip' : '', switchedReason = '額度不足';
   let text, sources;
+  const book = quoteBookName(q);
+  const say = (t, hint = '') => { try { onStatus && onStatus(t, hint); } catch { /* 畫面更新失敗不影響查詢 */ } };
+  const hintOf = e => e === 'claude'
+    ? `只在指定網站（${domains.length ? domains.slice(0, 2).join('、') + (domains.length > 2 ? ' 等' : '') : '指定網站'}）搜尋並讀整頁，通常要 20～60 秒`
+    : '用 Google 搜尋，無法限定網站，通常要 20～60 秒';
+  say(`正在用 ${QUOTE_NAME[engine] || 'Gemini'} 上網查${book}原文…`, hintOf(engine));
   if (engine === 'claude') {
     try {
       const { claudeSearch } = await import('./claude.js');
       ({ text, sources } = await claudeSearch(prompt, { domains }));
     } catch (e) {
-      if (!(e.quota || isQuotaError('claude', e.status, e.message))) throw e;
-      // Claude 額度不足：有 Gemini 金鑰就自動改用 Gemini 的 Google 搜尋（Groq 不能上網搜尋，不考慮）
-      if (!settings.get().apiKey) { const m = 'Claude 額度不足，查原文也沒有其他可以改用的 AI：Gemini 沒有設定金鑰，Groq 不能上網搜尋（請聯絡管理者加值或設定 Gemini 金鑰）。'; notifyNoBackup(m); throw new Error(m); }
+      const quota = e.quota || isQuotaError('claude', e.status, e.message);
+      const timedOut = !quota && !!(e && (e.timeout || e.status === 524 || e.status === 504 || e.status === 529));
+      if (!quota && !timedOut) throw e;
+      switchedReason = quota ? '額度不足' : '回應逾時或伺服器忙碌';
+      // Claude 額度不足或逾時：有 Gemini 金鑰就自動改用 Gemini 的 Google 搜尋（Groq 不能上網搜尋，不考慮）
+      if (!settings.get().apiKey) { const m = `Claude ${switchedReason}，查原文也沒有其他可以改用的 AI：Gemini 沒有設定金鑰，Groq 不能上網搜尋（請聯絡管理者加值或設定 Gemini 金鑰）。`; notifyNoBackup(m); throw new Error(m); }
       markSkipped('claude'); engine = 'gemini'; switched = e.message;
+      say(`Claude ${switchedReason}，改用 Gemini 的 Google 搜尋查${book}原文…`, hintOf('gemini'));
     }
   }
   if (engine === 'gemini') {
@@ -483,10 +509,11 @@ export async function findQuote(q) {
         : 'Gemini 額度不足，查原文只能用 Gemini 的 Google 搜尋，沒有其他可以改用的 AI（Groq 不能上網搜尋）。請聯絡管理者加值。';
       notifyNoBackup(m); throw new Error(m);
     }
-    if (switched) notifyQuotaSwitch('claude', 'gemini', switched === 'skip' ? '這次開啟網頁期間 Claude 額度已不足' : switched, {
-      toLabel: 'Gemini 的 Google 搜尋', key: 'quote:claude>gemini',
+    if (switched) notifyQuotaSwitch('claude', 'gemini', switched === 'skip' ? '這次開啟網頁期間 Claude 已自動切換' : switched, {
+      toLabel: 'Gemini 的 Google 搜尋', key: 'quote:claude>gemini', reason: switchedReason,
       note: '<p>這次查原文改用的是 <b>Gemini 的 Google 搜尋</b>，不再限於指定網站，請特別核對來源。</p>' });
   }
+  say(`正在整理 ${QUOTE_NAME[engine]} 查到的結果…`);
   let d = {};
   try { d = JSON.parse(text.match(/\{[\s\S]*\}/)[0]); } catch { d = { found: false }; }
   // 來源不在指定網站：降低可信度並提醒
@@ -526,31 +553,40 @@ function findLoose(text, frag) {
 }
 
 /* ---------- 翻譯（經文段落直接換成另一語言的恢復本） ---------- */
-export async function translateChunk(p, i, dir) {
+export async function translateChunk(p, i, dir, { onProvider, signal } = {}) {
   const s = settings.get();
-  const src = latestText(p, i);
+  const src = (latestText(p, i) || '').trim();
+  if (!src) throw new Error('這一段沒有可以翻譯的逐字稿');
   const gl = dir === 'zh2en'
     ? '神聖的經綸＝the divine economy；神聖的分賜＝the divine dispensing；召會＝the church；基督的身體＝the Body of Christ；那靈＝the Spirit；賜生命的靈＝the life-giving Spirit；調和的靈＝the mingled spirit；生機的救恩＝organic salvation；變化＝transformation；新耶路撒冷＝the New Jerusalem；神人＝God-man；職事＝the ministry；恢復本＝the Recovery Version；生命讀經＝Life-study'
     : 'the divine economy＝神聖的經綸；dispensing＝分賜；the church＝召會；the Body of Christ＝基督的身體；the Spirit＝那靈；the mingled spirit＝調和的靈；organic salvation＝生機的救恩；transformation＝變化；God-man＝神人；Life-study＝生命讀經';
-  const { text } = await generate([{ text: src }], { system: P.translate(dir, gl), model: s.models.analyze, thinking: 'low' });
+  const res = await generate([{ text: src }], { system: P.translate(dir, gl), model: s.models.analyze, thinking: 'low', onProvider, signal });
+  const rawText = (res && typeof res.text === 'string') ? res.text.trim() : '';
+  if (!rawText) throw new Error('AI 沒有回傳譯文，請再試一次');
   // 經文段：用原文段的出處，換成另一語言恢復本
-  const srcBlocks = src.split(/\n\s*\n/), outBlocks = text.trim().split(/\n\s*\n/);
+  const srcBlocks = src.split(/\n\s*\n/), outBlocks = rawText.split(/\n\s*\n/);
   const srcVerses = srcBlocks.filter(b => b.startsWith('~ '));
   let vi = 0;
   for (let k = 0; k < outBlocks.length; k++) {
     if (!outBlocks[k].startsWith('~ ')) continue;
     const sv = srcVerses[vi++]; if (!sv) continue;
-    const refs = parseRefs((sv.match(/（([^（）]+)）\s*$/) || [])[1] || '');
+    const refs = parseRefs((sv.match(/[（(]([^（）()]+)[）)]\s*$/) || [])[1] || '');
     if (!refs.length) continue;
     const parts = [];
-    for (const r of refs) { const vs = await getVerses(r); parts.push(vs.map(v => dir === 'zh2en' ? v.en : v.zh).join(dir === 'zh2en' ? ' ' : '') + (dir === 'zh2en' ? ` (${formatRefEn(r)})` : `（${formatRefZh(r)}）`)); }
-    outBlocks[k] = '~ ' + parts.join(dir === 'zh2en' ? ' ' : '');
+    for (const r of refs) {
+      const vs = await getVerses(r);
+      if (!vs || !vs.length) continue;
+      parts.push(vs.map(v => dir === 'zh2en' ? v.en : v.zh).join(dir === 'zh2en' ? ' ' : '') + (dir === 'zh2en' ? ` (${formatRefEn(r)})` : `（${formatRefZh(r)}）`));
+    }
+    if (parts.length) outBlocks[k] = '~ ' + parts.join(dir === 'zh2en' ? ' ' : '');
   }
-  let out = outBlocks.join('\n\n');
-  if (dir === 'en2zh') out = normalizeChinese(out, { wording: s.wording });
-  out = out.replace(/^> (.*)$/gm, (m, t) => `> ${t}${dir === 'zh2en' ? ' [published English text to be verified]' : '（已出版中文原文待核對）'}`);
+  let out = outBlocks.join('\n\n').trim();
+  if (dir === 'en2zh') out = normalizeChinese(out, { wording: s.wording }).trim();
+  out = out.replace(/^> (.*)$/gm, (m, t) => `> ${t}${dir === 'zh2en' ? ' [published English text to be verified]' : '（已出版中文原文待核對）'}`).trim();
+  if (!out) throw new Error('翻譯結果是空白的，請再試一次');
   p.translation = p.translation || { dir, chunks: [] };
   p.translation.dir = dir; p.translation.chunks[i] = out;
+  return out;
 }
 
 /* ---------- 會議記錄 ---------- */
@@ -561,9 +597,20 @@ export function meetingInfo(p) {
   const date = d && !isNaN(d) ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}（${WEEK[d.getDay()]}）` : '（從逐字稿判斷）';
   return { date, title: `${date.startsWith('（') ? '' : date}${m.name || p.name || '事奉交通'}記要`, time: m.time, place: m.place, chair: m.chair, recorder: m.recorder, attend: m.attend, absent: m.absent, agenda: (m.agenda || '').trim() };
 }
-export async function makeMinutes(p) {
-  const { text } = await generate([{ text: fullText(p) }], { system: P.minutes(meetingInfo(p)), model: settings.get().models.analyze, thinking: 'medium' });
-  p.minutes = normalizeChinese(text, { wording: settings.get().wording });
+export async function makeMinutes(p, { onProvider } = {}) {
+  const src = fullText(p).trim();
+  if (!src) throw new Error('還沒有可以整理的逐字稿');
+  const { text } = await generate([{ text: src }], { system: P.minutes(meetingInfo(p)), model: settings.get().models.analyze, thinking: 'medium', onProvider });
+  const out = normalizeChinese((text || '').trim(), { wording: settings.get().wording }).trim();
+  if (!out) throw new Error('AI 沒有回傳歸納總結，請再試一次');
+  p.minutes = out;
 }
 
+export const STAGE_VERB = { raw: '逐字辨識', clean: '去贅字', correct: '校正', para: '分段' };
+/** 進度列上寫清楚：現在做哪一步、交給哪一家、第幾段（例：正在交給 Gemini 校正第 2/5 段） */
+export function stageNote(p, st, i, n) {
+  const seg = `第 ${i + 1}/${n} 段`;
+  if (st === 'raw') return `正在用 ${rawEngine(p) === 'groq' ? 'Groq' : 'Gemini'} 逐字辨識${seg}`;
+  return `正在交給 ${currentTextProvider()} ${STAGE_VERB[st] || st}${seg}`;
+}
 export const STAGE_FN = { raw: stageRaw, clean: stageClean, correct: stageCorrect, para: stagePara };

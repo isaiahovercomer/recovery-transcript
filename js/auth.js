@@ -83,14 +83,14 @@ function loadScript(src) {
   return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = true; s.onload = res; s.onerror = () => rej(new Error('載入失敗：' + src)); document.head.appendChild(s); });
 }
 /** 在 el 裏放 Google 登入按鈕；link=true 表示綁定到目前帳號 */
-export async function googleButton(el, { link = false, text = 'signin_with', onDone, onError } = {}) {
+export async function googleButton(el, { link = false, text = 'signin_with', onStart, onDone, onError } = {}) {
   const { googleClientId } = await publicConfig();
   if (!googleClientId) { el.textContent = '（Google 登入尚未設定）'; return; }
   _gis = _gis || loadScript('https://accounts.google.com/gsi/client');
   await _gis;
   google.accounts.id.initialize({
     client_id: googleClientId, ux_mode: 'popup', auto_select: false,
-    callback: async r => { try { const me = await exchange('google', r.credential, link); onDone && onDone(me); } catch (e) { onError && onError(e); } },
+    callback: async r => { try { onStart && onStart(); const me = await exchange('google', r.credential, link); onDone && onDone(me); } catch (e) { onError && onError(e); } },
   });
   google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', text, locale: 'zh-TW', width: 260 });
 }

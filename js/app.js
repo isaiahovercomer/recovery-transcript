@@ -1,7 +1,7 @@
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
-import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, busyStart, busyEnd, isBusy, fmtBytes, fileToBase64 } from './ui.js';
+import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64 } from './ui.js';
 import { settings, projects, blobs } from './store.js';
-import { generateJSON, uploadFile, buildBody, parseJSONLoose } from './gemini.js';
+import { generateJSON, uploadFile, buildBody, parseJSONLoose, currentTextProvider } from './gemini.js';
 import { submitJob, getJob, retryJob, deleteJob, jobText } from './jobs.js';
 import { P } from './prompts.js';
 import { outlineToMarkup, mergeOutlineParts, blocksToHtml, parseTranscript, minutesBlocks, HL } from './doc.js';
@@ -12,7 +12,7 @@ import { urlField, importUrlInto, piecesFromOutline, createProjectsFromPieces } 
 import { splitMessages } from './split.js';
 import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, applyCorrections, findQuote,
   rebuildQuoteStage, translateChunk, makeMinutes, applySpeakers, submitAllRaw, pendingRaw, getRawJob, retryRawJob, errText, completeness,
-  canServerPipeline, startServerPipeline, pullServerPipeline, stopServerPipeline } from './audio.js';
+  canServerPipeline, startServerPipeline, pullServerPipeline, stopServerPipeline, quoteBookName, stageNote } from './audio.js';
 import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig } from './merge.js';
 import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
@@ -346,6 +346,14 @@ async function canRun({ ai = true } = {}) {
   if (u.quota && u.quota.paused) { await modal('本月額度已用完', '本月的總額度已用完，請聯絡管理者。'); return false; }
   return true;
 }
+/** 依逐字稿中文／英文字母比例判斷翻譯方向：中文為主預設中翻英，英文為主預設英翻中 */
+function detectTransDir(text) {
+  const s = String(text || '');
+  const han = (s.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g) || []).length;
+  const latin = (s.match(/[A-Za-z]/g) || []).length;
+  return latin > han ? 'en2zh' : 'zh2en';
+}
+
 /** 每一步最上面的主要操作區 */
 const stepCard = (title, lead, ...kids) => h('section.card.stepcard', null, h('h2.steptitle', null, title), lead ? h('p.lead.sm', null, lead) : null, ...kids);
 /** 每一步最下面的說明（收合） */
@@ -444,7 +452,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     let md = '', warn = '';
     try {
       for (const f of local) {
-        pr.set(0.05, `讀取 ${f.name}`);
+        pr.set(0.05, `正在讀取 ${f.name}…`);
         if (isTxt(f)) md += (md ? '\n\n' : '') + (await f.text()).trim();
         else { const r = await docxText(f); md += (md ? '\n\n' : '') + r.text; if (r.numbered > 3) warn = '（這份 Word 用了自動編號，壹、一、1 等編號可能讀不到，請檢查）'; }
       }
@@ -454,7 +462,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
       const units = [];
       for (const [k, f] of ai.entries()) {
         const file = await uploadFile(f, { name: f.name, mime: f.type || (isPdf(f) ? 'application/pdf' : 'image/jpeg'),
-          onProgress: (v, note) => pr.set((k + v) / ai.length * 0.85, note || `上傳 ${k + 1}/${ai.length}：${f.name}（${Math.round(v * 100)}%）`) });
+          onProgress: (v, note) => pr.set((k + v) / ai.length * 0.85, note || `正在上傳綱要 ${k + 1}/${ai.length}：${f.name}（${Math.round(v * 100)}%）`) });
         let n = 1;
         if (isPdf(f)) { try { n = await pdfPageCount(f); } catch { n = 1; } }
         const tag = ai.length > 1 ? f.name + ' ' : '';
@@ -467,7 +475,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
       const multi = units.length > 1;
       const pages = [];
       for (const [k, u] of units.entries()) {
-        pr.set(0.85 + 0.15 * k / units.length, multi ? `交給後端辨識：${u.label}（${k + 1}/${units.length}）` : '交給後端辨識…');
+        pr.set(0.85 + 0.15 * k / units.length, multi ? `正在交給後端辨識：${u.label}（${k + 1}/${units.length}）` : '正在交給後端辨識…');
         const ask = multi ? P.ocrPage(u.what || `這一份（第 ${k + 1} 份，共 ${units.length} 份；前後份是同一份綱要依序拍的）`) : '請辨識這份綱要。';
         const body = buildBody([{ file: u.file }, { text: ask }], { system: P.ocr, model, thinking: multi ? 'low' : 'medium', json: true });
         const { id } = await submitJob({ kind: 'ocr', model, body, label: label + (multi ? '：' + u.label : '') });
@@ -850,7 +858,7 @@ function tabAudio(body, mode = 'audio') {
       list,
       h('div.row.wrap', null,
         h('button.btn.sm.primary', { type: 'button', disabled: runningPipes.has(p.id), onclick: () => runPipeline(['raw', 'clean', 'correct', 'para']) }, '▶ 取回結果並接著做'),
-        h('button.btn.sm', { type: 'button', onclick: () => check(true) }, '🔄 重新檢查狀態'), at));
+        h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在檢查狀態…', () => check(true), { err: '檢查狀態失敗：' }) }, '🔄 重新檢查狀態'), at));
     async function check(manual) {
       const rows = []; let gone = 0;
       for (const r of pend.sort((a, b) => a.i - b.i)) {
@@ -864,9 +872,9 @@ function tabAudio(body, mode = 'audio') {
           }
           t = e.network ? '連線不穩，查不到狀態（後端仍在辨識）' : e.message;
         }
-        rows.push(h('li', null, h('b', null, `第 ${r.i + 1} 段：`), t, bad ? h('button.link', { type: 'button', onclick: async () => {
-          try { await retryRawJob(r.id); toast(`第 ${r.i + 1} 段已重新交給後端辨識`); check(); } catch (e) { toast(e.message, 'err'); }
-        } }, '　↻ 重新辨識') : null));
+        rows.push(h('li', null, h('b', null, `第 ${r.i + 1} 段：`), t, bad ? h('button.link', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在重新交給後端…', async () => {
+          await retryRawJob(r.id); toast(`第 ${r.i + 1} 段已重新交給後端辨識`); await check();
+        }, { err: '重新辨識失敗：' }) }, '　↻ 重新辨識') : null));
       }
       if (gone && !rows.length) { if (!runningPipes.has(p.id)) renderStages(); return; }
       list.replaceChildren(...rows);
@@ -886,7 +894,7 @@ function tabAudio(body, mode = 'audio') {
     const box = stagesBox.querySelector('.pp'); box.replaceChildren();
     const pr = progress(box);
     runningPipes.set(p.id, { pr, stop: () => {} });
-    const btn = stagesBox.querySelector('.btn.big'); if (btn) { btn.disabled = true; btn.textContent = '⏳ 上傳中…（上傳完就可以離開）'; }
+    const btn = stagesBox.querySelector('.btn.big'); if (btn) busyOn(btn, '正在上傳錄音…（上傳完就可以離開）');
     await busyStart();
     let ok = false;
     try {
@@ -947,11 +955,11 @@ function tabAudio(body, mode = 'audio') {
         c.error ? h('span.muted', null, `　${c.stage === 'error' ? '' : '暫時失敗，稍後自動重試：'}${c.error}`) : null))) : null,
       h('div.srvmsg.muted'),
       h('div.row.wrap', null,
-        h('button.btn.sm', { type: 'button', onclick: () => { toast('更新中…'); poll(); } }, '🔄 重新整理'),
-        h('button.btn.sm', { type: 'button', onclick: async () => {
+        h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在更新…', async () => { await poll(); }, { ok: '已更新狀態', err: '更新失敗：' }) }, '🔄 重新整理'),
+        h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在停止…', async () => {
           if (!await confirmBox('停止後端處理？', '已經做好的段落會保留；沒做完的停下來，之後可以再按「繼續」。', '停止')) return;
-          try { await stopServerPipeline(p); toast('已停止'); poll(); } catch (e) { toast(e.message, 'err'); }
-        } }, '✕ 停止')));
+          await stopServerPipeline(p); toast('已停止'); await poll();
+        }, { err: '停止失敗：' }) }, '✕ 停止')));
   }
   function lastServerNote() {
     const L = p.lastPipeline; if (!L || Date.now() - L.at > 3 * 86400e3) return null;
@@ -974,7 +982,7 @@ function tabAudio(body, mode = 'audio') {
     const pr = progress(box, { onCancel: () => stopIt() });
     const race = x => Promise.race([x, stopped]);
     runningPipes.set(p.id, { pr, stop: stopIt });
-    const btn = stagesBox.querySelector('.btn.big'); if (btn) { btn.disabled = true; btn.textContent = '⏳ 處理中…（看下面的進度，不用再按）'; }
+    const btn = stagesBox.querySelector('.btn.big'); if (btn) busyOn(btn, '正在處理…（看下面的進度，不用再按）');
     await busyStart();
     const n = p.audio.chunks.length;
     try {
@@ -987,8 +995,8 @@ function tabAudio(body, mode = 'audio') {
         const name = STAGES.find(x => x.id === st).name;
         for (let i = 0; i < n; i++) {
           if (list.length > 1 && p.stages[st] && p.stages[st][i] != null) continue; // 一鍵跑：已完成的段落略過（可接續）
-          pr.set((list.indexOf(st) + i / n) / list.length, `${name}：第 ${i + 1}/${n} 段`);
-          await race(STAGE_FN[st](p, i, { onProgress: (v, t) => pr.set((list.indexOf(st) + (i + v) / n) / list.length, `${name}：第 ${i + 1}/${n} 段 ${t || ''}`) }));
+          pr.set((list.indexOf(st) + i / n) / list.length, stageNote(p, st, i, n));
+          await race(STAGE_FN[st](p, i, { onProgress: (v, t) => pr.set((list.indexOf(st) + (i + v) / n) / list.length, t || stageNote(p, st, i, n)) }));
           await save();
         }
       }
@@ -1073,6 +1081,7 @@ function tabAudio(body, mode = 'audio') {
   }
   function quoteCard(q, k, redraw) {
     const r = q.result || {};
+    const statusHost = h('div.qstat');
     const own = h('textarea.editor.short', { value: q.useText || r.text || '', placeholder: '已出版原文（可自行貼上或修改）' });
     const links = h('div.qlinks', null, '手動查：',
       h('a', { href: `https://www.google.com/search?q=${encodeURIComponent((q.title || '') + ' ' + q.spoken.slice(0, 30))}`, target: '_blank', rel: 'noopener' }, 'Google'), '・',
@@ -1086,33 +1095,75 @@ function tabAudio(body, mode = 'audio') {
       r.found ? h('div.muted', null, '找到：', r.title || '', r.where ? `（${r.where}）` : '', r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, ' 來源') : '', r.confidence != null ? `　可信度 ${Math.round(r.confidence * 100)}%` : '') : null,
       r.text ? h('div.diff.small', { html: diffHtml(q.spoken, r.text) }) : null,
       own, links,
+      statusHost,
       h('div.row', null,
-        h('button.btn.sm', { type: 'button', onclick: async e => { e.target.disabled = true; e.target.textContent = '查詢中…'; try { await findQuote(q); } catch (er) { toast(er.message, 'err'); } await save(); redraw(); } }, r.text ? '重新查' : '上網查原文'),
-        h('button.btn.sm.primary', { type: 'button', onclick: async () => { if (!own.value.trim()) return toast('請先填入原文', 'err'); q.useText = own.value.trim(); q.status = 'accepted'; await save(); redraw(); } }, '採用'),
-        h('button.btn.sm', { type: 'button', onclick: async () => { q.status = 'rejected'; await save(); redraw(); } }, '保留口述')));
+        h('button.btn.sm', { type: 'button', onclick: async ev => {
+          const st = liveStatus(statusHost, `正在上網查${quoteBookName(q)}原文…`, { hint: '通常要 20～60 秒' });
+          const ok = await withBusy(ev.currentTarget, r.text ? '正在重新查…' : '正在上網查原文…', async () => {
+            await findQuote(q, { onStatus: (msg, hint) => st.set(msg, hint) });
+            await save();
+            st.remove();
+          }, { err: '查原文失敗：' });
+          if (ok === undefined && statusHost.querySelector('.livestat.fail')) return; // 失敗已顯示，先不要重畫以免訊息消失
+          redraw();
+        } }, r.text ? '重新查' : '上網查原文'),
+        h('button.btn.sm.primary', { type: 'button', onclick: async () => { if (!own.value.trim()) return toast('請先填入原文', 'err'); q.useText = own.value.trim(); q.status = 'accepted'; await save(); toast('已採用，會放進逐字稿'); redraw(); } }, '採用'),
+        h('button.btn.sm', { type: 'button', onclick: async () => { q.status = 'rejected'; await save(); toast('已保留口述'); redraw(); } }, '保留口述')));
   }
 
   /* ---- 翻譯 ---- */
   function translateCard() {
     const tr = p.translation;
-    const dir = h('select.inp.sm', null, h('option', { value: 'zh2en', selected: !tr || tr.dir === 'zh2en' }, '中文 → 英文'), h('option', { value: 'en2zh', selected: tr && tr.dir === 'en2zh' }, '英文 → 中文'));
+    // 已手動選過就尊重使用者；否則用上次翻譯方向，再不然依逐字稿自動判斷
+    const dirVal = p.transDirManual || (tr && tr.dir) || detectTransDir(fullText(p));
+    const dir = h('select.inp.sm', { title: p.transDirManual ? '已依你的選擇' : '已依逐字稿自動判斷，可再改' },
+      h('option', { value: 'zh2en', selected: dirVal === 'zh2en' }, '中文 → 英文'),
+      h('option', { value: 'en2zh', selected: dirVal === 'en2zh' }, '英文 → 中文'));
+    dir.addEventListener('change', async () => { p.transDirManual = dir.value; await save(); });
     const out = h('div.doc.paper.small');
     const getText = () => (p.translation && p.translation.chunks || []).filter(Boolean).join('\n\n');
-    const draw = () => { out.innerHTML = getText() ? blocksToHtml(parseTranscript(getText())) : '<p class="hint">（翻譯結果）</p>'; };
+    const draw = () => {
+      const t = getText();
+      if (!t) { out.innerHTML = '<p class="hint">（翻譯結果）</p>'; return; }
+      const html = blocksToHtml(parseTranscript(t));
+      if (html && html.replace(/<[^>]+>/g, '').trim()) out.innerHTML = html;
+      else { out.replaceChildren(h('div.trans-plain', { style: { whiteSpace: 'pre-wrap' } }, t)); }
+    };
     draw();
-    const go = async () => {
+    const go = async ev => {
+      const btn = ev.currentTarget;
+      if (isBtnBusy(btn)) return;
       if (!await canRun()) return;
-      const pr = progress(card); await busyStart();
-      try {
-        const n = p.audio.chunks.length;
-        if (p.translation && p.translation.dir !== dir.value) p.translation = null;
-        for (let i = 0; i < n; i++) { pr.set(i / n, `翻譯第 ${i + 1}/${n} 段`); await translateChunk(p, i, dir.value); await save(); draw(); }
-        pr.done('翻譯完成（經文已換成另一語言的恢復本；書報引文請另行核對）');
-      } catch (e) { pr.fail(e.message); } finally { busyEnd(); }
+      const n = p.audio && p.audio.chunks ? p.audio.chunks.length : 0;
+      if (!n) return toast('還沒有可以翻譯的逐字稿', 'err');
+      card.querySelectorAll(':scope > .prog').forEach(el => el.remove());
+      const pr = progress(card, { text: '準備翻譯…' });
+      await withBusy(btn, '正在翻譯…', async ctl => {
+        await busyStart();
+        try {
+          if (p.translation && p.translation.dir !== dir.value) p.translation = null;
+          for (let i = 0; i < n; i++) {
+            const label = who => `正在用 ${who || currentTextProvider()} 翻譯第 ${i + 1}/${n} 段…`;
+            pr.set(i / n, label());
+            ctl.label(`正在翻譯第 ${i + 1}/${n} 段…`);
+            const piece = await translateChunk(p, i, dir.value, {
+              onProvider: who => { pr.set(i / n, label(who)); ctl.label(`正在用 ${who} 翻譯第 ${i + 1}/${n} 段…`); }
+            });
+            if (!piece || !String(piece).trim()) throw new Error('翻譯結果是空白的，請再試一次');
+            await save();
+            draw();
+          }
+          pr.done('翻譯完成（經文已換成另一語言的恢復本；書報引文請另行核對）');
+          toast('翻譯完成');
+        } catch (e) {
+          pr.fail(e.message || '翻譯失敗');
+          throw e;
+        } finally { busyEnd(); }
+      }, { err: '翻譯失敗：', lock: card });
     };
     const card = h('details.card', null, h('summary', null, h('b', null, '翻譯（選用）'), h('span.muted', null, '　依恢復本與職事用語，經文直接換成另一語言的恢復本')),
       h('div.row', null, dir, h('button.btn.sm.primary', { type: 'button', onclick: go }, '開始翻譯')), out,
-      exportBar(() => parseTranscript(getText()), () => p.name + '－譯文'));
+      exportBar(() => { const t = getText(); const b = t ? parseTranscript(t) : []; return b && b.length ? b : (t ? [{ k: 'p', runs: [{ t }] }] : []); }, () => p.name + '－譯文'));
     return card;
   }
 }
@@ -1165,7 +1216,7 @@ async function tabMerge(body) {
     const v = sel.querySelector('input:checked').value;
     p.merge = p.merge || { overrides: {} };
     if (v === 'auto') delete p.merge.overrides[j]; else p.merge.overrides[j] = +v;
-    await save(); redraw();
+    await save(); toast('已更新起點'); redraw();
   }
 }
 const sw = (c, t) => h('span.sw', null, h('i', { style: { background: c } }), t);
@@ -1182,11 +1233,19 @@ async function tabAnalyze(body) {
     blocks = p.outline.text.trim() ? (await buildMerged(p, text)).blocks : transcriptBlocks(text, p);
     preview.innerHTML = blocksToHtml(blocks);
   };
-  const go = async () => {
+  const go = async ev => {
     if (!await canRun()) return;
-    const pr = progress(prog); await busyStart();
-    try { await analyze(p, text, (v, t) => pr.set(v, t)); await save(); pr.done(`完成：標註 ${Object.keys(p.analysis.tags).length} 句`); await draw(); }
-    catch (e) { pr.fail(e.message); } finally { busyEnd(); }
+    const pr = progress(prog, { text: '準備分析…' });
+    await withBusy(ev.currentTarget, '正在分析標註…', async () => {
+      await busyStart();
+      try {
+        await analyze(p, text, (v, t) => pr.set(v, t || '正在分析標註…'));
+        await save();
+        pr.done(`完成：標註 ${Object.keys(p.analysis.tags).length} 句`);
+        await draw();
+      } catch (e) { pr.fail(e.message); throw e; }
+      finally { busyEnd(); }
+    }, { err: '分析失敗：' });
   };
   body.append(
     stepCard('標註重點並匯出', '按「開始分析」標出重點段落，再匯出 Word／PDF。不想標註也可以直接匯出。',
@@ -1220,12 +1279,21 @@ function tabMinutes(body) {
     i.addEventListener('change', async () => { p.meeting[key] = i.value.trim(); await save(); });
     return h('label.fld' + (wide ? '.wide' : ''), null, h('span', null, label), i);
   };
-  const go = async () => {
+  const go = async ev => {
     if (!fullText(p)) return toast('還沒有逐字稿', 'err');
     if (!await canRun()) return;
     if (p.minutes && !await confirmBox('重新產生？', '會蓋掉目前的歸納總結（包含你手動改過的地方）。', '重新產生')) return;
-    const pr = progress(prog); await busyStart();
-    try { pr.set(0.1, '整理中（長的會議約 1～3 分鐘）…'); await makeMinutes(p); ta.value = p.minutes; await save(); drawMin(); pr.done('完成，請核對後再發布'); } catch (e) { pr.fail(e.message); } finally { busyEnd(); }
+    const pr = progress(prog, { text: '準備整理歸納總結…' });
+    await withBusy(ev.currentTarget, '正在整理歸納總結…', async ctl => {
+      await busyStart();
+      try {
+        pr.set(0.1, `正在用 ${currentTextProvider()} 整理歸納總結（長的會議約 1～3 分鐘）…`);
+        await makeMinutes(p, { onProvider: who => { pr.set(0.2, `正在用 ${who} 整理歸納總結（長的會議約 1～3 分鐘）…`); ctl.label(`正在用 ${who} 整理…`); } });
+        ta.value = p.minutes; await save(); drawMin();
+        pr.done('完成，請核對後再發布');
+      } catch (e) { pr.fail(e.message); throw e; }
+      finally { busyEnd(); }
+    }, { err: '產生歸納總結失敗：' });
   };
   const toBlocks = () => minutesBlocks(ta.value);
   if (!fullText(p)) return body.append(needStep('還沒有逐字稿。請先完成第 2 步。', 'transcript'));

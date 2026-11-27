@@ -1,13 +1,20 @@
-# 交接報告（2026-11-27，前台 0.22.1／後端 1.7.0）
+# 交接報告（2026-11-27，前台 0.22.2／後端 1.7.0）
 
-**前台 v0.22.1、後端 Cloudflare Worker 1.7.0 都已經是新版**（線上 `/health` 回 `"version":"1.7.0"`；`/pipelines` 未登入回 401，代表路由已上線）。前台 0.22.1 這一版改的是前台，**沒有改 `worker/`，後端版本不動**；前台是 GitHub Pages，main 分支會自動發佈。
+**前台 v0.22.2、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/`，後端版本不動）；GitHub Pages 由 `main` 自動發佈。
+
+## 0.22.2 這一版改了甚麼（前台）
+
+1. **全站按鈕即時回饋**：新增 `js/ui.js` 的 `spinner`、`withBusy`、`busyOn`、`liveStatus`，進度列自帶轉圈與「已 N 秒／仍在進行」。按下會等待的按鈕會立刻變成轉圈＋動詞並鎖住防連點，完成或失敗都會恢復並清楚交代。套用在匯出／發佈、查原文、翻譯、標註、歸納總結、綱要上傳、後端處理、管理後台、公開協作、從網址載入等。
+2. **修好「開始翻譯」卡住沒結果**：以前按下去只顯示「翻譯第 1/1 段」、按鈕沒鎖、可以連點；Claude 非串流等太久可能被 Cloudflare 100 秒打成 524 或一直掛起。現在按鈕立刻顯示「正在翻譯…」並鎖住；進度列寫「正在用 ○○ 翻譯第 1/1 段…（已 N 秒）」；沒有逐字稿或 AI 回空就立刻報錯；Claude／Groq 超過 85 秒或遇到 524 會自動改用下一家並跳出提醒；譯文一定寫入結果框（排版解析失敗時改顯示純文字）。
+3. **翻譯方向自動判斷**：依逐字稿中文／英文字母比例預設「中文 → 英文」或「英文 → 中文」。若使用者自己改過下拉選單，該場聚會會記住，重繪時不再蓋掉。
+4. **匯出按鈕分組配色（全站統一）**：`exportBar`（逐字稿、翻譯、合併、標註、會議記錄等）與公開閱讀頁工具列都分成三組——下載檔案（TXT／Word／PDF，暖米）、傳遞（複製／分享，鼠尾草綠）、發佈為網頁（深藍、最醒目）。窄螢幕改直向分組，組與組之間有分隔。
 
 ## 現況
 
 | 項目 | 狀態 |
 |---|---|
 | 程式 | GitHub `isaiahovercomer/recovery-transcript`，分支 `main` |
-| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.1** |
+| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.2** |
 | 後端 | https://recovery-transcript-api.isaiah-overcomer.workers.dev/health 回 `"version":"1.7.0"`（已部署，不用再部署） |
 | 後端測試 | `cd worker && npm ci && npm test` → 23 項全過 |
 | 部署憑證 | 要再部署後端時才需要 Cloudflare API Token。**Token 不在這個 repo 裏，向使用者索取，只放在環境變數，不要寫進任何檔案或 commit。** |

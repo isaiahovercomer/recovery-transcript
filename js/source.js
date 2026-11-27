@@ -1,8 +1,8 @@
 // 從網址載入 YouTube、PDF、文字檔或網頁，並在多篇信息時拆成多場聚會。
-import { h, toast, modal, fileToBase64, todayLocal } from './ui.js';
+import { h, toast, modal, fileToBase64, todayLocal, withBusy } from './ui.js';
 import { projects } from './store.js';
 import { api, currentUser } from './auth.js';
-import { generate, generateJSON, uploadFile } from './gemini.js';
+import { generate, generateJSON, uploadFile, currentTextProvider } from './gemini.js';
 import { settings } from './store.js';
 import { P } from './prompts.js';
 import { outlineToMarkup } from './doc.js';
@@ -13,11 +13,20 @@ import { applyShareMode } from './collab.js';
 
 export function urlField({ placeholder, onSubmit }) {
   const input = h('input.inp', { type: 'url', placeholder: placeholder || 'https://…', inputmode: 'url', autocomplete: 'off' });
-  const go = () => onSubmit(input.value.trim());
+  const btn = h('button.btn', { type: 'button', onclick: () => go() }, '從網址載入');
+  // 按下去立刻變成「正在載入網址…」並鎖住（也不能再改網址），載入完或失敗都會還原
+  const go = () => {
+    const u = input.value.trim();
+    if (!u) { toast('請先貼上網址', 'err'); input.focus(); return; }
+    return withBusy(btn, '正在載入網址…', async () => {
+      input.readOnly = true;
+      try { await onSubmit(u); } finally { input.readOnly = false; }
+    }, { err: '載入網址失敗：' });
+  };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
   return h('div.urlbox', null,
     h('label.fld', null, h('span', null, '網頁連結'), input),
-    h('div.row.wrap', null, h('button.btn', { type: 'button', onclick: go }, '從網址載入')),
+    h('div.row.wrap', null, btn),
     h('small.hint', null, '可貼 YouTube（watch、youtu.be、live、shorts）、PDF、文字檔或網頁網址。由後端抓取公開網址，不接受內網或本機位址。'));
 }
 
@@ -63,7 +72,7 @@ async function ocrImage(blob) {
   return normalizeChinese(text || '', { wording: false }).trim();
 }
 async function ocrPdfFile(file, onProgress) {
-  onProgress && onProgress(0.7, '掃描頁改用文字辨識…');
+  onProgress && onProgress(0.7, '正在用 Gemini 辨識掃描的 PDF（可能要 1～3 分鐘）…');
   const part = file.size > 14 * 1048576
     ? { file: await uploadFile(file, { name: file.name }) }
     : { inline: { mime: 'application/pdf', data: await fileToBase64(file) } };
@@ -87,7 +96,7 @@ async function textFromPdf(file, { prefer, onProgress }) {
   catch { extracted = null; }
   if (extracted && !extracted.thin) return { text: normalizeChinese(extracted.text, { wording: false }), pages: extracted.pages };
   if (prefer === 'outline') {
-    onProgress && onProgress(0.7, '改用綱要辨識…');
+    onProgress && onProgress(0.7, '正在用 Gemini 辨識綱要（可能要 1～3 分鐘）…');
     const data = await ocrOutlineFile(file);
     if (data.lang !== 'en') {
       const md = normalizeChinese(outlineToMarkup(data), { wording: false });
@@ -96,13 +105,14 @@ async function textFromPdf(file, { prefer, onProgress }) {
     return { text: outlineToMarkup(data), outline: data };
   }
   if (extracted && extracted.pages.some(p => p.text.length >= 24)) {
-    onProgress && onProgress(0.65, '掃描頁改用文字辨識…');
+    onProgress && onProgress(0.65, '部分頁是掃描圖片，正在準備逐頁辨識…');
     let images = [];
     try { images = await renderThinPages(file, extracted.pages, (v, t) => onProgress && onProgress(0.65 + v * 0.2, t)); }
     catch { images = []; }
     if (images.length) {
       const byPage = new Map(extracted.pages.map(p => [p.page, p.text]));
-      for (const img of images) {
+      for (const [k, img] of images.entries()) {
+        onProgress && onProgress(0.85 + 0.1 * k / images.length, `正在用 Gemini 辨識掃描頁：第 ${k + 1}/${images.length} 頁`);
         const text = await ocrImage(img.blob);
         if (text) byPage.set(img.page, text);
       }
@@ -113,8 +123,9 @@ async function textFromPdf(file, { prefer, onProgress }) {
   return { text: await ocrPdfFile(file, onProgress), pages: extracted && extracted.pages };
 }
 
-async function maybeAiSplit(text) {
+async function maybeAiSplit(text, onProgress) {
   if (!needsAiSplit(text)) return null;
+  onProgress && onProgress(0.9, `正在交給 ${currentTextProvider()} 判斷這份文字有幾篇信息…`);
   try {
     const { data } = await generateJSON([{ text: text.slice(0, 30000) }], {
       model: settings.get().models.light,
@@ -150,11 +161,12 @@ function shareOf(p) {
   return { mode: 'private', alsoCollab: false };
 }
 
-export async function createProjectsFromPieces(pieces, { current, target, share, name, date, type, meta }) {
+export async function createProjectsFromPieces(pieces, { current, target, share, name, date, type, meta, onProgress }) {
   const made = [];
   const empty = current && target === 'outline' ? !(current.outline && current.outline.text.trim()) : current && target === 'transcript' ? !current.audio : false;
   for (let i = 0; i < pieces.length; i++) {
     const piece = pieces[i];
+    onProgress && onProgress(0.9 + 0.1 * i / pieces.length, `正在建立第 ${i + 1}/${pieces.length} 場聚會：${String(piece.title || '').slice(0, 20)}`);
     const useCurrent = i === 0 && empty;
     const p = useCurrent ? current : await projects.create({
       name: piece.title || ((name || '未命名聚會') + '（' + (i + 1) + '）'),
@@ -182,12 +194,13 @@ export async function createProjectsFromPieces(pieces, { current, target, share,
 export async function importUrlInto({ url, prefer = 'auto', current = null, share = null, name = '', date = '', type = 'message', onProgress } = {}) {
   if (!url) { toast('請貼上網址', 'err'); return { cancelled: true }; }
   if (!await requireUser()) return { cancelled: true };
-  onProgress && onProgress(0.1, '正在安全抓取網址…');
+  onProgress && onProgress(0.1, '正在由後端抓取網址（YouTube 字幕、PDF 或網頁，通常幾秒到半分鐘）…');
   const got = await api('/ingest/url', { method: 'POST', body: { url } });
   let text = '';
   let outline = null;
   let target = prefer === 'transcript' ? 'transcript' : prefer === 'outline' ? 'outline' : 'auto';
   const meta = { title: got.title || '', sourceUrl: got.sourceUrl || url, youtube: got.kind === 'youtube' };
+  onProgress && onProgress(0.3, got.kind === 'youtube' ? '已取得 YouTube 逐字稿，正在整理文字…' : got.kind === 'pdf' ? '已下載 PDF，正在讀取文字…' : '已取得網頁內容，正在整理文字…');
   if (got.kind === 'youtube') {
     text = normalizeChinese(got.text || '');
     target = 'transcript';
@@ -202,13 +215,13 @@ export async function importUrlInto({ url, prefer = 'auto', current = null, shar
   }
   if (!text.trim()) throw new Error('沒有取得可載入的文字');
   if (target === 'auto') target = looksLikeOutline(text) ? 'outline' : 'transcript';
-  let pieces = (outline && piecesFromOutline(outline)) || splitMessages(text) || await maybeAiSplit(text);
+  let pieces = (outline && piecesFromOutline(outline)) || splitMessages(text) || await maybeAiSplit(text, onProgress);
   if (!pieces || pieces.length < 2) pieces = [{ title: got.title || name || '', text, chars: text.length, page: 0, line: 0 }];
   if (pieces.length > 1) {
     const choice = await confirmSplit(pieces);
     if (!choice) return { cancelled: true };
     if (choice === 'many') {
-      const made = await createProjectsFromPieces(pieces, { current, target, share, name, date, type, meta });
+      const made = await createProjectsFromPieces(pieces, { current, target, share, name, date, type, meta, onProgress });
       toast('已建立 ' + made.length + ' 場聚會');
       return { many: true, count: made.length, opened: made[0], target };
     }
@@ -229,6 +242,7 @@ export async function importUrlInto({ url, prefer = 'auto', current = null, shar
     host.outline.text = choice === 'append' ? host.outline.text.trim() + '\n\n' + text : text;
   }
   if (!host.name || host.name === '未命名聚會') host.name = got.title || name || host.name;
+  onProgress && onProgress(0.95, '正在儲存，並套用分享方式…');
   await projects.save(host);
   const chosen = share || shareOf(host);
   await applyShareMode(host, chosen);

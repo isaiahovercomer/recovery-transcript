@@ -17,6 +17,7 @@ export async function testClaudeKey() {
 }
 
 /** 回傳 {text, sources:[{title,uri}]} */
+const SEARCH_TIMEOUT = 85000;
 export async function claudeSearch(prompt, { domains = [], useFetch = true } = {}) {
   const s = settings.get();
   const tools = [{ type: 'web_search_20250305', name: 'web_search', max_uses: 6, allowed_domains: domains }];
@@ -24,13 +25,24 @@ export async function claudeSearch(prompt, { domains = [], useFetch = true } = {
   const messages = [{ role: 'user', content: prompt }];
   let all = [];
   for (let turn = 0; turn < 4; turn++) {
-    const r = await fetch(URL_, { method: 'POST', headers: headers(), body: JSON.stringify({ model: s.claudeModel, max_tokens: 4096, tools, messages }) });
-    const d = await r.json().catch(() => ({}));
+    const ac = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; ac.abort(); }, SEARCH_TIMEOUT);
+    let r, raw = '';
+    try {
+      r = await fetch(URL_, { method: 'POST', signal: ac.signal, headers: headers(), body: JSON.stringify({ model: s.claudeModel, max_tokens: 4096, tools, messages }) });
+      raw = await r.text();
+    } catch (e) {
+      if (timedOut) throw Object.assign(new Error('Claude 搜尋等待回應超過 85 秒（逾時）'), { status: 524, timeout: true });
+      throw e;
+    } finally { clearTimeout(timer); }
+    let d = {}; try { d = JSON.parse(raw); } catch {}
     if (!r.ok) {
-      const msg = d.error?.message || 'HTTP ' + r.status;
+      const msg = d.error?.message || (r.status === 524 ? '伺服器等待回應逾時（HTTP 524）' : ('HTTP ' + r.status));
       if (useFetch && /web_fetch/i.test(msg)) return claudeSearch(prompt, { domains, useFetch: false }); // 這個模型不支援讀整頁就只用搜尋
       if (isQuotaError('claude', r.status, msg)) throw Object.assign(new QuotaError('claude', msg), { status: r.status }); // 額度不足：讓上層改用 Gemini
-      throw Object.assign(new Error('Claude：' + msg), { status: r.status });
+      const timeout = r.status === 524 || r.status === 504 || r.status === 408 || r.status === 529 || r.status === 502 || r.status === 503;
+      throw Object.assign(new Error('Claude：' + msg), { status: r.status, timeout });
     }
     all = all.concat(d.content || []);
     if (d.stop_reason !== 'pause_turn') break; // 搜尋還沒做完就接著做

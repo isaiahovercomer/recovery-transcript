@@ -1,5 +1,5 @@
 // 把目前這份稿發佈成免登入閱讀頁，或取得分享連結。
-import { h, toast, modal } from './ui.js';
+import { h, toast, modal, liveStatus } from './ui.js';
 import { projects } from './store.js';
 import { suppliedBlocks } from './doc.js';
 import { api, currentUser } from './auth.js';
@@ -47,12 +47,14 @@ async function requireUser() {
 }
 
 export async function publishBlocks(blocks, _name, opts = {}) {
+  const busy = opts.busy; // 匯出列按鈕的執行中控制：要等使用者確認的時候先還原，確認後才顯示「正在發佈…」
   const p = projectOf();
   if (!p) return toast('請先打開一場聚會', 'err');
   if (p.sample) return toast('範例不能發佈成公開網頁', 'err');
   const packed = packBlocks(blocks);
   if (!packed.length) return toast('目前沒有內容可以發佈', 'err');
   if (p.serverId && p.serverMine === false) return toast('只有建立者或管理者可以發佈這場聚會的公開網頁', 'err');
+  busy && busy.release();
   if (!await requireUser()) return;
   const photos = (p._files || []).filter(f => f.kind === 'photo');
   const show = h('input', { type: 'checkbox' });
@@ -64,16 +66,25 @@ export async function publishBlocks(blocks, _name, opts = {}) {
     photos.length ? h('label.tog', null, show, ' 一併顯示已上傳的照片（不含錄音）') : h('p.hint', null, '這場聚會還沒有可公開的照片。錄音不會出現在免登入頁面。')),
   [['取消', false], ['發佈', true, 'primary']]);
   if (!ok) return;
+  busy && busy.hold('正在發佈…');
+  const live = liveStatus(null, '正在發佈：建立後端聚會…', { hint: p.webPublished ? '更新同一個公開頁' : '發佈後任何人不用登入就能閱讀' });
+  let link;
   try {
     await ensureMeeting(p, { public: !!p.collab });
+    live.set('正在發佈：上傳內容到公開頁…');
     const data = await api('/meetings/' + encodeURIComponent(p.serverId) + '/page', {
       method: 'PUT',
       body: { title: p.name, date: p.date || '', kind, blocks: packed, showPhotos: !!show.checked },
     });
+    live.set('正在發佈：儲存發佈狀態…');
     p.webPublished = true;
     p.webIntent = true;
     await projects.save(p);
-    const link = pageLink(data.id);
+    live.remove();
+    link = pageLink(data.id);
+  } catch (e) { live.remove(); toast('發佈失敗：' + (e.message || '原因不明'), 'err'); return; }
+  busy && busy.release(); // 接下來是「已發佈」視窗，按鈕先還原
+  try {
     const input = h('input.inp', { value: link, readOnly: true });
     await modal('已發佈', h('div', null,
       h('p', null, '這頁不需要登入就能閱讀，可以把連結分享出去。'),

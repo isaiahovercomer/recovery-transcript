@@ -2,7 +2,7 @@
 import { parseOutline, parseTranscript, refRuns, HL } from './doc.js';
 import { splitSentences, containment, REF_RE, getVerses, parseRefs, formatRefZh, verseLabel } from './text.js';
 import { settings } from './store.js';
-import { generateJSON } from './gemini.js';
+import { generateJSON, currentTextProvider } from './gemini.js';
 import { P } from './prompts.js';
 
 /** 逐字稿 → 句子單位（經文、引文、小標整塊算一個） */
@@ -159,8 +159,12 @@ export async function analyze(p, text, onProgress) {
   for (let k = 0; k < units.length; k += BATCH) {
     const part = units.slice(k, k + BATCH);
     const numbered = part.map(u => `[${u.sid}] ${u.t}`).join('\n');
-    onProgress && onProgress(k / units.length, `分析中… ${k}/${units.length} 句`);
-    const { data } = await generateJSON([{ text: numbered }], { system: P.analyze, model: settings.get().models.analyze, thinking: 'low' });
+    const note = (prov = currentTextProvider()) => `正在交給 ${prov} 標註重點：已分析 ${k}/${units.length} 句`;
+    onProgress && onProgress(k / units.length, note());
+    const { data } = await generateJSON([{ text: numbered }], {
+      system: P.analyze, model: settings.get().models.analyze, thinking: 'low',
+      onProvider: nextProv => onProgress && onProgress(k / units.length, note(nextProv)),
+    });
     for (const t of data.tags || []) if (HL[t.c] && part.some(u => u.sid === +t.i)) tags[+t.i] = t.c;
   }
   p.analysis = { tags, sig: sig(text), at: Date.now() };

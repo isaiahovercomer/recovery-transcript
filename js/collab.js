@@ -1,5 +1,5 @@
 // 公開協作：後端聚會、錄音與照片。沒有勾選的聚會仍只存在這台裝置。
-import { h, toast, modal, fmtBytes, todayLocal, progressDock, readBlob } from './ui.js';
+import { h, toast, modal, fmtBytes, todayLocal, progressDock, readBlob, withBusy, liveStatus, loadingEl, spinner } from './ui.js';
 import { projects } from './store.js';
 import { addPhoto } from './photos.js';
 import { audioDuration } from './audio.js';
@@ -250,8 +250,9 @@ async function downloadSaved(meetingId, file) {
   document.body.append(a); a.click();
   setTimeout(() => a.remove(), 1500);
 }
-async function enlarge(meetingId, file) {
+async function enlarge(meetingId, file, ctl = null) {
   const blob = await fileBlob(meetingId, file.id, file);
+  ctl && ctl.release(); // 下載好了、視窗要打開，按鈕先還原
   const url = blobUrl(blob);
   await modal(file.name || '照片', h('div', null,
     h('img.lightbox-img', { src: url, alt: file.name || '照片' }),
@@ -284,37 +285,43 @@ export async function importSharedAudio(meeting, file) {
 function fileLists(m, { onChange, upload = true, onAttach = null } = {}) {
   const audios = (m.files || []).filter(f => f.kind === 'audio');
   const photos = (m.files || []).filter(f => f.kind === 'photo');
-  const status = h('div.hint');
+  const status = h('div');
   const audioInput = h('input', { type: 'file', accept: AUDIO_ACCEPT, multiple: true, hidden: true });
   const photoInput = h('input', { type: 'file', accept: PHOTO_ACCEPT, multiple: true, hidden: true });
+  const upBtns = [];
   async function send(list, kind) {
     if (!list.length) return;
+    upBtns.forEach(b => { b.disabled = true; });
+    const st = liveStatus(status, `正在上傳${kindLabel(kind)}…`, { hint: '上傳中請不要關掉這一頁' });
     try {
+      let k = 0;
       for (const file of list) {
-        await uploadMeetingFile(m.id, file, kind, t => { status.textContent = t; });
+        k++;
+        await uploadMeetingFile(m.id, file, kind, t => st.set((list.length > 1 ? `（${k}/${list.length}）` : '') + t));
       }
-      status.textContent = '';
-      toast('已上傳');
+      st.remove();
+      toast(`已上傳 ${list.length} 個${kindLabel(kind)}`);
       onChange && onChange();
-    } catch (e) { status.textContent = ''; toast(e.message, 'err'); }
+    } catch (e) { st.remove(); toast('上傳失敗：' + e.message, 'err'); }
+    finally { upBtns.forEach(b => { b.disabled = false; }); }
   }
   audioInput.onchange = () => { const fs = [...audioInput.files]; audioInput.value = ''; send(fs, 'audio'); };
   photoInput.onchange = () => { const fs = [...photoInput.files]; photoInput.value = ''; send(fs, 'photo'); };
-  const remove = async f => {
+  const remove = async (f, btn) => {
     const ok = await modal('刪除' + kindLabel(f.kind), h('p', null, '確定刪除「', f.name || kindLabel(f.kind), '」？'), [['取消', false], ['刪除', true, 'primary']]);
     if (!ok) return;
-    try { await api('/meetings/' + encodeURIComponent(m.id) + '/files/' + encodeURIComponent(f.id), { method: 'DELETE' }); toast('已刪除'); onChange && onChange(); }
-    catch (e) { toast(e.message, 'err'); }
+    const done = await withBusy(btn, '正在刪除…', async () => { await api('/meetings/' + encodeURIComponent(m.id) + '/files/' + encodeURIComponent(f.id), { method: 'DELETE' }); return true; }, { err: '刪除失敗：', ok: `已刪除${kindLabel(f.kind)}` });
+    if (done) onChange && onChange();
   };
   const gallery = h('div.gallery');
   photos.forEach(f => {
     const fig = h('figure', null,
-      h('button.thumbbtn', { type: 'button', onclick: () => enlarge(m.id, f).catch(e => toast(e.message, 'err')) }, '載入預覽'),
+      h('button.thumbbtn', { type: 'button', onclick: () => enlarge(m.id, f).catch(e => toast('無法開啟照片：' + e.message, 'err')) }, spinner('sm'), ' 載入預覽…'),
       h('figcaption', null, h('b', null, f.name || '照片'), h('span.muted', null, uploaderLine(f))),
       h('div.row.wrap', null,
-        onAttach ? h('button.btn.sm.primary', { type: 'button', onclick: () => onAttach(f).catch(e => toast(e.message, 'err')) }, '加入附圖') : null,
-        h('button.btn.sm', { type: 'button', onclick: () => downloadSaved(m.id, f).catch(e => toast(e.message, 'err')) }, '下載'),
-        h('button.link.danger', { type: 'button', onclick: () => remove(f) }, '刪除')));
+        onAttach ? h('button.btn.sm.primary', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在加入附圖…', () => onAttach(f), { err: '加入附圖失敗：' }) }, '加入附圖') : null,
+        h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在下載…', () => downloadSaved(m.id, f), { err: '下載失敗：', ok: '已開始下載' }) }, '下載'),
+        h('button.link.danger', { type: 'button', onclick: e => remove(f, e.currentTarget) }, '刪除')));
     gallery.append(fig);
     fileBlob(m.id, f.id).then(blob => {
       const img = h('img', { src: blobUrl(blob), alt: f.name || '照片' });
@@ -324,16 +331,16 @@ function fileLists(m, { onChange, upload = true, onAttach = null } = {}) {
   });
   return h('div', null,
     upload ? h('div.row.wrap', null,
-      h('button.btn.sm.primary', { type: 'button', onclick: () => audioInput.click() }, '上傳錄音'), audioInput,
-      h('button.btn.sm', { type: 'button', onclick: () => photoInput.click() }, '上傳照片'), photoInput) : null,
+      (() => { const b = h('button.btn.sm.primary', { type: 'button', onclick: () => audioInput.click() }, '上傳錄音'); upBtns.push(b); return b; })(), audioInput,
+      (() => { const b = h('button.btn.sm', { type: 'button', onclick: () => photoInput.click() }, '上傳照片'); upBtns.push(b); return b; })(), photoInput) : null,
     status,
     h('h3.sec', null, upload ? '錄音' : '一起配搭的人分享的錄音'),
     audios.length ? h('div.filelist', null, audios.map(f => h('div.filerow', null,
       h('div', null, h('b', null, f.name || '錄音'), h('div.muted', null, uploaderLine(f))),
       h('div.row.wrap', null,
-        h('button.btn.sm.primary', { type: 'button', onclick: () => importSharedAudio(m, f).catch(e => toast(e.message, 'err')) }, '用這段錄音整理'),
-        h('button.btn.sm', { type: 'button', onclick: () => downloadSaved(m.id, f).catch(e => toast(e.message, 'err')) }, '下載'),
-        h('button.link.danger', { type: 'button', onclick: () => remove(f) }, '刪除'))))) : h('p.hint', null, upload ? '還沒有錄音。可以分段上傳，整理時會沿用現有的逐字稿流程。' : '還沒有。在下面第 1 步「錄音」錄好或選好的錄音，會自動分享到這裏。'),
+        h('button.btn.sm.primary', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在下載錄音…', () => importSharedAudio(m, f), { err: '無法取用這段錄音：' }) }, '用這段錄音整理'),
+        h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在下載…', () => downloadSaved(m.id, f), { err: '下載失敗：', ok: '已開始下載' }) }, '下載'),
+        h('button.link.danger', { type: 'button', onclick: e => remove(f, e.currentTarget) }, '刪除'))))) : h('p.hint', null, upload ? '還沒有錄音。可以分段上傳，整理時會沿用現有的逐字稿流程。' : '還沒有。在下面第 1 步「錄音」錄好或選好的錄音，會自動分享到這裏。'),
     h('h3.sec', null, upload ? '照片' : '一起配搭的人分享的照片'),
     photos.length ? gallery : h('p.hint', null, upload ? '還沒有照片。可以上傳簡報、筆記、黑板或聚會現場的照片，點一下可以放大。' : '還沒有。在下面「黑板與圖表照片」或第 3 步「綱要」上傳的照片，會自動分享到這裏；按「加入附圖」可把別人分享的照片附到你的記錄裏。'));
 }
@@ -352,7 +359,7 @@ export function projectCollabCard(p) {
     if (p.serverId) { await pushMeta(p); toast('已儲存'); }
     else toast('已存在這台裝置');
   };
-  const apply = async () => {
+  const apply = async btn => {
     const next = share.get();
     if (next.mode === 'private' && (p.collab || p.webPublished)) {
       const ok = await modal('改為只給自己參看', '免登入的公開頁會下架。若目前有公開協作，其他使用者也會看不到。已上傳的檔案仍保留給你和管理者。', [['返回', false], ['只給自己', true, 'primary']]);
@@ -362,15 +369,15 @@ export function projectCollabCard(p) {
       if (!ok) return;
     }
     try {
-      const ok = await applyShareMode(p, next);
+      const ok = await withBusy(btn, '正在套用分享方式…', () => applyShareMode(p, next), { rethrow: true });
       if (!ok) return;
       toast('已更新分享方式');
       window.dispatchEvent(new HashChangeEvent('hashchange'));
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) { toast('套用分享方式失敗：' + e.message, 'err'); }
   };
   const reloadFiles = () => { if (p.serverId) fill(p.serverId); };
   function fill(id) {
-    files.replaceChildren(h('p.hint', null, '載入錄音與照片…'));
+    files.replaceChildren(loadingEl('正在載入錄音與照片…'));
     api('/meetings/' + encodeURIComponent(id)).then(m => {
       p._files = m.files || [];
       files.replaceChildren(fileLists(m, { onChange: reloadFiles, upload: false, onAttach: async f => {
@@ -388,16 +395,17 @@ export function projectCollabCard(p) {
     ownerToggle ? share.box : h('p', null, h('span.chip.ok', null, '公開協作'), ' 這場聚會由 ', p._ownerName || '建立者', ' 開放，你可以直接一起編輯。'),
     link ? h('p', null, h('a', { href: link, target: '_blank', rel: 'noopener' }, '開啟公開閱讀頁')) : (p.webIntent ? h('p.hint', null, '已選擇公開發佈。內容整理好後，在下面匯出區按「發佈為網頁」，就會出現在公開列表。') : null),
     h('div.row.wrap', null,
-      ownerToggle ? h('button.btn.sm.primary', { type: 'button', onclick: apply }, '套用分享方式') : null,
-      link && ownerToggle ? h('button.btn.sm', { type: 'button', onclick: async () => {
+      ownerToggle ? h('button.btn.sm.primary', { type: 'button', onclick: e => apply(e.currentTarget) }, '套用分享方式') : null,
+      link && ownerToggle ? h('button.btn.sm', { type: 'button', onclick: async e => {
+        const btn = e.currentTarget;
         const ok = await modal('取消發佈', '下架後，免登入的訪客看不到這頁。若公開協作仍開啟，已登入的成員還是可以一起編輯。', [['返回', false], ['下架', true, 'primary']]);
         if (!ok) return;
-        try { await unpublishPage(p); p.webIntent = false; await projects.save(p); toast('已下架公開網頁'); window.dispatchEvent(new HashChangeEvent('hashchange')); }
-        catch (e) { toast(e.message, 'err'); }
+        const done = await withBusy(btn, '正在下架…', async () => { await unpublishPage(p); p.webIntent = false; await projects.save(p); return true; }, { err: '下架失敗：', ok: '已下架公開網頁' });
+        if (done) window.dispatchEvent(new HashChangeEvent('hashchange'));
       } }, '取消發佈') : null),
     h('label.fld', null, h('span', null, '備註'), note),
     h('label.fld', null, h('span', null, '共同筆記'), content),
-    h('div.row.wrap', null, h('button.btn.sm', { type: 'button', onclick: () => saveText().catch(e => toast(e.message, 'err')) }, p.serverId ? '儲存備註與筆記' : '儲存備註')),
+    h('div.row.wrap', null, h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在儲存…', saveText, { err: '儲存失敗：' }) }, p.serverId ? '儲存備註與筆記' : '儲存備註')),
     p.serverId ? files : null);
 }
 
@@ -426,7 +434,7 @@ export async function publicSection() {
 /** 打開公開協作的聚會：直接進入這台裝置上連結的聚會（第一次打開自動建立），
  *  跟自己的聚會一樣有 錄音 → 逐字稿 → 綱要 → 合併 → 標註匯出，配搭者分享的錄音與照片顯示在上方。 */
 export async function viewCollab(id, el) {
-  el.replaceChildren(h('p.hint', null, '載入中…'));
+  el.replaceChildren(loadingEl('正在載入公開協作的聚會…'));
   let m;
   try { m = await api('/meetings/' + encodeURIComponent(id)); }
   catch (e) {

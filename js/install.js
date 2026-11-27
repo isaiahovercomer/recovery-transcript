@@ -23,7 +23,7 @@ async function openInstall() {
   if (deferred) {
     const e = deferred; deferred = null; e.prompt();
     const r = await e.userChoice.catch(() => null);
-    if (r && r.outcome === 'accepted') return;
+    if (r && r.outcome === 'accepted') { toast('正在安裝，完成後會出現在主畫面'); return; }
   }
   const steps = isIOS()
     ? h('ol.isteps', null, h('li', null, '點 Safari 下方（iPad 在右上角）的「分享」⬆︎'), h('li', null, '往下滑，點「加入主畫面」'), h('li', null, '按右上角「新增」'))
