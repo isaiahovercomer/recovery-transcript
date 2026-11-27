@@ -1,6 +1,14 @@
-# 交接報告（2026-11-27，前台 0.22.5／後端 1.7.0）
+# 交接報告（2026-11-27，前台 0.22.6／後端 1.7.0）
 
-**前台 v0.22.5、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/src`，後端版本不動）；GitHub Pages 由 `main` 自動發佈。
+**前台 v0.22.6、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/src`，後端版本不動）；GitHub Pages 由 `main` 自動發佈。
+
+## 0.22.6 這一版改了甚麼（前台）
+
+公開閱讀頁（`page.html` 與站內 `#/read/…`）在範圍很大的合併稿上，右側懸浮綱目導覽：自動標出大點（壹／I.）與中點（一／A.），可點選或按住軌道上下滑動、磁性吸附到最近的段落。
+
+- 列點規則（`js/outline-nav.js` 的 `pickNavItems`）：少於 2 個導覽點不顯示；大點＋中點 ≤ 18 全部列出（大點較醒目、中點較小）；> 18 且大點 ≤ 12 時軌道列出所有大點，並動態加上「目前所在大點」底下的中點（太多就以目前位置為中心精簡）；大點 > 12 只列大點；沒有大點只有中點就列中點。
+- 滑動時鎖定頁面觸控捲動（`touch-action: none`），吸附時左側浮出完整標題氣泡，並 `navigator.vibrate?.(8)`。一般閱讀捲動會連動高亮目前段落。手機版縮成細軌道、不擋頂列與底部，列印時隱藏。
+- 測試：`worker/test/outline-nav.test.mjs`。
 
 ## 0.22.5 這一版改了甚麼（前台）
 
@@ -49,9 +57,9 @@
 | 項目 | 狀態 |
 |---|---|
 | 程式 | GitHub `isaiahovercomer/recovery-transcript`，分支 `main` |
-| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.5** |
+| 前台 | https://isaiahovercomer.github.io/recovery-transcript/ ，頁尾顯示 **v0.22.6** |
 | 後端 | https://recovery-transcript-api.isaiah-overcomer.workers.dev/health 回 `"version":"1.7.0"`。這次沒改 `worker/src`，後端版本不變；但自動處理用的 `js/stages-core.js` 已修正，**下次部署 Worker 才會套用到後端管線**。前台手動重做校正不必等後端。 |
-| 後端測試 | `cd worker && npm ci && npm test` → 38 項全過 |
+| 後端測試 | `cd worker && npm ci && npm test` → 47 項全過 |
 | 部署憑證 | 要再部署後端時才需要 Cloudflare API Token。**Token 不在這個 repo 裏，向使用者索取，只放在環境變數，不要寫進任何檔案或 commit。** |
 
 ## 0.22.1 這一版改了甚麼（前台）

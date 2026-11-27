@@ -2,6 +2,7 @@
 import { h, toast, loadingEl } from './ui.js';
 import { API } from './auth.js';
 import { blocksToHtml, blocksToText } from './doc.js';
+import { mountOutlineNav } from './outline-nav.js';
 
 const HEX = /^#[0-9a-fA-F]{3,8}$/;
 const RGBA = /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(?:,\s*(?:0|1|0?\.\d+))?\s*\)$/;
@@ -130,6 +131,7 @@ export async function viewPublicRead(el, id, { standalone = false } = {}) {
   ];
   if (photos.length) nodes.push(h('section.reader-photos', null, h('h2.sec', null, '聚會照片'), h('div.gallery', null, photos)));
   el.replaceChildren(...nodes);
+  mountOutlineNav(article, { blocks, root: el });
 }
 
 function downloadText(title, blocks) {

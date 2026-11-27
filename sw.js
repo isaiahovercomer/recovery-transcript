@@ -1,8 +1,8 @@
 // Service Worker：程式外殼預先快取；語料（經文、詩歌）看過就快取；Gemini 與 ffmpeg 不經過快取
-const VERSION = '0.22.5';
+const VERSION = '0.22.6';
 const SHELL = `shell-${VERSION}`, DATA = 'corpus-v1', MODELS = 'models-dfn3-v1';
 const FILES = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'favicon.ico',
-  'js/app.js', 'js/ui.js', 'js/store.js', 'js/gemini.js', 'js/prompts.js', 'js/doc.js', 'js/export.js', 'js/audio.js', 'js/merge.js', 'js/text.js', 'js/books.js', 'js/install.js', 'js/tools.js', 'js/dsp.js', 'js/claude.js', 'js/groq.js', 'js/auth.js', 'js/version.js', 'js/admin.js', 'js/collab.js', 'js/vocab.js', 'js/samples.js', 'js/recorder.js', 'js/dfn.js', 'js/docx-read.js', 'js/photos.js', 'js/jobs.js', 'js/dfn-worker.js', 'js/public.js', 'js/publish.js', 'js/source.js', 'js/split.js', 'js/stages-core.js', 'js/ai-chain.js', 'js/pdftext.js', 'js/page.js', 'page.html', 'admin.html', 'vendor/rnnoise/sh.rnnn',
+  'js/app.js', 'js/ui.js', 'js/store.js', 'js/gemini.js', 'js/prompts.js', 'js/doc.js', 'js/export.js', 'js/audio.js', 'js/merge.js', 'js/text.js', 'js/books.js', 'js/install.js', 'js/tools.js', 'js/dsp.js', 'js/claude.js', 'js/groq.js', 'js/auth.js', 'js/version.js', 'js/admin.js', 'js/collab.js', 'js/vocab.js', 'js/samples.js', 'js/recorder.js', 'js/dfn.js', 'js/docx-read.js', 'js/photos.js', 'js/jobs.js', 'js/dfn-worker.js', 'js/public.js', 'js/outline-nav.js', 'js/merge-source.js', 'js/publish.js', 'js/source.js', 'js/split.js', 'js/stages-core.js', 'js/ai-chain.js', 'js/pdftext.js', 'js/page.js', 'page.html', 'admin.html', 'vendor/rnnoise/sh.rnnn',
   'vendor/opencc.js', 'vendor/diff-match-patch.js', 'vendor/docx.iife.js',
   'vendor/ffmpeg/index.js', 'vendor/ffmpeg/classes.js', 'vendor/ffmpeg/const.js', 'vendor/ffmpeg/errors.js', 'vendor/ffmpeg/types.js', 'vendor/ffmpeg/utils.js', 'vendor/ffmpeg/worker.js',
   'vendor/ffmpeg-util/index.js', 'vendor/ffmpeg-util/const.js', 'vendor/ffmpeg-util/errors.js', 'vendor/ffmpeg-util/types.js',
