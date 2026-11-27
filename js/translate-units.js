@@ -1,11 +1,15 @@
 // 翻譯切段與斷點續翻：把長稿切成可快速完成的單位，逐段存檔，原稿不變就可從中斷處繼續。
-import { friendlyErrorMessage } from './friendly-error.js';
+import { friendlyErrorMessage, isRequestTooLarge } from './friendly-error.js';
 import { textSig } from './merge-source.js';
 
-/** 中文每段約 1,800 字；英文字元較密，每段約 4,000 字元，避免一篇切成幾十段。 */
-export const MAX_TRANSLATE_CHARS_ZH = 1800;
-export const MAX_TRANSLATE_CHARS_EN = 4000;
+/** 中文每段約 12,000 字、英文約 24,000 字元，一篇通常 1～3 大段即可翻完。 */
+export const MAX_TRANSLATE_CHARS_ZH = 12000;
+export const MAX_TRANSLATE_CHARS_EN = 24000;
 export const MAX_TRANSLATE_CHARS = MAX_TRANSLATE_CHARS_ZH;
+/** 單段撞到模型上限時，最多對半再切幾層（24,000 字也能拆到 Groq 可吃的範圍）。 */
+export const TRANSLATE_SPLIT_MAX_DEPTH = 5;
+/** 若超過 1 段，每翻完一段後先等這段時間再翻下一段，降低連續請求撞到頻率限制。 */
+export const TRANSLATE_UNIT_GAP_MS = 2000;
 
 /** 依中英文字元比例判斷原文語言（與翻譯方向偵測同一原則） */
 export function detectUnitLang(text) {
@@ -56,11 +60,8 @@ export function translateRetryStatus(index, total, waitSec, err) {
   const i = Math.max(1, index | 0);
   const n = Math.max(i, total | 0);
   const sec = Math.max(1, Math.round(Number(waitSec) || 0) || 1);
-  let reason = '';
-  if (err) {
-    const why = friendlyErrorMessage(err).replace(/[。．.]+$/, '');
-    if (why && why !== '這次沒有完成，請再試一次') reason = `（${why}）`;
-  }
+  const why = err ? friendlyErrorMessage(err).replace(/[。．.]+$/, '') : '';
+  const reason = why ? `（${why}）` : '';
   return `第 ${i}/${n} 段暫時中斷${reason}，${sec} 秒後自動續翻…（已保留前面段落）`;
 }
 
@@ -154,6 +155,41 @@ export function splitInHalf(text) {
   return b ? [a, b] : [t];
 }
 
+
+export function shouldSplitTranslate(e, src, depth) {
+  return isRequestTooLarge(e) && String(src || '').length > 400 && (depth | 0) < TRANSLATE_SPLIT_MAX_DEPTH;
+}
+
+/** 連續對半切到不超過 limit，或達到 maxDepth。 */
+export function splitToLimit(text, limit, maxDepth = TRANSLATE_SPLIT_MAX_DEPTH) {
+  const walk = (t, d) => {
+    const s = String(t || '').trim();
+    if (!s) return [];
+    if (s.length <= limit || d >= maxDepth) return [s];
+    const parts = splitInHalf(s);
+    if (parts.length < 2) return [s];
+    return parts.flatMap(p => walk(p, d + 1));
+  };
+  return walk(text, 0);
+}
+
+export function waitTranslateGap(ms = TRANSLATE_UNIT_GAP_MS, signal) {
+  const wait = Math.max(0, Number(ms) || 0);
+  return new Promise((resolve, reject) => {
+    const fail = () => reject(Object.assign(new Error('已取消'), { cancelled: true, name: 'AbortError' }));
+    if (signal && signal.aborted) return fail();
+    if (wait === 0) return resolve();
+    const timer = setTimeout(resolve, wait);
+    if (signal) {
+      signal.addEventListener('abort', () => { clearTimeout(timer); fail(); }, { once: true });
+    }
+  });
+}
+
+export function translateModelName(models) {
+  return (models && (models.light || models.analyze)) || '';
+}
+
 export function countFilled(chunks, total) {
   const list = chunks || [];
   const n = total != null ? total : list.length;
@@ -178,7 +214,8 @@ export function inspectTranslation(p, sourceText, dir, opts = {}) {
   const hash0 = textSig(sourceText || '');
   // 未完成的舊切段（例如先前較小的上限）沿用原上限，避免已翻段落對不上新切法
   let maxChars = opts.maxChars;
-  if (maxChars == null && tr0 && tr0.dir === dir && (tr0.sourceHash || tr0.sourceSig) === hash0 && tr0.status === 'partial' && tr0.maxChars) {
+  // 同一份原稿的進行中或已完成切段都沿用當初的上限，避免新規則把舊場判成要重翻
+  if (maxChars == null && tr0 && tr0.dir === dir && (tr0.sourceHash || tr0.sourceSig) === hash0 && tr0.maxChars) {
     maxChars = tr0.maxChars;
   }
   if (maxChars == null) maxChars = translateUnitLimit(sourceText);

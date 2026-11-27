@@ -5,7 +5,7 @@ export { buildBody, parseJSONLoose };
 import { API, session } from './auth.js';
 import { modal, toast } from './ui.js';
 import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, textOnly, DEFAULT_GROQ_TEXT_MODEL } from './ai-chain.js';
-import { isRequestTooLarge, friendlyErrorMessage, textTimeoutMs, inputTextLength } from './friendly-error.js';
+import { isRequestTooLarge, friendlyErrorMessage, textTimeoutMs, textMaxTimeoutMs, inputTextLength } from './friendly-error.js';
 import { consumeGeminiSse, geminiTimeoutError } from './gemini-sse.js';
 import { waitForNetwork, isTransientNetError } from './net-resume.js';
 
@@ -123,14 +123,14 @@ export async function fileAlive(name) {
  * 回傳 {text, sources:[{title,uri}]}
  */
 /** 組成 generateContent 的請求內容（直接呼叫與背景工作共用） */
-const GEMINI_TIMEOUT = 180000; // 串流請求最多等 3 分鐘，避免網路掛起時進度列永遠停住
+const GEMINI_TIMEOUT = 300000; // 串流整次最多等 5 分鐘；閒置無資料另由 timeoutMs／idleMs 控制
 async function generateGemini(parts, opts = {}) {
   const s = settings.get();
   const model = opts.model || s.models.analyze;
   const body = buildBody(parts, opts);
   // idle：多久沒新資料才換備援；max：整次最長（思考模型可能超過 30 秒，串流本來就是為了避開 CF 100 秒上限）
-  const idleMs = opts.timeoutMs || GEMINI_TIMEOUT;
-  const maxMs = opts.maxTimeoutMs || Math.max(idleMs, GEMINI_TIMEOUT);
+  const idleMs = opts.timeoutMs != null ? opts.timeoutMs : 45000;
+  const maxMs = opts.maxTimeoutMs != null ? opts.maxTimeoutMs : Math.max(idleMs, GEMINI_TIMEOUT);
   const ac = new AbortController();
   let headerTimedOut = false;
   const headerTimer = idleMs > 0 ? setTimeout(() => { headerTimedOut = true; ac.abort(); }, idleMs) : null;
@@ -141,7 +141,7 @@ async function generateGemini(parts, opts = {}) {
       method: 'POST', signal: ac.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     if (headerTimer) clearTimeout(headerTimer);
-    const out = await consumeGeminiSse(r, { idleMs, maxMs, signal: ac.signal });
+    const out = await consumeGeminiSse(r, { idleMs, maxMs, signal: ac.signal, onText: opts.onText || opts.onChunk });
     usage.add(model, out.um);
     return { text: out.text, sources: out.sources, finish: out.finish };
   } catch (e) {
@@ -209,12 +209,12 @@ async function generateWith(prov, parts, opts = {}) {
   const s = settings.get();
   if (prov === 'gemini') return generateGemini(parts, opts);
   if (prov === 'claude') {
-    const { data, error, status, timeout } = await postJSON('/claude/v1/messages', claudeRequest(parts, opts, s.claudeModel), { 'anthropic-version': '2023-06-01' }, { signal: opts.signal, timeoutMs: opts.timeoutMs });
+    const { data, error, status, timeout } = await postJSON('/claude/v1/messages', claudeRequest(parts, opts, s.claudeModel), { 'anthropic-version': '2023-06-01' }, { signal: opts.signal, timeoutMs: opts.maxTimeoutMs || opts.timeoutMs });
     if (error) { if (isQuotaError('claude', status, error)) throw new QuotaError('claude', error); throw Object.assign(new Error('Claude：' + error.slice(0, 300)), { status, timeout, provider: 'claude' }); }
     const o = claudeText(data); if (!o.text || !o.text.trim()) throw new Error('Claude 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
     return { text: o.text, sources: [], finish: o.finish };
   }
-  const { data, error, status, timeout } = await postJSON('/groq/chat/completions', groqRequest(parts, opts, s.groqTextModel || DEFAULT_GROQ_TEXT_MODEL), {}, { signal: opts.signal, timeoutMs: opts.timeoutMs });
+  const { data, error, status, timeout } = await postJSON('/groq/chat/completions', groqRequest(parts, opts, s.groqTextModel || DEFAULT_GROQ_TEXT_MODEL), {}, { signal: opts.signal, timeoutMs: opts.maxTimeoutMs || opts.timeoutMs });
   if (error) { if (isQuotaError('groq', status, error)) throw new QuotaError('groq', error); throw Object.assign(new Error('Groq：' + error.slice(0, 300)), { status, timeout, provider: 'groq' }); }
   const o = groqText(data); if (!o.text || !o.text.trim()) throw new Error('Groq 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
   return { text: o.text, sources: [], finish: o.finish };
@@ -222,10 +222,11 @@ async function generateWith(prov, parts, opts = {}) {
 export async function generate(parts, opts = {}) {
   // 有錄音、圖片、PDF 或要上網搜尋的工作只能用 Gemini
   if (!textOnly(parts, opts)) return generateGemini(parts, opts);
-  const timeoutMs = opts.timeoutMs != null
-    ? opts.timeoutMs
-    : textTimeoutMs(inputTextLength(parts, opts.system), opts.timeoutKind || 'text');
-  opts = { ...opts, timeoutMs };
+  const kind = opts.timeoutKind || 'text';
+  const nChars = inputTextLength(parts, opts.system);
+  const timeoutMs = opts.timeoutMs != null ? opts.timeoutMs : textTimeoutMs(nChars, kind);
+  const maxTimeoutMs = opts.maxTimeoutMs != null ? opts.maxTimeoutMs : textMaxTimeoutMs(nChars, kind);
+  opts = { ...opts, timeoutMs, maxTimeoutMs };
   const list = chain();
   if (!list.length) return generateGemini(parts, opts);
   for (let k = 0; k < list.length; k++) {

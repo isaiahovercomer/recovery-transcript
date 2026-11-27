@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { friendlyErrorMessage, isRequestTooLarge, textTimeoutMs, inputTextLength } from '../../js/friendly-error.js';
+import { friendlyErrorMessage, isRequestTooLarge, textTimeoutMs, textMaxTimeoutMs, inputTextLength } from '../../js/friendly-error.js';
 
 const GROQ_TPM = "Groq：Request too large for model 'openai/gpt-oss-120b' in organization 'org_abc123' service tier 'on_demand' on tokens per minute (TPM): Limit 8000, Requested 15220. Please reduce the length or try a different model.";
 
@@ -11,9 +11,13 @@ test('常見 API 英文錯誤會收成一句繁體中文，不露出 org、網�
   assert.ok(isRequestTooLarge(GROQ_TPM));
   assert.ok(isRequestTooLarge(Object.assign(new Error(GROQ_TPM), { tooLarge: true })));
 
-  const quota = friendlyErrorMessage(Object.assign(new Error('Groq 額度不足：Rate limit reached'), { quota: true, status: 429 }));
+  const quota = friendlyErrorMessage(Object.assign(new Error('Groq 額度不足：credit balance too low'), { quota: true, status: 402 }));
   assert.match(quota, /額度/);
-  assert.ok(!/Rate limit/i.test(quota));
+  assert.ok(!/credit balance/i.test(quota));
+
+  const rpm = friendlyErrorMessage(Object.assign(new Error('Rate limit reached'), { status: 429 }));
+  assert.match(rpm, /模型冷卻中（頻率限制）/);
+  assert.ok(!/Rate limit/i.test(rpm));
 
   const to = friendlyErrorMessage(Object.assign(new Error('Gemini 等待回應超過 85 秒（逾時）'), { timeout: true, status: 524 }));
   assert.match(to, /逾時/);
@@ -38,8 +42,10 @@ test('已經是簡短中文的提示會原樣保留（補句號）', () => {
 });
 
 test('文字逾時依字數落在合理範圍，遠短於 85 秒', () => {
-  assert.ok(textTimeoutMs(400, 'translate') >= 25000 && textTimeoutMs(400, 'translate') <= 35000);
-  assert.ok(textTimeoutMs(8000, 'translate') <= 45000);
+  assert.ok(textTimeoutMs(400, 'translate') >= 35000 && textTimeoutMs(400, 'translate') <= 45000);
+  assert.ok(textTimeoutMs(24000, 'translate') <= 45000);
+  assert.equal(textMaxTimeoutMs(24000, 'translate'), 300000);
+  assert.ok(textMaxTimeoutMs(400, 'text') >= 180000);
   assert.ok(textTimeoutMs(200, 'extract') >= 20000 && textTimeoutMs(200, 'extract') <= 25000);
   assert.ok(textTimeoutMs(99999, 'text') <= 45000);
   assert.ok(textTimeoutMs(0, 'text') >= 25000);

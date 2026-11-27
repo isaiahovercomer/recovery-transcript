@@ -1,3 +1,21 @@
+# 交接報告（2026-11-27，前台 0.23.5／後端 1.7.0）
+
+**前台 v0.23.5、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/src`，也未部署 Worker）；GitHub Pages 由 `main` 自動發佈。
+
+## 0.23.5 這一版改了甚麼（前台）
+
+讓翻譯少切段、更快看到譯文，並把頻率限制說清楚：
+
+- 翻譯單段上限改為中文 12,000 字、英文 24,000 字元，一篇通常 1～3 大段即可翻完。未完成的舊切段仍沿用當初的 `maxChars` 續翻。
+- 翻譯改用較快的 `s.models.light`（`gemini-4-hydrogen`；沒有 light 才退回 analyze）。SSE 譯文會即時寫進翻譯框（已完成的前幾段 + 正在串流的這一段）。大段整次最多等 300 秒，閒置無資料 35–45 秒才換備援。
+- 若備援撞到 RequestTooLarge／TPM，對半再切最多 5 層，24,000 字也能拆到 Groq 可吃的範圍。
+- 若超過 1 段，每翻完一段後先等 2 秒再翻下一段。
+- 429／頻率限制顯示「模型冷卻中（頻率限制）」；續翻狀態列不再把原因吃成空白的「暫時中斷」。
+
+相關檔案：`js/translate-units.js`、`js/audio.js`、`js/app.js`、`js/gemini.js`、`js/gemini-sse.js`、`js/friendly-error.js`。Worker 維持 1.7.0。未改 `js/text.js`。
+
+---
+
 # 交接報告（2026-11-27，前台 0.23.4／後端 1.7.0）
 
 **前台 v0.23.4、後端 Cloudflare Worker 1.7.0**。這一版只改前台（沒有改 `worker/src`，也未部署 Worker）；GitHub Pages 由 `main` 自動發佈。

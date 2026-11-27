@@ -51,6 +51,13 @@ function newAcc() {
   return { text: '', finish: '', um: null, feedback: null, got: false, chunks: [] };
 }
 
+function emitText(opts, acc, prev) {
+  if (acc.text === prev) return acc.text;
+  const fn = opts.onText || opts.onChunk;
+  if (fn) { try { fn(acc.text); } catch {} }
+  return acc.text;
+}
+
 function finalizeGeminiAcc(acc) {
   if (!acc.got) throw new Error('模型沒有回應' + (acc.feedback ? `（${JSON.stringify(acc.feedback)}）` : ''));
   if (!acc.text && acc.finish) throw new Error('模型停止：' + acc.finish);
@@ -62,18 +69,20 @@ function finalizeGeminiAcc(acc) {
 /**
  * 讀取已開始的 SSE 回應。
  * idleMs：多久沒收到新資料才算逾時（便於改試備援）。
- * maxMs：整次最長等待（預設應 ≥ 180 秒，讓會思考的模型能跑完）。
+ * maxMs：整次最長等待（預設 300 秒，12,000–24,000 字大段只要持續有輸出就不會被掐斷）。
  * 有資料（含 thought 部分）就重置 idle，不會因為「從開始算已過 30 秒」而把已收到的字丟掉。
+ * onText / onChunk：每收到一段正文就回傳目前已組好的全文，方便畫面即時顯示。
  */
 export async function consumeGeminiSse(response, opts = {}) {
   const idleMs = opts.idleMs != null ? opts.idleMs : 45000;
-  const maxMs = opts.maxMs != null ? opts.maxMs : 180000;
+  const maxMs = opts.maxMs != null ? opts.maxMs : 300000;
   const signal = opts.signal;
   const now = opts.now || (() => Date.now());
   if (!response || !response.body || typeof response.body.getReader !== 'function') {
     const raw = await response.text();
     const acc = newAcc();
     consumeGeminiSseBuffer(raw.endsWith('\n') ? raw : raw + '\n', acc);
+    emitText(opts, acc, '');
     return finalizeGeminiAcc(acc);
   }
   const reader = response.body.getReader();
@@ -122,12 +131,18 @@ export async function consumeGeminiSse(response, opts = {}) {
       if (raced.done) break;
       last = now();
       buf += dec.decode(raced.value, { stream: true });
+      const before = acc.text;
       const { rest, activity } = consumeGeminiSseBuffer(buf, acc);
       buf = rest;
       if (activity) last = now();
+      emitText(opts, acc, before);
     }
     buf += dec.decode();
-    if (buf) consumeGeminiSseBuffer(buf.endsWith('\n') ? buf : buf + '\n', acc);
+    if (buf) {
+      const before = acc.text;
+      consumeGeminiSseBuffer(buf.endsWith('\n') ? buf : buf + '\n', acc);
+      emitText(opts, acc, before);
+    }
     return finalizeGeminiAcc(acc);
   } finally {
     try { reader.releaseLock && reader.releaseLock(); } catch {}

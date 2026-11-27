@@ -111,4 +111,23 @@ test('續翻狀態列會寫出失敗原因，不會只說暫時中斷', () => {
   assert.match(s, /6 秒後自動續翻/);
   assert.match(s, /已保留前面段落/);
   assert.match(s, /逾時/);
+  const rpm = translateRetryStatus(2, 3, 12, Object.assign(new Error('Rate limit reached'), { status: 429 }));
+  assert.match(rpm, /第 2\/3 段暫時中斷（模型冷卻中（頻率限制））/);
+  const unk = translateRetryStatus(1, 2, 3, new Error('ECONNRESET socket hang up at https://api.example.com/v1'));
+  assert.match(unk, /暫時中斷（/);
+  assert.ok(!/ECONNRESET|example.com/i.test(unk));
+});
+
+test('SSE 會把已組好的譯文即時回給 onText', async () => {
+  const seen = [];
+  const chunks = [
+    sseBody([output('主')]),
+    sseBody([output('是靈', 'STOP')]),
+  ];
+  const r = streamResponse(chunks, 5);
+  const out = await consumeGeminiSse(r, { idleMs: 1000, maxMs: 300000, onText: t => seen.push(t) });
+  assert.equal(out.text, '主是靈');
+  assert.ok(seen.length >= 2);
+  assert.equal(seen[0], '主');
+  assert.equal(seen.at(-1), '主是靈');
 });

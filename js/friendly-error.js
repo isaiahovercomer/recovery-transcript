@@ -9,7 +9,8 @@ export function rawErrorText(e) {
 }
 
 const RE_TOO_LARGE = /request too large|tokens per minute|\bTPM\b|context length|maximum context|prompt is too long|too many tokens|reduce the length|input is too long|max.?tokens|token limit/i;
-const RE_QUOTA = /額度不足|額度已用完|quota|RESOURCE_EXHAUSTED|rate limit|tokens per day|\bTPD\b|\bRPD\b|credit balance|insufficient|billing|spend limit|429/i;
+const RE_RATE = /rate limit|頻率限制|冷卻|requests per minute|\bRPM\b|too many requests|resource exhausted.*rate|rate_limit/i;
+const RE_QUOTA = /額度不足|額度已用完|quota|RESOURCE_EXHAUSTED|tokens per day|\bTPD\b|\bRPD\b|credit balance|insufficient|billing|spend limit/i;
 const RE_TIMEOUT = /逾時|timeout|timed out|等候回應超過|HTTP 524|HTTP 504|HTTP 408|overloaded|524|504/i;
 const RE_NETWORK = /網路已中斷|網路斷|連線不穩|Failed to fetch|NetworkError|Load failed|ERR_INTERNET|ERR_NETWORK|offline|The Internet connection appears to be offline/i;
 const RE_KEY = /API 金鑰|金鑰無效|invalid api key|api key not valid|incorrect api key|authentication|401|403|PERMISSION_DENIED|UNAUTHENTICATED|invalid.?key/i;
@@ -41,7 +42,10 @@ export function friendlyErrorMessage(e) {
   if (e && typeof e === 'object' && e.tooLarge || RE_TOO_LARGE.test(raw)) {
     return '這段文字太長，超過模型單次上限，會自動再切短或請換模型再試。';
   }
-  if (e && typeof e === 'object' && e.quota || status === 402 || (status === 429 && !RE_TOO_LARGE.test(raw)) || RE_QUOTA.test(raw)) {
+  if (status === 429 || RE_RATE.test(raw)) {
+    return '模型冷卻中（頻率限制）。';
+  }
+  if (e && typeof e === 'object' && e.quota || status === 402 || RE_QUOTA.test(raw)) {
     return '這個模型的額度暫時用完，請稍後再試或改用其他模型。';
   }
   if (e && typeof e === 'object' && (e.timeout || e.network) && RE_NETWORK.test(raw) && !RE_TIMEOUT.test(raw)) {
@@ -72,9 +76,19 @@ export function textTimeoutMs(chars = 0, kind = 'text') {
   if (kind === 'extract' || kind === 'short' || kind === 'detect') {
     return Math.min(25000, Math.max(20000, 20000 + Math.floor(n / 800) * 1000));
   }
-  const base = kind === 'translate' ? 30000 : 28000;
+  if (kind === 'translate') {
+    // 閒置無資料才換備援（35–45 秒）；只要串流持續有輸出就不要掐斷
+    return Math.min(45000, Math.max(35000, 35000 + Math.min(10000, Math.floor(n / 4000) * 1000)));
+  }
+  const base = 28000;
   const extra = Math.floor(n / 200) * 1000;
   return Math.min(45000, Math.max(25000, base + Math.min(15000, extra)));
+}
+
+/** 整次串流最長等待。翻譯大段給 300 秒；其他工作至少 180 秒。 */
+export function textMaxTimeoutMs(chars = 0, kind = 'text') {
+  if (kind === 'translate') return 300000;
+  return Math.max(180000, textTimeoutMs(chars, kind));
 }
 
 export function inputTextLength(parts, system) {

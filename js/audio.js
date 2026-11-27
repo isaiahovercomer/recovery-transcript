@@ -14,8 +14,8 @@ import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn,
   splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny, cleanupVerseArtifacts } from './text.js';
 import { finiteDuration, isWebm, readWebmDuration } from './rec-file.js';
 import { withNetResume, resumeChunkLoop, createXfer, xferMarkDone, xferSetWaiting, xferClear } from './net-resume.js';
-import { writeTranslationUnit, splitInHalf } from './translate-units.js';
-import { isRequestTooLarge, friendlyErrorMessage, textTimeoutMs } from './friendly-error.js';
+import { writeTranslationUnit, splitInHalf, shouldSplitTranslate, translateModelName } from './translate-units.js';
+import { isRequestTooLarge, friendlyErrorMessage, textTimeoutMs, textMaxTimeoutMs } from './friendly-error.js';
 
 export const STAGES = [
   { id: 'raw', name: '逐字辨識', desc: '語音轉文字（原樣保留）' },
@@ -631,6 +631,7 @@ function findLoose(text, frag) {
 /* ---------- 翻譯（經文段落直接換成另一語言的恢復本） ---------- */
 export async function translateUnit(p, unitSrc, dir, index, opts = {}) {
   const { onProvider, signal, total, depth = 0, _skipWrite = false } = opts;
+  const onStream = opts.onText || opts.onChunk;
   const s = settings.get();
   const src = cleanupVerseArtifacts((unitSrc || '').trim());
   if (!src) throw new Error('這一段沒有可以翻譯的逐字稿');
@@ -640,16 +641,22 @@ export async function translateUnit(p, unitSrc, dir, index, opts = {}) {
   let rawText;
   try {
     const res = await generate([{ text: src }], {
-      system: P.translate(dir, gl), model: s.models.analyze, thinking: 'low', onProvider, signal,
-      timeoutKind: 'translate', timeoutMs: textTimeoutMs(src.length, 'translate'),
+      system: P.translate(dir, gl),
+      model: translateModelName(s.models) || s.models.analyze,
+      thinking: 'low', onProvider, signal,
+      timeoutKind: 'translate',
+      timeoutMs: textTimeoutMs(src.length, 'translate'),
+      maxTimeoutMs: textMaxTimeoutMs(src.length, 'translate'),
+      onText: t => { if (onStream) onStream(t); },
     });
     rawText = (res && typeof res.text === 'string') ? res.text.trim() : '';
   } catch (e) {
-    if (isRequestTooLarge(e) && src.length > 400 && depth < 3) {
+    if (shouldSplitTranslate(e, src, depth)) {
       const halves = splitInHalf(src);
       if (halves.length > 1) {
-        const a = await translateUnit(p, halves[0], dir, index, { ...opts, depth: depth + 1, _skipWrite: true });
-        const b = await translateUnit(p, halves[1], dir, index, { ...opts, depth: depth + 1, _skipWrite: true });
+        let head = '';
+        const a = await translateUnit(p, halves[0], dir, index, { ...opts, depth: depth + 1, _skipWrite: true, onText: t => { head = t; if (onStream) onStream(t); } });
+        const b = await translateUnit(p, halves[1], dir, index, { ...opts, depth: depth + 1, _skipWrite: true, onText: t => { if (onStream) onStream([a || head, t].filter(Boolean).join('\n\n')); } });
         const joined = [a, b].filter(x => x && String(x).trim()).join('\n\n').trim();
         if (!joined) throw e;
         if (!_skipWrite) {

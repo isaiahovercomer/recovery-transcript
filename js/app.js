@@ -19,7 +19,7 @@ import { stepsOf, stepDone, stepUnlocked } from './steps.js';
 import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText,
   mergeSourceLabel, setMergeSource, overridesForMerge,
   markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource, applyPastedTranslation } from './merge-source.js';
-import { inspectTranslation, beginUnitTranslation, translationResumeHint, countFilled, nextTranslateRetryMs, isFatalTranslateError, shouldStopTranslateRetry, translateRetryStatus } from './translate-units.js';
+import { inspectTranslation, beginUnitTranslation, translationResumeHint, countFilled, nextTranslateRetryMs, isFatalTranslateError, shouldStopTranslateRetry, translateRetryStatus, waitTranslateGap, TRANSLATE_UNIT_GAP_MS } from './translate-units.js';
 import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
 import { viewTools } from './tools.js';
@@ -1476,10 +1476,20 @@ function tabAudio(body, mode = 'audio') {
               ctl.label(`正在翻譯第 ${i + 1}/${n} 段…`);
               pr.hideResume();
               pr.startEta({ index: i + 1, total: n, chars: (units[i] || '').length, kind: 'translate', textFn: label });
+              const preview = current => {
+                const parts = [];
+                for (let j = 0; j <= i; j++) {
+                  const t = j === i ? current : (p.translation && p.translation.chunks && p.translation.chunks[j]);
+                  if (t && String(t).trim()) parts.push(String(t).trim());
+                }
+                out.value = parts.join('\n\n');
+                if (tools.sync) tools.sync();
+              };
               const piece = await translateUnit(p, units[i], dir.value, i, {
                 total: n,
                 signal: ctlNet.signal,
                 onProvider: w => { who = w || who; ctl.label(`正在用 ${who} 翻譯第 ${i + 1}/${n} 段…`); },
+                onText: preview,
               });
               pr.stopEta();
               if (!piece || !String(piece).trim()) throw new Error('翻譯結果是空白的，請再試一次');
@@ -1492,6 +1502,18 @@ function tabAudio(body, mode = 'audio') {
             while (true) {
               try {
                 await runOne();
+                if (i + 1 < n) {
+                  pr.set((i + 1) / n, `第 ${i + 1}/${n} 段已完成，2 秒後繼續下一段…`);
+                  try { await waitTranslateGap(TRANSLATE_UNIT_GAP_MS, ctlNet.signal); }
+                  catch (w) {
+                    if (paused || ctlNet.signal.aborted || isCancelErr(w)) {
+                      const done = countFilled(p.translation && p.translation.chunks, n);
+                      pr.fail(done ? `已暫停。已暫存 ${done}/${n} 段，可從第 ${Math.min(done + 1, n)} 段繼續。` : '已暫停翻譯');
+                      return;
+                    }
+                    throw w;
+                  }
+                }
                 break;
               } catch (e) {
                 pr.stopEta();
@@ -1900,7 +1922,7 @@ const HELP = `
 <p><b>聚會信息</b>（一位講者）共五步：</p>
 <ol>
 <li><b>錄音</b>：首頁填名稱、選類型，按「🎧 選擇錄音檔」（主按鈕）或「🎙 直接錄音」。選檔後會顯示檔名、大小、長度與「取消」；處理完成後顯示已切成幾段，再按「前往第 2 步」（不會自動跳走）。處理方式可選「快速（安靜場合）」或「高品質（現場較吵雜）」。錄音時畫面下方有錄音列，可以換頁（iPhone 請用 Safari 開本網站）。網頁錄的原始錄音可以下載。誰可以看見這場聚會，在第 1 步或最後匯出、發佈時再選。</li>
-<li><b>逐字稿</b>：按「▶ 開始轉成逐字稿」，依序做逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。每一步都能檢視、對照上一步的差異、邊聽錄音邊修改，也可按「複製全文」。宣讀的書報可「上網查原文」核對。翻譯會依中英文自動切段（英文單段較長，減少中斷次數），按「開始翻譯」後會持續跑到全部完成；暫時斷線、切到背景或達到頻率限制時會自動等待再續翻，不必一直手動按繼續。也可把全文複製到其他模型翻譯後貼回來。進行中可按「暫停」。</li>
+<li><b>逐字稿</b>：按「▶ 開始轉成逐字稿」，依序做逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。每一步都能檢視、對照上一步的差異、邊聽錄音邊修改，也可按「複製全文」。宣讀的書報可「上網查原文」核對。翻譯會依中英文自動切成 1～3 個大段（中文約 12,000 字、英文約 24,000 字元；未完成的舊切段仍可按原切法續翻），並以較快的模型即時把譯文顯示在翻譯框。按「開始翻譯」後會持續跑到全部完成；段與段之間會稍等 2 秒。暫時斷線、切到背景或達到頻率限制時會自動等待再續翻，並顯示簡短原因。也可把全文複製到其他模型翻譯後貼回來。進行中可按「暫停」。</li>
 <li><b>綱要</b>：上傳綱要 PDF、Word、文字檔或照片（也可直接貼文字）→ 檢查修正 → 即時照特會綱目排版（壹、一、1、a、i；經節出處暗紅色，簡稱如「弗三16」或全稱如「腓立比書一章二十一節上半」都可以）。可勾「生成綱目附經文」。第 2、3 步的 TXT／Word／PDF／複製／分享／發佈為網頁收在「匯出 ▾」選單，完整按鈕列在第 5 步。</li>
 <li><b>合併</b>：先確認要用原稿還是翻譯稿，再按「開始對齊」。完成後顯示實際對齊點數（例如「已對齊 3 / 5 點（2 點未念到）」），全部未念到時不會寫「對齊完成 100%」。對不準的點按「改起點」。綱要黑、經文暗紅、逐字稿深藍。</li>
 <li><b>標註匯出</b>：用透明螢光底色標出重點，匯出 Word／PDF／TXT，或複製、分享。iPhone 匯出 Word 或 TXT 時會開分享選單，可存到檔案或傳到其他 App；PDF 請按「列印或另存 PDF」，在列印視窗選「另存為 PDF」。</li>
