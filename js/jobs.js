@@ -23,7 +23,7 @@ export function jobText(j) {
   const since = t => (j.now - t) / 1000;
   switch (j.status) {
     case 'queued': return j.error ? `暫時失敗，後端稍後自動重試（第 ${j.attempts} 次失敗：${j.error}）` : `已交給後端，排隊中（${sec(since(j.createdAt))}）`;
-    case 'running': return `後端辨識中…已 ${sec(since(j.startedAt))}${j.attempts > 1 ? `（第 ${j.attempts} 次嘗試）` : ''}；一頁約 10～30 秒`;
+    case 'running': return `後端辨識中…已 ${sec(since(j.startedAt))}${j.attempts > 1 ? `（第 ${j.attempts} 次嘗試）` : ''}${j.kind === 'ocr' ? '；一頁約 10～30 秒' : ''}`;
     case 'stalled': return `辨識超過 16 分鐘沒有結果，可能卡住了，請按「重新辨識」`;
     case 'done': return '辨識完成';
     case 'error': return '辨識失敗：' + (j.error || '原因不明');

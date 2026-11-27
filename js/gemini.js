@@ -141,7 +141,8 @@ export function parseJSONLoose(t) {
  * opts: {vocab:string[], diarize:boolean, smart:boolean, languages:string[]}
  * 回傳 {text, segments:[{speaker, text}]}
  */
-export async function transcribe(file, opts = {}) {
+/** 專用語音轉文字的請求內容（直接呼叫與背景工作共用） */
+export function transcribeBody(file, opts = {}) {
   const s = settings.get();
   const tc = {};
   if (opts.languages && opts.languages.length) tc.language_codes = opts.languages;
@@ -150,7 +151,10 @@ export async function transcribe(file, opts = {}) {
     if (opts.smart) tc.mode = 'smart';
     if (opts.vocab && opts.vocab.length) tc.custom_vocabulary = opts.vocab.slice(0, 1000);
   }
-  const body = { model: s.models.transcribe, input: [{ type: 'audio', uri: file.uri, mime_type: file.mime }], generation_config: { transcription_config: tc } };
+  return { model: s.models.transcribe, input: [{ type: 'audio', uri: file.uri, mime_type: file.mime }], generation_config: { transcription_config: tc } };
+}
+export async function transcribe(file, opts = {}) {
+  const body = transcribeBody(file, opts);
   let d = await (await call(`${BASE}/v1beta/interactions`, { method: 'POST', signal: opts.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
   for (let i = 0; d.status && !/complete|succeed|done/i.test(d.status) && !/fail|error|cancel/i.test(d.status) && i < 400; i++) {
     await sleep(3000);

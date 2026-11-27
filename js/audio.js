@@ -1,6 +1,7 @@
 // 錄音處理：本機壓縮切段（ffmpeg.wasm）→ 上傳 → 逐字 → 去贅字 → 語料校正 → 分段 → 書報核對 → 翻譯
 import { settings, projects, blobs } from './store.js';
-import { uploadFile, fileAlive, generate, generateJSON, transcribe } from './gemini.js';
+import { uploadFile, fileAlive, generate, generateJSON, transcribe, transcribeBody, buildBody } from './gemini.js';
+import { submitJob, getJob, retryJob, deleteJob, jobText } from './jobs.js';
 import { P } from './prompts.js';
 import { CORPUS_TERMS } from './vocab.js';
 import { analyzeAudio, detectSilences, chooseCuts, dedupeHead } from './dsp.js';
@@ -152,7 +153,7 @@ async function ensureUploaded(p, i, onProgress) {
   if (c.file && await fileAlive(c.file.name)) return c.file;
   const blob = await blobs.get(c.blobKey);
   if (!blob) throw new Error(`第 ${i + 1} 段音訊不見了，請重新處理音檔。`);
-  c.file = await uploadFile(blob, { mime: 'audio/ogg', name: `${a.name}-${i + 1}` });
+  c.file = await uploadFile(blob, { mime: 'audio/ogg', name: `${a.name}-${i + 1}`, onProgress: v => onProgress && onProgress(v * 0.9, `上傳 ${Math.round(v * 100)}%`) });
   return c.file;
 }
 
@@ -179,58 +180,137 @@ function glossaryList(p, n = 400) {
   return out;
 }
 
-/* ---------- ① 逐字辨識 ---------- */
+/* ---------- ① 逐字辨識（交給後端背景做：上傳後斷線、關掉頁面都不影響） ---------- */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const fatal = e => e && (e.status === 401 || e.status === 402 || e.status === 403 || /金鑰|額度/.test(e.message || ''));
+/** 這一段要用哪種方式辨識：groq（本機直接送）、transcribe（專用語音轉文字）、llm（Gemini 聽寫） */
+function rawEngine(p) {
+  const s = settings.get();
+  if (s.engine === 'llm' || p.audio.mode === 'whole') return 'llm';
+  if (s.engine === 'groq' && p.type !== 'meeting') return 'groq';
+  return 'transcribe';
+}
+function llmJob(p, i, file) {
+  const s = settings.get(); const c = p.audio.chunks[i];
+  const from = p.audio.mode === 'whole' ? fmtTime(c.start) : '00:00';
+  const to = p.audio.mode === 'whole' ? fmtTime(c.start + c.dur) : fmtTime(c.dur);
+  return { kind: 'generate', model: s.models.analyze,
+    body: buildBody([{ file }, { text: P.llmTranscribe(from, to, p.type, glossaryList(p, 300).join('、')) }], { temperature: 0.1, thinking: 'low' }) };
+}
+function txJob(p, file) {
+  const s = settings.get(); const meeting = p.type === 'meeting';
+  return { kind: 'transcribe', model: s.models.transcribe, body: transcribeBody(file, { diarize: meeting, smart: false, vocab: meeting ? [] : glossaryList(p, 500).map(t2s) }) };
+}
+/** 交給後端（已交過就沿用）；p.jobs[key] 記住工作，關掉頁面回來可接續 */
+async function jobFor(p, key, make) {
+  p.jobs = p.jobs || {};
+  if (!p.jobs[key]) {
+    const { kind, model, body } = await make();
+    const { id } = await submitJob({ kind, model, body, label: `${p.name}：${key}` });
+    p.jobs[key] = { id, kind, at: Date.now() };
+    await projects.save(p);
+  }
+  return p.jobs[key];
+}
+/** 等後端做完；網路不穩就慢慢再查（後端照樣在做） */
+async function waitJob(p, key, onProgress) {
+  const rec = p.jobs[key]; let wait = 4000, kicked = false;
+  for (;;) {
+    let j;
+    try { j = await getJob(rec.id); }
+    catch (e) {
+      if (e.status === 404) { delete p.jobs[key]; await projects.save(p); throw Object.assign(new Error('後端找不到這段的辨識工作'), { lost: true }); }
+      if (fatal(e)) throw e;
+      onProgress && onProgress(0.5, `連線不穩，${Math.round(wait / 1000)} 秒後再查…（後端仍在辨識）`);
+      await sleep(wait); wait = Math.min(30000, wait * 1.6); continue;
+    }
+    wait = 4000;
+    if (j.status === 'done') { delete p.jobs[key]; await projects.save(p); deleteJob(rec.id); return j.result; }
+    if (j.status === 'error') { delete p.jobs[key]; await projects.save(p); deleteJob(rec.id); throw Object.assign(new Error(j.error || '辨識失敗'), { jobFailed: true }); }
+    if (j.status === 'stalled') {
+      if (kicked) { delete p.jobs[key]; await projects.save(p); deleteJob(rec.id); throw Object.assign(new Error('後端辨識卡住了'), { jobFailed: true }); }
+      kicked = true; await retryJob(rec.id).catch(() => {});
+    }
+    onProgress && onProgress(0.5, jobText(j));
+    await sleep(4000);
+  }
+}
+/** 交辦並等結果；工作不見了就重交一次 */
+async function runJob(p, key, make, onProgress) {
+  for (let k = 0; ; k++) {
+    await jobFor(p, key, make);
+    try { return await waitJob(p, key, onProgress); }
+    catch (e) { if (!e.lost || k) throw e; }
+  }
+}
+
+/** 先把還沒辨識的段落全部上傳、交給後端（各段在後端同時辨識）；回傳交辦了幾段 */
+export async function submitAllRaw(p, { all = false, onProgress } = {}) {
+  const n = p.audio.chunks.length; let sent = 0;
+  const eng = rawEngine(p);
+  if (eng === 'groq') return 0;
+  const todo = [...Array(n).keys()].filter(i => all || !(p.stages.raw && p.stages.raw[i] != null));
+  for (const [k, i] of todo.entries()) {
+    const key = 'raw' + i + (eng === 'llm' ? 'L' : '');
+    if (p.jobs && (p.jobs['raw' + i] || p.jobs['raw' + i + 'L'])) continue;
+    onProgress && onProgress(k / todo.length, `上傳並交給後端：第 ${i + 1}/${n} 段`);
+    await jobFor(p, key, async () => {
+      const file = await ensureUploaded(p, i, (v, t) => onProgress && onProgress((k + v) / todo.length, `上傳並交給後端：第 ${i + 1}/${n} 段 ${t || ''}`));
+      return eng === 'llm' ? llmJob(p, i, file) : txJob(p, file);
+    });
+    sent++;
+  }
+  return sent;
+}
+
 export async function stageRaw(p, i, { onProgress } = {}) {
   const s = settings.get();
-  const c = p.audio.chunks[i];
   let text;
-  let useLLM = s.engine === 'llm' || p.audio.mode === 'whole';
+  let eng = rawEngine(p);
   p.flags = p.flags || {}; p.flags['raw' + i] = '';
-  // Groq（Whisper）：直接送本機切好的段落，不必上傳到 Gemini；交通會議要分辨發言者，仍用 Gemini
-  if (!useLLM && s.engine === 'groq') {
-    if (p.type === 'meeting') p.flags['raw' + i] = 'Groq 不能分辨發言者，交通會議這一段改用 Gemini 專用辨識';
-    else {
-      try {
-        const blob = await blobs.get(c.blobKey);
-        if (!blob) throw new Error(`第 ${i + 1} 段音訊不見了，請重新處理音檔。`);
-        const { groqTranscribe } = await import('./groq.js');
-        text = await groqTranscribe(blob, { name: `${p.audio.name}-${i + 1}.ogg`, prompt: groqPrompt(p) });
-        if (!text) throw new Error('Groq 沒有回傳文字');
-      } catch (e) {
-        if (e.quota || e.status === 401 || e.status === 403 || !s.apiKey) throw e; // 額度、金鑰問題就停下來說清楚
-        useLLM = true;
-        p.flags['raw' + i] = `這一段改用 ${s.models.analyze} 聽寫（Groq 辨識失敗：${e.message.slice(0, 80)}）`;
-      }
+  // Groq（Whisper）：直接送本機切好的段落，很快，不必交給後端
+  if (eng === 'groq') {
+    try {
+      const blob = await blobs.get(p.audio.chunks[i].blobKey);
+      if (!blob) throw new Error(`第 ${i + 1} 段音訊不見了，請重新處理音檔。`);
+      const { groqTranscribe } = await import('./groq.js');
+      text = await groqTranscribe(blob, { name: `${p.audio.name}-${i + 1}.ogg`, prompt: groqPrompt(p) });
+      if (!text) throw new Error('Groq 沒有回傳文字');
+    } catch (e) {
+      if (e.quota || e.status === 401 || e.status === 403 || !s.apiKey) throw e; // 額度、金鑰問題就停下來說清楚
+      eng = 'llm';
+      p.flags['raw' + i] = `這一段改用 ${s.models.analyze} 聽寫（Groq 辨識失敗：${e.message.slice(0, 80)}）`;
     }
-  }
-  const needGemini = text == null;
-  const file = needGemini ? await ensureUploaded(p, i, onProgress) : null;
-  if (needGemini && !useLLM) {
+  } else if (p.type === 'meeting' && s.engine === 'groq') p.flags['raw' + i] = 'Groq 不能分辨發言者，交通會議這一段改用 Gemini 專用辨識';
+  if (text == null && eng === 'transcribe') {
     const meeting = p.type === 'meeting';
     try {
-      const r = await transcribe(file, { diarize: meeting, smart: false, vocab: meeting ? [] : glossaryList(p, 500).map(t2s) });
-      if (meeting && r.segments.length) text = r.segments.map(sg => `@${sg.speaker}：${sg.text}`).join('\n');
+      const r = JSON.parse(await runJob(p, 'raw' + i, async () => txJob(p, await ensureUploaded(p, i, onProgress)), onProgress));
+      if (meeting && r.segments && r.segments.length) text = r.segments.map(sg => `@${sg.speaker}：${sg.text}`).join('\n');
       else text = r.text;
       if (!text || !text.trim()) throw new Error('專用辨識沒有回傳文字');
     } catch (e) {
-      if (e.status === 400 && /key/i.test(e.message) || e.status === 401 || e.status === 403) throw e; // 金鑰問題就不要繞過
-      // 專用辨識失敗（模型暫時不可用、格式不支援…）：這一段自動改用 Gemini 聽寫，不必重試
-      useLLM = true;
+      if (fatal(e)) throw e; // 金鑰、額度問題就不要繞過
+      // 專用辨識失敗（模型暫時不可用、格式不支援…）：這一段自動改用 Gemini 聽寫
+      eng = 'llm'; text = null;
       p.flags['raw' + i] = `這一段改用 ${s.models.analyze} 聽寫（專用辨識失敗：${e.message.slice(0, 80)}）`;
     }
   }
-  if (needGemini && useLLM) {
-    const from = p.audio.mode === 'whole' ? fmtTime(c.start) : '00:00';
-    const to = p.audio.mode === 'whole' ? fmtTime(c.start + c.dur) : fmtTime(c.dur);
-    const r = await generate([{ file }, { text: P.llmTranscribe(from, to, p.type, glossaryList(p, 300).join('、')) }],
-      { model: s.models.analyze, temperature: 0.1, thinking: 'low' });
-    text = r.text;
+  if (text == null && eng === 'llm') {
+    text = await runJob(p, 'raw' + i + 'L', async () => llmJob(p, i, await ensureUploaded(p, i, onProgress)), onProgress);
   }
   text = normalizeChinese(text, { wording: false }).replace(/^@(spk_?\d+|speaker_?\d+)[：:]/gim, (m, k) => `@${k.replace(/speaker_?/i, 'spk_')}：`);
   text = text.trim();
+  const c = p.audio.chunks[i];
   if (c.overlap && i > 0 && p.stages.raw && p.stages.raw[i - 1]) text = dedupeHead(p.stages.raw[i - 1], text);
   setStage(p, 'raw', i, text);
 }
+
+/** 目前在後端辨識中的段落 */
+export function pendingRaw(p) {
+  return Object.entries(p.jobs || {}).filter(([k]) => /^raw\d+L?$/.test(k)).map(([k, v]) => ({ key: k, i: +k.match(/\d+/)[0], ...v }));
+}
+export { getJob as getRawJob, retryJob as retryRawJob };
 
 /* ---------- ② 去贅字（便宜模型） ---------- */
 export async function stageClean(p, i) {

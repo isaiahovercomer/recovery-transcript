@@ -10,7 +10,7 @@ import { handleIngest } from './ingest.js';
 import { handleJobs, sweepJobs, makeJobRunner } from './jobs.js';
 import { notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.4.0';
+export const VERSION = '1.5.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';

@@ -64,3 +64,36 @@ test('檔案過期不重試；刪除；太大拒收', async () => {
   assert.equal((await handleJobs(env, R('/jobs', 'POST', big), user, '/jobs')).status, 413);
   await sweepJobs(env);
 });
+
+test('專用轉錄：建立 interaction → 背景輪詢 → 完成（含發言者分段）', async () => {
+  const env = envOf(); let polls = 0;
+  globalThis.fetch = async (u, init = {}) => {
+    if (String(u).endsWith('/interactions') && init.method === 'POST') return new Response(JSON.stringify({ id: 'ix1', status: 'in_progress' }), { status: 200 });
+    polls++;
+    if (polls < 2) return new Response(JSON.stringify({ id: 'ix1', status: 'in_progress' }), { status: 200 });
+    return new Response(JSON.stringify({ id: 'ix1', status: 'completed', usage: { total_input_tokens: 100, total_output_tokens: 20 },
+      outputs: [{ type: 'text', text: '弟兄們好。', annotations: [{ type: 'word_info', speaker: 'spk_1', text: '弟兄們', start_offset: '0s' }, { type: 'word_info', speaker: 'spk_1', text: '好。' }, { type: 'word_info', speaker: 'spk_2', text: '阿們', start_offset: '2s' }] }] }), { status: 200 });
+  };
+  const body = { model: 'gemini-3.5-transcribe', input: [{ type: 'audio', uri: 'https://x/files/a', mime_type: 'audio/ogg' }], generation_config: { transcription_config: { mode: { type: 'verbatim', diarization_mode: 'speaker' } } } };
+  const { id } = await J(await handleJobs(env, R('/jobs', 'POST', { kind: 'transcribe', model: 'gemini-3.5-transcribe', body }), user, '/jobs'));
+  await env.fire();
+  let v = await J(await handleJobs(env, R('/jobs/' + id), user, '/jobs/' + id)); assert.equal(v.status, 'running');
+  await env.fire(); await env.fire();
+  v = await J(await handleJobs(env, R('/jobs/' + id), user, '/jobs/' + id)); assert.equal(v.status, 'done');
+  const r = JSON.parse(v.result); assert.equal(r.text, '弟兄們好。'); assert.equal(r.segments.length, 2); assert.equal(r.segments[0].text, '弟兄們好。');
+  assert.equal(used.at(-1).kind, 'transcribe'); assert.equal(used.at(-1).inTok, 100);
+});
+
+test('專用轉錄失敗會重建 interaction 重試；缺內容拒收', async () => {
+  const env = envOf(); let creates = 0;
+  globalThis.fetch = async (u, init = {}) => {
+    if (init.method === 'POST') { creates++; return new Response(JSON.stringify({ id: 'ix' + creates, status: 'in_progress' }), { status: 200 }); }
+    return new Response(JSON.stringify({ id: 'x', status: creates < 2 ? 'failed' : 'completed', output_text: '好' }), { status: 200 });
+  };
+  const body = { model: 'gemini-3.5-transcribe', input: [{ type: 'audio', uri: 'u' }] };
+  const { id } = await J(await handleJobs(env, R('/jobs', 'POST', { kind: 'transcribe', model: 'gemini-3.5-transcribe', body }), user, '/jobs'));
+  for (let k = 0; k < 4 && env.alarms.length; k++) await env.fire();
+  const v = await J(await handleJobs(env, R('/jobs/' + id), user, '/jobs/' + id));
+  assert.equal(v.status, 'done'); assert.equal(creates, 2); assert.equal(JSON.parse(v.result).text, '好');
+  assert.equal((await handleJobs(env, R('/jobs', 'POST', { kind: 'transcribe', model: 'm', body: { contents: [] } }), user, '/jobs')).status, 400);
+});
