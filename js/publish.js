@@ -5,7 +5,7 @@ import { suppliedBlocks } from './doc.js';
 import { api, currentUser } from './auth.js';
 import { ensureMeeting } from './collab.js';
 import { canPublishPage } from './publish-access.js';
-import { prepareExportBlocks } from './export-prep.js';
+import { prepareExportBlocks, keepOutputBlocks } from './export-prep.js';
 
 let projectOf = () => null;
 export function bindProject(fn) { projectOf = fn; }
@@ -24,7 +24,8 @@ function packRun(r) {
 }
 export function packBlocks(blocks) {
   // 本機照片（附圖）不放進公開網頁；公開頁的照片用「顯示照片」選項，取自共享區
-  return suppliedBlocks((blocks || []).filter(b => !b.photo)).map(b => {
+  // 綱要點即使沒有標題正文也要保留，不可因空 runs 被濾掉
+  return keepOutputBlocks(suppliedBlocks(blocks || [])).map(b => {
     if (b.k === 'table') {
       return {
         k: 'table', cols: b.cols || 0, head: b.head || null,
@@ -32,7 +33,7 @@ export function packBlocks(blocks) {
       };
     }
     return { k: b.k, level: b.level || 0, label: b.label || '', runs: (b.runs || []).map(packRun) };
-  }).filter(b => b.k === 'table' || (b.runs && b.runs.some(r => r.t)));
+  });
 }
 
 async function requireUser() {

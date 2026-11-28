@@ -40,26 +40,38 @@ export function prepareExportText(text) {
   return applyParticleZhu(stripExportAnnotations(text));
 }
 
-function mapRun(r) {
+function mapRun(r, { stripMarks = false } = {}) {
   if (!r || typeof r !== 'object') return r;
-  const t = prepareExportText(r.t);
+  const raw = stripMarks ? stripExportAnnotations(r.t) : r.t;
+  const t = applyParticleZhu(raw);
   return t === r.t ? r : { ...r, t };
 }
 
-function mapRuns(runs) {
-  return (runs || []).map(mapRun);
+function mapRuns(runs, opts) {
+  return (runs || []).map(r => mapRun(r, opts));
 }
 
-/** 複製 blocks，清理 runs（含表格儲存格）供 TXT／Word／PDF／列印／複製／分享。 */
+/** 複製 blocks，清理 runs（含表格儲存格）供 TXT／Word／PDF／列印／複製／分享。
+ * 核對標記只從職事引文去掉，不改逐字稿正文。助詞着→著仍套用全稿。 */
 export function prepareExportBlocks(blocks) {
   const src = reflowMergedBlocks(blocks || []);
   return src.map(b => {
     if (!b) return b;
-    const next = { ...b, runs: mapRuns(b.runs) };
+    const opts = { stripMarks: b.k === 'quote' };
+    const next = { ...b, runs: mapRuns(b.runs, opts) };
     if (b.k === 'table' && Array.isArray(b.rows)) {
-      next.rows = b.rows.map(row => (row || []).map(cell => mapRuns(cell)));
+      next.rows = b.rows.map(row => (row || []).map(cell => mapRuns(cell, opts)));
     }
     return next;
+  });
+}
+
+/** 發佈／匯出時保留所有綱要點（即便標題文字為空），不因空 runs 丟掉。 */
+export function keepOutputBlocks(blocks) {
+  return (blocks || []).filter(b => {
+    if (!b || b.photo) return false;
+    if (b.k === 'table' || b.k === 'point' || b.k === 'image') return true;
+    return !!(b.runs && b.runs.some(r => r && r.t));
   });
 }
 

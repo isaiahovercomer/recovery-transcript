@@ -1,6 +1,7 @@
 // 合併對齊的切分邊界：引號不可中斷、句界對齊、逐字稿覆蓋比對。不依賴登入或 AI。
-import { parseTranscript } from './doc.js';
+import { parseTranscript, refRuns, HL } from './doc.js';
 import { splitSentences } from './text.js';
+import { settings } from './store.js';
 
 /** 未閉合的『』「」“” 計數（開 − 閉）。 */
 export function quoteBalance(text) {
@@ -157,3 +158,82 @@ export function transcriptUnits(text) {
   return coalesceQuotedUnits(units);
 }
 
+
+
+/** 輸出裏屬於逐字稿本文的區塊（不含綱要點、讀經、附列經文） */
+export const TRANSCRIPT_BLOCK_KS = new Set(['p', 'speaker', 'quote', 'verse', 'heading']);
+
+/**
+ * 對齊最高原則：逐字稿完整、順序不變；對齊只是依序把綱要點插入切分處。
+ * 未對上的綱要點仍依綱要順序出現，緊接在下一個已對上點之前（沒有下一個就放在段末），不硬塞逐字內容。
+ * 不會刪減、重排或丢掉任何逐字單位。
+ */
+export function assembleMergedBlocks(outlineBlocks, units, alignment, { tags = {} } = {}) {
+  const list = units || [];
+  const al = alignment || [];
+  const startOf = new Map();
+  al.forEach(a => { if (a && a.unit >= 0) startOf.set(a.unit, a.j); });
+  const owner = new Array(list.length).fill(-1);
+  let cur = -1;
+  for (let u = 0; u < list.length; u++) { if (startOf.has(u)) cur = startOf.get(u); owner[u] = cur; }
+  const groups = new Map();
+  list.forEach((u, k) => { const j = owner[k]; if (!groups.has(j)) groups.set(j, []); groups.get(j).push(u); });
+
+  const out = [];
+  let pj = -1, introDone = false;
+  const ob = outlineBlocks || [];
+  for (let i = 0; i < ob.length; i++) {
+    const b = ob[i];
+    if (!b) continue;
+    if (b.k !== 'point') { out.push(b); continue; }
+    if (!introDone) { pushUnits(out, groups.get(-1) || [], 0, tags); introDone = true; }
+    pj++;
+    out.push(b);
+    while (ob[i + 1] && ob[i + 1].k === 'verses') out.push(ob[++i]);
+    pushUnits(out, groups.get(pj) || [], b.level, tags);
+  }
+  if (!introDone) pushUnits(out, groups.get(-1) || [], 0, tags);
+  return out;
+}
+
+function pushUnits(out, list, level, tags) {
+  const c = (settings.get() && settings.get().colors) || {};
+  let curPi = null, cur = null;
+  for (const u of list) {
+    if (u.block) { out.push({ ...u.block, level }); curPi = null; cur = null; continue; }
+    if (u.pi !== curPi || !cur) {
+      cur = { k: u.k === 'speaker' ? 'speaker' : 'p', level, runs: [] }; out.push(cur); curPi = u.pi;
+    }
+    if (u.head) cur.runs.push({ t: u.head, color: c.transcript, bold: true });
+    const tag = tags[u.sid];
+    const base = { color: c.transcript, ...(tag && HL[tag] ? { bg: HL[tag].css, bgDocx: HL[tag].docx } : {}) };
+    cur.runs.push(...refRuns(u.t, base));
+  }
+}
+
+function blockRunText(b) {
+  return ((b && b.runs) || []).map(r => (r && r.t) || '').join('');
+}
+
+/** 去掉空白後的逐字稿正文（已排除綱要點與附列經文等插入內容）。 */
+export function transcriptPlainFromBlocks(blocks) {
+  return plainChars((blocks || []).filter(b => b && TRANSCRIPT_BLOCK_KS.has(b.k)).map(blockRunText).join(''));
+}
+
+/** 來源逐字稿經相同斷句後的正文（去掉空白），用來和合併／匯出比對。 */
+export function sourceTranscriptPlain(sourceText) {
+  const units = transcriptUnits(sourceText);
+  const text = units.map(u => {
+    if (u.block) return ((u.block.runs || []).map(r => r.t).join(''));
+    return `${u.head || ''}${u.t || ''}`;
+  }).join('');
+  return plainChars(text);
+}
+
+export function outlinePointsFromBlocks(blocks) {
+  return (blocks || []).filter(b => b && b.k === 'point').map(b => ({
+    label: b.label || '',
+    level: b.level || 0,
+    text: blockRunText(b),
+  }));
+}

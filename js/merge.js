@@ -1,5 +1,6 @@
-// 綱要＋逐字稿合併；重點標註
-import { parseOutline, refRuns, HL } from './doc.js';
+// 綱要＋逐字稿合併；重點標註。
+// 最高原則：逐字稿完整、順序不變；對齊只是依序把綱要點插入切分處，不得刪減或重排逐字內容。
+import { parseOutline, HL } from './doc.js';
 import { getVerses, verseLabel } from './text.js';
 import { extractRefs, linesForOutlineRefs } from './zh-refs.js';
 import { settings } from './store.js';
@@ -9,7 +10,8 @@ import { overridesForMerge, reflowMergedBlocks } from './merge-source.js';
 import { align, candidates, pointCore } from './align.js';
 export { align, candidates, pointCore };
 export { transcriptUnits, quoteBalance, coalesceQuotedUnits, snapAlignmentStarts, compareTranscriptCoverage } from './merge-bounds.js';
-import { transcriptUnits, snapAlignmentStarts } from './merge-bounds.js';
+import { transcriptUnits, snapAlignmentStarts, assembleMergedBlocks } from './merge-bounds.js';
+export { assembleMergedBlocks, transcriptPlainFromBlocks, sourceTranscriptPlain, outlinePointsFromBlocks, TRANSCRIPT_BLOCK_KS } from './merge-bounds.js';
 
 
 /** 綱要 blocks（可生成綱目附經文）
@@ -44,49 +46,15 @@ export async function buildMerged(p, transcriptText, { alignment } = {}) {
     ? saved.map((a, j) => ({ j, unit: a.unit, score: a.score || 0, manual: !!a.manual }))
     : align(points, units, { threshold: (s.matchThreshold || 70) / 100, overrides: overridesForMerge(p, transcriptText) });
   const alSnapped = snapAlignmentStarts(al, units);
-  const startOf = new Map(); alSnapped.forEach(a => { if (a.unit >= 0) startOf.set(a.unit, a.j); });
   const tags = (p.analysis && p.analysis.tags) || {};
-  // 依「每點從哪一句開始」把句子分給各點
-  const owner = new Array(units.length).fill(-1); let cur = -1;
-  for (let u = 0; u < units.length; u++) { if (startOf.has(u)) cur = startOf.get(u); owner[u] = cur; }
-  const groups = new Map(); // j(-1=前言) → units
-  units.forEach((u, k) => { const j = owner[k]; if (!groups.has(j)) groups.set(j, []); groups.get(j).push(u); });
-
-  const out = []; let pj = -1, introDone = false;
-  for (let i = 0; i < ob.length; i++) {
-    const b = ob[i];
-    if (b.k !== 'point') { out.push(b); continue; }
-    if (!introDone) { pushUnits(out, groups.get(-1) || [], 0, tags); introDone = true; }
-    pj++;
-    // 綱要點後面若有附經文，先放經文再放逐字稿
-    out.push(b);
-    while (ob[i + 1] && ob[i + 1].k === 'verses') out.push(ob[++i]);
-    pushUnits(out, groups.get(pj) || [], b.level, tags);
-  }
-  if (!introDone) pushUnits(out, groups.get(-1) || [], 0, tags);
+  const out = assembleMergedBlocks(ob, units, alSnapped, { tags });
   return { blocks: reflowMergedBlocks(out), alignment: alSnapped, points, units };
-}
-
-function pushUnits(out, list, level, tags) {
-  const c = settings.get().colors;
-  let curPi = null, cur = null;
-  for (const u of list) {
-    if (u.block) { out.push({ ...u.block, level }); curPi = null; cur = null; continue; }
-    if (u.pi !== curPi || !cur) {
-      cur = { k: u.k === 'speaker' ? 'speaker' : 'p', level, runs: [] }; out.push(cur); curPi = u.pi;
-    }
-    if (u.head) cur.runs.push({ t: u.head, color: c.transcript, bold: true });
-    const tag = tags[u.sid];
-    const base = { color: c.transcript, ...(tag && HL[tag] ? { bg: HL[tag].css, bgDocx: HL[tag].docx } : {}) };
-    cur.runs.push(...refRuns(u.t, base));
-  }
 }
 
 /** 只有逐字稿（沒有綱要）時的 blocks，也套用標註 */
 export function transcriptBlocks(text, p) {
   const tags = (p && p.analysis && p.analysis.tags) || {};
-  const out = []; pushUnits(out, transcriptUnits(text), 0, tags);
-  return reflowMergedBlocks(out);
+  return reflowMergedBlocks(assembleMergedBlocks([], transcriptUnits(text), [], { tags }));
 }
 
 /* ---------- 重點標註（模型只回傳句號與類別） ---------- */

@@ -280,7 +280,7 @@ export function stripHighlights(blocks) {
   });
 }
 
-const TRANSCRIPT_KS = new Set(['p', 'speaker', 'quote']);
+const TRANSCRIPT_KS = new Set(['p', 'speaker', 'quote', 'verse', 'heading']);
 
 export function blocksPlainText(blocks) {
   return (blocks || []).map(blockText).filter(t => String(t).trim()).join('\n\n');
