@@ -2,6 +2,7 @@
 import {
   hasLocalWork, isWorkDirty, canSyncWork, decideWorkSync, applyWorkToProject, shouldHoldWorkPush,
 } from './collab-work.js';
+import { offlineStatusText } from './offline-sync.js';
 
 const skippedPrompts = new Set();
 const cloudErrors = new Map();
@@ -198,11 +199,13 @@ export function formatItemList(items) {
   return bits.join('、');
 }
 
-export function cloudStatus(p, serverFiles, { syncing = false } = {}) {
+export function cloudStatus(p, serverFiles, { syncing = false, online, pendingCount } = {}) {
   if (syncing) return { key: 'syncing', text: '同步中', count: 0 };
-  const err = getCloudSyncError(p && p.id);
   const items = unsyncedItems(p, serverFiles);
-  const count = unsyncedCount(items);
+  const unsynced = unsyncedCount(items);
+  const count = Math.max(unsynced, Number(pendingCount) || 0);
+  if (online === false) return { key: 'offline', text: offlineStatusText(count), count, items };
+  const err = getCloudSyncError(p && p.id);
   if (err) return { key: 'failed', text: '同步失敗', count, items, error: err };
   if (!count) return { key: 'synced', text: '已同步', count: 0 };
   return { key: 'pending', text: `有 ${count} 項未同步`, count, items };

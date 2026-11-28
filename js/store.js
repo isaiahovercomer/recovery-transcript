@@ -79,8 +79,14 @@ let _db;
 function db() {
   if (_db) return _db;
   _db = new Promise((res, rej) => {
-    const r = indexedDB.open('recovery-transcript', 1);
-    r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('projects', { keyPath: 'id' }); d.createObjectStore('blobs'); };
+    const r = indexedDB.open('recovery-transcript', 2);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      // 只加新表，不刪、不改既有的聚會與檔案資料
+      if (!d.objectStoreNames.contains('projects')) d.createObjectStore('projects', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('blobs')) d.createObjectStore('blobs');
+      if (!d.objectStoreNames.contains('syncQueue')) d.createObjectStore('syncQueue', { keyPath: 'id' });
+    };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
   return _db;
@@ -139,4 +145,11 @@ export const blobs = {
   get(key) { return tx('blobs', 'readonly', s => s.get(key)); },
   remove(key) { return tx('blobs', 'readwrite', s => s.delete(key)); },
   keys() { return tx('blobs', 'readonly', s => s.getAllKeys()); },
+};
+
+/** 離線同步佇列（加法表；既有 projects／blobs 不動）。 */
+export const syncQueue = {
+  list() { return tx('syncQueue', 'readonly', s => s.getAll()).then(a => a || []); },
+  put(item) { return tx('syncQueue', 'readwrite', s => s.put(item)); },
+  remove(id) { return tx('syncQueue', 'readwrite', s => s.delete(id)); },
 };

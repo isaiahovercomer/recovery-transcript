@@ -13,7 +13,11 @@ import {
   shouldPromptCloudSync, publishConfirmText, privateConfirmText,
   skipCloudPrompt, setCloudPromptOpen, setCloudSyncError,
   reminderText, conflictText, syncToCloud, syncResultText,
+  hasLocalAudio,
 } from './cloud-sync.js';
+import { hasLocalWork } from './collab-work.js';
+import { isTransientNetError } from './net-resume.js';
+import { enqueueSync, getMemoryQueue, pendingCategoryCount, flushSyncQueue } from './offline-sync.js';
 
 
 const PART = 8 * 1024 * 1024;
@@ -101,13 +105,19 @@ export async function pullMeta(p) {
 }
 export async function pushMeta(p) {
   if (!p || !p.serverId) return null;
-  const m = await api('/meetings/' + encodeURIComponent(p.serverId), {
-    method: 'PATCH',
-    body: { title: p.name, note: p.note || '', content: p.content || '', date: p.date || '', type: p.type || 'message' },
-  });
-  applyMeeting(p, m);
-  await projects.save(p);
-  return m;
+  const body = { title: p.name, note: p.note || '', content: p.content || '', date: p.date || '', type: p.type || 'message' };
+  try {
+    const m = await api('/meetings/' + encodeURIComponent(p.serverId), { method: 'PATCH', body });
+    applyMeeting(p, m);
+    await projects.save(p);
+    return m;
+  } catch (e) {
+    if (isTransientNetError(e)) {
+      await enqueueSync({ type: 'meta', projectId: p.id, payload: body });
+      return null;
+    }
+    throw e;
+  }
 }
 export async function syncPublic(p, on) {
   const body = {
@@ -115,12 +125,22 @@ export async function syncPublic(p, on) {
     date: p.date || '', type: p.type || 'message', localId: p.id, public: !!on,
   };
   let m;
-  if (!p.serverId) {
-    if (!on) { p.collab = false; await projects.save(p); return null; }
-    m = await api('/meetings', { method: 'POST', body });
-    p.serverId = m.id;
-  } else {
-    m = await api('/meetings/' + encodeURIComponent(p.serverId), { method: 'PATCH', body });
+  try {
+    if (!p.serverId) {
+      if (!on) { p.collab = false; await projects.save(p); return null; }
+      m = await api('/meetings', { method: 'POST', body });
+      p.serverId = m.id;
+    } else {
+      m = await api('/meetings/' + encodeURIComponent(p.serverId), { method: 'PATCH', body });
+    }
+  } catch (e) {
+    if (isTransientNetError(e)) {
+      p.collab = !!on;
+      await projects.save(p);
+      await enqueueSync({ type: 'share', projectId: p.id, payload: { mode: on ? 'collab' : 'private' } });
+      return null;
+    }
+    throw e;
   }
   applyMeeting(p, m);
   await projects.save(p);
@@ -197,7 +217,7 @@ function xhrSend(path, { method, headers = {}, body, onProgress }) {
       if (x.status >= 200 && x.status < 300) return res(d);
       const e = new Error((d.error && d.error.message) || 'HTTP ' + x.status); e.status = x.status; rej(e);
     };
-    x.onerror = () => rej(new Error('網路連線中斷，上傳失敗'));
+    x.onerror = () => rej(Object.assign(new Error('網路連線中斷，上傳失敗'), { network: true }));
     x.send(body);
   });
 }
@@ -509,36 +529,64 @@ export async function viewCollab(id, el) {
   location.replace(`#/p/${local.id}/audio`);
 }
 
+function isBrowserOnline() {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+function cloudStatusOf(p) {
+  const online = isBrowserOnline();
+  const pendingCount = pendingCategoryCount(getMemoryQueue(), p && p.id);
+  const st = cloudStatus(p, (p && p._files) || [], { online, pendingCount });
+  return st;
+}
+function chipWarn(st) {
+  return st.key === 'synced' ? '.ok' : (st.key === 'failed' || st.key === 'pending' || st.key === 'offline') ? '.warn' : '';
+}
+function cloudBarTags(...chips) {
+  return h('div.cloudbar-tags', null, ...chips);
+}
+function cloudBarActions(...btns) {
+  const kids = btns.filter(Boolean);
+  return kids.length ? h('div.cloudbar-actions', null, ...kids) : null;
+}
+
+export async function enqueueLocalMedia(p) {
+  if (!p) return;
+  if (hasLocalAudio(p)) await enqueueSync({ type: 'audio', projectId: p.id });
+  for (const ph of p.photos || []) await enqueueSync({ type: 'photo', projectId: p.id, entityKey: ph.id });
+  if (hasLocalWork(p)) await enqueueSync({ type: 'work', projectId: p.id });
+}
+
 function cloudCardSyncRow(p) {
-  const st = cloudStatus(p, p._files || []);
-  const chipCls = st.key === 'synced' ? '.ok' : (st.key === 'failed' || st.key === 'pending') ? '.warn' : '';
+  const st = cloudStatusOf(p);
   return h('div.cloudbar', null,
-    h('span.chip' + chipCls, null, '雲端：' + st.text),
-    h('button.btn.sm.primary', { type: 'button', onclick: e => runCloudSyncFromUi(p, { btn: e.currentTarget }) }, '同步到雲端'));
+    cloudBarTags(h('span.chip' + chipWarn(st), null, '雲端：' + st.text)),
+    cloudBarActions(h('button.btn.sm.primary', { type: 'button', onclick: e => runCloudSyncFromUi(p, { btn: e.currentTarget }) }, '同步到雲端')));
 }
 
 export function projectCloudBar(p) {
   if (!p || p.sample) return null;
   const owner = isOwnerOrAdmin(p, currentUser());
   if (p.collab) {
-    const st = cloudStatus(p, p._files || []);
-    const chipCls = st.key === 'synced' ? '.ok' : (st.key === 'failed' || st.key === 'pending') ? '.warn' : '';
+    const st = cloudStatusOf(p);
     return h('div.cloudbar', { 'data-cloudbar': '1' },
-      h('span.chip.ok', null, '公開協作'),
-      h('span.chip' + chipCls, { title: st.error || '' }, '雲端：' + st.text),
-      h('button.btn.sm.primary', { type: 'button', onclick: e => runCloudSyncFromUi(p, { btn: e.currentTarget }) }, '同步到雲端'),
-      owner ? h('button.btn.sm', { type: 'button', onclick: e => makePrivateFromUi(p, e.currentTarget) }, '改回只給自己') : null);
+      cloudBarTags(
+        h('span.chip.ok', null, '公開協作'),
+        h('span.chip' + chipWarn(st), { title: st.error || '' }, '雲端：' + st.text)),
+      cloudBarActions(
+        h('button.btn.sm.primary', { type: 'button', onclick: e => runCloudSyncFromUi(p, { btn: e.currentTarget }) }, '同步到雲端'),
+        owner ? h('button.btn.sm', { type: 'button', onclick: e => makePrivateFromUi(p, e.currentTarget) }, '改回只給自己') : null));
   }
   if (p.webPublished) return null;
   return h('div.cloudbar', { 'data-cloudbar': '1' },
-    h('span.chip', null, '只給自己（私密）'),
-    h('label.cloud-publish', null,
-      h('input', { type: 'checkbox', checked: false, onchange: ev => {
-        const inp = ev.currentTarget;
-        inp.checked = false;
-        makePublicFromUi(p).then(ok => { if (ok) window.dispatchEvent(new HashChangeEvent('hashchange')); });
-      } }),
-      h('span', null, '公開協作（會把錄音、照片、綱要與逐字稿同步到雲端）')));
+    cloudBarTags(h('span.chip', null, '只給自己（私密）')),
+    cloudBarActions(
+      h('label.cloud-publish', null,
+        h('input', { type: 'checkbox', checked: false, onchange: ev => {
+          const inp = ev.currentTarget;
+          inp.checked = false;
+          makePublicFromUi(p).then(ok => { if (ok) window.dispatchEvent(new HashChangeEvent('hashchange')); });
+        } }),
+        h('span', null, '公開協作（會把錄音、照片、綱要與逐字稿同步到雲端）'))));
 }
 
 export async function makePublicFromUi(p) {
@@ -554,8 +602,11 @@ export async function makePublicFromUi(p) {
   if (!ok) return false;
   const applied = await applyShareMode(p, { mode: 'collab' });
   if (!applied) return false;
-  if (p.collab && p.serverId) await runCloudSyncFromUi(p);
-  else toast('已改為公開協作');
+  if (p.collab && p.serverId && isBrowserOnline()) await runCloudSyncFromUi(p);
+  else {
+    if (p.collab) await enqueueLocalMedia(p);
+    toast(isBrowserOnline() ? '已改為公開協作' : '已改為公開協作，恢復連線後會同步到雲端');
+  }
   return true;
 }
 
@@ -575,6 +626,12 @@ export async function makePrivateFromUi(p, btn) {
 }
 
 export async function runCloudSyncFromUi(p, { btn, forceWork } = {}) {
+  if (!isBrowserOnline()) {
+    await enqueueLocalMedia(p);
+    toast('離線中，變更會先存在這台裝置，恢復連線後會自動同步');
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    return { queued: true };
+  }
   const go = async force => {
     const r = await syncToCloud(p, {
       pullMeta,
@@ -611,6 +668,7 @@ export async function runCloudSyncFromUi(p, { btn, forceWork } = {}) {
 }
 
 export async function maybePromptCloudSync(p) {
+  if (!isBrowserOnline()) return;
   const items = unsyncedItems(p, p._files || []);
   if (!shouldPromptCloudSync(p, items)) return;
   setCloudPromptOpen(true);

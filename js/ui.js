@@ -1,6 +1,6 @@
 // 小工具：建立元素、提示、對話框、進度、按鈕執行中、動向說明、螢幕常亮
 import { stagedEta, formatPct } from './eta-progress.js';
-import { friendlyErrorMessage } from './friendly-error.js';
+import { friendlyErrorMessage, isNetworkError } from './friendly-error.js';
 
 // append() 遇到 null／false 時略過，不要在畫面上印出「null」
 for (const P of [Element.prototype, DocumentFragment.prototype]) {
@@ -23,8 +23,43 @@ export function h(tag, attrs, ...kids) {
   return el;
 }
 
-let toastT;
+let toastT, bannerHideT;
+/** 頂部小提示：離線或恢復連線時用，不擋步驟內容。state: 'offline' | 'syncing' | '' */
+export function setNetBanner(state, { count } = {}) {
+  if (typeof document === 'undefined') return;
+  let el = document.getElementById('net-banner');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'net-banner';
+    el.className = 'net-banner';
+    el.setAttribute('role', 'status');
+    const top = document.querySelector('header.top');
+    if (top && top.parentNode) top.after(el);
+    else document.body.insertBefore(el, document.body.firstChild);
+  }
+  if (!state) {
+    el.hidden = true;
+    el.textContent = '';
+    el.className = 'net-banner';
+    return;
+  }
+  el.hidden = false;
+  if (state === 'syncing') {
+    el.className = 'net-banner syncing';
+    const n = Number(count) || 0;
+    el.textContent = n > 0 ? `已恢復連線，正在同步 ${n} 項` : '已恢復連線';
+    clearTimeout(bannerHideT);
+    bannerHideT = setTimeout(() => {
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) setNetBanner('');
+    }, 2800);
+  } else {
+    el.className = 'net-banner';
+    el.textContent = '離線中，變更會先存在這台裝置';
+  }
+}
+
 export function toast(msg, kind = '') {
+  if (kind === 'err' && isNetworkError(msg)) { setNetBanner('offline'); return; }
   let t = document.getElementById('toast');
   if (!t) { t = h('div', { role: 'status', 'aria-live': 'polite' }); t.id = 'toast'; document.body.appendChild(t); }
   const text = kind === 'err' ? friendlyErrorMessage(msg) : msg;

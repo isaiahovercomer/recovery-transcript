@@ -297,3 +297,16 @@ test('私密或未連結不會呼叫同步上傳', async () => {
   await assert.rejects(() => syncToCloud(base({ collab: false })), /還不是公開協作/);
   await assert.rejects(() => syncToCloud(base({ serverId: null })), /還不是公開協作/);
 });
+
+test('離線時狀態顯示「離線，有 N 項待同步」', () => {
+  const p = base({
+    audio: { name: 'a.m4a', duration: 10, procKey: 'k' },
+    photos: [{ id: '1', name: '圖' }],
+    outline: { text: '綱', lang: 'zh' },
+  });
+  const st = cloudStatus(p, [], { online: false, pendingCount: 3 });
+  assert.equal(st.key, 'offline');
+  assert.equal(st.text, '離線，有 3 項待同步');
+  const none = cloudStatus(base(), [], { online: false, pendingCount: 0 });
+  assert.equal(none.text, '離線中');
+});

@@ -1,5 +1,6 @@
 // 公開協作：把本機綱要／逐字稿／合併與標註結果同步到後端（私密聚會不上傳）。
 import { debounce } from './autosave.js';
+import { isTransientNetError } from './net-resume.js';
 
 const STAGE_KEYS = ['raw', 'clean', 'correct', 'para', 'quote', 'final'];
 
@@ -166,18 +167,23 @@ export async function pushProjectWork(p, { api, saveProject } = {}) {
 }
 
 const pushers = new Map();
-let hooks = { api: null, saveProject: null, onError: null };
+let hooks = { api: null, saveProject: null, onError: null, enqueueWork: null };
 
-export function configureWorkSync({ api, saveProject, onError } = {}) {
-  hooks = { api, saveProject, onError };
+export function configureWorkSync({ api, saveProject, onError, enqueueWork } = {}) {
+  hooks = { api, saveProject, onError, enqueueWork };
 }
 
 async function runPush(p) {
   // 打開時若已判定衝突並打住，即使稍早因存檔排了上傳，到點時也不可送出
   if (shouldHoldWorkPush(p)) return;
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (offline && hooks.enqueueWork) { await hooks.enqueueWork(p); return; }
   try {
     await pushProjectWork(p, hooks);
   } catch (e) {
+    if (hooks.enqueueWork && isTransientNetError(e)) {
+      try { await hooks.enqueueWork(p); return; } catch { /* 佇列失敗再交給 onError */ }
+    }
     if (hooks.onError) try { hooks.onError(e); } catch { /* 提示失敗不擋下次 */ }
   }
 }

@@ -12,7 +12,12 @@ const RE_TOO_LARGE = /request too large|tokens per minute|\bTPM\b|context length
 const RE_RATE = /rate limit|頻率限制|冷卻|requests per minute|\bRPM\b|too many requests|resource exhausted.*rate|rate_limit/i;
 const RE_QUOTA = /額度不足|額度已用完|quota|RESOURCE_EXHAUSTED|tokens per day|\bTPD\b|\bRPD\b|credit balance|insufficient|billing|spend limit/i;
 const RE_TIMEOUT = /逾時|timeout|timed out|等候回應超過|HTTP 524|HTTP 504|HTTP 408|overloaded|524|504/i;
-const RE_NETWORK = /網路已中斷|網路斷|連線不穩|Failed to fetch|NetworkError|Load failed|ERR_INTERNET|ERR_NETWORK|offline|The Internet connection appears to be offline/i;
+const RE_NETWORK = /網路已中斷|網路斷|連線不穩|Failed to fetch|NetworkError|Load failed|ERR_INTERNET|ERR_NETWORK|offline|The Internet connection appears to be offline|連不上伺服器|連不上後端|網路中斷/i;
+
+export function isNetworkError(e) {
+  if (e && typeof e === 'object' && e.network) return true;
+  return RE_NETWORK.test(rawErrorText(e));
+}
 const RE_KEY = /API 金鑰|金鑰無效|invalid api key|api key not valid|incorrect api key|authentication|401|403|PERMISSION_DENIED|UNAUTHENTICATED|invalid.?key/i;
 const RE_CANCEL = /已取消|已停止|AbortError|The user aborted/i;
 const RE_BUSY = /忙碌|overloaded|529|503|high demand|unavailable/i;

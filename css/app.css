@@ -106,10 +106,28 @@ details.card[open] > summary { margin-bottom: 10px; }
 .back { font-size: 14px; text-decoration: none; }
 .ptitle { font: 700 24px/1.35 var(--serif-zh); margin: 4px 0 2px; }
 .pmeta { color: var(--muted); font-size: 14px; }
-.cloudbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 8px 0 2px; }
-.cloudbar .btn { min-height: 44px; }
-.cloud-publish { display: inline-flex; align-items: flex-start; gap: 8px; font-size: 15px; line-height: 1.45; cursor: pointer; max-width: 100%; }
-.cloud-publish input { width: 20px; height: 20px; margin-top: 2px; flex: none; accent-color: var(--accent, #2f6f4e); }
+.cloudbar { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin: 8px 0 2px; }
+.cloudbar-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.cloudbar-actions { display: flex; flex-wrap: nowrap; align-items: stretch; gap: 8px; width: 100%; }
+.cloudbar-actions .btn,
+.cloudbar-actions .cloud-publish {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  white-space: normal;
+  line-height: 1.25;
+  padding: 8px 10px;
+}
+.cloud-publish { gap: 8px; font-size: 15px; cursor: pointer; border: 1px solid var(--edge); border-radius: 10px; background: var(--card); }
+.cloud-publish input { width: 20px; height: 20px; flex: none; accent-color: var(--accent, #2f6f4e); }
+.net-banner { display: block; background: #F3EFE4; color: var(--fg); font-size: 13px; line-height: 1.45; text-align: center; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.net-banner[hidden] { display: none !important; }
+.net-banner.syncing { background: #E7F0E6; }
 
 .tabs { position: sticky; top: calc(var(--safe-t) + 48px); z-index: 10; display: flex; gap: 4px; overflow-x: auto; margin: 12px -16px 16px; padding: 8px 16px; background: rgba(250, 246, 238, .93); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); scrollbar-width: none; }
 .tabs a { flex: none; text-decoration: none; color: var(--fg2); padding: 7px 14px; border-radius: 99px; font-weight: 600; font-size: 15px; }

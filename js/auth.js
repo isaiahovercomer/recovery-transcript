@@ -21,18 +21,29 @@ export const session = {
 };
 export const authHeader = () => { const t = session.get(); return t ? { Authorization: 'Bearer ' + t } : {}; };
 
+function netErr(cause) {
+  const e = new Error('連線不穩，連不上後端');
+  e.network = true;
+  if (cause) e.cause = cause;
+  return e;
+}
 export async function api(path, { method = 'GET', body } = {}) {
-  const r = await fetch(API + path, {
-    method, headers: { ...authHeader(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let r;
+  try {
+    r = await fetch(API + path, {
+      method, headers: { ...authHeader(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (e) { throw netErr(e); }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error((d.error && d.error.message) || 'HTTP ' + r.status); e.status = r.status; e.code = d.error && d.error.code; throw e; }
   return d;
 }
 /** 上傳或下載檔案。錯誤訊息仍從 JSON 讀，成功時保留原始 Response。 */
 export async function apiRaw(path, { method = 'GET', body, headers = {} } = {}) {
-  const r = await fetch(API + path, { method, headers: { ...authHeader(), ...headers }, body });
+  let r;
+  try { r = await fetch(API + path, { method, headers: { ...authHeader(), ...headers }, body }); }
+  catch (e) { throw netErr(e); }
   if (!r.ok) {
     let msg = 'HTTP ' + r.status, code;
     try { const d = await r.json(); msg = (d.error && d.error.message) || msg; code = d.error && d.error.code; } catch { /* 非 JSON */ }
@@ -51,11 +62,24 @@ function setMe(me) {
   listeners.forEach(fn => { try { fn(me); } catch {} });
 }
 export const currentUser = () => _me;
+const ME_KEY = 'rt.me';
+function cacheMe(me) {
+  try { me ? localStorage.setItem(ME_KEY, JSON.stringify({ me, at: Date.now() })) : localStorage.removeItem(ME_KEY); } catch {}
+}
+export function cachedUser() {
+  try {
+    const d = JSON.parse(localStorage.getItem(ME_KEY) || 'null');
+    return d && d.me ? d.me : null;
+  } catch { return null; }
+}
 export async function loadMe(force = false) {
-  if (!session.get()) { setMe(null); return null; }
+  if (!session.get()) { setMe(null); cacheMe(null); return null; }
   if (_mePromise && !force) return _mePromise;
-  _mePromise = api('/me').then(me => { setMe(me); return me; }).catch(e => {
-    if (e.status === 401) { session.set(''); setMe(null); return null; }
+  const cached = cachedUser();
+  if (cached && !_me) setMe(cached);
+  _mePromise = api('/me').then(me => { setMe(me); cacheMe(me); return me; }).catch(e => {
+    if (e.status === 401) { session.set(''); cacheMe(null); setMe(null); return null; }
+    if (cached) { setMe(cached); return cached; }
     throw e;
   }).finally(() => { setTimeout(() => { _mePromise = null; }, 0); });
   return _mePromise;
@@ -73,7 +97,7 @@ async function exchange(provider, token, link) {
 
 export async function logout() {
   try { await api('/auth/logout', { method: 'POST' }); } catch {}
-  session.set(''); setMe(null);
+  session.set(''); cacheMe(null); setMe(null);
 }
 export async function unlink(provider) { setMe(await api('/me/unlink', { method: 'POST', body: { provider } })); }
 

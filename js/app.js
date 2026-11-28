@@ -1,6 +1,6 @@
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
-import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn, textFieldTools } from './ui.js';
-import { settings, projects, blobs, onProjectSave } from './store.js';
+import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn, textFieldTools, setNetBanner } from './ui.js';
+import { settings, projects, blobs, onProjectSave, syncQueue } from './store.js';
 import { generateJSON, uploadFile, buildBody, parseJSONLoose, currentTextProvider } from './gemini.js';
 import { submitJob, getJob, retryJob, deleteJob, jobText } from './jobs.js';
 import { P } from './prompts.js';
@@ -41,10 +41,10 @@ import { exportBasename, withExt, extractMessageNo } from './filenames.js';
 import { finiteDuration } from './rec-file.js';
 import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint, waitForNetwork, isTransientNetError, cancelledError } from './net-resume.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink, api } from './auth.js';
-import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject, projectCloudBar, maybePromptCloudSync } from './collab.js';
+import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject, projectCloudBar, maybePromptCloudSync, enqueueLocalMedia } from './collab.js';
 
 import { VERSION } from './version.js';
-import { friendlyErrorMessage } from './friendly-error.js';
+import { friendlyErrorMessage, isNetworkError } from './friendly-error.js';
 import { setupUpdateBanner } from './update-banner.js';
 import { estimateStorage, storageUsageText } from './storage-space.js';
 import { bindAutosave, flushAllDrafts, setAutosaveErrorHandler } from './autosave.js';
@@ -52,8 +52,9 @@ import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwit
   translationAdvance, quoteEntryLabel, quoteEntryView, analysisRerunIsPrimary, shouldConfirmDiscardEdited,
   matchPointInPreviewItems } from './flow-ui.js';
 import { planOutlineDistribution, applyOutlinePlan, summarizeApplyResult, restoreMissingOwnerMeetings, messageLabel } from './outline-split.js';
-import { configureWorkSync, scheduleWorkPush, flushWorkPushes, syncWorkOnOpen, pushProjectWork } from './collab-work.js';
-import { markAudioSynced, markPhotoSynced } from './cloud-sync.js';
+import { configureWorkSync, scheduleWorkPush, flushWorkPushes, syncWorkOnOpen, pushProjectWork, applyWorkToProject, decideWorkSync, shouldHoldWorkPush } from './collab-work.js';
+import { markAudioSynced, markPhotoSynced, describeAudioSource } from './cloud-sync.js';
+import { enqueueSync, startOfflineSyncListeners, flushSyncQueue, getMemoryQueue, pendingCategoryCount, configureOfflineSync, aiWaitText } from './offline-sync.js';
 import { hasDownstreamWork, PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK, largeAudioRisk, largeAudioWarning, LARGE_AUDIO_TITLE, LARGE_AUDIO_OK } from './prepare-guard.js';
 export { VERSION };
 const main = () => document.getElementById('main');
@@ -334,7 +335,7 @@ function moreMenu(items) {
 /* ================= 專案頁：一步步引導 ================= */
 async function viewProject(tab) {
   const p = current;
-  if (!p.sample && p.serverId) {
+  if (!p.sample && p.serverId && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
     await pullMeta(p);
     try {
       const r = await hydrateLinkedProject(p);
@@ -545,7 +546,12 @@ function photoCard(p) {
       catch (e) { toast(e.message, 'err'); continue; }
       if (shared) { // 分享縮小後的版本（約 300KB），不傳幾 MB 的原圖
         const b = await blobs.get(ent.key);
-        uploadMeetingFile(p.serverId, b ? new File([b], ent.name + '.jpg', { type: 'image/jpeg' }) : f, 'photo').then(out => { if (out && ent) { markPhotoSynced(ent, out); save(); } }).catch(e => toast('分享照片失敗：' + e.message, 'err'));
+        const sharePhoto = () => uploadMeetingFile(p.serverId, b ? new File([b], ent.name + '.jpg', { type: 'image/jpeg' }) : f, 'photo').then(out => { if (out && ent) { markPhotoSynced(ent, out); save(); } });
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) enqueueSync({ type: 'photo', projectId: p.id, entityKey: ent.id });
+        else sharePhoto().catch(e => {
+          if (isTransientNetError(e) || isNetworkError(e)) enqueueSync({ type: 'photo', projectId: p.id, entityKey: ent.id });
+          else toast('分享照片失敗：' + e.message, 'err');
+        });
       }
     }
     status.textContent = '';
@@ -683,7 +689,20 @@ function tabOutline(body) {
   const p = current;
   outlineEditor(body, p, {
     save,
-    share: p.serverId && p.collab ? f => uploadMeetingFile(p.serverId, f, 'photo') : null,
+    share: p.serverId && p.collab ? async f => {
+        try {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) throw Object.assign(new Error('網路已中斷'), { network: true });
+          return await uploadMeetingFile(p.serverId, f, 'photo');
+        } catch (e) {
+          if (isTransientNetError(e) || isNetworkError(e)) {
+            const key = `queue-photo:${p.id}:${f.name || '照片'}`;
+            await blobs.put(key, f);
+            await enqueueSync({ type: 'photo', projectId: p.id, entityKey: key, payload: { blobKey: key, name: f.name || '照片' } });
+            return;
+          }
+          throw e;
+        }
+      } : null,
   });
 }
 
@@ -806,7 +825,16 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
       pr.remove();
       if (share) {
         const imgs = ai.filter(f => !isPdf(f));
-        for (const f of imgs) { try { await share(f); } catch (e) { toast('分享照片失敗：' + e.message, 'err'); } }
+        for (const f of imgs) {
+          try { await share(f); }
+          catch (e) {
+            if (isTransientNetError(e) || isNetworkError(e)) {
+              const key = `queue-photo:${host.id}:${f.name}`;
+              await blobs.put(key, f);
+              await enqueueSync({ type: 'photo', projectId: host.id, entityKey: key, payload: { blobKey: key, name: f.name } });
+            } else toast('分享照片失敗：' + e.message, 'err');
+          }
+        }
         if (imgs.length) toast('照片已分享給一起配搭的人');
       }
     } catch (e) { pr.fail(e.message); return; }
@@ -1056,7 +1084,12 @@ function tabAudio(body, mode = 'audio') {
         // 傳壓縮後的版本（小很多，省流量）；沒有壓縮版才傳原檔
         const pb = p.audio.procKey ? await blobs.get(p.audio.procKey) : null;
         const shareFile = pb ? new File([pb], file.name.replace(/\.[^.]+$/, '') + '（壓縮）.ogg', { type: 'audio/ogg' }) : file;
-        uploadMeetingFile(p.serverId, shareFile, 'audio', null, p.audio.duration || file._duration || 0).then(out => { if (out) markAudioSynced(p, out); save(); toast('錄音已分享給一起配搭的人'); }).catch(e => toast('分享錄音失敗：' + e.message, 'err'));
+        const shareAudio = () => uploadMeetingFile(p.serverId, shareFile, 'audio', null, p.audio.duration || file._duration || 0).then(out => { if (out) markAudioSynced(p, out); save(); toast('錄音已分享給一起配搭的人'); });
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) enqueueSync({ type: 'audio', projectId: p.id });
+        else shareAudio().catch(e => {
+          if (isTransientNetError(e) || isNetworkError(e)) enqueueSync({ type: 'audio', projectId: p.id });
+          else toast('分享錄音失敗：' + e.message, 'err');
+        });
       }
       const n = p.audio.chunks.length;
       pr.done(`音檔處理完成，已切成 ${n} 段`);
@@ -1281,6 +1314,11 @@ function tabAudio(body, mode = 'audio') {
   async function startAll() {
     if (p.pipeline) { toast('後端已經在處理了，請看下面的進度'); return; }
     if (runningPipes.has(p.id)) { toast('已經在處理了，請看下面的進度'); return; }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      await enqueueSync({ type: 'ai', projectId: p.id, payload: { action: 'startAll' } });
+      toast(aiWaitText());
+      return;
+    }
     if (!canServerPipeline(p)) return runPipeline(ALL);
     if (!await canRun()) return;
     const box = stagesBox.querySelector('.pp'); box.replaceChildren();
@@ -2424,7 +2462,7 @@ const HELP = `
 <li>匯出區的「發佈為網頁」會把目前這份稿發佈成獨立閱讀頁，連結可分享。同一場可以再發佈更新，也可以隨時下架。</li>
 <li>上方「公開信息與記錄」不必登入，可依類別與關鍵字閱讀已發佈的聚會信息逐字稿與會議記錄。</li>
 <li>錄音旁可貼 YouTube、PDF、文字檔或網頁網址。YouTube 會先取公開字幕（繁體優先），沒有字幕時才用 Gemini 整理。PDF 會先擷取文字，掃描頁再做 OCR。一份檔案若有多篇信息，會先列出確認清單再依篇數分配或新開聚會（已有綱要的場次會略過）。</li>
-<li>公開協作開啟後，名稱、備註、共同筆記、綱要、逐字稿（含合併與標註結果）、錄音與照片會同步到後端。場次開頭與「誰可以看見」都有「同步到雲端」按鈕，可把這台裝置尚未上傳的內容立即推上雲端，並拉下伺服器較新的稿；兩邊都有未同步修改時，會先保留本機，再讓你選「用本機覆蓋雲端」或「用雲端取代本機」。打開時若這台裝置還有尚未同步的檔案或稿件，會詢問要不要現在同步。已登入且已核准的使用者打開時，會載入伺服器上較新的綱要與逐字稿，並自動把伺服器上的錄音與照片載入這台裝置；你在這台裝置尚未同步的修改不會被覆蓋。免登入訪客看不到錄音。要公開閱讀需再按「發佈為網頁」。</li>
+<li>公開協作開啟後，名稱、備註、共同筆記、綱要、逐字稿（含合併與標註結果）、錄音與照片會同步到後端。場次開頭與「誰可以看見」都有「同步到雲端」按鈕，可把這台裝置尚未上傳的內容立即推上雲端，並拉下伺服器較新的稿；兩邊都有未同步修改時，會先保留本機，再讓你選「用本機覆蓋雲端」或「用雲端取代本機」。打開時若這台裝置還有尚未同步的檔案或稿件，會詢問要不要現在同步。沒有網路時，錄音、照片、綱要、合併編修、標註、共同筆記與分享方式仍可先在這台裝置完成；需上傳的內容會排入佇列，恢復連線後自動同步（同步狀態顯示「離線，有 N 項待同步」）。需要連到伺服器的處理（例如轉成逐字稿、AI 整理）會先記下，並提示「將在恢復連線後進行」。已登入且已核准的使用者打開時，會載入伺服器上較新的綱要與逐字稿，並自動把伺服器上的錄音與照片載入這台裝置；你在這台裝置尚未同步的修改不會被覆蓋。免登入訪客看不到錄音。要公開閱讀需再按「發佈為網頁」。</li>
 <li>送到 AI 的音訊與文字只交給 Google Gemini 處理（選用 Groq 時，逐字辨識的音訊送到 Groq；選用 Claude 時，書報搜尋送到 Anthropic）。</li>
 <li>換手機或清除瀏覽器資料會讓專案消失，重要的稿件請匯出 Word 保存。</li>
 <li>職事書報的內容版權屬於水流職事站與台灣福音書房，產生的稿件請作為個人或召會內部使用。</li>
@@ -2455,9 +2493,92 @@ function paintNavAccount() {
 configureWorkSync({
   api,
   saveProject: p => projects.save(p),
-  onError: e => toast('綱要或逐字稿尚未同步到伺服器：' + (e && e.message || e), 'err'),
+  enqueueWork: p => enqueueSync({ type: 'work', projectId: p.id }),
+  onError: e => {
+    if (isNetworkError(e) || isTransientNetError(e)) { setNetBanner('offline'); return; }
+    toast('綱要或逐字稿尚未同步到伺服器：' + (e && e.message || e), 'err');
+  },
 });
 onProjectSave(p => scheduleWorkPush(p));
+
+async function runQueuedItem(item, project) {
+  if (!project) project = await projects.get(item.projectId);
+  if (!project && item.type !== 'meta') throw new Error('找不到聚會');
+  if (item.type === 'share') {
+    const mode = (item.payload && item.payload.mode) || 'collab';
+    const ok = await applyShareMode(project, { mode });
+    if (ok === false) throw new Error('無法套用分享方式');
+    return;
+  }
+  if (item.type === 'meta') {
+    if (!project || !project.serverId) return;
+    await pushMeta(project);
+    return;
+  }
+  if (item.type === 'audio') {
+    if (!project.serverId) throw Object.assign(new Error('連線不穩，連不上後端'), { network: true });
+    const src = describeAudioSource(project);
+    let file = null;
+    if (src.via === 'whole' && project._wholeFile) file = project._wholeFile;
+    else if (src.available && src.key) {
+      const blob = await blobs.get(src.key);
+      if (blob) file = new File([blob], src.name, { type: src.mime || blob.type || 'audio/ogg' });
+    }
+    if (!file) throw new Error('錄音檔已不在這台裝置，請重新選擇或錄製');
+    const out = await uploadMeetingFile(project.serverId, file, 'audio', null, src.duration || (project.audio && project.audio.duration) || 0);
+    if (out) { markAudioSynced(project, out); await projects.save(project); }
+    return;
+  }
+  if (item.type === 'photo') {
+    if (!project.serverId) throw Object.assign(new Error('連線不穩，連不上後端'), { network: true });
+    const ph = (project.photos || []).find(x => x.id === item.entityKey);
+    const blobKey = (item.payload && item.payload.blobKey) || (ph && ph.key);
+    const blob = blobKey ? await blobs.get(blobKey) : null;
+    if (!blob) { if (!ph) return; throw new Error('這張照片已不在這台裝置'); }
+    const name = (item.payload && item.payload.name) || (ph && ph.name) || '照片';
+    const out = await uploadMeetingFile(project.serverId, new File([blob], /\./.test(name) ? name : name + '.jpg', { type: blob.type || 'image/jpeg' }), 'photo');
+    if (out && ph) { markPhotoSynced(ph, out); await projects.save(project); }
+    return;
+  }
+  if (item.type === 'work') {
+    if (!project.serverId) throw Object.assign(new Error('連線不穩，連不上後端'), { network: true });
+    if (shouldHoldWorkPush(project)) return { hold: true };
+    try { await pullMeta(project); } catch (e) { if (!isTransientNetError(e)) throw e; }
+    const action = decideWorkSync(project, project._work);
+    if (action === 'conflict') return { hold: true };
+    if (action === 'push' || (action === 'none' && project.workHoldSig === '')) {
+      project.workHoldSig = '';
+      await pushProjectWork(project, { api, saveProject: x => projects.save(x) });
+    } else if (action === 'pull' && project._work) {
+      applyWorkToProject(project, project._work);
+      await projects.save(project);
+    }
+    return;
+  }
+  if (item.type === 'ai') {
+    if (!project.audio) return;
+    await startServerPipeline(project, {});
+  }
+}
+
+configureOfflineSync({
+  store: syncQueue,
+  isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
+  isNetError: e => isTransientNetError(e) || isNetworkError(e),
+  getProject: id => projects.get(id),
+  run: runQueuedItem,
+  onChange: (items, result) => {
+    const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+    if (!online || (result && result.last && result.last.action === 'offline')) setNetBanner('offline');
+  },
+});
+startOfflineSyncListeners();
+addEventListener('online', () => {
+  const n = pendingCategoryCount(getMemoryQueue(), current && current.id) || getMemoryQueue().length;
+  setNetBanner('syncing', { count: n });
+});
+addEventListener('offline', () => setNetBanner('offline'));
+if (typeof navigator !== 'undefined' && navigator.onLine === false) setNetBanner('offline');
 
 async function restoreOwnerMeetingsIfNeeded() {
   const u = currentUser();
@@ -2474,7 +2595,7 @@ async function restoreOwnerMeetingsIfNeeded() {
 }
 (async () => {
   try { await resumeLineLogin(); } catch (e) { toast('LINE 登入失敗：' + e.message, 'err'); }
-  try { await loadMe(); } catch (e) { toast('連不上伺服器：' + e.message, 'err'); }
+  try { await loadMe(); } catch (e) { if (isNetworkError(e) || isTransientNetError(e)) setNetBanner('offline'); else toast('連不上伺服器：' + e.message, 'err'); }
   paintNavAccount();
   try { await restoreOwnerMeetingsIfNeeded(); } catch { /* 離線或未核准就略過 */ }
   route();
