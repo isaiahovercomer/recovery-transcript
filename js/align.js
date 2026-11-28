@@ -401,7 +401,23 @@ export function align(points, units, { threshold = 0.7, overrides = {} } = {}) {
   }
   points.forEach((_, j) => { if (overrides[j] != null && overrides[j] < 0) res[j] = { j, unit: overrides[j], score: 0, manual: true }; });
   fillGaps(uc, points, res, overrides, thr);
+  preferSpokenStarts(uc, points, res, overrides);
   return res;
+}
+
+/** 若該點稍後有明確口說編號，不要因為標題詞碰巧出現在前一點的引文／句子裏，就把切分提前。 */
+function preferSpokenStarts(uc, points, res, overrides) {
+  for (let j = 0; j < points.length; j++) {
+    if (!res[j] || res[j].manual || (overrides && overrides[j] != null) || !(res[j].unit >= 0)) continue;
+    const key = pointOrdinal(points[j]);
+    if (!key) continue;
+    const u0 = res[j].unit;
+    if ((uc.anchors[u0] || []).some(a => a.level === key.level && a.n === key.n)) continue;
+    let fence = uc.n;
+    for (let k = j + 1; k < points.length; k++) if (res[k].unit >= 0) { fence = res[k].unit; break; }
+    const hit = findSpokenHit(points[j], uc.units, u0, fence);
+    if (hit > u0) res[j] = { ...res[j], unit: hit, snapped: true };
+  }
 }
 
 /** 補位：夾在前後兩個已對上的點之間、還沒對上的點，證據門檻放寬一些（範圍很小，順序也已確定） */

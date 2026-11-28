@@ -258,15 +258,14 @@ textarea.doc-edit { display: block; width: 100%; box-sizing: border-box; min-hei
 .d-msgno { font: 20px/1.5 var(--kai); text-align: center; }
 .d-msgtitle { font: 20px/1.5 var(--kai); text-align: center; margin: 0 0 12px; font-weight: 400; }
 .d-reading { font-size: 14px; padding-left: 2em; margin: 0 0 12px; }
-.d-pt { text-align: justify; }
-.d-pt .lab { display: inline-block; }
-.d-pt.l1 { padding-left: 2.3em; text-indent: -2.3em; margin-top: .45em; font-family: var(--kai); font-weight: 700; }
-.d-pt.l1 .lab { width: 2.3em; text-indent: 0; }
-.d-pt.l2 { padding-left: 3em; text-indent: -2em; }
-.d-pt.l3 { padding-left: 4em; text-indent: -2em; }
-.d-pt.l4 { padding-left: 5em; text-indent: -2em; }
-.d-pt.l5 { padding-left: 6em; text-indent: -2em; }
-.d-pt.l2 .lab, .d-pt.l3 .lab, .d-pt.l4 .lab, .d-pt.l5 .lab { width: 2em; text-indent: 0; }
+.d-pt { display: flex; align-items: flex-start; text-align: justify; }
+.d-pt .lab { flex: 0 0 auto; white-space: nowrap; }
+.d-pt .pt-body { flex: 1; min-width: 0; text-align: justify; }
+.d-pt.l1 { padding-left: 0; margin-top: .45em; font-family: var(--kai); font-weight: 700; }
+.d-pt.l2 { padding-left: 1em; }
+.d-pt.l3 { padding-left: 2em; }
+.d-pt.l4 { padding-left: 3em; }
+.d-pt.l5 { padding-left: 4em; }
 .d-pt.l3 .lab, .d-pt.l4 .lab { font-family: "Times New Roman", serif; }
 .d-verses { white-space: pre-wrap; font-size: .88em; color: #8B1E1E; margin: 2px 0 4px; }
 .d-verses.l1 { padding-left: 2.3em; } .d-verses.l2 { padding-left: 3em; } .d-verses.l3 { padding-left: 4em; } .d-verses.l4 { padding-left: 5em; } .d-verses.l5 { padding-left: 6em; }
@@ -314,6 +313,7 @@ textarea.doc-edit { display: block; width: 100%; box-sizing: border-box; min-hei
   #print-root .d-subject { font-size: 18pt; } #print-root .d-msgno, #print-root .d-msgtitle { font-size: 15.7pt; }
   #print-root .d-doctitle { font-size: 14pt; } #print-root .d-reading { font-size: 10.9pt; }
   #print-root .d-pt, #print-root .d-p { break-inside: avoid-page; }
+  #print-root .d-pt { break-after: avoid-page; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 

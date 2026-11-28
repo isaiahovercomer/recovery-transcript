@@ -1,6 +1,6 @@
 // 綱要＋逐字稿合併；重點標註
-import { parseOutline, parseTranscript, refRuns, HL } from './doc.js';
-import { splitSentences, getVerses, verseLabel } from './text.js';
+import { parseOutline, refRuns, HL } from './doc.js';
+import { getVerses, verseLabel } from './text.js';
 import { extractRefs, linesForOutlineRefs } from './zh-refs.js';
 import { settings } from './store.js';
 import { generateJSON, currentTextProvider } from './gemini.js';
@@ -8,24 +8,9 @@ import { P } from './prompts.js';
 import { overridesForMerge } from './merge-source.js';
 import { align, candidates, pointCore } from './align.js';
 export { align, candidates, pointCore };
+export { transcriptUnits, quoteBalance, coalesceQuotedUnits, snapAlignmentStarts, compareTranscriptCoverage } from './merge-bounds.js';
+import { transcriptUnits, snapAlignmentStarts } from './merge-bounds.js';
 
-/** 逐字稿 → 句子單位（經文、引文、小標整塊算一個） */
-export function transcriptUnits(text) {
-  const blocks = parseTranscript(text);
-  const units = []; let sid = 0;
-  blocks.forEach((b, pi) => {
-    const t = b.runs.map(r => r.t).join('');
-    if (b.k === 'p' || b.k === 'speaker') {
-      let first = true;
-      const head = b.k === 'speaker' ? b.runs[0].t : '';
-      const body = b.k === 'speaker' ? t.slice(head.length) : t;
-      for (const s of splitSentences(body)) {
-        units.push({ k: b.k, pi, t: s, sid: sid++, head: first ? head : '' }); first = false;
-      }
-    } else units.push({ k: b.k, pi, t, block: b });
-  });
-  return units;
-}
 
 /** 綱要 blocks（可生成綱目附經文）
  * 依「綱目附經文」標準：每個出處逐節列在該點（或讀經）下面，一節一行「弗3:16　經文」；
@@ -58,7 +43,8 @@ export async function buildMerged(p, transcriptText, { alignment } = {}) {
   const al = (saved && saved.length === points.length)
     ? saved.map((a, j) => ({ j, unit: a.unit, score: a.score || 0, manual: !!a.manual }))
     : align(points, units, { threshold: (s.matchThreshold || 70) / 100, overrides: overridesForMerge(p, transcriptText) });
-  const startOf = new Map(); al.forEach(a => { if (a.unit >= 0) startOf.set(a.unit, a.j); });
+  const alSnapped = snapAlignmentStarts(al, units);
+  const startOf = new Map(); alSnapped.forEach(a => { if (a.unit >= 0) startOf.set(a.unit, a.j); });
   const tags = (p.analysis && p.analysis.tags) || {};
   // 依「每點從哪一句開始」把句子分給各點
   const owner = new Array(units.length).fill(-1); let cur = -1;
@@ -78,7 +64,7 @@ export async function buildMerged(p, transcriptText, { alignment } = {}) {
     pushUnits(out, groups.get(pj) || [], b.level, tags);
   }
   if (!introDone) pushUnits(out, groups.get(-1) || [], 0, tags);
-  return { blocks: out, alignment: al, points, units };
+  return { blocks: out, alignment: alSnapped, points, units };
 }
 
 function pushUnits(out, list, level, tags) {

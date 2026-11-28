@@ -5,6 +5,7 @@ import { suppliedBlocks } from './doc.js';
 import { api, currentUser } from './auth.js';
 import { ensureMeeting } from './collab.js';
 import { canPublishPage } from './publish-access.js';
+import { prepareExportBlocks } from './export-prep.js';
 
 let projectOf = () => null;
 export function bindProject(fn) { projectOf = fn; }
@@ -52,7 +53,7 @@ export async function publishBlocks(blocks, _name, opts = {}) {
   const p = projectOf();
   if (!p) return toast('請先打開一場聚會', 'err');
   if (p.sample) return toast('範例不能發佈成公開網頁', 'err');
-  const packed = packBlocks(blocks);
+  const packed = packBlocks(prepareExportBlocks(blocks));
   if (!packed.length) return toast('目前沒有內容可以發佈', 'err');
   if (!canPublishPage(p, currentUser())) return toast('只有建立者或管理者可以發佈這場聚會的公開網頁', 'err');
   busy && busy.release();

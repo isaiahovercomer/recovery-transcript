@@ -2,6 +2,7 @@
 // 不依賴外部 CDN，可離線運作。記憶體只佔 1 頁 canvas。
 import { safeFileStem } from './filenames.js';
 import { VERSE_COLOR } from './verse-color.js';
+import { pointLabelIndent } from './point-label.js';
 
 export const EXPORT_ACTION_LABELS = ['TXT', 'Word', 'PDF', '列印', '複製', '分享', '發佈為網頁'];
 
@@ -376,17 +377,25 @@ export function layoutDocument(blocks, { paper = 'A4', narrow = false, fontBody 
 
     if (b.k === 'point') {
       const em = st.size;
-      const xLabel = (st.start - st.labelW) * em;
-      const xText = st.start * em;
+      if (st.before) y = Math.max(0, y - st.before);
+      const lay = pointLabelIndent(b.level, b.label);
+      const xLabel = (lay.left - lay.hanging) * em;
+      const xText = lay.left * em;
       const label = String(b.label || '');
       const labFont = fontCss(st.size, { bold: st.bold, kind: st.kind, fontBody });
-      const labW = Math.min(st.labelW * em, meas(label, labFont));
-      const textWidth = contentW - xText;
+      const labW = meas(label, labFont);
+      const textWidth = Math.max(8, contentW - xText);
       const lines = wrapStyledRuns(runs, { firstWidth: textWidth, laterWidth: textWidth, measure: meas });
       const lh = lineHeight(st.size);
       if (!lines.length) lines.push([]);
+      const titleH = lines.length * lh;
+      const before = st.before || 0;
+      const keepH = before + titleH + (st.after || 0) + lineHeight(12) * 2;
+      ensure(Math.min(keepH, contentH));
+      addGap(before);
+      const canKeep = (y + titleH) <= contentH + 0.01;
       lines.forEach((segs, i) => {
-        ensure(lh);
+        if (!canKeep) ensure(lh);
         const parts = [];
         if (i === 0 && label) parts.push({ t: label, font: labFont, size: st.size, color: '#000', bold: st.bold, x: xLabel, w: labW });
         let cx = xText;

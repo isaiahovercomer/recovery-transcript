@@ -1,9 +1,9 @@
 // 綱要標記文字 → 列結構（不含顏色／runs，可在 Node 測試）
 import { ZH_L1_RE } from './zh-cap-num.js';
 
-const ZH_L2 = /^([一二三四五六七八九十]{1,3})[ 　]+/;
-const ZH_L3 = /^(\d{1,2})[ 　]+/;
-const ZH_L4 = /^([a-zａ-ｚ])[ 　]+/;
+const ZH_L2 = /^([一二三四五六七八九十]{1,3})(?:[、,，][ 　]*|[ 　]+)/;
+const ZH_L3 = /^(\d{1,2})(?:[、，][ 　]*|[ 　]+)/;
+const ZH_L4 = /^([a-zａ-ｚ])(?:[、，][ 　]*|[ 　]+)/;
 const ZH_L5 = /^(i{1,3}|iv|vi{0,3}|ix|x{1,2}i{0,3})[ 　]+/;
 const EN_L1 = /^([IVXL]+)\.\s+/;
 const EN_L2 = /^([A-Z])\.\s+/;

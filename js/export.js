@@ -5,6 +5,8 @@ import { toast, withBusy } from './ui.js';
 import { publishBlocks } from './publish.js';
 import { safeFileStem } from './filenames.js';
 import { createPdfBlob, pdfFilename, EXPORT_ACTION_LABELS } from './pdf-export.js';
+import { prepareExportBlocks, docxRFonts } from './export-prep.js';
+import { pointLabelIndent, pointLabelGap } from './point-label.js';
 
 function loadScript(src) {
   return new Promise((res, rej) => {
@@ -45,7 +47,7 @@ const safe = s => safeFileStem(s, '未命名', 80);
 
 export async function exportTxt(blocks, name) {
   const filename = safe(name) + '.txt';
-  const blob = new Blob(['﻿' + blocksToText(blocks)], { type: 'text/plain;charset=utf-8' });
+  const blob = new Blob(['﻿' + blocksToText(prepareExportBlocks(blocks))], { type: 'text/plain;charset=utf-8' });
   await downloadOrShare(blob, filename, { mime: 'text/plain;charset=utf-8', toastMsg: `已產生文字檔：${filename}` });
 }
 
@@ -54,12 +56,13 @@ export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
   await loadScript('vendor/docx.iife.js');
   const D = window.docx;
   const s = settings.get();
+  blocks = prepareExportBlocks(blocks);
   const CH = 240; // 12pt 一個中文字＝240 twips
-  const font = (east) => ({ ascii: 'Times New Roman', hAnsi: 'Times New Roman', eastAsia: east, cs: 'Times New Roman' });
+  const font = (east, kind = 'body') => docxRFonts(east, { kind });
   const hex = c => (c || '#000000').replace('#', '').slice(0, 6).toUpperCase();
   const runs = (b, extra = {}) => b.runs.map(r => new D.TextRun({
     text: r.t, color: hex(r.color), italics: !!r.italic, bold: !!r.bold || !!extra.bold, underline: r.u ? {} : undefined,
-    font: font(extra.font || s.fontBody), size: extra.size || 24,
+    font: font(extra.font || s.fontBody, extra.kind || 'body'), size: extra.size || 24,
     shading: r.bgDocx ? { type: D.ShadingType.CLEAR, color: 'auto', fill: r.bgDocx } : undefined,
   }));
   const TEXT_START = { 1: 2.3, 2: 3, 3: 4, 4: 5, 5: 6 };
@@ -77,13 +80,20 @@ export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
       case 'msgtitle': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 160 }, children: runs(b, { font: s.fontTitle, size: 31, bold: isEn }) })); break;
       case 'reading': paras.push(new D.Paragraph({ indent: { left: 2 * CH }, spacing: { after: 160 }, children: runs(b, { size: 22 }) })); break;
       case 'point': {
-        const ts = isEn ? (lv - 1) * 1.5 + 2 : TEXT_START[lv] || 2;
-        const lw = isEn ? 2 : LABEL_W[lv] || 2;
-        const lab = new D.TextRun({ text: b.label + '\t', font: font(lv === 1 ? s.fontTitle : s.fontBody), size: 24, bold: lv === 1 });
+        const kai = lv === 1;
+        const lay = isEn
+          ? { left: (lv - 1) * 1.5 + 2 + Math.max(2, 0), hanging: 2 }
+          : pointLabelIndent(lv, b.label);
+        const hang = isEn ? 2 : lay.hanging;
+        const left = isEn ? (lv - 1) * 1.5 + 2 : lay.left;
+        const kind = kai ? 'kai' : (lv === 3 || lv === 4 ? 'tnr' : 'body');
+        const face = kai ? s.fontTitle : s.fontBody;
+        const lab = new D.TextRun({ text: b.label + pointLabelGap(b.label), font: font(face, kind), size: 24, bold: kai });
         paras.push(new D.Paragraph({
-          alignment: D.AlignmentType.JUSTIFIED, spacing: { ...spacing, before: lv === 1 ? 100 : 0 },
-          indent: { left: Math.round(ts * CH), hanging: Math.round(lw * CH) },
-          children: [lab, ...runs(b, { bold: isEn && lv === 1 })],
+          alignment: D.AlignmentType.JUSTIFIED, spacing: { ...spacing, before: kai ? 100 : 0 },
+          indent: { left: Math.round(left * CH), hanging: Math.round(hang * CH) },
+          keepLines: true, keepNext: true,
+          children: [lab, ...runs(b, { bold: isEn && kai, font: face, kind })],
         }));
         break;
       }
@@ -157,7 +167,7 @@ export async function exportPdf(blocks, name, opts = {}) {
   const filename = pdfFilename(name);
   const onProgress = opts.onProgress;
   try {
-    const blob = await createPdfBlob(suppliedBlocks(blocks), {
+    const blob = await createPdfBlob(prepareExportBlocks(suppliedBlocks(blocks)), {
       paper: s.paper, narrow: !!opts.narrow, fontBody: s.fontBody, title: name,
       pdfMode: opts.pdfMode || s.pdfMode || 'sharp',
     }, onProgress);
@@ -175,7 +185,7 @@ export function exportPrint(blocks, name, { narrow = false } = {}) {
   const s = settings.get();
   let root = document.getElementById('print-root');
   if (!root) { root = document.createElement('div'); root.id = 'print-root'; document.body.appendChild(root); }
-  root.innerHTML = `<div class="doc ${narrow ? 'narrow' : ''}">${blocksToHtml(blocks)}</div>`;
+  root.innerHTML = `<div class="doc ${narrow ? 'narrow' : ''}">${blocksToHtml(prepareExportBlocks(blocks))}</div>`;
   let st = document.getElementById('print-page');
   if (!st) { st = document.createElement('style'); st.id = 'print-page'; document.head.appendChild(st); }
   const m = narrow ? '12.7mm' : '20mm 27mm 20mm 27mm';
@@ -190,8 +200,9 @@ export function exportPrint(blocks, name, { narrow = false } = {}) {
 
 /* ---------- 複製（純文字＋含顏色的 HTML，貼到 Word 會保留顏色） ---------- */
 export async function copyBlocks(blocks) {
-  const text = blocksToText(blocks);
-  const html = `<div style="font-family:'${settings.get().fontBody}',serif">${blocksToHtml(blocks)}</div>`;
+  const ready = prepareExportBlocks(blocks);
+  const text = blocksToText(ready);
+  const html = `<div style="font-family:'${settings.get().fontBody}',serif">${blocksToHtml(ready)}</div>`;
   try {
     if (window.ClipboardItem) {
       await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
@@ -205,6 +216,7 @@ export async function copyBlocks(blocks) {
 
 /* ---------- 分享：手機會跳出分享選單（LINE、郵件…），可帶 Word 檔 ---------- */
 export async function shareBlocks(blocks, name, opts = {}) {
+  blocks = prepareExportBlocks(blocks);
   const text = blocksToText(blocks);
   const busy = opts.busy; // 按鈕的執行中控制：產生檔案時顯示執行中，跳出系統分享選單後就還原（換使用者操作）
   try {

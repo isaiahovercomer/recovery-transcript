@@ -6,6 +6,7 @@ import { ZH_FULL_REF_RE, SHORT_REF_RE, NOTE_REF_RE } from './zh-refs.js';
 import { settings } from './store.js';
 import { parseOutlineRows } from './outline-parse.js';
 import { ZH_CAP_CHARS } from './zh-cap-num.js';
+import { pointLabelGap } from './point-label.js';
 
 export const HL = {
   def:  { name: '關鍵發表（定義性文句）', css: 'rgba(255, 214, 0, .38)',   docx: 'FFF2A8' },
@@ -87,7 +88,7 @@ export function outlineToMarkup(data) {
     if (m.reading) L.push(/^(讀經|Scripture)/.test(m.reading) ? m.reading : (data.lang === 'en' ? 'Scripture Reading: ' : '讀經：') + m.reading);
     for (const p of m.points || []) {
       const lv = Math.max(1, Math.min(5, p.level | 0));
-      L.push('　'.repeat(lv - 1) + (p.label || '').trim() + (data.lang === 'en' ? ' ' : '　') + (p.text || '').trim());
+      L.push('　'.repeat(lv - 1) + (p.label || '').trim() + pointLabelGap(p.label) + (p.text || '').trim());
     }
     L.push('');
   }
@@ -205,7 +206,7 @@ export function blocksToHtml(blocks, { highlight = null } = {}) {
       case 'msgno': return `<div class="d-msgno"${data}>${inner}</div>`;
       case 'msgtitle': return `<h2 class="d-msgtitle"${data}>${inner}</h2>`;
       case 'reading': return `<div class="d-reading"${data}>${inner}</div>`;
-      case 'point': return `<div class="d-pt l${b.level}"${data}><span class="lab">${escapeHtml(b.label)}</span>${inner}</div>`;
+      case 'point': return `<div class="d-pt l${b.level}"${data}><span class="lab">${escapeHtml(b.label)}${pointLabelGap(b.label)}</span><span class="pt-body">${inner}</span></div>`;
       case 'verses': return `<div class="d-verses l${b.level || 0}"${data}>${inner}</div>`;
       case 'heading': return `<h3 class="d-heading"${data}>${inner}</h3>`;
       case 'verse': return `<p class="d-verse ind${b.level || 0}"${data}>${inner}</p>`;
@@ -231,7 +232,7 @@ export function blocksToText(blocks) {
     const t = b.runs.map(r => r.t).join('');
     let s;
     if (b.k === 'image') s = `［${t}（照片）］`;
-    else if (b.k === 'point') s = '　'.repeat(b.level - 1) + b.label + (/、$/.test(b.label) ? '' : /[A-Za-z(]/.test(b.label) ? ' ' : '　') + t;
+    else if (b.k === 'point') s = '　'.repeat(b.level - 1) + b.label + pointLabelGap(b.label) + t;
     else if (b.k === 'verses') s = t.split('\n').map(x => '　'.repeat(b.level || 0) + x).join('\n');
     else if (['p', 'verse', 'quote', 'speaker'].includes(b.k)) s = '　'.repeat(b.level || 0) + t;
     else s = t;

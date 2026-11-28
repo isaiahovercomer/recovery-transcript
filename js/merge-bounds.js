@@ -1,0 +1,152 @@
+// 合併對齊的切分邊界：引號不可中斷、句界對齊、逐字稿覆蓋比對。不依賴登入或 AI。
+import { parseTranscript } from './doc.js';
+import { splitSentences } from './text.js';
+
+/** 未閉合的『』「」“” 計數（開 − 閉）。 */
+export function quoteBalance(text) {
+  const s = String(text || '');
+  const opens = (s.match(/[「『“]/g) || []).length;
+  const closes = (s.match(/[」』”]/g) || []).length;
+  return opens - closes;
+}
+
+/**
+ * 斷句若在引號中間切開（例如遇分號），把未結束的引文接回同一單位。
+ * 不改文字內容，只合併被切開的片段。
+ */
+export function coalesceQuotedUnits(list) {
+  const out = [];
+  let buf = null, bal = 0;
+  const flush = () => { if (buf) out.push(buf); buf = null; bal = 0; };
+  for (const u of list || []) {
+    if (!u || u.block) { flush(); if (u) out.push(u); continue; }
+    if (buf && buf.pi === u.pi && buf.k === u.k && bal > 0) {
+      buf = { ...buf, t: String(buf.t || '') + String(u.t || '') };
+      if (u.head) buf.head = String(buf.head || '') + String(u.head || '');
+      bal += quoteBalance(u.t);
+      if (bal <= 0) flush();
+      continue;
+    }
+    if (buf) flush();
+    bal = quoteBalance(u.t);
+    if (bal > 0) buf = { ...u };
+    else out.push(u);
+  }
+  flush();
+  return out;
+}
+
+/**
+ * 對齊起點若落在未關閉引號或同一句的後半，往後移到引號結束（或句末）之後。
+ * 手動指定的起點不改。
+ */
+export function snapAlignmentStarts(alignment, units) {
+  const list = units || [];
+  const n = list.length;
+  const prefix = new Array(n + 1).fill(0);
+  for (let i = 0; i < n; i++) {
+    let b = prefix[i];
+    if (list[i] && list[i].block) b = 0;
+    else b += quoteBalance((list[i] && list[i].t) || '');
+    if (b < 0) b = 0;
+    prefix[i + 1] = b;
+  }
+  const afterQuote = u => {
+    if (!(u >= 0 && u < n)) return u;
+    if (prefix[u] <= 0) return u;
+    let bal = prefix[u];
+    let i = u;
+    while (i < n && bal > 0) {
+      if (!(list[i] && list[i].block)) bal += quoteBalance(list[i].t);
+      i++;
+    }
+    return i < n ? i : n;
+  };
+  return (alignment || []).map(a => {
+    if (!a || a.manual || !(a.unit >= 0)) return a;
+    const snapped = afterQuote(a.unit);
+    return snapped === a.unit ? a : { ...a, unit: snapped, snapped: true };
+  });
+}
+
+const COVERAGE_KS = new Set(['p', 'speaker', 'quote', 'verse', 'heading']);
+function plainChars(s) {
+  return String(s || '').replace(/[\s　]/g, '');
+}
+
+/** 比對原稿／翻譯稿與合併（或匯出）blocks 的逐字稿文字，找出遺漏與重複。 */
+export function compareTranscriptCoverage(sourceText, blocks) {
+  const srcUnits = transcriptUnits(sourceText);
+  const srcText = srcUnits.filter(u => !u.block || COVERAGE_KS.has((u.block && u.block.k) || u.k)).map(u => u.block ? (u.block.runs || []).map(r => r.t).join('') : `${u.head || ''}${u.t || ''}`).join('');
+  const merged = (blocks || []).filter(b => COVERAGE_KS.has(b.k)).map(b => (b.runs || []).map(r => r.t).join('')).join('');
+  const a = plainChars(srcText), b = plainChars(merged);
+  // 簡化：用字元計數與最長公共子序列近似之外，直接找來源裏連續片段是否都出現
+  let ia = 0, miss = [];
+  const window = 24;
+  while (ia < a.length) {
+    if (b.includes(a.slice(ia, Math.min(a.length, ia + window))) || b.includes(a[ia])) {
+      // walk while matching
+      const idx = b.indexOf(a.slice(ia, Math.min(a.length, ia + Math.min(window, a.length - ia))));
+      if (idx >= 0) {
+        let k = 0;
+        while (ia + k < a.length && idx + k < b.length && a[ia + k] === b[idx + k]) k++;
+        ia += Math.max(1, k);
+        continue;
+      }
+    }
+    const start = ia;
+    ia++;
+    while (ia < a.length && !b.includes(a.slice(ia, Math.min(a.length, ia + window)))) ia++;
+    miss.push(a.slice(start, ia));
+  }
+  // 重複：來源只出現一次、合併出現兩次以上的 18 字片段
+  const extras = [];
+  const seen = new Map();
+  for (let i = 0; i + 18 <= b.length; i++) {
+    const g = b.slice(i, i + 18);
+    seen.set(g, (seen.get(g) || 0) + 1);
+  }
+  const srcCount = new Map();
+  for (let i = 0; i + 18 <= a.length; i++) {
+    const g = a.slice(i, i + 18);
+    srcCount.set(g, (srcCount.get(g) || 0) + 1);
+  }
+  for (const [g, c] of seen) {
+    if (c >= 2 && (srcCount.get(g) || 0) < c) extras.push({ snippet: g, source: srcCount.get(g) || 0, merged: c });
+  }
+  // unique extras by snippet
+  const uniq = [];
+  const got = new Set();
+  for (const e of extras) {
+    if (got.has(e.snippet)) continue;
+    got.add(e.snippet);
+    uniq.push(e);
+  }
+  return {
+    sourceChars: a.length,
+    mergedChars: b.length,
+    missingChars: miss.join('').length,
+    missingSnippets: miss.filter(s => s.length >= 4).slice(0, 20),
+    extraSnippets: uniq.slice(0, 20),
+    ok: miss.join('').length === 0 && uniq.length === 0,
+  };
+}
+
+/** 逐字稿 → 句子單位（經文、引文、小標整塊算一個） */
+export function transcriptUnits(text) {
+  const blocks = parseTranscript(text);
+  const units = []; let sid = 0;
+  blocks.forEach((b, pi) => {
+    const t = b.runs.map(r => r.t).join('');
+    if (b.k === 'p' || b.k === 'speaker') {
+      let first = true;
+      const head = b.k === 'speaker' ? b.runs[0].t : '';
+      const body = b.k === 'speaker' ? t.slice(head.length) : t;
+      for (const s of splitSentences(body)) {
+        units.push({ k: b.k, pi, t: s, sid: sid++, head: first ? head : '' }); first = false;
+      }
+    } else units.push({ k: b.k, pi, t, block: b });
+  });
+  return coalesceQuotedUnits(units);
+}
+
