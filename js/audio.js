@@ -815,7 +815,7 @@ export async function translateUnit(p, unitSrc, dir, index, opts = {}) {
   let rawText;
   try {
     const res = await generate([{ text: src }], {
-      system: P.translate(dir, gl),
+      system: P.translate(dir, gl, (p && p.outline && p.outline.text) || ''),
       model: translateModelName(s.models) || s.models.analyze,
       thinking: 'low', onProvider, signal,
       timeoutKind: 'translate',

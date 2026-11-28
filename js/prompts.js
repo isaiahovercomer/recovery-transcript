@@ -1,4 +1,17 @@
 // 所有給模型的指示集中在這裏，方便日後調整
+// 譯文要貼近對照綱目的用字：綱目語言與譯文語言一致時才附上（en2zh 附中文綱目；zh2en 附英文綱目）
+export const OUTLINE_GUIDE_MAX = 6000;
+export function outlineGuide(dir, outline) {
+  const t = String(outline || '').trim();
+  if (!t) return '';
+  const cjk = (t.match(/[\u3400-\u9fff]/g) || []).length;
+  const latin = (t.match(/[A-Za-z]/g) || []).length;
+  const zhOutline = cjk > latin;
+  if ((dir === 'zh2en') === zhOutline) return '';
+  const body = t.length > OUTLINE_GUIDE_MAX ? t.slice(0, OUTLINE_GUIDE_MAX) + '\n…（以下略）' : t;
+  return `8. 下面是這篇信息的正式綱目（${zhOutline ? '中文' : '英文'}）。講者念到綱目的點、經文出處、專有名詞時，譯文的用字與譯名請跟綱目一致：綱目的句子逐字引用，不要另外改寫成不同的說法；講者念編號（first main point、second sub-point、Roman numeral II…）時，照意思譯成「第一大點」「第二中點」「第三小點」「羅馬數字二」，不要省略也不要改成符號；其餘照原意翻譯，不要把綱目的內容硬加進原文沒說的地方。\n【綱目】\n${body}\n【綱目結束】\n`;
+}
+
 export const P = {
   ocr: `你是水流職事站（Living Stream Ministry）特會與訓練綱目的排版校對員。請把附上的綱要（PDF 或照片，可能有多頁）逐字辨識成結構化資料。
 規則：
@@ -63,7 +76,7 @@ ${ctx}
 請回答 JSON（不要加 markdown）：{"found":true|false,"title":"正式書名（含冊、篇）","where":"篇章或頁碼","text":"已出版的原文（只要對應講者念的那一段，一字不差）","url":"來源網址","confidence":0到1}
 若找不到可信的原文，found 給 false，不要自己編。`,
 
-  translate: (dir, glossary) => `你是主恢復職事文字的譯者。請把下面的${dir === 'zh2en' ? '中文逐字稿翻成英文' : '英文逐字稿翻成中文'}。
+  translate: (dir, glossary, outline = '') => `你是主恢復職事文字的譯者。請把下面的${dir === 'zh2en' ? '中文逐字稿翻成英文' : '英文逐字稿翻成中文'}。
 翻譯原則：
 1. 意義第一；忠於講者的原句與語氣，不摘要、不歸納、不加入原文沒有的意思（除非有聖經或職事書報的根據）。
 2. 採用恢復本與職事的固定譯法：${glossary}
@@ -72,7 +85,7 @@ ${ctx}
 5. 若原文有連續重複的相同經文段落（中間只有空白或殘留的引號），譯文只保留一次，並去掉孤立的引號。
 6. 以「@名字：」開頭的行保留記號，只翻內容。
 7. 段落數與原文一致，用空行分段。
-直接輸出譯文。`,
+${outlineGuide(dir, outline)}直接輸出譯文。`,
 
   analyze: `你是主恢復信息的研讀助手。下面是編號的句子 [1] [2] …。請把「值得標註」的句子分類（不是每句都要標，大約標出 15%～35% 的句子）：
 def＝關鍵發表：定義性的句子（「…就是…」「…乃是…」這類對真理下定義、可以背起來的話）

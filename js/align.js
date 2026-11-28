@@ -1,13 +1,18 @@
-// 第 4 步合併對齊：文字相似度，加上口說綱目編號（一大點／一中點／一小點…）強加分錨點
+// 第 4 步合併對齊（v0.28 重新設計）：
+//   1. 口說綱目編號（一大點／第二個中點／羅馬數字三／subpoint a…）一念到就直接對上，不看文字像不像。
+//   2. 沒念編號時用「模糊比對」：內容詞大致相同就算（同義改寫、翻譯用字不同都可），經節出處（歌二8＝Song 2:8）對得上加分。
+//   3. 順序一定由前往後，但可以跳過沒念到的點；用整體最佳的排法決定，不讓某一點搶走別點的句子。
 import { containment, REF_RE } from './text.js';
 import { ZH_FULL_REF_RE } from './zh-refs.js';
 import { ZH_CAP_TOKEN, parseZhCap } from './zh-cap-num.js';
+import { contentFeatures, EMPTY_FEATURES, featureWeight, fuzzyCoverage, extractAnyRefs, refsOverlap } from './align-fuzzy.js';
 
 /** 口說命中該點的層級＋序號時的基礎加分，足以單獨通過預設門檻 0.7 */
 export const SPOKEN_ANCHOR_SCORE = 0.9;
 
 const SP = String.raw`[\s　]*`;
 const ZH_CAP = ZH_CAP_TOKEN;
+const GE = String.raw`(?:[個个]${SP})?`;
 const ZH_PLAIN = String.raw`(?:[一二三四五六七八九]十[一二三四五六七八九]?|十[一二三四五六七八九]|[一二三四五六七八九十])`;
 const EN_ORD = String.raw`(?:twentieth|nineteenth|eighteenth|seventeenth|sixteenth|fifteenth|fourteenth|thirteenth|twelfth|eleventh|tenth|ninth|eighth|seventh|sixth|fifth|fourth|third|second|first|\d{1,2}(?:st|nd|rd|th))`;
 const EN_CARD = String.raw`(?:twenty[\s-]?one|twenty|nineteen|eighteen|seventeen|sixteen|fifteen|fourteen|thirteen|twelve|eleven|ten|nine|eight|seven|six|five|four|three|two|one)`;
@@ -106,7 +111,7 @@ export function pointOrdinal(pt) {
 
 const RULES = [
   // 大點（level 1）——較具體的寫法放前面
-  { level: 1, re: new RegExp(String.raw`第${SP}(${NUM})${SP}大${SP}點`, 'g') },
+  { level: 1, re: new RegExp(String.raw`第${SP}(${NUM})${SP}${GE}大${SP}點`, 'g') },
   { level: 1, re: new RegExp(String.raw`(${NUM})${SP}大${SP}點`, 'g') },
   { level: 1, re: new RegExp(String.raw`大${SP}點${SP}[之的]?${SP}(${NUM})`, 'g') },
   { level: 1, re: new RegExp(String.raw`羅馬${SP}數字${SP}[之的]?${SP}(${NUM})(?:${SP}大${SP}點)?`, 'g') },
@@ -117,15 +122,19 @@ const RULES = [
   { level: 1, re: new RegExp(String.raw`\broman${SP}(${NUM})\b`, 'gi') },
   { level: 1, re: new RegExp(String.raw`\b(?:the${SP})?(${EN_ORD})${SP}major${SP}points?\b`, 'gi') },
   { level: 1, re: new RegExp(String.raw`\bmajor${SP}points?${SP}(${NUM})\b`, 'gi') },
+  { level: 1, re: new RegExp(String.raw`\b(?:the${SP})?(${EN_ORD})${SP}main${SP}points?\b`, 'gi') },
+  { level: 1, re: new RegExp(String.raw`\bmain${SP}points?${SP}(${NUM})\b`, 'gi') },
+  { level: 1, re: new RegExp(String.raw`第${SP}(${NUM})${SP}個?${SP}主要${SP}點`, 'g') },
 
   // 中點（level 2）
-  { level: 2, re: new RegExp(String.raw`第${SP}(${NUM})${SP}中${SP}點`, 'g') },
+  { level: 2, re: new RegExp(String.raw`第${SP}(${NUM})${SP}${GE}中${SP}點`, 'g') },
   { level: 2, re: new RegExp(String.raw`(${NUM})${SP}中${SP}點`, 'g') },
   { level: 2, re: new RegExp(String.raw`中${SP}點${SP}[之的]?${SP}(${NUM})`, 'g') },
   { letter: true, level: 2, re: new RegExp(String.raw`中${SP}點${SP}[之的]?${SP}([A-Z])`, 'g') },
   { letter: true, level: 2, re: new RegExp(String.raw`第${SP}([A-Z])${SP}中${SP}點`, 'g') },
   { letter: true, level: 2, re: new RegExp(String.raw`([A-Z])${SP}中${SP}點`, 'g') },
   { letter: true, level: 2, re: new RegExp(String.raw`大寫${SP}[的]?${SP}([A-Za-z])`, 'g') },
+  { letter: true, level: 2, re: new RegExp(String.raw`大寫${SP}字母${SP}[的]?${SP}([A-Za-z])`, 'g') },
   { letter: true, level: 2, re: new RegExp(String.raw`大${SP}([A-Z])(?![A-Za-z])`, 'g') },
   { letter: true, level: 2, re: new RegExp(String.raw`\bsub-?points?${SP}([A-Z])\b`, 'gi') },
   { letter: true, level: 2, re: new RegExp(String.raw`\bcapitals?${SP}([A-Z])\b`, 'gi') },
@@ -136,7 +145,7 @@ const RULES = [
   // 第四層「小點 a」須先於「小點一／1」，以免把 i／v／x 當成羅馬數字小點
 
   // 小點（level 3）——數字，不含單純字母
-  { level: 3, re: new RegExp(String.raw`第${SP}(${NUM})${SP}小${SP}點`, 'g') },
+  { level: 3, re: new RegExp(String.raw`第${SP}(${NUM})${SP}${GE}小${SP}點`, 'g') },
   { level: 3, re: new RegExp(String.raw`(${NUM})${SP}小${SP}點`, 'g') },
   { level: 3, re: new RegExp(String.raw`小${SP}點${SP}[之的]?${SP}(${NUM})`, 'g') },
   { level: 3, re: new RegExp(String.raw`阿拉伯${SP}數字${SP}[之的]?${SP}(${NUM})`, 'g') },
@@ -147,6 +156,7 @@ const RULES = [
 
   // 第四層（level 4）小寫字母
   { letter: true, level: 4, re: new RegExp(String.raw`小寫${SP}[的]?${SP}([a-z])`, 'gi') },
+  { letter: true, level: 4, re: new RegExp(String.raw`小寫${SP}字母${SP}[的]?${SP}([a-z])`, 'gi') },
   { letter: true, level: 4, re: new RegExp(String.raw`小${SP}點${SP}[之的]?${SP}([a-z])`, 'gi') },
   { letter: true, level: 4, re: new RegExp(String.raw`第${SP}([a-z])${SP}點`, 'gi') },
   { letter: true, level: 4, re: new RegExp(String.raw`小${SP}([a-z])(?![a-zA-Z點])`, 'gi') },
@@ -225,71 +235,199 @@ function findSpokenHit(pt, units, from, fence) {
 /** 讓綱要點方便比對：拿掉出處、編號後的標點 */
 export const pointCore = t => String(t || '').replace(ZH_FULL_REF_RE, '').replace(REF_RE, '').replace(/[─—]+\s*$/, '').replace(/[─—]+(?=[。：:.])/, '');
 
-export function scoreAt(pt, units, u, fence = units.length) {
-  const core = pointCore(pt && pt.text);
-  let w = '';
-  const need = core.length * 1.4 + 4;
-  for (let k = u; k < units.length && k < fence && k < u + 6; k++) {
-    if (units[k] && units[k].block) break;
-    const piece = (units[k] && units[k].t) || '';
-    if (w.length < need) w += piece;
-    else break;
+/* ---------- 較寬鬆的口說編號：只說「第二點」「重點二」「the second point」 ---------- */
+const LOOSE_RULES = [
+  new RegExp(String.raw`第${SP}(${NUM})${SP}[個个]?${SP}(?:重點|要點|點)(?![鐘半數])`, 'g'),
+  new RegExp(String.raw`[重要]點${SP}[之的]?${SP}(${NUM})(?![個个章節篇卷])`, 'g'),
+  new RegExp(String.raw`\b(${EN_ORD})${SP}point\b`, 'gi'),
+];
+
+/** 沒說明是大點、中點或小點，只說「第N點」：回傳序號陣列，由對齊時依上下文決定歸給哪一點 */
+export function parseLooseAnchors(text) {
+  const src = normalizeSpoken(text);
+  if (!src) return [];
+  const strong = parseSpokenAnchors(src);
+  const out = [];
+  for (const re of LOOSE_RULES) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(src))) {
+      const n = parseSpokenNumber(m[1]);
+      if (!(n >= 1)) continue;
+      const a = m.index, b = m.index + m[0].length;
+      if (strong.some(h => h.start < b && a < h.end)) continue;
+      if (TRAIL_SCRIPTURE.test(src.slice(b))) continue;
+      if (!out.includes(n)) out.push(n);
+    }
   }
-  let sc = containment(core, w);
-  // 口說編號只看本句，避免前一句因視窗加分而搶走真正唸編號的那一句
-  const bonus = spokenBonus(pt, (units[u] && units[u].t) || '');
-  if (bonus) {
-    if (sc >= 0.15) sc = Math.min(1, Math.max(sc + 0.25, 0.98));
-    else sc = Math.max(sc, bonus);
+  return out;
+}
+
+/* ---------- 模糊比對與整體對齊 ---------- */
+/** 模糊分數的門檻 ＝ 使用者門檻 × 這個比例（預設 70% → 42%）；調低門檻就更寬鬆 */
+export const FUZZY_RATIO = 0.6;
+/** 只說「第N點」（沒有文字佐證）時的分數 */
+export const LOOSE_ONLY_SCORE = 0.5;
+const LEGACY_BAR = 0.7;
+
+const _unitCtx = new WeakMap();
+function unitContext(units) {
+  const n = units.length;
+  const sig = n ? `${n}|${(units[0] && units[0].t) || ''}|${(units[n - 1] && units[n - 1].t) || ''}` : '0';
+  const hit = _unitCtx.get(units);
+  if (hit && hit.sig === sig) return hit;
+  const feats = new Array(n), anchors = new Array(n), loose = new Array(n), refs = new Array(n);
+  const df = new Map(), index = new Map();
+  for (let i = 0; i < n; i++) {
+    const u = units[i];
+    if (!u || u.block) { feats[i] = EMPTY_FEATURES; anchors[i] = []; loose[i] = []; refs[i] = []; continue; }
+    const t = u.t || '';
+    feats[i] = contentFeatures(t);
+    anchors[i] = parseSpokenAnchors(t);
+    loose[i] = parseLooseAnchors(t);
+    refs[i] = extractAnyRefs(t);
+    for (const g of feats[i].bi) {
+      df.set(g, (df.get(g) || 0) + 1);
+      const arr = index.get(g); if (arr) arr.push(i); else index.set(g, [i]);
+    }
+    for (const c of feats[i].uni) df.set(c, (df.get(c) || 0) + 1);
+  }
+  const ctx = { units, n, sig, feats, anchors, loose, refs, df, index, weightOf: (g, isUni) => featureWeight(df.get(g) || 0, n, isUni) };
+  _unitCtx.set(units, ctx);
+  return ctx;
+}
+
+function pointInfo(pt) {
+  const core = pointCore(pt && pt.text);
+  return { pt, core, feats: contentFeatures(core), refs: extractAnyRefs((pt && pt.text) || ''), key: pointOrdinal(pt) };
+}
+
+function scoreCtx(uc, pi, u, fence = uc.n, uncapped = false) {
+  const units = uc.units;
+  const need = pi.core.length * 1.4 + 4;
+  const win = [];
+  let len = 0, w = '';
+  for (let k = u; k < uc.n && k < fence && k < u + 6; k++) {
+    if (units[k] && units[k].block) break;
+    if (win.length && len >= need) break;
+    const piece = (units[k] && units[k].t) || '';
+    win.push(k); len += piece.length; w += piece;
+  }
+  if (!win.length) return 0;
+  const cov = fuzzyCoverage(pi.feats, win.map(k => uc.feats[k]), uc.weightOf);
+  let text = uncapped ? cov.raw : cov.score;
+  if (text > 0 && !cov.firstHit) text *= 0.85;   // 起頭這一句完全沒碰到，真正的起點多半在後面
+  let exact = containment(pi.core, w);
+  if (!cov.firstHit) exact *= 0.85;
+  let sc = Math.max(text, exact >= LEGACY_BAR ? exact : 0);
+  // 經節出處對得上（只看起頭兩句，免得吃到下一點的經節）
+  if (pi.refs.length && win.slice(0, 2).some(k => refsOverlap(pi.refs, uc.refs[k]))) {
+    sc = text >= 0.12 ? Math.max(sc, Math.min(0.95, 0.6 + text * 0.6)) : Math.max(sc, 0.5);
+  }
+  const key = pi.key;
+  if (key && uc.anchors[u].some(a => a.level === key.level && a.n === key.n)) {
+    // 口說編號只看本句，避免前一句因視窗加分而搶走真正唸編號的那一句
+    sc = sc >= 0.15 ? Math.min(1, Math.max(sc + 0.25, 0.98)) : Math.max(sc, SPOKEN_ANCHOR_SCORE);
+  } else if (key && uc.loose[u].includes(key.n)) {
+    sc = Math.max(sc, text >= 0.15 ? Math.min(0.95, 0.65 + text * 0.5) : LOOSE_ONLY_SCORE);
   }
   return sc;
 }
 
+export function scoreAt(pt, units, u, fence = units.length) {
+  return scoreCtx(unitContext(units), pointInfo(pt), u, fence);
+}
+
+/** 這一點可能從哪些句子開始：內容詞、口說編號、經節出處有任何一項碰到的句子，及其前面幾句 */
+function candidateStarts(uc, pi) {
+  const n = uc.n;
+  const mark = new Uint8Array(n);
+  for (const g of pi.feats.bi) { const arr = uc.index.get(g); if (arr) for (const i of arr) mark[i] = 1; }
+  const key = pi.key;
+  for (let i = 0; i < n; i++) {
+    if (mark[i]) continue;
+    if (key && (uc.anchors[i].some(a => a.level === key.level && a.n === key.n) || uc.loose[i].includes(key.n))) mark[i] = 1;
+    else if (pi.refs.length && refsOverlap(pi.refs, uc.refs[i])) mark[i] = 1;
+  }
+  const starts = [];
+  let next = -1;           // 往後（含自己）最近的標記
+  const nearest = new Array(n);
+  for (let i = n - 1; i >= 0; i--) { if (mark[i]) next = i; nearest[i] = next; }
+  for (let i = 0; i < n; i++) if (nearest[i] >= 0 && nearest[i] - i <= 5) starts.push(i);
+  return starts;
+}
+
+/**
+ * 對齊：每個綱要點找「從哪一句開始」。
+ * 先算每點的候選句與分數，再用動態規劃找整體最佳、由前往後的排法（可跳過沒念到的點）。
+ */
 export function align(points, units, { threshold = 0.7, overrides = {} } = {}) {
-  const res = []; let ptr = 0;
-  points.forEach((pt, j) => {
+  const uc = unitContext(units);
+  const thr = Math.max(0.2, threshold * FUZZY_RATIO);
+  const P = points.length, N = units.length;
+  const nodes = [];
+  // Fenwick：依句子序號求「前面所有已選點」的最大累計值
+  const tree = new Array(N + 2).fill(null);
+  const update = (u, ni) => { for (let i = u + 1; i <= N; i += i & -i) { if (!tree[i] || nodes[ni].best > nodes[tree[i]].best) tree[i] = ni; } };
+  const query = u => { let m = null; for (let i = u + 1; i > 0; i -= i & -i) { if (tree[i] != null && (m == null || nodes[tree[i]].best > nodes[m].best)) m = tree[i]; } return m; };
+  for (let j = 0; j < P; j++) {
+    const pi = pointInfo(points[j]);
+    const cand = [];
     if (overrides[j] != null) {
       const u = overrides[j];
-      res.push({ j, unit: u, score: u >= 0 ? scoreAt(pt, units, u) : 0, manual: true });
-      if (u >= 0) ptr = u + 1;
-      return;
-    }
-    const fence = Math.min(units.length, ptr + 600, spokenFence(points, j, units, ptr));
-    let best = -1, bestScore = 0;
-    const spokenAt = findSpokenHit(pt, units, ptr, fence);
-    const start = spokenAt >= 0 ? spokenAt : ptr;
-    if (spokenAt >= 0) {
-      best = spokenAt;
-      bestScore = scoreAt(pt, units, spokenAt, fence);
-      for (let v = spokenAt + 1; v < Math.min(fence, spokenAt + 6); v++) {
-        if (units[v] && units[v].block) break;
-        const s2 = scoreAt(pt, units, v, fence);
-        if (s2 >= bestScore - 0.03) { best = v; bestScore = Math.max(bestScore, s2); } else break;
-      }
-    } else {
-      const limit = fence;
-      for (let u = start; u < limit; u++) {
+      if (u >= 0 && u < N) cand.push({ j, u, s: scoreCtx(uc, pi, u), v: 100, manual: true });
+    } else if (pi.feats.bi.size || pi.key || pi.refs.length) {
+      for (const u of candidateStarts(uc, pi)) {
         if (units[u] && units[u].block) continue;
-        const sc = scoreAt(pt, units, u, fence);
-        if (sc >= threshold) {
-          best = u; bestScore = sc;
-          for (let v = u + 1; v < Math.min(limit, u + 6); v++) {
-            if (units[v] && units[v].block) break;
-            const s2 = scoreAt(pt, units, v, fence);
-            if (s2 >= bestScore - 0.03) { best = v; bestScore = Math.max(bestScore, s2); } else break;
-          }
-          break;
-        }
+        const s = scoreCtx(uc, pi, u);
+        if (s >= thr) cand.push({ j, u, s, v: s * s });
       }
     }
-    res.push({ j, unit: best, score: bestScore });
-    if (best >= 0) ptr = best + 1;
-  });
+    const made = [];
+    for (const c of cand) {
+      const q = c.u > 0 ? query(c.u - 1) : null;
+      c.best = c.v + (q == null ? 0 : nodes[q].best);
+      c.prev = q;
+      nodes.push(c); made.push(nodes.length - 1);
+    }
+    for (const ni of made) update(nodes[ni].u, ni);
+  }
+  const res = points.map((_, j) => ({ j, unit: -1, score: 0 }));
+  let cur = N ? query(N - 1) : null;
+  while (cur != null) {
+    const c = nodes[cur];
+    res[c.j] = { j: c.j, unit: c.u, score: c.s, ...(c.manual ? { manual: true } : {}) };
+    cur = c.prev;
+  }
+  points.forEach((_, j) => { if (overrides[j] != null && overrides[j] < 0) res[j] = { j, unit: overrides[j], score: 0, manual: true }; });
+  fillGaps(uc, points, res, overrides, thr);
   return res;
+}
+
+/** 補位：夾在前後兩個已對上的點之間、還沒對上的點，證據門檻放寬一些（範圍很小，順序也已確定） */
+const GAP_MAX_UNITS = 8;
+function fillGaps(uc, points, res, overrides, thr) {
+  const gapThr = Math.max(0.27, thr * 0.65);
+  for (let j = 0; j < points.length; j++) {
+    if (res[j].unit >= 0 || overrides[j] != null) continue;
+    let lo = -1, hi = -1;   // 前後都要有已對上的點，空隙才夠小、順序才有把握
+    for (let k = j - 1; k >= 0; k--) if (res[k].unit >= 0) { lo = res[k].unit + 1; break; }
+    for (let k = j + 1; k < points.length; k++) if (res[k].unit >= 0) { hi = res[k].unit - 1; break; }
+    if (lo < 0 || hi < 0 || hi < lo || hi - lo + 1 > GAP_MAX_UNITS) continue;
+    const pi = pointInfo(points[j]);
+    let best = -1, bs = 0;
+    for (let u = lo; u <= hi; u++) {
+      if (uc.units[u] && uc.units[u].block) continue;
+      const s = scoreCtx(uc, pi, u, hi + 1, true);
+      if (s > bs) { bs = s; best = u; }
+    }
+    if (best >= 0 && bs >= gapThr) res[j] = { j, unit: best, score: bs };
+  }
 }
 
 /** 給「手動指定」用：找分數最高的幾句 */
 export function candidates(point, units, n = 8) {
-  return units.map((u, i) => ({ i, t: u.t, score: u.block ? 0 : scoreAt(point, units, i) }))
+  const uc = unitContext(units), pi = pointInfo(point);
+  return units.map((u, i) => ({ i, t: u.t, score: u.block ? 0 : scoreCtx(uc, pi, i) }))
     .sort((a, b) => b.score - a.score).slice(0, n);
 }
