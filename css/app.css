@@ -159,7 +159,7 @@ details.card[open] > summary { margin-bottom: 10px; }
 .colhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 15px; flex-wrap: wrap; }
 .editor { width: 100%; min-height: 420px; flex: 1; font: 15px/1.75 var(--serif-zh); color: var(--fg); background: #fff; border: 1px solid var(--edge); border-radius: 12px; padding: 12px 14px; resize: vertical; }
 .editor.tall { min-height: 360px; margin-top: 10px; }
-.editor.short { min-height: 90px; margin-top: 8px; font-size: 14px; }
+.editor.short { min-height: 90px; margin-top: 8px; font-size: 14px; flex: none; resize: none; overflow: hidden; field-sizing: content; }
 
 /* 處理流程 */
 .steps { list-style: none; margin: 12px 0 0; padding: 0; counter-reset: st; }
@@ -187,7 +187,7 @@ details.card[open] > summary { margin-bottom: 10px; }
 .prog.fail { height: auto; }
 
 .diff { white-space: pre-wrap; font: 15px/1.8 var(--serif-zh); background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-top: 10px; max-height: 70vh; overflow: auto; }
-.diff.small { font-size: 14px; max-height: 200px; }
+.diff.small { font-size: 14px; max-height: none; overflow: visible; }
 del { color: var(--danger); background: rgba(176, 58, 46, .08); text-decoration-thickness: 1px; }
 ins { color: var(--ok); background: rgba(43, 122, 68, .1); text-decoration: none; }
 .corr { margin-top: 12px; font-size: 14px; }
@@ -196,7 +196,7 @@ ins { color: var(--ok); background: rgba(43, 122, 68, .1); text-decoration: none
 .corr li { padding: 4px 0; border-bottom: 1px dashed var(--line); }
 .corr li.verse { background: rgba(139, 30, 30, .04); }
 .spk { display: flex; flex-wrap: wrap; margin-top: 6px; }
-.qlist { display: flex; flex-direction: column; gap: 12px; max-height: 62vh; overflow: auto; }
+.qlist { display: flex; flex-direction: column; gap: 12px; }
 .qcard { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 14px; background: #fff; }
 .qcard.accepted { border-color: rgba(43, 122, 68, .45); }
 .qcard .row { flex-wrap: wrap; justify-content: flex-start; margin-top: 6px; }
@@ -289,6 +289,11 @@ textarea.doc-edit { display: block; width: 100%; box-sizing: border-box; min-hei
 .modal.alert { border-top: 6px solid var(--danger); }
 .modal h3 { flex: 0 0 auto; font: 700 19px var(--serif-zh); margin: 0 0 10px; }
 .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+/* 視窗內只保留 .modal-body 一個卷軸：清單、對照、文字框都隨內容長高 */
+.modal-body .qlist, .modal-body .diff, .modal-body .diff.small, .modal-body .qcand-text { max-height: none; overflow: visible; }
+.qhelp { margin: 0 0 12px; }
+.qhelp > summary { cursor: pointer; font-size: 14px; color: var(--fg2); }
+.qhelp > .hint { margin: 8px 0 0; }
 .modal-btns { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
 .inst { text-align: center; } .inst img { border-radius: 16px; }
 .isteps { text-align: left; background: var(--bg2); border-radius: 12px; padding: 10px 14px 10px 32px; line-height: 1.9; }
@@ -1037,7 +1042,7 @@ button.file-x:hover, button.file-x:focus-visible { background: var(--danger, #b4
 .qcand.on { border-color: rgba(43, 122, 68, .55); background: #EEF6F0; }
 .qcand-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13.5px; }
 .qcand-ref { margin-top: 2px; overflow-wrap: anywhere; }
-.qcand-text { margin-top: 6px; max-height: 10.5em; overflow: auto; white-space: pre-wrap; line-height: 1.6; font-size: 14.5px; overflow-wrap: anywhere; }
+.qcand-text { margin-top: 6px; white-space: pre-wrap; line-height: 1.6; font-size: 14.5px; overflow-wrap: anywhere; }
 .qcand .row { align-items: center; gap: 12px; }
 .qcand .row .btn { min-height: 44px; }
 .qcand .row a { padding: 10px 4px; }

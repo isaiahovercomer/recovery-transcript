@@ -180,6 +180,23 @@ export function liveStatus(container, text = '', { hint = '', delay = 0 } = {}) 
   };
 }
 
+/** 文字框隨內容長高，不在框內出現卷軸（由外層容器捲動）。 */
+export function autosizeTextarea(ta) {
+  if (!ta) return;
+  const grow = () => {
+    if (!ta.isConnected) return;
+    ta.style.height = 'auto';
+    ta.style.height = ta.scrollHeight + 'px';
+  };
+  ta.addEventListener('input', grow);
+  const start = () => { if (!ta.isConnected) return false; grow(); return true; };
+  if (start()) requestAnimationFrame(grow);
+  else if (typeof MutationObserver !== 'undefined') {
+    const mo = new MutationObserver(() => { if (start()) mo.disconnect(); });
+    mo.observe(document.documentElement, { childList: true, subtree: true });
+  }
+}
+
 // opts.cls：加在外框與視窗上的 class（例如 'alert' 會比一般視窗更前面、上緣有醒目色條）
 export function modal(title, body, buttons = [['關閉', null]], opts = {}) {
   return new Promise(res => {

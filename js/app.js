@@ -1,5 +1,5 @@
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
-import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, progressDock, fmtElapsed, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn, textFieldTools, setNetBanner } from './ui.js';
+import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, progressDock, fmtElapsed, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn, textFieldTools, setNetBanner, autosizeTextarea } from './ui.js';
 import { settings, projects, blobs, onProjectSave, syncQueue } from './store.js';
 import { generateJSON, uploadFile, buildBody, parseJSONLoose, currentTextProvider } from './gemini.js';
 import { submitJob, getJob, retryJob, deleteJob, jobText } from './jobs.js';
@@ -1993,14 +1993,22 @@ function tabAudio(body, mode = 'audio') {
     };
     bulk.append(h('button.btn.primary', { type: 'button', onclick: bulkStart }, `🔎 一鍵查全部（${qs.length} 處）`),
       h('span.muted', null, '　逐一到各網站找原文（中文或英文依每一處講的語言決定），查完列出對照清單讓你一次選擇。'));
-    await modal(`書報引用核對（${qs.length} 處）`, h('div', null, bulk,
-      h('p.hint', null, `按「查各網站原文」，後端會到屬靈書報、職事書報真理檢索（中文，簡體會自動轉成繁體並套用職事用字）與 ministrybooks.org、bibleread.online（英文）找相符的原文，列成候選，按「採用這段」就把繁體原文放進逐字稿。也可以用 AI 上網查（目前用 ${quoteEngine() === 'claude' ? 'Claude，只搜指定網站；Claude 額度不足時會自動改用 Gemini 的 Google 搜尋並跳出提醒，那時不再限於指定網站' : 'Gemini 的 Google 搜尋，無法限定網站'}）。找到後請對照，按「採用」才會放進逐字稿（書名用《》、內文『』斜體）。找不到時可以自己貼上原文。`), wrap));
+    const engineHint = quoteEngine() === 'claude'
+      ? 'Claude，只搜指定網站；Claude 額度不足時會自動改用 Gemini 的 Google 搜尋並跳出提醒，那時不再限於指定網站'
+      : 'Gemini 的 Google 搜尋，無法限定網站';
+    await modal(`書報引用核對（${qs.length} 處）`, h('div.qdlg', null, bulk,
+      h('p.hint', null, '找到後請對照，按「採用」才會放進逐字稿；找不到可自己貼原文。'),
+      h('details.qhelp', null,
+        h('summary', null, '查詢方式說明'),
+        h('p.hint', null, `按「查各網站原文」，後端會到屬靈書報、職事書報真理檢索（中文，簡體會自動轉成繁體並套用職事用字）與 ministrybooks.org、bibleread.online（英文）找相符的原文，列成候選，按「採用這段」就把繁體原文放進逐字稿。也可以用 AI 上網查（目前用 ${engineHint}）。書名用《》、內文『』斜體。`)),
+      wrap));
     rebuildQuoteStage(p); await save(); renderStages();
   }
   function quoteCard(q, k, redraw) {
     const r = q.result || {};
     const statusHost = h('div.qstat');
-    const own = h('textarea.editor.short', { value: q.useText || r.text || '', placeholder: '已出版原文（可自行貼上或修改）' });
+    const own = h('textarea.editor.short', { value: q.useText || r.text || '', placeholder: '已出版原文（可自行貼上或修改）', rows: 3 });
+    autosizeTextarea(own);
     const qtext = `${q.title || ''} ${q.spoken || ''}`.trim().slice(0, 40);
     const lr = qtext
       ? `https://logos-rhema.com/index/ss?sel=6&type=99&single=1&scopes=all&keywords=${encodeURIComponent(qtext)}`
