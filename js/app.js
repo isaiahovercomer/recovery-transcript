@@ -41,7 +41,7 @@ import { exportBasename, withExt, extractMessageNo } from './filenames.js';
 import { finiteDuration } from './rec-file.js';
 import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint, waitForNetwork, isTransientNetError, cancelledError } from './net-resume.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink, api } from './auth.js';
-import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject } from './collab.js';
+import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject, projectCloudBar, maybePromptCloudSync } from './collab.js';
 
 import { VERSION } from './version.js';
 import { friendlyErrorMessage } from './friendly-error.js';
@@ -53,6 +53,7 @@ import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwit
   matchPointInPreviewItems } from './flow-ui.js';
 import { planOutlineDistribution, applyOutlinePlan, summarizeApplyResult, restoreMissingOwnerMeetings, messageLabel } from './outline-split.js';
 import { configureWorkSync, scheduleWorkPush, flushWorkPushes, syncWorkOnOpen, pushProjectWork } from './collab-work.js';
+import { markAudioSynced, markPhotoSynced } from './cloud-sync.js';
 import { hasDownstreamWork, PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK, largeAudioRisk, largeAudioWarning, LARGE_AUDIO_TITLE, LARGE_AUDIO_OK } from './prepare-guard.js';
 export { VERSION };
 const main = () => document.getElementById('main');
@@ -375,7 +376,8 @@ async function viewProject(tab) {
           { label: '改名', onclick: renameProject },
           { label: '刪除', danger: true, onclick: () => deleteProject(current) },
         ])),
-      h('div.pmeta', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}`)),
+      h('div.pmeta', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}`),
+      !p.sample ? projectCloudBar(p) : null),
     p.sample ? h('div.notice', null, '這是範例（內容為示範用），每一步的結果與匯出都可以點開來看。範例的錄音只有文字、沒有聲音；要處理自己的錄音，請回首頁建立新的一場。範例不會列在「我的聚會」，隨時可以從首頁的「先看範例」再打開。') : null,
     h('ol.stepbar', null, steps.map(([id, t], n) => {
       const unlocked = p.sample || stepUnlocked(p, id);
@@ -390,6 +392,9 @@ async function viewProject(tab) {
   const body = el.querySelector('.tabbody');
   await ({ audio: b => tabAudio(b, 'audio'), transcript: b => tabAudio(b, 'transcript'), outline: tabOutline, merge: tabMerge, analyze: tabAnalyze, minutes: tabMinutes }[tab])(body);
   if (!p.sample && (tab === 'merge' || tab === 'analyze' || tab === 'minutes')) body.append(attachNote(p));
+  if (!p.sample && p.collab && p.serverId) {
+    setTimeout(() => { maybePromptCloudSync(p).catch(e => console.warn('同步提醒失敗', e)); }, 0);
+  }
 }
 
 
@@ -540,7 +545,7 @@ function photoCard(p) {
       catch (e) { toast(e.message, 'err'); continue; }
       if (shared) { // 分享縮小後的版本（約 300KB），不傳幾 MB 的原圖
         const b = await blobs.get(ent.key);
-        uploadMeetingFile(p.serverId, b ? new File([b], ent.name + '.jpg', { type: 'image/jpeg' }) : f, 'photo').catch(e => toast('分享照片失敗：' + e.message, 'err'));
+        uploadMeetingFile(p.serverId, b ? new File([b], ent.name + '.jpg', { type: 'image/jpeg' }) : f, 'photo').then(out => { if (out && ent) { markPhotoSynced(ent, out); save(); } }).catch(e => toast('分享照片失敗：' + e.message, 'err'));
       }
     }
     status.textContent = '';
@@ -1051,7 +1056,7 @@ function tabAudio(body, mode = 'audio') {
         // 傳壓縮後的版本（小很多，省流量）；沒有壓縮版才傳原檔
         const pb = p.audio.procKey ? await blobs.get(p.audio.procKey) : null;
         const shareFile = pb ? new File([pb], file.name.replace(/\.[^.]+$/, '') + '（壓縮）.ogg', { type: 'audio/ogg' }) : file;
-        uploadMeetingFile(p.serverId, shareFile, 'audio', null, p.audio.duration || file._duration || 0).then(() => toast('錄音已分享給一起配搭的人')).catch(e => toast('分享錄音失敗：' + e.message, 'err'));
+        uploadMeetingFile(p.serverId, shareFile, 'audio', null, p.audio.duration || file._duration || 0).then(out => { if (out) markAudioSynced(p, out); save(); toast('錄音已分享給一起配搭的人'); }).catch(e => toast('分享錄音失敗：' + e.message, 'err'));
       }
       const n = p.audio.chunks.length;
       pr.done(`音檔處理完成，已切成 ${n} 段`);
@@ -2415,11 +2420,11 @@ const HELP = `
 <p>Gemini 的 Google 搜尋無法限定網站；管理者設定了 Claude 金鑰時，會改用 Claude 只在你指定的網站（lsmchinese.org、bibleread.online、bibletool.online…）搜尋並讀取整頁，逐字抄出原文。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
 <h3>資料與隱私</h3>
 <ul>
-<li>建立聚會時可以選「只給自己參看」「公開協作（需登入）」或「公開發佈為網頁（免登入可閱覽）」。只給自己參看的聚會與草稿不會出現在公開列表。</li>
+<li>建立聚會時可以選「只給自己參看」「公開協作（需登入）」或「公開發佈為網頁（免登入可閱覽）」。只給自己參看的聚會與草稿不會出現在公開列表。已建立的私密聚會，可在場次開頭勾選「公開協作」；確認後會把這台裝置上的錄音、照片、綱要與逐字稿同步到雲端，已核准的使用者就可以一起編輯。也可以再改回只給自己參看，雲端資料不會自動刪除。</li>
 <li>匯出區的「發佈為網頁」會把目前這份稿發佈成獨立閱讀頁，連結可分享。同一場可以再發佈更新，也可以隨時下架。</li>
 <li>上方「公開信息與記錄」不必登入，可依類別與關鍵字閱讀已發佈的聚會信息逐字稿與會議記錄。</li>
 <li>錄音旁可貼 YouTube、PDF、文字檔或網頁網址。YouTube 會先取公開字幕（繁體優先），沒有字幕時才用 Gemini 整理。PDF 會先擷取文字，掃描頁再做 OCR。一份檔案若有多篇信息，會先列出確認清單再依篇數分配或新開聚會（已有綱要的場次會略過）。</li>
-<li>公開協作開啟後，名稱、備註、共同筆記、綱要、逐字稿（含合併與標註結果）、錄音與照片會同步到後端。已登入且已核准的使用者打開時，會載入伺服器上較新的綱要與逐字稿，並自動把伺服器上的錄音與照片載入這台裝置；你在這台裝置尚未同步的修改不會被覆蓋。免登入訪客看不到錄音。要公開閱讀需再按「發佈為網頁」。</li>
+<li>公開協作開啟後，名稱、備註、共同筆記、綱要、逐字稿（含合併與標註結果）、錄音與照片會同步到後端。場次開頭與「誰可以看見」都有「同步到雲端」按鈕，可把這台裝置尚未上傳的內容立即推上雲端，並拉下伺服器較新的稿；兩邊都有未同步修改時，會先保留本機，再讓你選「用本機覆蓋雲端」或「用雲端取代本機」。打開時若這台裝置還有尚未同步的檔案或稿件，會詢問要不要現在同步。已登入且已核准的使用者打開時，會載入伺服器上較新的綱要與逐字稿，並自動把伺服器上的錄音與照片載入這台裝置；你在這台裝置尚未同步的修改不會被覆蓋。免登入訪客看不到錄音。要公開閱讀需再按「發佈為網頁」。</li>
 <li>送到 AI 的音訊與文字只交給 Google Gemini 處理（選用 Groq 時，逐字辨識的音訊送到 Groq；選用 Claude 時，書報搜尋送到 Anthropic）。</li>
 <li>換手機或清除瀏覽器資料會讓專案消失，重要的稿件請匯出 Word 保存。</li>
 <li>職事書報的內容版權屬於水流職事站與台灣福音書房，產生的稿件請作為個人或召會內部使用。</li>
