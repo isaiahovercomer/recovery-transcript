@@ -5,7 +5,7 @@ import { extractRefs, linesForOutlineRefs } from './zh-refs.js';
 import { settings } from './store.js';
 import { generateJSON, currentTextProvider } from './gemini.js';
 import { P } from './prompts.js';
-import { overridesForMerge } from './merge-source.js';
+import { overridesForMerge, reflowMergedBlocks } from './merge-source.js';
 import { align, candidates, pointCore } from './align.js';
 export { align, candidates, pointCore };
 export { transcriptUnits, quoteBalance, coalesceQuotedUnits, snapAlignmentStarts, compareTranscriptCoverage } from './merge-bounds.js';
@@ -64,7 +64,7 @@ export async function buildMerged(p, transcriptText, { alignment } = {}) {
     pushUnits(out, groups.get(pj) || [], b.level, tags);
   }
   if (!introDone) pushUnits(out, groups.get(-1) || [], 0, tags);
-  return { blocks: out, alignment: alSnapped, points, units };
+  return { blocks: reflowMergedBlocks(out), alignment: alSnapped, points, units };
 }
 
 function pushUnits(out, list, level, tags) {
@@ -86,7 +86,7 @@ function pushUnits(out, list, level, tags) {
 export function transcriptBlocks(text, p) {
   const tags = (p && p.analysis && p.analysis.tags) || {};
   const out = []; pushUnits(out, transcriptUnits(text), 0, tags);
-  return out;
+  return reflowMergedBlocks(out);
 }
 
 /* ---------- 重點標註（模型只回傳句號與類別） ---------- */

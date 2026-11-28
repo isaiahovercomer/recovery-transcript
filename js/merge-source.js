@@ -1,5 +1,5 @@
 // 第 4 步合併要讀「原稿」還是「翻譯稿」：判斷、預設、記住該場聚會的選擇
-import { textLang, splitSentences } from './text.js';
+import { textLang } from './text.js';
 
 /** 稱主、稱神一律用「你」，不用「祢」「禰」。譯文輸出與帶入合併時都套用。 */
 export function plainSecondPersonYou(text) {
@@ -21,13 +21,11 @@ export function sanitizeTranslationYou(p) {
 
 
 const ATOMIC_PARA = /^(~ |> |## |@)/;
-function isSingleSentencePara(p) {
-  const t = String(p || '').trim();
-  if (!t || ATOMIC_PARA.test(t)) return false;
-  const parts = splitSentences(t);
-  if (parts.length > 1) return false;
-  if (t.length >= 180) return false;
-  return /[。！？!?；.]$/.test(t);
+/** 同一段內的單一換行接成連續文字；中文直接接，西文補空格。 */
+export function joinSingleNewlines(s) {
+  return String(s || '').replace(/\r\n?/g, '\n').replace(/([^\n])\n(?!\n)/g, (m, ch) => (
+    /[A-Za-z0-9]$/.test(ch) ? ch + ' ' : ch
+  )).replace(/[ \t]+/g, ' ').trim();
 }
 function joinSentPieces(a, b) {
   if (!a) return b;
@@ -38,13 +36,20 @@ function joinSentPieces(a, b) {
   }
   return a + b;
 }
+function isAtomicPara(p) {
+  return ATOMIC_PARA.test(String(p || '').trim());
+}
 
 /**
- * 譯文若被模型逐句空行切開，依長度把同一段意思接回段落。
- * 經文／書報／小標／發言行不合併。不改用字。
+ * 譯文若被模型用空行逐句（或兩三句一組）切開，依字數接回段落。
+ * 不要求「只能有一個句號」：真實譯文一行常已含兩三個句號，約 20～40 字。
+ * 同一段內的單一換行一律先接起來。經文／書報／小標／發言行不合併。不改用字。
  */
-export function reflowOverSplitParas(text, { target = 280, maxSent = 8 } = {}) {
-  const paras = String(text || '').split(/\n\s*\n/).map(s => s.trim()).filter(Boolean);
+export const REFLOW_TARGET = 280;
+/** 已超過此字數的段落視為完整段，不再與下一段對接；短於此的才是被空行切開的片段。 */
+export const REFLOW_FRAGMENT = 100;
+export function reflowOverSplitParas(text, { target = REFLOW_TARGET, fragment = REFLOW_FRAGMENT } = {}) {
+  const paras = String(text || '').split(/\n\s*\n/).map(joinSingleNewlines).filter(Boolean);
   const out = [];
   let buf = [];
   let bufLen = 0;
@@ -54,13 +59,19 @@ export function reflowOverSplitParas(text, { target = 280, maxSent = 8 } = {}) {
     buf = [];
     bufLen = 0;
   };
+  const isFragment = p => p.length < fragment;
   for (const para of paras) {
-    if (ATOMIC_PARA.test(para) || !isSingleSentencePara(para)) {
+    if (isAtomicPara(para)) {
       flush();
       out.push(para);
       continue;
     }
-    if (buf.length && (buf.length >= maxSent || bufLen + para.length > target)) flush();
+    if (!isFragment(para)) {
+      flush();
+      out.push(para);
+      continue;
+    }
+    if (buf.length && bufLen + para.length > target) flush();
     buf.push(para);
     bufLen += para.length;
   }
@@ -68,9 +79,49 @@ export function reflowOverSplitParas(text, { target = 280, maxSent = 8 } = {}) {
   return out.join('\n\n');
 }
 
-/** 已完成的翻譯正文（各段非空者接起來；同一段裏被空行切開的句子會接回段落） */
+function blockPlain(b) {
+  return joinSingleNewlines((b && b.runs || []).map(r => r && r.t || '').join(''));
+}
+
+/**
+ * 合併稿裏同一綱要點、相鄰過短的正文段，依字數接回一段。
+ * 不跨越綱要點、經文、引文、小標、發言人。不改用字。
+ */
+export function reflowMergedBlocks(blocks, { target = REFLOW_TARGET } = {}) {
+  const out = [];
+  let buf = null;
+  const flush = () => { if (buf) out.push(buf); buf = null; };
+  for (const b of blocks || []) {
+    if (!b || b.k !== 'p' || isAtomicPara(blockPlain(b))) {
+      flush();
+      if (b) out.push(b);
+      continue;
+    }
+    const t = blockPlain(b);
+    if (!buf) {
+      buf = { ...b, runs: [...(b.runs || [])] };
+      continue;
+    }
+    const prev = blockPlain(buf);
+    const same = (buf.level || 0) === (b.level || 0);
+    const bothSolid = prev.length >= REFLOW_FRAGMENT && t.length >= REFLOW_FRAGMENT;
+    if (!same || bothSolid || prev.length + t.length > target) {
+      flush();
+      buf = { ...b, runs: [...(b.runs || [])] };
+      continue;
+    }
+    buf.runs = [...buf.runs, ...(b.runs || [])];
+  }
+  flush();
+  return out;
+}
+
+/** 已完成的翻譯正文（各音檔段先接段，整篇再依字數接一次，避免段界把短句拆開） */
 export function translationText(p) {
-  return ((p && p.translation && p.translation.chunks) || []).filter(c => c && String(c).trim()).map(c => reflowOverSplitParas(plainSecondPersonYou(c))).join('\n\n').trim();
+  const parts = ((p && p.translation && p.translation.chunks) || [])
+    .filter(c => c && String(c).trim())
+    .map(c => reflowOverSplitParas(plainSecondPersonYou(c)));
+  return reflowOverSplitParas(parts.join('\n\n')).trim();
 }
 
 export function hasTranslation(p) {

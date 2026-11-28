@@ -123,7 +123,7 @@ test('plainSecondPersonYou：祢、禰都改成你，祂不動', () => {
 
 test('translationText 與 paste／sanitize 都會把禰改成你', () => {
   const p = proj({ translation: { dir: 'en2zh', chunks: ['主阿，禰與我們同在。', '祢是生命'] } });
-  assert.equal(translationText(p), '主阿，你與我們同在。\n\n你是生命');
+  assert.equal(translationText(p), '主阿，你與我們同在。你是生命');
   assert.equal(sanitizeTranslationYou(p), true);
   assert.equal(p.translation.chunks[0], '主阿，你與我們同在。');
   assert.equal(sanitizeTranslationYou(p), false);

@@ -1,3 +1,4 @@
+import { reflowMergedBlocks } from './merge-source.js';
 // 匯出前處理：去掉書報核對狀態說明、助詞「着」改「著」，不改編輯畫面、也不改 js/text.js。
 const KEEP_ZHUO = [
   '着實', '着实', '着落', '着想', '着涼', '着凉', '着火', '着忙', '着急',
@@ -51,7 +52,7 @@ function mapRuns(runs) {
 
 /** 複製 blocks，清理 runs（含表格儲存格）供 TXT／Word／PDF／列印／複製／分享。 */
 export function prepareExportBlocks(blocks) {
-  const src = blocks || [];
+  const src = reflowMergedBlocks(blocks || []);
   return src.map(b => {
     if (!b) return b;
     const next = { ...b, runs: mapRuns(b.runs) };
