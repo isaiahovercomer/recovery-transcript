@@ -1,7 +1,8 @@
-// 第 4 步合併對齊（v0.28 重新設計）：
+// 第 4 步合併對齊（v0.28 重新設計，v0.30.8 起自動對齊不再產生「未念到」）：
 //   1. 口說綱目編號（一大點／第二個中點／羅馬數字三／subpoint a…）一念到就直接對上，不看文字像不像。
 //   2. 沒念編號時用「模糊比對」：內容詞大致相同就算（同義改寫、翻譯用字不同都可），經節出處（歌二8＝Song 2:8）對得上加分。
-//   3. 順序一定由前往後，但可以跳過沒念到的點；用整體最佳的排法決定，不讓某一點搶走別點的句子。
+//   3. 順序一定由前往後。每一點都放在前後已定點之間；沒有高比例符合時，改放範圍內最相近的段落開頭（不切斷段落），信心低就標低百分比。只有使用者手動選「這點沒有念到」才會未對上。
+//   4. 標題高度符合時，口說編號不一致（例如綱要是「二」、講者說「第四中點」）不得因此放棄。
 import { containment, REF_RE } from './text.js';
 import { ZH_FULL_REF_RE } from './zh-refs.js';
 import { ZH_CAP_TOKEN, parseZhCap } from './zh-cap-num.js';
@@ -342,10 +343,19 @@ function scoreCtx(uc, pi, u, fence = uc.n, uncapped = false) {
     win.push(k); len += piece.length; w += piece;
   }
   if (!win.length) return 0;
-  const cov = fuzzyCoverage(pi.feats, win.map(k => uc.feats[k]), uc.weightOf);
+  // 標題全文與模糊分以「本句」為準；只有起頭是短引子（例如只唸了「第四中點：」）
+  // 或本句已有一定重疊時，才用後面幾句補足。避免前一句因視窗含到下一句標題而得到 100%。
+  // 口說編號與綱要編號不一致時，不扣標題分。
+  const firstText = (units[u] && units[u].t) || '';
+  const firstCov = fuzzyCoverage(pi.feats, [uc.feats[u]], uc.weightOf);
+  const leadIn = firstText.length <= 10 || (/[:：]\s*$/.test(firstText.trim()) && firstText.length < 24);
+  const firstExact = containment(pi.core, firstText);
+  const allowWin = leadIn || firstCov.score >= 0.4 || firstCov.raw >= 0.4 || firstExact >= 0.4;
+  const cov = allowWin ? fuzzyCoverage(pi.feats, win.map(k => uc.feats[k]), uc.weightOf) : firstCov;
   let text = uncapped ? cov.raw : cov.score;
   if (text > 0 && !cov.firstHit) text *= 0.85;   // 起頭這一句完全沒碰到，真正的起點多半在後面
-  let exact = containment(pi.core, w);
+  let exact = firstExact;
+  if (exact < LEGACY_BAR && allowWin) exact = Math.max(exact, containment(pi.core, w));
   if (!cov.firstHit) exact *= 0.85;
   let sc = Math.max(text, exact >= LEGACY_BAR ? exact : 0);
   // 經文出處加分只算「本句」有出處，避免前一句把下一句的出處算進去。
@@ -431,39 +441,28 @@ export function align(points, units, { threshold = 0.7, overrides = {} } = {}) {
     cur = c.prev;
   }
   points.forEach((_, j) => { if (overrides[j] != null && overrides[j] < 0) res[j] = { j, unit: overrides[j], score: 0, manual: true }; });
-  fillGaps(uc, points, res, overrides, thr);
+  preferBetterStarts(uc, points, res, overrides, threshold);
+  preferSpokenStarts(uc, points, res, overrides);
+  enforceMonotonicStarts(res, units);
+  placeRemainingStarts(uc, points, res, overrides, threshold);
   preferSpokenStarts(uc, points, res, overrides);
   enforceMonotonicStarts(res, units);
   return res;
 }
 
-/** 各點起點必須單調遞增，且不得越過下一已對齊點；無法安插的點改為未對上。 */
+/** 各點起點必須單調不減，且不得超過稿長。後面的點若倒退，只往前推（必要時與下一點同一起點），不把前面已定的點往回拉，也不再自動改成未對上。 */
 export function enforceMonotonicStarts(alignment, units) {
   const res = alignment || [];
   const n = (units && units.length) || 0;
-  const nextAssigned = i => {
-    for (let k = i + 1; k < res.length; k++) if (res[k] && res[k].unit >= 0) return res[k].unit;
-    return n;
-  };
   let last = -1;
   for (let i = 0; i < res.length; i++) {
     const a = res[i];
     if (!a || !(a.unit >= 0)) continue;
-    const cap = nextAssigned(i);
     let u = a.unit;
-    if (u <= last || u >= cap) {
-      const fwd = last + 1;
-      if (fwd > last && fwd < cap && fwd < n) {
-        res[i] = { ...a, unit: fwd, snapped: true };
-        last = fwd;
-      } else if (u <= last || u >= cap) {
-        res[i] = { ...a, unit: -1, skipped: true };
-      } else {
-        last = u;
-      }
-    } else {
-      last = u;
-    }
+    if (u > n) u = n;
+    if (u < last) u = last < n ? last + 1 : n;
+    if (u !== a.unit) res[i] = { ...a, unit: u, snapped: true };
+    last = u;
   }
   return res;
 }
@@ -485,30 +484,101 @@ function preferSpokenStarts(uc, points, res, overrides) {
   }
 }
 
-/** 補位：夾在前後兩個已對上的點之間、還沒對上的點，證據門檻放寬一些（範圍很小，順序也已確定） */
-const GAP_MAX_UNITS = 8;
-function fillGaps(uc, points, res, overrides, thr) {
-  const gapThr = Math.max(0.27, thr * 0.65);
+/** 這一點可插入的句子範圍：上一已定點起點之後、下一已定點起點之前（含手動起點）。 */
+export function candidateWindow(alignment, j, n) {
+  const res = alignment || [];
+  let lo = 0;
+  for (let k = j - 1; k >= 0; k--) if (res[k] && res[k].unit >= 0) { lo = res[k].unit + 1; break; }
+  let hi = n;
+  for (let k = j + 1; k < res.length; k++) if (res[k] && res[k].unit >= 0) { hi = res[k].unit; break; }
+  if (lo < 0) lo = 0;
+  if (lo > n) lo = n;
+  if (hi > n) hi = n;
+  if (hi < lo) { lo = n; hi = n; }
+  return { lo, hi };
+}
+
+/** 段落開頭：與上一單位不同段、或前一單位是整塊（經文／引文）。沒有 pi 時，每一句都當段首。 */
+export function isParagraphStart(units, u) {
+  if (!(u >= 0) || !units || u >= units.length) return false;
+  const cur = units[u];
+  if (!cur || cur.block) return false;
+  if (u === 0) return true;
+  const prev = units[u - 1];
+  if (!prev || prev.block) return true;
+  if (cur.pi == null && prev.pi == null) return true;
+  return cur.pi !== prev.pi;
+}
+
+/** 已對上的點若在前後點範圍內另有明顯更好的起點（尤其是標題高符合），就改過去。 */
+function preferBetterStarts(uc, points, res, overrides, highBar) {
+  const bar = highBar == null ? 0.7 : highBar;
   for (let j = 0; j < points.length; j++) {
-    if (res[j].unit >= 0 || overrides[j] != null) continue;
-    let lo = -1, hi = -1;   // 前後都要有已對上的點，空隙才夠小、順序才有把握
-    for (let k = j - 1; k >= 0; k--) if (res[k].unit >= 0) { lo = res[k].unit + 1; break; }
-    for (let k = j + 1; k < points.length; k++) if (res[k].unit >= 0) { hi = res[k].unit - 1; break; }
-    if (lo < 0 || hi < 0 || hi < lo || hi - lo + 1 > GAP_MAX_UNITS) continue;
+    if (!res[j] || res[j].manual || (overrides && overrides[j] != null) || !(res[j].unit >= 0)) continue;
+    const { lo, hi } = candidateWindow(res, j, uc.n);
+    if (lo >= hi) continue;
     const pi = pointInfo(points[j]);
-    let best = -1, bs = 0;
-    for (let u = lo; u <= hi; u++) {
+    const u0 = res[j].unit;
+    let best = u0, bs = scoreCtx(uc, pi, u0, hi, true);
+    for (let u = lo; u < hi; u++) {
       if (uc.units[u] && uc.units[u].block) continue;
-      const s = scoreCtx(uc, pi, u, hi + 1, true);
-      if (s > bs) { bs = s; best = u; }
+      const s = scoreCtx(uc, pi, u, hi, true);
+      if (s > bs + 0.05) { bs = s; best = u; }
     }
-    if (best >= 0 && bs >= gapThr) res[j] = { j, unit: best, score: bs };
+    if (best !== u0 && (bs >= bar || bs >= (res[j].score || 0) + 0.15)) {
+      res[j] = { ...res[j], unit: best, score: bs, snapped: true };
+    }
   }
 }
 
-/** 給「手動指定」用：找分數最高的幾句 */
-export function candidates(point, units, n = 8) {
+/**
+ * 自動對齊不產生「未念到」：還沒對上、且不是手動跳過的點，一律放在前後點之間。
+ * 有高比例符合就用該句；否則用範圍內最相近的段落開頭；沒有段落開頭就放在下一點起點之前。
+ */
+function placeRemainingStarts(uc, points, res, overrides, highBar) {
+  const bar = highBar == null ? 0.7 : highBar;
+  const n = uc.n;
+  for (let j = 0; j < points.length; j++) {
+    if (overrides && overrides[j] != null && overrides[j] < 0) continue;
+    if (res[j] && res[j].unit >= 0) continue;
+    const { lo, hi } = candidateWindow(res, j, n);
+    const pi = pointInfo(points[j]);
+    let best = -1, bs = -1;
+    for (let u = lo; u < hi; u++) {
+      if (uc.units[u] && uc.units[u].block) continue;
+      const s = scoreCtx(uc, pi, u, hi, true);
+      if (s > bs) { bs = s; best = u; }
+    }
+    if (best >= 0 && bs >= bar) {
+      res[j] = { j, unit: best, score: bs };
+      continue;
+    }
+    let bestPara = -1, bp = -1;
+    for (let u = lo; u < hi; u++) {
+      if (!isParagraphStart(uc.units, u)) continue;
+      const s = scoreCtx(uc, pi, u, hi, true);
+      if (s > bp) { bp = s; bestPara = u; }
+    }
+    if (bestPara >= 0) res[j] = { j, unit: bestPara, score: Math.max(0, bp), weak: !(bp >= bar) };
+    else res[j] = { j, unit: Math.min(hi, n), score: 0, weak: true };
+  }
+}
+
+/** 給「手動指定」用：找分數最高的幾句。若有 alignment＋index，只列前後已定點之間。 */
+export function candidates(point, units, n = 8, opts = {}) {
   const uc = unitContext(units), pi = pointInfo(point);
-  return units.map((u, i) => ({ i, t: u.t, score: u.block ? 0 : scoreCtx(uc, pi, i) }))
-    .sort((a, b) => b.score - a.score).slice(0, n);
+  const list = units || [];
+  let lo = 0, hi = list.length;
+  if (opts && opts.alignment && opts.index != null) {
+    ({ lo, hi } = candidateWindow(opts.alignment, opts.index, list.length));
+  } else if (opts && (opts.lo != null || opts.hi != null)) {
+    if (opts.lo != null) lo = Math.max(0, opts.lo);
+    if (opts.hi != null) hi = Math.min(list.length, opts.hi);
+  }
+  const out = [];
+  for (let i = lo; i < hi; i++) {
+    const u = list[i];
+    out.push({ i, t: (u && u.t) || '', score: !u || u.block ? 0 : scoreCtx(uc, pi, i, hi) });
+  }
+  return out.sort((a, b) => b.score - a.score || a.i - b.i).slice(0, n);
 }

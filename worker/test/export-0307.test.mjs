@@ -67,7 +67,7 @@ function layoutPlain(laid) {
   return parts.join('');
 }
 
-test('強制不變量：未念到的點仍出現在下一已對上點之前，逐字稿一字不漏、順序不變', () => {
+test('強制不變量：沒有高比例符合的點仍依序插入，逐字稿一字不漏、順序不變', () => {
   const outline = `壹　愛慕基督是起點
 一　願祂用口與我親嘴
 二　這是完全沒有講到的隱藏經綸
@@ -81,17 +81,45 @@ test('強制不變量：未念到的點仍出現在下一已對上點之前，�
     '第三中點，我們必須與主同行。這是末了的應用。',
   ].join('');
   const { blocks, points, al, exported } = mergeAll(outline, src);
-  assert.equal(al[2].unit, -1, '二應未對上');
-  assertIntact(src, blocks, points, '未念到的點');
+  assert.ok(al[2].unit >= 0, '自動對齊的二應有起點');
+  assert.ok(al[2].unit > al[1].unit && al[2].unit <= al[3].unit, '二應放在一與三之間');
+  assertIntact(src, blocks, points, '低信心插入的點');
   const i2 = blocks.findIndex(b => b.k === 'point' && b.label === '二');
   const i3 = blocks.findIndex(b => b.k === 'point' && b.label === '三');
-  assert.ok(i2 >= 0 && i3 === i2 + 1, '未對上的二應緊接在已對上的三之前');
-  const under2 = blocks.slice(i2 + 1, i3).filter(b => b.k === 'p' || b.k === 'speaker');
-  assert.equal(under2.length, 0, '未對上的點不應被硬塞逐字內容');
+  assert.ok(i2 >= 0 && i3 > i2, '二應出現在三之前');
   const text = blocksToText(exported);
   assert.match(text, /二　這是完全沒有講到的隱藏經綸/);
   assert.match(text, /再一段說明。最後補充/);
   assert.match(text, /第三中點，我們必須與主同行/);
+});
+
+test('強制不變量：手動選「這點沒有念到」仍不放逐字內容，且一字不漏', () => {
+  const outline = `壹　愛慕基督是起點
+一　願祂用口與我親嘴
+二　這是完全沒有講到的隱藏經綸
+三　我們必須與主同行`;
+  const src = [
+    '我們來看第一大點，愛慕基督是起點。',
+    '第一中點，願祂用口與我親嘴。這裏有許多的說明，反覆講愛慕。',
+    '繼續補充第一中點的內容。再多說一些相關的經歷。',
+    '第三中點，我們必須與主同行。這是末了的應用。',
+  ].join('');
+  const ob = parseOutline(outline);
+  const points = ob.filter(b => b.k === 'point').map(b => ({
+    text: b.runs.map(r => r.t).join(''), level: b.level, label: b.label,
+  }));
+  const units = transcriptUnits(src);
+  const al = snapAlignmentStarts(align(points, units, { threshold: 0.7, overrides: { 2: -1 } }), units);
+  const blocks = reflowMergedBlocks(assembleMergedBlocks(ob, units, al));
+  const exported = prepareExportBlocks(blocks);
+  assert.equal(al[2].unit, -1, '手動跳過應保持未對上');
+  assertIntact(src, blocks, points, '手動未念到的點');
+  const i2 = blocks.findIndex(b => b.k === 'point' && b.label === '二');
+  const i3 = blocks.findIndex(b => b.k === 'point' && b.label === '三');
+  assert.ok(i2 >= 0 && i3 === i2 + 1, '手動未對上的二應緊接在三之前');
+  const under2 = blocks.slice(i2 + 1, i3).filter(b => b.k === 'p' || b.k === 'speaker');
+  assert.equal(under2.length, 0, '手動未對上的點不應被硬塞逐字內容');
+  assert.match(blocksToText(exported), /二　這是完全沒有講到的隱藏經綸/);
 });
 
 test('強制不變量：重複出現的句子都保留，不因重複判定刪減', () => {

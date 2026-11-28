@@ -13,10 +13,18 @@ test('翻譯稿 fixture：用字不同也能對上，且不亂配', () => {
   for (const th of [0.5, 0.7, 0.9]) {
     const res = align(points(), units(), { threshold: th });
     let hit = 0, wrong = 0;
-    res.forEach((r, j) => { if (r.unit >= 0) { hit++; if (r.unit !== tr[j]) wrong++; } });
+    res.forEach((r, j) => {
+      if (tr[j] >= 0) { hit++; if (r.unit !== tr[j]) wrong++; }
+    });
     assert.equal(wrong, 0, `門檻 ${th}：不可有對錯的點`);
     assert.ok(hit >= 23, `門檻 ${th}：24 個有念到的點至少對上 23 個，實際 ${hit}`);
-    for (const j of tr.map((u, i) => (u < 0 ? i : -1)).filter(i => i >= 0)) assert.equal(res[j].unit, -1, `第 ${j} 點沒有念到，不應對上`);
+    const n = units().length;
+    for (const j of tr.map((u, i) => (u < 0 ? i : -1)).filter(i => i >= 0)) {
+      let lo = 0, hi = n;
+      for (let k = j - 1; k >= 0; k--) if (tr[k] >= 0) { lo = tr[k] + 1; break; }
+      for (let k = j + 1; k < tr.length; k++) if (tr[k] >= 0) { hi = tr[k]; break; }
+      assert.ok(res[j].unit >= lo && res[j].unit <= hi, `第 ${j} 點應放在前後已念到的點之間，實際 ${res[j].unit} 範圍 ${lo}..${hi}`);
+    }
   }
 });
 
@@ -29,7 +37,9 @@ test('完全無關的逐字稿：一點都不配', () => {
     '好，我們一同禱告，阿們。',
   ]);
   const res = align(points(), other, { threshold: 0.5 });
-  assert.equal(res.filter(r => r.unit >= 0).length, 0);
+  assert.ok(res.every(r => r.unit >= 0), '自動對齊不再標未念到，無關稿也應全部放入範圍內');
+  assert.ok(res.every((r, i) => i === 0 || r.unit >= res[i - 1].unit), '起點須單調不減');
+  assert.ok(res.every(r => r.score < 0.7 || r.weak), '無關稿不應出現高信心誤判');
 });
 
 test('一個句子只給一點，且順序由前往後', () => {
@@ -92,7 +102,9 @@ test('經節出處對得上加分（中文簡稱、全稱與英文）', () => {
   const pt = P1('壹', '祂從山上跳躍而來（歌二8）');
   assert.ok(align([pt], U(['前言', '在雅歌二章八節說到良人來了，非常歡喜。', '結束']), { threshold: 0.7 })[0].unit === 1);
   assert.ok(align([pt], U(['intro', 'In Song of Songs 2:8 the beloved comes.', 'end']), { threshold: 0.7 })[0].unit === 1);
-  assert.equal(align([pt], U(['前言', '在雅歌三章一節說到尋找。', '結束']), { threshold: 0.7 })[0].unit, -1);
+  const miss = align([pt], U(['前言', '在雅歌三章一節說到尋找。', '結束']), { threshold: 0.7 })[0];
+  assert.ok(miss.unit >= 0, '自動對齊仍應放入一個起點');
+  assert.ok(miss.score < 0.7, `錯誤出處不應得到高信心，實際 ${miss.score} @${miss.unit}`);
   assert.deepEqual(extractAnyRefs('see Song of Songs 2:8-3:5 and 1 Cor. 3:16').map(r => r.osis || r.book || r.b).length >= 2, true);
   assert.ok(refsOverlap(extractAnyRefs('（歌二8）'), extractAnyRefs('雅歌二章八節')));
   assert.ok(refsOverlap(extractAnyRefs('（歌二8）'), extractAnyRefs('Song 2:8')));

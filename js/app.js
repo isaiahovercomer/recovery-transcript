@@ -2515,7 +2515,8 @@ async function tabMerge(body) {
       h('ul.tl', null,
         h('li', null, '講者只要念到編號就直接對上，不看文字像不像：大點（壹貳叁肆、羅馬數字、第N大點、first main point）、中點（國字一二三、第N中點）、小點（1 2 3、第N小點、point one、subpoint a）。編號會依上下文歸給「目前這個大點」底下的點。'),
         h('li', null, '沒念編號時，比的是「內容詞大致相同」：同義改寫、翻譯用字不同都可以，不必逐字一樣；綱目上的經節出處（歌二8＝Song 2:8）對得上會加分。'),
-        h('li', null, '順序一定由前往後，但可以跳過沒念到的點；整體挑最合理的排法，不讓某一點搶走別點的句子。夾在前後兩點之間、證據較少的點，會放寬一點來補上。'),
+        h('li', null, '順序一定由前往後。自動對齊不會再標成「未念到」：每一點都放在前後已定點之間；沒有高比例符合時，就放在這個範圍內最相近的段落開頭（不切斷段落）。信心較低會顯示較低百分比，請檢查。若確定沒有念到，按「改起點」選「這點沒有念到」。'),
+        h('li', null, '「改起點」只列出上一個點起點之後、下一個點起點之前的句子（含你手動指定的起點）。'),
         h('li', null, '對齊後，把目前選用的原稿或翻譯稿，從那一句開始放到該點之下，直到念出下一點。'),
         h('li', null, '翻譯時若已上傳綱目，譯文會參照綱目的用字，講者念綱目的句子盡量與綱目一致，對齊也更準。'),
         h('li', null, '已做翻譯時，會依綱要與譯文的語言自動預設來源，也可隨時改回原稿；這場聚會會記住你的選擇。對齊結果會立刻暫存，重開或離開後回來會自動還原，不必重新對齊。'),
@@ -2547,10 +2548,11 @@ async function tabMerge(body) {
     report.replaceChildren(...last.alignment.map(a => {
       const pt = last.points[a.j];
       const ok = a.unit >= 0;
+      const weak = ok && (a.weak || a.score < 0.5);
       return h('div.al' + (ok ? '' : '.miss'), { onclick: ev => { if (ev.target.closest('button')) return; scrollToMergePoint(preview, pt); } },
         h('span.al-lab', { style: { paddingLeft: (pt.level - 1) * 10 + 'px' } }, pt.label),
         h('span.al-txt', null, pt.text.slice(0, 26) + (pt.text.length > 26 ? '…' : '')),
-        h('span.chip' + (ok ? '.ok' : ''), null, ok ? `${Math.round(a.score * 100)}%${a.manual ? '・手動' : ''}` : '未念到'),
+        h('span.chip' + (ok ? (weak ? '.warn' : '.ok') : ''), null, ok ? `${Math.round(a.score * 100)}%${a.manual ? '・手動' : ''}` : '未念到'),
         h('button.link', { type: 'button', onclick: () => pickStart(a.j) }, '改起點'));
     }));
     startBtn.hidden = false;
@@ -2597,7 +2599,7 @@ async function tabMerge(body) {
       const ok = await confirmBox('改起點會清掉手動修改', '你先前在合併預覽按「編輯」儲存的修改，在改起點並重新對齊後將不再套用。若要保留，請先複製下來。', '仍要改起點');
       if (!ok) return;
     }
-    const cands = candidates(last.points[j], last.units);
+    const cands = candidates(last.points[j], last.units, 8, { alignment: last.alignment, index: j });
     const sel = h('div.cands', null,
       h('label.cand', null, h('input', { type: 'radio', name: 'c', value: 'auto', checked: true }), ' 自動判斷'),
       h('label.cand', null, h('input', { type: 'radio', name: 'c', value: '-1' }), ' 這點沒有念到（不放逐字稿）'),

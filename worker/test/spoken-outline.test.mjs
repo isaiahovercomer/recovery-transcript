@@ -244,7 +244,8 @@ test('spokenFence 在二大點處截斷壹的子孫搜尋', () => {
   ];
   const al = align(points, units);
   assert.equal(al[0].unit, 0);
-  assert.equal(al[1].unit, -1, '壹底下的 1. 不應跨到二大點後的一小點');
+  assert.ok(al[1].unit >= 1 && al[1].unit <= 2, '壹底下的 1. 應放在壹與貳之間，不可跨到二大點後的一小點');
+  assert.notEqual(al[1].unit, 3, '壹底下的 1. 不應跨到二大點後的一小點');
   assert.equal(al[2].unit, 2);
   assert.equal(al[3].unit, 3);
 });

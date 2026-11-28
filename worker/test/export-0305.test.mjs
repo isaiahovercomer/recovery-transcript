@@ -189,7 +189,7 @@ test('同一經文出處出現在不同點時，各點跟自己的口說編號�
   assert.equal(res[1].unit, 2);
 });
 
-test('未念到的點保持未對上，不倒回去佔前一點的句子', () => {
+test('沒有高比例符合的點仍放在前後點之間，不倒回去佔前一點的句子', () => {
   const pts = [
     P('一', '我們必須愛慕基督', 2),
     P('二', '這是完全沒有講到的另一件事叫做隱藏的經綸', 2),
@@ -211,7 +211,7 @@ test('未念到的點保持未對上，不倒回去佔前一點的句子', () =>
   const res = align(pts, us, { threshold: 0.7 });
   assert.equal(res[0].unit, 0);
   assert.equal(res[2].unit, 9);
-  assert.equal(res[1].unit, -1, `未念到的二不應被硬塞，實際 ${JSON.stringify(res)}`);
+  assert.ok(res[1].unit > res[0].unit && res[1].unit <= res[2].unit, `二應放在一與三之間，實際 ${JSON.stringify(res)}`);
 });
 
 test('跨層級起點單調遞增：大點下的中點不得早於該大點', () => {
@@ -257,8 +257,9 @@ test('對齊起點強制單調：倒退的起點會被移走或清掉', () => {
   ];
   const out = enforceMonotonicStarts(bad, units);
   assert.ok(out[0].unit >= 0);
+  assert.notEqual(out[1].unit, 1, `倒退的起點應被移走，實際 ${JSON.stringify(out)}`);
   const assigned = out.filter(a => a.unit >= 0).map(a => a.unit);
-  for (let i = 1; i < assigned.length; i++) assert.ok(assigned[i] > assigned[i - 1], JSON.stringify(out));
+  for (let i = 1; i < assigned.length; i++) assert.ok(assigned[i] >= assigned[i - 1], JSON.stringify(out));
 });
 
 test('引號折行的切分不可越過下一點已確定的起點', () => {

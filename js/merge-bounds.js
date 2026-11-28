@@ -165,7 +165,8 @@ export const TRANSCRIPT_BLOCK_KS = new Set(['p', 'speaker', 'quote', 'verse', 'h
 
 /**
  * 對齊最高原則：逐字稿完整、順序不變；對齊只是依序把綱要點插入切分處。
- * 未對上的綱要點仍依綱要順序出現，緊接在下一個已對上點之前（沒有下一個就放在段末），不硬塞逐字內容。
+ * 自動對齊的點都有起點（可與下一點同一單位，表示插在下一點之前、沒有獨立正文）。
+ * 只有使用者手動選「這點沒有念到」的點沒有起點，仍依綱要順序出現，緊接在下一個已對上點之前。
  * 不會刪減、重排或丢掉任何逐字單位。
  */
 export function assembleMergedBlocks(outlineBlocks, units, alignment, { tags = {} } = {}) {
