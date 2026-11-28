@@ -15,6 +15,7 @@ import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn,
   splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny, cleanupVerseArtifacts } from './text.js';
 import { finiteDuration, isWebm, readWebmDuration } from './rec-file.js';
 import { rememberOriginalAudio } from './audio-share.js';
+import { sourceMarksOf, applySourceMarks } from './collab-hydrate.js';
 import { withNetResume, resumeChunkLoop, createXfer, xferMarkDone, xferSetWaiting, xferClear } from './net-resume.js';
 import { writeTranslationUnit, splitInHalf, shouldSplitTranslate, translateModelName } from './translate-units.js';
 import { isRequestTooLarge, friendlyErrorMessage, textTimeoutMs, textMaxTimeoutMs } from './friendly-error.js';
@@ -109,6 +110,8 @@ export async function ffmpeg(onLog) {
 export const dfnKey = f => [f._recKey || f.lastModified || 0, f.name, f.size].join('|');
 export async function prepareAudio(p, file, { compress = true, enhance = true, onProgress = () => {}, signal } = {}) {
   const keepUploadOriginal = !!(p.audio && p.audio.uploadOriginal);
+  const fromFile = sourceMarksOf(file);
+  const keepSource = fromFile.serverFileId ? fromFile : sourceMarksOf(p.audio);
   const s = settings.get();
   const check = () => { if (signal && signal.aborted) { const e = new Error('已取消處理'); e.name = 'AbortError'; throw e; } };
   check();
@@ -191,6 +194,7 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
     p.audio = { name: file.name, size: file.size, duration, mode: 'chunks', chunks, note, procKey,
       cutInfo: cuts.map(c => c.overlap ? `${fmtTime(c.at)} 硬切（前後重疊 3 秒）` : `${fmtTime(c.at)} 停頓 ${c.pause.toFixed(1)} 秒處`) };
     p.audio.uploadOriginal = keepUploadOriginal;
+    applySourceMarks(p.audio, keepSource);
     await rememberOriginalAudio(p, file, blobs);
   } else {
     // 不壓縮：整檔上傳一次，之後依時間區段聽寫（僅適用 Gemini 聽寫引擎）
@@ -200,6 +204,7 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
       chunks: Array.from({ length: n }, (_, i) => ({ i, start: i * chunkSec, dur: Math.min(chunkSec, (duration || n * chunkSec) - i * chunkSec) })) };
     p._wholeFile = file; // 這次開啟期間也可直接取用
     p.audio.uploadOriginal = keepUploadOriginal;
+    applySourceMarks(p.audio, keepSource);
     await rememberOriginalAudio(p, file, blobs);
   }
   onProgress(1, `完成：共 ${p.audio.chunks.length} 段`);

@@ -338,24 +338,37 @@ function moreMenu(items) {
 /* ================= 專案頁：一步步引導 ================= */
 async function viewProject(tab) {
   const p = current;
-  if (!p.sample && p.serverId && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-    await pullMeta(p);
-    try {
-      const r = await hydrateLinkedProject(p);
-      if (r.message) toast(r.message);
-    } catch (e) { toast('錄音或照片還沒載入完成：' + e.message, 'err'); }
-    try {
-      const w = await syncWorkOnOpen(p, p._work, {
-        pushWork: proj => pushProjectWork(proj, { api, saveProject: x => projects.save(x) }),
-        saveProject: x => projects.save(x),
-        onConflict: () => toast('伺服器上有較新的綱要或逐字稿，已保留你在這台裝置尚未同步的修改。'),
-      });
-      if (w.action === 'pull') toast('已載入伺服器上的綱要與逐字稿');
-      if (w.action === 'push') toast('已把這台裝置上的綱要與逐字稿補上傳到伺服器');
-    } catch (e) { toast('綱要或逐字稿同步失敗：' + e.message, 'err'); }
+  const canCloud = !p.sample && p.serverId && (typeof navigator === 'undefined' || navigator.onLine !== false);
+  if (canCloud) {
+    try { await pullMeta(p); } catch { /* 中繼資料稍後再試，先畫出場次 */ }
   }
   photoCache = p.sample ? [] : await photoBlocks(p).catch(() => []);
   const el = main(); el.replaceChildren();
+
+  if (canCloud) {
+    const pid = p.id;
+    Promise.resolve().then(async () => {
+      let needPaint = false;
+      try {
+        const r = await hydrateLinkedProject(p);
+        if (r && r.message) toast(r.message);
+        if (r && r.photos) needPaint = true;
+      } catch (e) { toast('錄音或照片還沒載入完成：' + e.message, 'err'); }
+      try {
+        const w = await syncWorkOnOpen(p, p._work, {
+          pushWork: proj => pushProjectWork(proj, { api, saveProject: x => projects.save(x) }),
+          saveProject: x => projects.save(x),
+          onConflict: () => toast('伺服器上有較新的綱要或逐字稿，已保留你在這台裝置尚未同步的修改。'),
+        });
+        if (w.action === 'pull') { toast('已載入伺服器上的綱要與逐字稿'); needPaint = true; }
+        if (w.action === 'push') toast('已把這台裝置上的綱要與逐字稿補上傳到伺服器');
+      } catch (e) { toast('綱要或逐字稿同步失敗：' + e.message, 'err'); }
+      if (needPaint && current && current.id === pid && !p._mediaHydratePainted) {
+        p._mediaHydratePainted = true;
+        if (typeof route === 'function') route();
+      }
+    }).catch(() => {});
+  }
   const steps = stepsOf(p);
   if (tab === 'outline' && p.type === 'meeting') tab = 'audio';
   if (!p.sample && !stepUnlocked(p, tab)) {

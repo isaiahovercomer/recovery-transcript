@@ -6,7 +6,7 @@ import { audioDuration } from './audio.js';
 import { fmtTime } from './text.js';
 import { api, apiRaw, currentUser, API, authHeader } from './auth.js';
 import { isOwnerOrAdmin } from './publish-access.js';
-import { linkOrCreateLocal, planCollabHydrate, applyCollabHydrate, summarizeHydrate } from './collab-hydrate.js';
+import { linkOrCreateLocal, planCollabHydrate, applyCollabHydrate, summarizeHydrate, attachSourceMarks, findCachedMedia, isMediaCached, rememberCachedMedia, forgetCachedMedia, shareBlobKey } from './collab-hydrate.js';
 import { pushProjectWork } from './collab-work.js';
 import {
   unsyncedItems, listLocalShareables, formatItemList, cloudStatus,
@@ -316,14 +316,19 @@ function uploaderLine(f) {
   });
   return `上傳者 ${f.uploaderName || '使用者'}・${fmtStamp(f.createdAt)}・${stats}`;
 }
+async function projectForMeeting(meetingId) {
+  return (await projects.list()).find(p => p.serverId === meetingId && !p.sample) || null;
+}
 async function downloadSaved(meetingId, file) {
-  const blob = await fileBlob(meetingId, file.id, file);
+  const p = await projectForMeeting(meetingId);
+  const blob = p ? await getSharedFileBlob(p, meetingId, file, { progress: true }) : await fileBlob(meetingId, file.id, file);
   const a = h('a', { href: blobUrl(blob), download: file.name || kindLabel(file.kind) });
   document.body.append(a); a.click();
   setTimeout(() => a.remove(), 1500);
 }
 async function enlarge(meetingId, file, ctl = null) {
-  const blob = await fileBlob(meetingId, file.id, file);
+  const p = await projectForMeeting(meetingId);
+  const blob = p ? await getSharedFileBlob(p, meetingId, file, { progress: false }) : await fileBlob(meetingId, file.id, file);
   ctl && ctl.release(); // 下載好了、視窗要打開，按鈕先還原
   const url = blobUrl(blob);
   await modal(file.name || '照片', h('div', null,
@@ -334,8 +339,6 @@ async function enlarge(meetingId, file, ctl = null) {
 
 export async function importSharedAudio(meeting, file) {
   if (!await requireCollabUser()) return;
-  const blob = await fileBlob(meeting.id, file.id, file);
-  const f = new File([blob], file.name || '錄音', { type: file.mime || blob.type || 'application/octet-stream' });
   let local = (await projects.list()).find(p => p.serverId === meeting.id && !p.sample);
   if (!local) {
     local = await projects.create({
@@ -347,6 +350,9 @@ export async function importSharedAudio(meeting, file) {
     local.serverMine = !!meeting.mine;
     await projects.save(local);
   }
+  const blob = await getSharedFileBlob(local, meeting.id, file, { progress: true });
+  const f = new File([blob], file.name || '錄音', { type: file.mime || blob.type || 'application/octet-stream' });
+  attachSourceMarks(f, file);
   window.__pendingAudio = f;
   window.__pendingAudioNote = `公開協作錄音，上傳者 ${file.uploaderName || '使用者'}，${fmtStamp(file.createdAt)}`;
   const to = `#/p/${local.id}/audio`;
@@ -427,7 +433,8 @@ function fileLists(m, { onChange, upload = true, onAttach = null, project = null
         onAttach ? h('button.btn.sm.primary', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在加入附圖…', () => onAttach(f), { err: '加入附圖失敗：' }) }, '加入附圖') : null,
         h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在下載…', () => downloadSaved(m.id, f), { err: '下載失敗：', ok: '已開始下載' }) }, '下載')));
     gallery.append(fig);
-    fileBlob(m.id, f.id).then(blob => {
+    const loadThumb = project ? getSharedFileBlob(project, m.id, f, { progress: false }) : fileBlob(m.id, f.id);
+    loadThumb.then(blob => {
       const img = h('img', { src: blobUrl(blob), alt: f.name || '照片' });
       const btn = fig.querySelector('.thumbbtn');
       btn.replaceChildren(img);
@@ -504,7 +511,7 @@ export function projectCollabCard(p) {
       p._files = m.files;
       files.replaceChildren(fileLists(m, { onChange: reloadFiles, upload: true, project: p, reuploadKind, onAttach: async f => {
 
-        const blob = await fileBlob(m.id, f.id, f);
+        const blob = await getSharedFileBlob(p, m.id, f, { progress: false });
         await addPhoto(p, new File([blob], f.name || '照片', { type: blob.type || 'image/jpeg' }));
         await projects.save(p); toast('已加入下方的「黑板與圖表照片」，匯出時會附上');
         window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -559,6 +566,44 @@ export async function publicSection() {
  * 把伺服器上的照片寫進本機、錄音交給既有處理流程。已有本機錄音／已載入的照片不覆蓋。
  * meeting 可省略，會用 p._files 或再讀一次詳情。
  */
+/** 取本機已快取的分享檔；沒有才向伺服器下載並寫入快取（不進 blobKeys，以免第 1 步處理時被清掉）。 */
+export async function getSharedFileBlob(p, meetingId, file, { progress = true } = {}) {
+  if (p && file) {
+    const hit = findCachedMedia(p, file);
+    if (hit && hit.blobKey) {
+      const b = await blobs.get(hit.blobKey);
+      if (b && (!file.size || !hit.size || b.size === hit.size || b.size === file.size)) return b;
+    }
+    if (file.kind === 'audio' && p.audio && (p.audio.serverFileId === file.id)) {
+      const key = p.audio.procKey || p.audio.origKey;
+      if (key) {
+        const b = await blobs.get(key);
+        if (b) {
+          await rememberCachedMedia(p, file, b, blobs, { blobKey: key, saveProject: x => projects.save(x) });
+          return b;
+        }
+      }
+    }
+    if (file.kind === 'photo') {
+      const ph = (p.photos || []).find(x => x && x.serverFileId === file.id && x.key);
+      if (ph) {
+        const b = await blobs.get(ph.key);
+        if (b) {
+          await rememberCachedMedia(p, file, b, blobs, { blobKey: ph.key, saveProject: x => projects.save(x) });
+          return b;
+        }
+      }
+    }
+  }
+  const blob = await fileBlob(meetingId, file.id, progress ? file : null);
+  if (p && file) await rememberCachedMedia(p, file, blob, blobs, { saveProject: x => projects.save(x) });
+  return blob;
+}
+
+/**
+ * 把伺服器上尚未在這台裝置的照片寫進本機。錄音改為需要時才下載，已快取的不再抓。
+ * meeting 可省略，會用 p._files 或再讀一次詳情。
+ */
 export async function hydrateLinkedProject(p, meeting = null, { pendingAudio = false } = {}) {
   if (!p || !p.serverId || p.sample) return { photos: 0, audioPending: false };
   let m = meeting;
@@ -571,19 +616,12 @@ export async function hydrateLinkedProject(p, meeting = null, { pendingAudio = f
     }
   }
   const plan = planCollabHydrate(p, m, { pendingAudio: pendingAudio || !!(typeof window !== 'undefined' && window.__pendingAudio) });
-  if (!plan.audioToImport && !plan.photosToImport.length) return { photos: 0, audioPending: false, plan };
+  if (!plan.photosToImport.length) return { photos: 0, audioPending: false, plan };
   const result = await applyCollabHydrate(p, plan, {
-    downloadFile: f => fileBlob(m.id, f.id),
+    downloadFile: f => getSharedFileBlob(p, m.id, f, { progress: false }),
     addPhoto,
     saveProject: x => projects.save(x),
   });
-  if (plan.audioToImport && typeof window !== 'undefined') {
-    const f = plan.audioToImport;
-    const blob = await fileBlob(m.id, f.id, f);
-    window.__pendingAudio = new File([blob], f.name || '錄音', { type: f.mime || blob.type || 'application/octet-stream' });
-    window.__pendingAudioNote = `公開協作錄音，上傳者 ${f.uploaderName || '使用者'}，${fmtStamp(f.createdAt)}`;
-    result.audioPending = true;
-  }
   result.plan = plan;
   result.message = summarizeHydrate(result, plan);
   return result;
@@ -603,14 +641,7 @@ export async function viewCollab(id, el) {
     saveProject: p => projects.save(p),
     today: todayLocal(),
   });
-  el.replaceChildren(loadingEl('正在從伺服器載入錄音與照片…'));
-  try {
-    const r = await hydrateLinkedProject(local, m);
-    if (r.message) toast(r.message);
-  } catch (e) {
-    toast('錄音或照片還沒載入完成：' + e.message, 'err');
-  }
-  // 先進入第 1 步，讓待處理的錄音走既有流程；不要先跳到尚未解鎖的綱要。
+  // 先進入場次畫面，錄音／照片在背景載入或需要時再下載，不再用整頁空白擋住。
   location.replace(`#/p/${local.id}/audio`);
 }
 

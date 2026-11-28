@@ -1,3 +1,4 @@
+import { forgetCachedMedia } from './collab-hydrate.js';
 // 公開協作檔案卡片：刪除權限、上傳入口文案。叉叉用 ✕，不用十字架或加號。
 
 /** 卡片右上角刪除叉叉（X 形，不是十字架或加號） */
@@ -57,5 +58,6 @@ export function unsyncLocalAfterRemoteDelete(p, file) {
       changed = true;
     }
   }
+  if (forgetCachedMedia(p, file.id)) changed = true;
   return changed;
 }
