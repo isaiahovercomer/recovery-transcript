@@ -19,6 +19,8 @@ export function isQuotaError(provider, status, message) {
   if (/本月的總額度已用完/.test(m)) return false; // 這個網站自己的月上限，換哪一家都一樣
   if (/request too large|tokens per minute|\bTPM\b|context length|prompt is too long|too many tokens/i.test(m)) return false; // 單次太長：應切段或換模型，不是額度用完
   if (status === 402) return true;
+  // Gemini 的每分鐘／每秒上限（會寫 retry in Ns）過一下就恢復，不是額度用完；每日上限與帳單問題仍算額度不足
+  if (provider === 'gemini' && /per[ _]?minute|PerMinute|per[ _]?second|retry in \d/i.test(m) && !/per[ _]?day|PerDay|billing|exceeded your current quota/i.test(m)) return false;
   if (provider === 'claude') return /credit balance|billing|insufficient|quota|exceeded your|spend limit/i.test(m) || status === 429 && /rate|limit|quota/i.test(m) && /credit|usage|quota|limit reached/i.test(m);
   if (provider === 'gemini') return status === 429 || /RESOURCE_EXHAUSTED|quota|billing/i.test(m);
   if (provider === 'groq') return status === 429 || /rate limit|quota|tokens per day|TPD|RPD/i.test(m);

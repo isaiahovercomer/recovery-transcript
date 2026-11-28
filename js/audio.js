@@ -373,17 +373,23 @@ export function asrGlossary(p, n = 400) {
 /* ---------- ① 逐字辨識（交給後端背景做：上傳後斷線、關掉頁面都不影響） ---------- */
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const fatal = e => e && (e.status === 401 || e.status === 402 || e.status === 403 || /金鑰|額度/.test(e.message || ''));
-/** 這一段要用哪種方式辨識：groq（本機直接送）、transcribe（專用語音轉文字）、llm（Gemini 聽寫） */
+/** 這一段要用哪種方式辨識：groq／openai（本機直接送）、transcribe（專用語音轉文字）、llm（Gemini 聽寫） */
 export function rawEngine(p) {
   if (p && p._rawEngine) return p._rawEngine;
   const s = settings.get();
   if (s.engine === 'llm' || (p.audio && p.audio.mode === 'whole')) return 'llm';
   if (s.engine === 'groq' && p.type !== 'meeting') return 'groq';
+  if (s.engine === 'openai' && p.type !== 'meeting') return 'openai';
   return 'transcribe';
 }
+/** 手機直接送的辨識引擎（Groq、OpenAI）：不交給後端整個做完 */
+const isDirectEngine = e => e === 'groq' || e === 'openai';
+const DIRECT_ZH = { groq: 'Groq', openai: 'OpenAI' };
+/** 這些引擎不能分辨發言者：交通會議這一段改用 Gemini 專用辨識的提示 */
+const meetingFlag = (p, s) => p.type === 'meeting' && isDirectEngine(s.engine) ? `${DIRECT_ZH[s.engine]} 不能分辨發言者，交通會議這一段改用 Gemini 專用辨識` : '';
 export function backupRawEngine(p) {
   const cur = rawEngine({ ...p, _rawEngine: null });
-  return (cur === 'transcribe' || cur === 'groq') ? 'llm' : 'transcribe';
+  return (cur === 'transcribe' || isDirectEngine(cur)) ? 'llm' : 'transcribe';
 }
 function llmJob(p, i, file) {
   const s = settings.get(); const c = p.audio.chunks[i];
@@ -443,7 +449,7 @@ async function runJob(p, key, make, onProgress) {
 export async function submitAllRaw(p, { all = false, only, onProgress, signal, onWait, onResume, ctl } = {}) {
   const n = p.audio.chunks.length; let sent = 0;
   const eng = rawEngine(p);
-  if (eng === 'groq') return 0;
+  if (isDirectEngine(eng)) return 0;
   const allow = only && only.length ? new Set(only) : null;
   const todo = [...Array(n).keys()].filter(i => (!allow || allow.has(i)) && (all || !hasStageText(p.stages.raw && p.stages.raw[i])));
   const already = i => !!(p.jobs && (p.jobs['raw' + i] || p.jobs['raw' + i + 'L']));
@@ -482,20 +488,27 @@ export async function stageRaw(p, i, { onProgress } = {}) {
   let text;
   let eng = rawEngine(p);
   p.flags = p.flags || {}; p.flags['raw' + i] = '';
-  // Groq（Whisper）：直接送本機切好的段落，很快，不必交給後端
-  if (eng === 'groq') {
+  // Groq（Whisper）、OpenAI（gpt-4o-transcribe）：直接送本機切好的段落，很快，不必交給後端
+  if (isDirectEngine(eng)) {
+    const who = DIRECT_ZH[eng];
     try {
       const blob = await blobs.get(p.audio.chunks[i].blobKey);
       if (!blob) throw new Error(`第 ${i + 1} 段音訊不見了，請重新處理音檔。`);
-      const { groqTranscribe } = await import('./groq.js');
-      text = await groqTranscribe(blob, { name: `${p.audio.name}-${i + 1}.ogg`, prompt: groqPrompt(p) });
-      if (!text) throw new Error('Groq 沒有回傳文字');
+      const name = `${p.audio.name}-${i + 1}.ogg`;
+      if (eng === 'openai') {
+        const { openaiTranscribe } = await import('./openai.js');
+        text = await openaiTranscribe(blob, { name, prompt: groqPrompt(p), durSec: p.audio.chunks[i].dur });
+      } else {
+        const { groqTranscribe } = await import('./groq.js');
+        text = await groqTranscribe(blob, { name, prompt: groqPrompt(p) });
+      }
+      if (!text) throw new Error(`${who} 沒有回傳文字`);
     } catch (e) {
       if (e.quota || e.status === 401 || e.status === 403 || !s.apiKey) throw e; // 額度、金鑰問題就停下來說清楚
       eng = 'llm';
-      p.flags['raw' + i] = `這一段改用 ${s.models.analyze} 聽寫（Groq 辨識失敗：${e.message.slice(0, 80)}）`;
+      p.flags['raw' + i] = `這一段改用 ${s.models.analyze} 聽寫（${who} 辨識失敗：${e.message.slice(0, 80)}）`;
     }
-  } else if (p.type === 'meeting' && s.engine === 'groq') p.flags['raw' + i] = 'Groq 不能分辨發言者，交通會議這一段改用 Gemini 專用辨識';
+  } else { const mf = meetingFlag(p, s); if (mf) p.flags['raw' + i] = mf; }
   if (text == null && eng === 'transcribe') {
     const meeting = p.type === 'meeting';
     try {
@@ -604,7 +617,7 @@ export async function startOrigPipeline(p, { only = null } = {}) {
 }
 const STAGE_LIST = ['raw', 'clean', 'correct', 'para'];
 export function canServerPipeline(p) {
-  return !!(p.audio && p.audio.mode !== 'text' && p.audio.chunks.length && rawEngine(p) !== 'groq');
+  return !!(p.audio && p.audio.mode !== 'text' && p.audio.chunks.length && !isDirectEngine(rawEngine(p)));
 }
 /**
  * 上傳各段錄音（已上傳且還在的就沿用），交給後端依序做 辨識 → 去贅字 → 校正 → 分段。
@@ -634,7 +647,7 @@ export async function startServerPipeline(p, { onProgress, signal, onWait, onRes
       const file = await ensureUploaded(p, i, (v, t) => onProgress && onProgress(((k < 0 ? cur - 1 : k) + v) / todo.length, `第 ${i + 1}/${n} 段：${t || ''}`), hooks.signal);
       const llm = llmJob(p, i, file);
       chunks.push({ ...base, llm, ...(eng === 'transcribe' ? { tx: txJob(p, file) } : {}),
-        rawFlag: p.type === 'meeting' && s.engine === 'groq' ? 'Groq 不能分辨發言者，交通會議這一段改用 Gemini 專用辨識' : '' });
+        rawFlag: meetingFlag(p, s) });
       pushed.add(i);
     },
     persist: async c => { xferMarkDone(p.xfer, c.i); await projects.save(p); },
@@ -900,7 +913,7 @@ export const STAGE_VERB = { raw: '逐字辨識', clean: '去贅字', correct: '�
 /** 進度列上寫清楚：現在做哪一步、交給哪一家、第幾段（例：正在交給 Gemini 校正第 2/5 段） */
 export function stageNote(p, st, i, n) {
   const seg = `第 ${i + 1}/${n} 段`;
-  if (st === 'raw') return `正在用 ${rawEngine(p) === 'groq' ? 'Groq' : 'Gemini'} 逐字辨識${seg}`;
+  if (st === 'raw') return `正在用 ${DIRECT_ZH[rawEngine(p)] || 'Gemini'} 逐字辨識${seg}`;
   return `正在交給 ${currentTextProvider()} ${STAGE_VERB[st] || st}${seg}`;
 }
 export const STAGE_FN = { raw: stageRaw, clean: stageClean, correct: stageCorrect, para: stagePara };

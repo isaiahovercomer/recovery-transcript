@@ -2,6 +2,7 @@
 // 後端用 Durable Object 的 alarm 在背景呼叫 Gemini（最長 15 分鐘），結果存在 D1。
 // 前台斷線、關掉頁面都不影響；回來用工作 id 查狀態、拿結果。失敗會自動重試，也可手動「重新辨識」。
 import { json, err } from './http.js';
+import { maxTriesFor, retryDelayMs } from './retry.js';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const MAX_BODY = 900 * 1024;          // 工作內容上限（檔案要先上傳，這裏只放檔案網址與提示）
@@ -107,10 +108,10 @@ export async function runJob(env, id, deps) {
   if (j.status === 'running' && j.started_at && now() - j.started_at < STALL_MS) return {}; // 另一次執行還在跑
   const attempts = j.attempts + 1;
   const fail = async (msg, retry) => {
-    const final = !retry || attempts >= MAX_TRIES;
+    const final = !retry || attempts >= maxTriesFor(msg);
     await env.DB.prepare('UPDATE jobs SET status = ?, error = ?, updated_at = ?, finished_at = ? WHERE id = ?')
       .bind(final ? 'error' : 'queued', msg, now(), final ? now() : null, id).run();
-    return final ? {} : { retryIn: 15000 * attempts };
+    return final ? {} : { retryIn: retryDelayMs(msg, attempts) };
   };
   const c = await getConfig(env);
   if (c.cap > 0 && await monthCost(env) >= c.cap) return fail('本月的總額度已用完，請聯絡管理者。', false);
@@ -159,6 +160,7 @@ export async function runJob(env, id, deps) {
       inTok: u.promptTokenCount || 0, outTok: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) });
   } catch {}
   if (!out) return fail('模型沒有回應' + (finish ? '（' + finish + '）' : ''), true);
+  if (!finish && attempts < MAX_TRIES) return fail('Gemini 串流提早結束（沒有收到結束訊號，內容可能不完整）', true); // 連線被切斷：重做，不把截斷的結果當完成
   if (finish && finish !== 'STOP' && finish !== 'MAX_TOKENS') return fail('模型停止：' + finish, false);
   const cand = { finishReason: finish };
   await env.DB.prepare("UPDATE jobs SET status = 'done', result = ?, finish = ?, error = NULL, finished_at = ?, updated_at = ? WHERE id = ?")
@@ -192,10 +194,10 @@ async function runTranscribe(env, j, { getKey, record, getConfig, monthCost }) {
   const key = await getKey(env, 'gemini');
   const fail = async (msg, retry) => {
     const attempts = j.attempts + (j.ext ? 0 : 1);
-    const final = !retry || attempts >= MAX_TRIES;
+    const final = !retry || attempts >= maxTriesFor(msg);
     await env.DB.prepare('UPDATE jobs SET status = ?, error = ?, ext = NULL, attempts = ?, updated_at = ?, finished_at = ? WHERE id = ?')
       .bind(final ? 'error' : 'queued', msg, attempts, now(), final ? now() : null, id).run();
-    return final ? {} : { retryIn: 15000 * attempts };
+    return final ? {} : { retryIn: retryDelayMs(msg, attempts) };
   };
   if (!key) return fail('管理者還沒有設定 Gemini 金鑰。', false);
   const H = { 'content-type': 'application/json', 'x-goog-api-key': key };

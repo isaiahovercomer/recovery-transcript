@@ -1,6 +1,6 @@
 // 主恢復信息逐字稿與會議記錄生成器：後端（Cloudflare Worker）
 // - Google／LINE 登入，同一人可綁定兩種帳號；管理者核准後才能使用
-// - 金鑰（Gemini、Groq、Claude）只存在這裏，用 MASTER_KEY 加密；前台拿不到
+// - 金鑰（Gemini、Groq、OpenAI、Claude）只存在這裏，用 MASTER_KEY 加密；前台拿不到
 // - 轉送 API 請求並記錄用量；超過全體每月總上限就暫停
 import { json, err } from './http.js';
 import { encrypt, decrypt, getSetting, setSetting } from './secrets.js';
@@ -13,17 +13,19 @@ import { handlePipelines, runPipeline, sweepPipelines } from './pipeline.js';
 import { runGeminiIngest, sweepGeminiFiles } from './orig-audio.js';
 import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.11.1';
+export const VERSION = '1.12.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
+const OPENAI = 'https://api.openai.com/v1';
 const CLAUDE = 'https://api.anthropic.com';
 const SESSION_DAYS = 60;
 
 const DEFAULT_CONFIG = {
   models: { ocr: 'gemini-4-neon', transcribe: 'gemini-3.5-transcribe', light: 'gemini-4-hydrogen', analyze: 'gemini-4-neon' },
-  engine: 'transcribe',            // transcribe | llm | groq
+  engine: 'transcribe',            // transcribe | llm | groq | openai
   groqModel: 'whisper-large-v3',
+  openaiModel: 'gpt-4o-transcribe',
   claudeModel: 'claude-sonnet-5-5',
   textOrder: 'claude,gemini,groq',   // 文字工作（去贅字、校正、分段、歸納…）先用哪一家；額度不足就換下一家
   groqTextModel: 'openai/gpt-oss-120b',
@@ -42,6 +44,9 @@ const DEFAULT_CONFIG = {
     'openai/gpt-oss-120b': { in: 0.15, out: 0.6 },
     'whisper-large-v3': { in: 0, out: 0 },
     'whisper-large-v3-turbo': { in: 0, out: 0 },
+    // OpenAI 語音辨識：美元／每百萬 tokens（音訊 token 計價，估計值）
+    'gpt-4o-transcribe': { in: 6, out: 10 },
+    'gpt-4o-mini-transcribe': { in: 3, out: 5 },
   },
 };
 
@@ -80,7 +85,7 @@ async function getConfig(env) {
   cfg.quoteDomains = ensureQuoteDomain(cfg.quoteDomains);
   return cfg;
 }
-const KEY_NAMES = ['gemini', 'groq', 'anthropic'];
+const KEY_NAMES = ['gemini', 'groq', 'anthropic', 'openai'];
 async function getKey(env, name) {
   const v = await getSetting(env, 'key:' + name);
   return v ? decrypt(env, v) : '';
@@ -207,7 +212,7 @@ async function meOf(env, uid) {
     const have = {};
     for (const k of KEY_NAMES) have[k] = !!(await getSetting(env, 'key:' + k));
     const spent = await monthCost(env);
-    out.config = { models: c.models, engine: c.engine, groqModel: c.groqModel, claudeModel: c.claudeModel, textOrder: c.textOrder, groqTextModel: c.groqTextModel, quoteEngine: c.quoteEngine, quoteDomains: c.quoteDomains, sharedVocab: c.sharedVocab, have };
+    out.config = { models: c.models, engine: c.engine, groqModel: c.groqModel, openaiModel: c.openaiModel, claudeModel: c.claudeModel, textOrder: c.textOrder, groqTextModel: c.groqTextModel, quoteEngine: c.quoteEngine, quoteDomains: c.quoteDomains, sharedVocab: c.sharedVocab, have };
     out.quota = { paused: c.cap > 0 && spent >= c.cap, percent: c.cap > 0 ? Math.min(100, Math.round(spent / c.cap * 100)) : 0 };
   }
   return out;
@@ -306,6 +311,31 @@ async function proxyGroq(env, req, user, path) {
   return new Response(r.body, { status: r.status, headers: out });
 }
 
+/* OpenAI 語音辨識（gpt-4o-transcribe）：金鑰只在這裏，前台只拿到「有沒有設定」 */
+async function proxyOpenai(env, req, user, path) {
+  const key = await getKey(env, 'openai');
+  if (!key) return err('管理者還沒有設定 OpenAI 金鑰。', 503);
+  const sub = path.replace(/^\/openai/, '');
+  if (!/^\/(audio\/transcriptions|models)$/.test(sub)) return err('不允許的網址', 400);
+  if ((sub === '/models') !== (req.method === 'GET')) return err('不允許的方法', 405);
+  const h = copyHeaders(req, ['content-type']); h.set('Authorization', 'Bearer ' + key);
+  const body = req.method === 'GET' ? undefined : await req.arrayBuffer();
+  const r = await fetch(OPENAI + sub, { method: req.method, headers: h, body });
+  const out = copyHeaders(r, ['content-type', 'retry-after']);
+  if (r.status === 401) return err('OpenAI 金鑰無效或已被撤銷，請管理者重新設定。', 502, { code: 'openai_key' });
+  if (sub === '/audio/transcriptions') {
+    const text = await r.text();
+    if (r.ok) {
+      const c = await getConfig(env);
+      let u = {}, model = c.openaiModel || 'gpt-4o-transcribe';
+      try { const d = JSON.parse(text); u = d.usage || {}; } catch {}
+      await record(env, user, { provider: 'openai', model, kind: 'transcribe', inTok: u.input_tokens || 0, outTok: u.output_tokens || 0, extra: body ? body.byteLength : 0 });
+    }
+    return new Response(text, { status: r.status, headers: out });
+  }
+  return new Response(r.body, { status: r.status, headers: out });
+}
+
 async function proxyClaude(env, req, user, path) {
   const key = await getKey(env, 'anthropic');
   if (!key) return err('管理者還沒有設定 Claude 金鑰。', 503);
@@ -350,6 +380,7 @@ async function testKey(env, name) {
   if (!key) throw new Error('還沒有設定');
   const r = name === 'gemini' ? await fetch(GEMINI + '/v1beta/models?pageSize=1', { headers: { 'x-goog-api-key': key } })
     : name === 'groq' ? await fetch(GROQ + '/models', { headers: { Authorization: 'Bearer ' + key } })
+    : name === 'openai' ? await fetch(OPENAI + '/models', { headers: { Authorization: 'Bearer ' + key } })
     : await fetch(CLAUDE + '/v1/models?limit=1', { headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } });
   if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error((d.error && d.error.message) || 'HTTP ' + r.status); }
   return true;
@@ -427,9 +458,11 @@ export async function handle(req, env, ctx) {
     }
     if (path === '/admin/config') {
       const c = await getConfig(env);
-      const allowed = ['models', 'engine', 'groqModel', 'claudeModel', 'textOrder', 'groqTextModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'cap', 'prices'];
+      const allowed = ['models', 'engine', 'groqModel', 'openaiModel', 'claudeModel', 'textOrder', 'groqTextModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'cap', 'prices'];
       for (const k of allowed) if (k in b) c[k] = b[k];
       c.cap = Math.max(0, +c.cap || 0);
+      if (!/^[A-Za-z0-9._-]{3,60}$/.test(String(c.openaiModel || ''))) c.openaiModel = 'gpt-4o-transcribe';
+      if (!['transcribe', 'llm', 'groq', 'openai'].includes(c.engine)) c.engine = 'transcribe';
       await setSetting(env, 'config', JSON.stringify(c));
       return json(await adminState(env, url));
     }
@@ -472,13 +505,14 @@ export async function handle(req, env, ctx) {
   }
 
   /* API 轉送：只有核准的使用者，且未超過全體月上限 */
-  const isProxy = path.startsWith('/gemini/') || path === '/gupload' || path.startsWith('/groq/') || path.startsWith('/claude/');
+  const isProxy = path.startsWith('/gemini/') || path === '/gupload' || path.startsWith('/groq/') || path.startsWith('/openai/') || path.startsWith('/claude/');
   if (!isProxy) return err('找不到', 404);
   if (user.status !== 'approved') return err(user.status === 'disabled' ? '你的帳號已被停用' : '等待管理者核准後才能使用', 403, { code: user.status });
   const c = await getConfig(env);
   if (c.cap > 0 && await monthCost(env) >= c.cap) return err('本月的總額度已用完，請聯絡管理者。', 402, { code: 'quota' });
   if (path.startsWith('/gemini/') || path === '/gupload') return proxyGemini(env, req, user, path, url, ctx);
   if (path.startsWith('/groq/')) return proxyGroq(env, req, user, path);
+  if (path.startsWith('/openai/')) return proxyOpenai(env, req, user, path);
   return proxyClaude(env, req, user, path);
 }
 

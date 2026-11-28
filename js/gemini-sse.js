@@ -100,9 +100,10 @@ export async function consumeGeminiSse(response, opts = {}) {
     return null;
   };
 
+  let curTimer = null; // 每輪讀取結束就清掉計時器，不留下等著觸發的計時器
   const wait = ms => new Promise((res, rej) => {
     if (ms <= 0) return res('timeout');
-    const timer = setTimeout(() => res('timeout'), ms);
+    const timer = curTimer = setTimeout(() => res('timeout'), ms);
     const onAbort = () => { clearTimeout(timer); rej((signal && signal.reason) || Object.assign(new Error('已取消'), { cancelled: true })); };
     if (signal) {
       if (signal.aborted) { clearTimeout(timer); return onAbort(); }
@@ -121,9 +122,14 @@ export async function consumeGeminiSse(response, opts = {}) {
       ));
       const cap = Number.isFinite(remain) ? remain : 60000;
       const raced = await Promise.race([
-        reader.read().then(v => ({ kind: 'data', ...v })),
+        reader.read().then(v => ({ kind: 'data', ...v }), e => {
+          // 取消或逾時由上面處理；其他（連線被重置、網路中斷）標成「串流中斷」讓呼叫端可以重試
+          if (signal && signal.aborted) throw e;
+          throw Object.assign(new Error('連線中斷：Gemini 回應傳到一半被切斷'), { network: true, streamDropped: true, cause: e });
+        }),
         wait(cap).then(v => ({ kind: v })),
       ]);
+      clearTimeout(curTimer);
       if (raced.kind === 'timeout') {
         const why = timedOut() || geminiTimeoutError(idleMs, 'idle');
         throw why;
@@ -146,6 +152,6 @@ export async function consumeGeminiSse(response, opts = {}) {
     return finalizeGeminiAcc(acc);
   } finally {
     try { reader.releaseLock && reader.releaseLock(); } catch {}
-    try { typeof response.body.cancel === 'function' && response.body.cancel(); } catch {}
+    try { typeof response.body.cancel === 'function' && Promise.resolve(response.body.cancel()).catch(() => {}); } catch {}
   }
 }

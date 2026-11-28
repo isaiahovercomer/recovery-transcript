@@ -11,6 +11,7 @@ import { startIngest, ingestStatus } from './orig-audio.js';
 import { planSegments, fillTemplate, storedDuration, looksBroken, clock, SEG_MAX_SEC } from './orig-pipeline.js';
 import { buildBody, parseJSONLoose, finishRaw, coreClean, coreCorrect, corePara } from '../../js/stages-core.js';
 import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, textOnly, DEFAULT_GROQ_TEXT_MODEL } from '../../js/ai-chain.js';
+import { maxTriesFor, retryDelayMs } from './retry.js';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 export const APP_URL = 'https://isaiahovercomer.github.io/recovery-transcript/';
@@ -434,8 +435,8 @@ async function runPipelineStep(env, id, deps) {
     } catch (e) {
       if (fatalErr(e)) return stop(e.message);
       const attempts = todo.attempts + 1;
-      if (attempts >= MAX_TRIES) await saveChunk(env, id, todo.i, { stage: 'error', error: `${{ clean: '去贅字', correct: '校正', para: '分段' }[todo.stage]}失敗：${String(e.message || e).slice(0, 300)}`, attempts });
-      else await saveChunk(env, id, todo.i, { attempts, error: String(e.message || e).slice(0, 300), retry_at: now() + 15000 * attempts });
+      if (attempts >= maxTriesFor(e && e.message)) await saveChunk(env, id, todo.i, { stage: 'error', error: `${{ clean: '去贅字', correct: '校正', para: '分段' }[todo.stage]}失敗：${String(e.message || e).slice(0, 300)}`, attempts });
+      else await saveChunk(env, id, todo.i, { attempts, error: String(e.message || e).slice(0, 300), retry_at: now() + retryDelayMs(e && e.message, attempts) });
     }
     return { retryIn: 300 };
   }

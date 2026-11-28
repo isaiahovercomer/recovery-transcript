@@ -26,7 +26,8 @@ export function fillTemplate(tpl, { uri, mime, start, dur, clip = true }) {
     .split('__ORIG_URI__').join(uri).split('__ORIG_MIME__').join(mime)
     .split('__FROM__').join(clock(start)).split('__TO__').join(clock(end));
   const job = JSON.parse(s);
-  if (clip && job.body && job.body.contents) {
+  // videoMetadata（起訖時間）只支援影片；音檔（audio/mp4 等）會被 Gemini 回 400，所以音檔直接靠提示詞限定時間範圍
+  if (clip && /^video\//i.test(String(mime || '')) && job.body && job.body.contents) {
     for (const c of job.body.contents) for (const p of c.parts || []) {
       if (p.file_data) p.video_metadata = { start_offset: `${Math.floor(start)}s`, end_offset: `${Math.ceil(end)}s` };
     }

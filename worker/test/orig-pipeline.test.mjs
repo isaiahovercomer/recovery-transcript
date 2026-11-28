@@ -94,7 +94,7 @@ test('切時間區段：最多 10 分鐘，最後不到 90 秒的尾巴併到前
 
 test('範本填入：檔案網址、時間範圍與剪輯起訖', () => {
   const tpl = { kind: 'generate', model: 'm', body: { contents: [{ parts: [{ file_data: { file_uri: '__ORIG_URI__', mime_type: '__ORIG_MIME__' } }, { text: '從 __FROM__ 到 __TO__' }] }] } };
-  const j = fillTemplate(tpl, { uri: 'https://g/files/abc', mime: 'audio/mp4', start: 600, dur: 600 });
+  const j = fillTemplate(tpl, { uri: 'https://g/files/abc', mime: 'video/mp4', start: 600, dur: 600 });
   assert.equal(j.body.contents[0].parts[0].file_data.file_uri, 'https://g/files/abc');
   assert.deepEqual(j.body.contents[0].parts[0].video_metadata, { start_offset: '600s', end_offset: '1200s' });
   assert.equal(j.body.contents[0].parts[1].text, '從 10:00 到 20:00');
@@ -146,7 +146,7 @@ test('原檔一條龍：後端讀長度、切段、等 AI 備檔、各段剪輯�
     let v = await (await handlePipelines(env, new Request('https://x/pipelines/' + out.id), user, '/pipelines/' + out.id)).json();
     assert.ok(v.prep && v.prep.status !== 'none');
     assert.equal(v.segments.length, 2);
-    db.prepare("UPDATE gemini_files SET status = 'done', uri = 'https://g/files/zz', mime = 'audio/mp4', expires_at = ? WHERE file_id = 'abcdef12'").run(Date.now() + 40 * 3600e3);
+    db.prepare("UPDATE gemini_files SET status = 'done', uri = 'https://g/files/zz', mime = 'video/mp4', expires_at = ? WHERE file_id = 'abcdef12'").run(Date.now() + 40 * 3600e3);
     await runPipeline(env, out.id, deps);
     let jobs = db.prepare('SELECT id, body FROM jobs ORDER BY rowid').all();
     assert.equal(jobs.length, 2);
@@ -215,7 +215,7 @@ test('既有聚會只重做空白的那一段：只聽那一段時間，其他�
     const rows = db.prepare('SELECT i, stage FROM pipeline_chunks WHERE pid = ? ORDER BY i').all(out.id);
     assert.deepEqual(rows.map(r => [r.i, r.stage]), [[0, 'raw'], [2, 'clean']]);
     await runPipeline(env, out.id, deps);
-    db.prepare("UPDATE gemini_files SET status = 'done', uri = 'https://g/files/zz', mime = 'audio/mp4', expires_at = ? WHERE file_id = 'abcdef12'").run(Date.now() + 40 * 3600e3);
+    db.prepare("UPDATE gemini_files SET status = 'done', uri = 'https://g/files/zz', mime = 'video/mp4', expires_at = ? WHERE file_id = 'abcdef12'").run(Date.now() + 40 * 3600e3);
     await runPipeline(env, out.id, deps);
     const jobs = db.prepare('SELECT id, body FROM jobs ORDER BY rowid').all();
     assert.equal(jobs.length, 1, '只有空白那段重新聽寫');
@@ -230,4 +230,13 @@ test('既有聚會只重做空白的那一段：只聽那一段時間，其他�
     assert.equal(bad.status, 400);
     assert.match(JSON.stringify(await bad.json()), /時間區段不正確/);
   } finally { globalThis.fetch = orig; }
+});
+
+test('音檔不加 video_metadata（Gemini 對 audio/* 會回 400：video_metadata is not supported）', () => {
+  const tpl = { kind: 'generate', model: 'm', body: { contents: [{ parts: [{ file_data: { file_uri: '__ORIG_URI__', mime_type: '__ORIG_MIME__' } }, { text: '從 __FROM__ 到 __TO__' }] }] } };
+  for (const mime of ['audio/mp4', 'audio/mpeg', 'audio/wav']) {
+    const j = fillTemplate(tpl, { uri: 'u', mime, start: 600, dur: 600 });
+    assert.equal(j.body.contents[0].parts[0].video_metadata, undefined, mime);
+    assert.equal(j.body.contents[0].parts[1].text, '從 10:00 到 20:00');
+  }
 });

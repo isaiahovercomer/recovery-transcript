@@ -544,3 +544,71 @@ test('發自 pages.dev 的請求會拿到對應的 CORS 標頭，github.io 仍�
   const c = await worker.fetch(req('/health', { headers: { Origin: 'https://evil.example' } }), env);
   assert.equal(c.headers.get('Access-Control-Allow-Origin'), 'https://isaiahovercomer.github.io');
 });
+
+test('OpenAI 語音辨識轉送：沒設金鑰回清楚錯誤；有金鑰才轉送並記用量；金鑰無效不被當成登入失效', async () => {
+  const db = fresh(); const env = envOf(db);
+  user(db, { id: 'uo', name: 'O', status: 'approved', role: 'user', token: 'tok-o' });
+  const mk = () => req('/openai/audio/transcriptions', { method: 'POST', token: 'tok-o', raw: 'x', headers: { 'content-type': 'multipart/form-data; boundary=b' } });
+  // 沒有登入：401（路由存在，不是 404）
+  assert.equal((await handle(req('/openai/models'), env)).status, 401);
+  // 沒設金鑰
+  let res = await handle(mk(), env);
+  assert.equal(res.status, 503);
+  assert.match((await res.json()).error.message, /還沒有設定 OpenAI 金鑰/);
+  const { setSetting, encrypt } = await import('../src/secrets.js');
+  await setSetting(env, 'key:openai', await encrypt(env, 'sk-TEST'));
+  const real = globalThis.fetch;
+  try {
+    let seen;
+    globalThis.fetch = async (u, init) => { seen = { u: String(u), auth: init.headers.get('Authorization') }; return new Response(JSON.stringify({ text: '你好', usage: { input_tokens: 1000, output_tokens: 100 } }), { status: 200, headers: { 'content-type': 'application/json' } }); };
+    res = await handle(mk(), env);
+    assert.equal(res.status, 200);
+    assert.equal(seen.u, 'https://api.openai.com/v1/audio/transcriptions');
+    assert.equal(seen.auth, 'Bearer sk-TEST');
+    assert.equal((await res.json()).text, '你好');
+    const row = db.prepare("SELECT provider, model, in_tokens, out_tokens, cost FROM usage WHERE user_id = 'uo'").get();
+    assert.equal(row.provider, 'openai'); assert.equal(row.model, 'gpt-4o-transcribe');
+    assert.equal(row.in_tokens, 1000); assert.ok(row.cost > 0);
+    // 不允許的路徑
+    assert.equal((await handle(req('/openai/files', { method: 'POST', token: 'tok-o', raw: 'x' }), env)).status, 400);
+    // OpenAI 回 401（金鑰無效）：轉成 502，前台不會誤以為自己登入失效
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: 'bad key' } }), { status: 401, headers: { 'content-type': 'application/json' } });
+    res = await handle(mk(), env);
+    assert.equal(res.status, 502);
+    assert.match((await res.json()).error.message, /金鑰無效/);
+    // 額度不足（429）原樣轉出，讓前台顯示清楚說明
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: 'You exceeded your current quota', code: 'insufficient_quota' } }), { status: 429, headers: { 'content-type': 'application/json' } });
+    res = await handle(mk(), env);
+    assert.equal(res.status, 429);
+    assert.equal((await res.json()).error.code, 'insufficient_quota');
+  } finally { globalThis.fetch = real; }
+});
+
+test('管理後台：OpenAI 金鑰與辨識引擎設定；金鑰不會出現在一般使用者的設定裏', async () => {
+  const db = fresh(); const env = envOf(db);
+  user(db, { id: 'ua', name: 'A', status: 'approved', role: 'admin', token: 'tok-a' });
+  user(db, { id: 'uu', name: 'U', status: 'approved', role: 'user', token: 'tok-u' });
+  let res = await handle(req('/admin/keys', { method: 'POST', token: 'tok-a', body: { openai: 'sk-SECRET1234' } }), env);
+  assert.equal(res.status, 200);
+  const st = await res.json();
+  assert.equal(st.keys.openai, '••••1234');
+  res = await handle(req('/admin/config', { method: 'POST', token: 'tok-a', body: { engine: 'openai', openaiModel: 'gpt-4o-mini-transcribe' } }), env);
+  const st2 = await res.json();
+  assert.equal(st2.config.engine, 'openai'); assert.equal(st2.config.openaiModel, 'gpt-4o-mini-transcribe');
+  // 不合法的模型名稱、引擎會被改回預設
+  res = await handle(req('/admin/config', { method: 'POST', token: 'tok-a', body: { engine: 'nope', openaiModel: 'bad model!' } }), env);
+  const st3 = await res.json();
+  assert.equal(st3.config.engine, 'transcribe'); assert.equal(st3.config.openaiModel, 'gpt-4o-transcribe');
+  // 測試金鑰
+  const real = globalThis.fetch;
+  try {
+    globalThis.fetch = async u => { assert.equal(String(u), 'https://api.openai.com/v1/models'); return new Response('{}', { status: 200 }); };
+    res = await handle(req('/admin/test', { method: 'POST', token: 'tok-a', body: { name: 'openai' } }), env);
+    assert.equal(res.status, 200);
+  } finally { globalThis.fetch = real; }
+  // 一般使用者拿到的設定：只有「有沒有設定」，沒有金鑰
+  res = await handle(req('/me', { token: 'tok-u' }), env);
+  const me = await res.text();
+  assert.ok(!me.includes('sk-SECRET'));
+  assert.match(me, /"openai":true/);
+});

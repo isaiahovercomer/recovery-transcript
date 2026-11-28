@@ -46,7 +46,12 @@ async function call(url, opts = {}, { retries = 3, onRetry, timeoutMs = 0 } = {}
     last = new Error(r.status === 401 || r.status === 402 || r.status === 403 ? msg.slice(0, 300) : `Gemini ${r.status}：${msg.slice(0, 400)}`);
     last.status = r.status;
     if (r.status === 429 && isQuotaError('gemini', 429, msg) && /quota|RESOURCE_EXHAUSTED|billing/i.test(msg)) throw Object.assign(last, { quota: true, provider: 'gemini' }); // 額度用完：重試也沒用，直接丟出去讓上層換別家
-    if (r.status === 429 || r.status >= 500) { if (onRetry && i < retries) onRetry(last, i + 1); await sleep(4000 * (i + 1)); continue; }
+    if (r.status === 429 || r.status >= 500) {
+      if (onRetry && i < retries) onRetry(last, i + 1);
+      // 429（每分鐘上限）訊息會寫「Please retry in 39s」：照它等，不要 4 秒、8 秒就放棄
+      const rm = r.status === 429 && /retry in ([\d.]+)\s*s/i.exec(msg);
+      await sleep(rm ? Math.min(60000, (Number(rm[1]) + 2) * 1000) : 4000 * (i + 1)); continue;
+    }
     throw last;
   }
   throw last;
@@ -151,13 +156,22 @@ async function generateGemini(parts, opts = {}) {
   const onAbort = () => ac.abort();
   if (opts.signal) { if (opts.signal.aborted) ac.abort(); else opts.signal.addEventListener('abort', onAbort, { once: true }); }
   try {
-    const r = await call(`${BASE}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
-      method: 'POST', signal: ac.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    });
-    if (headerTimer) clearTimeout(headerTimer);
-    const out = await consumeGeminiSse(r, { idleMs, maxMs, signal: ac.signal, onText: opts.onText || opts.onChunk });
-    usage.add(model, out.um);
-    return { text: out.text, sources: out.sources, finish: out.finish };
+    // 串流中途被切斷（網路重置、手機休眠、Worker 重啟）或沒收到結束訊號：整段重來，最多再試 2 次（最後一次有字就收下）
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const r = await call(`${BASE}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+          method: 'POST', signal: ac.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        if (headerTimer) clearTimeout(headerTimer);
+        const out = await consumeGeminiSse(r, { idleMs, maxMs, signal: ac.signal, onText: opts.onText || opts.onChunk });
+        if (!out.finish && attempt < 2 && !ac.signal.aborted) { await sleep(1500 * (attempt + 1)); continue; }
+        usage.add(model, out.um);
+        return { text: out.text, sources: out.sources, finish: out.finish };
+      } catch (e) {
+        if (e && e.streamDropped && attempt < 2 && !ac.signal.aborted) { await sleep(1500 * (attempt + 1)); continue; }
+        throw e;
+      }
+    }
   } catch (e) {
     if (headerTimedOut) throw geminiTimeoutError(idleMs, 'idle');
     throw e;

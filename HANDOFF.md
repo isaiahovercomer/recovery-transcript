@@ -1,4 +1,25 @@
-# 交接報告（2026-11-28，前台 0.28.1／後端 1.11.1）
+# 交接報告（2026-11-29，前台 0.29.0／後端 1.12.0）
+
+## v0.29.0 新增 OpenAI 語音辨識（gpt-4o-transcribe）＋ Gemini 斷線／限速修正
+
+**前台 v0.29.0、後端 1.12.0（只加法，無 D1 遷移）。** Isaiah 刪掉 Groq 金鑰（品質差），改接 OpenAI。
+
+**OpenAI 辨識：**
+- 管理後台「金鑰」新增 `OpenAI`（存在 D1 `settings` 的 `key:openai`，用 MASTER_KEY 加密，跟 Gemini／Groq／Claude 同一套；前台只拿到「有沒有設定」）。有「測試金鑰」「刪除」按鈕（`/admin/test` name=openai，打 `GET https://api.openai.com/v1/models`）。
+- 「逐字辨識用」多一個選項 `openai`；「OpenAI 辨識模型」可選 `gpt-4o-transcribe`（預設）或 `gpt-4o-mini-transcribe`。設定存在 config 的 `engine`／`openaiModel`；後端存檔時會檢查引擎與模型名稱，不合法就改回預設。
+- Worker 新路由 `/openai/audio/transcriptions`、`/openai/models`（`proxyOpenai`，需登入且核准；沒設金鑰回 503「管理者還沒有設定 OpenAI 金鑰。」；OpenAI 回 401 轉成 502 `openai_key`，避免前台誤判成登入失效；成功時依 `usage.input_tokens／output_tokens` 記用量，價格表加 `gpt-4o-transcribe` 6／10、`gpt-4o-mini-transcribe` 3／5 美元每百萬 token，估計值）。
+- 前台 `js/openai.js`（仿 `js/groq.js`）：language=zh、prompt 沿用 `groqPrompt`（繁體＋綱要／詞彙）、`response_format=json`、25MB 與約 23 分鐘（1380 秒）上限先檢查、429 額度不足（`insufficient_quota`）停下來說明去 platform.openai.com 儲值、每分鐘限速短就等、5xx 重試；輸出去掉誤吐的提示句，「借著／借着」統一「藉著」，再走 `finishRaw` 的 `normalizeChinese` 轉繁體。
+- `js/audio.js`：`rawEngine` 回 `openai`（交通會議一律回 `transcribe`，進度與旗標寫「OpenAI 不能分辨發言者，交通會議這一段改用 Gemini 專用辨識」）；失敗（非額度、非金鑰）自動改用 Gemini 聽寫；跟 Groq 一樣是手機直接送，不走後端一條龍（`canServerPipeline` 為 false）。Groq 程式碼保留可用。
+- 未改 `js/text.js`。
+
+**Gemini 「斷線」診斷與修正（Isaiah 回報有額度還是常斷線）：**
+- 後端 D1 `jobs` 紀錄（共 63 筆）：沒有任何 503／overloaded／連線重置。失敗只有兩種：(1) 2026-11-27 13:51 三筆 `gemini-3.5-transcribe` 429「Rate limit exceeded … 10000 input tokens per minute on Tier 1，Please retry in 39s」，後端只等 15／30 秒、共 3 次就放棄；另有 4 筆第 2～3 次才成功。(2) 2026-11-28 19:38 與 23:33 共 18 筆 400「video_metadata is not supported for non-video MIME type 'audio/mp4'」（原檔一條龍對音檔也加了影片剪輯欄位），靠重試時去掉剪輯才成功。
+- 判讀：有額度仍被擋，是 Tier 1 的「每分鐘 token 上限」而不是額度用完；前台把所有 429 都當成「額度不足」並在本次開啟期間換掉 Gemini（`isQuotaError`），看起來像斷線。另外串流中途被切斷時，前台直接丟出原始錯誤、沒有重試；串流乾淨結束但沒收到 finishReason 時會把截斷內容當成完成。
+- 修正：`isQuotaError` 不再把每分鐘／每秒上限當額度不足（每日上限與帳單問題仍算）；前台與後端 429 依「retry in Ns」等待，後端遇 429 最多 6 次（其他仍 3 次；`worker/src/retry.js`）；前台串流中斷或沒收到結束訊號時整段重來最多 2 次；後端 job 串流沒有結束訊號時重做（最後一次才接受）；`consumeGeminiSse` 讀取中斷標成 `streamDropped`、清掉閒置計時器；原檔一條龍只對 `video/*` 加 video_metadata。
+- 注意：Tier 1 的 10000 input tokens／分鐘對 9 分鐘一段（約 17000 token）的專用辨識仍偏緊，根本解法是在 Google AI Studio 提升帳單等級（Tier 2），或把每段長度調短。
+
+**部署：** 前台 `cd worker && npx wrangler pages deploy <靜態目錄> --project-name recovery-transcript --branch production`（正式環境分支名是 production；用 main 只會變成預覽版）；後端 `cd worker && npm test && npx wrangler deploy`。需要 Isaiah 到管理後台「金鑰」貼上 OpenAI 金鑰，再把「逐字辨識用」改成 OpenAI。
+
 
 ## v0.28.1 前台改由 Cloudflare Pages 提供（GitHub 帳號目前無法使用）
 
