@@ -20,6 +20,7 @@ import { isTransientNetError } from './net-resume.js';
 import { enqueueSync, getMemoryQueue, pendingCategoryCount, flushSyncQueue } from './offline-sync.js';
 import { uploadQuery, verifyUploadReceipt, receiptMismatchMessage, maybeSha256 } from './audio-share.js';
 import { fileSizeDurationText } from './audio-share.js';
+import { FILE_X, canDeleteSharedFile, canUploadSharedFiles, audioUploadLabel, photoUploadLabel, reuploadLabel, shareFilesIntro, unsyncLocalAfterRemoteDelete } from './file-card.js';
 
 
 const PART = 8 * 1024 * 1024;
@@ -353,13 +354,21 @@ export async function importSharedAudio(meeting, file) {
   else location.hash = to;
 }
 
-function fileLists(m, { onChange, upload = true, onAttach = null } = {}) {
+function fileXBtn(label, onClick) {
+  return h('button.file-x', { type: 'button', title: label, 'aria-label': label, onclick: ev => { ev.preventDefault(); ev.stopPropagation(); onClick(ev.currentTarget); } }, FILE_X);
+}
+
+function fileLists(m, { onChange, upload = true, onAttach = null, project = null, reuploadKind = '' } = {}) {
   const audios = (m.files || []).filter(f => f.kind === 'audio');
   const photos = (m.files || []).filter(f => f.kind === 'photo');
+  const user = currentUser();
+  const canUpload = upload && canUploadSharedFiles(user, m);
+  const canDelete = canDeleteSharedFile(user, m);
   const status = h('div');
   const audioInput = h('input', { type: 'file', accept: AUDIO_ACCEPT, multiple: true, hidden: true });
   const photoInput = h('input', { type: 'file', accept: PHOTO_ACCEPT, multiple: true, hidden: true });
   const upBtns = [];
+  const openPicker = kind => { (kind === 'photo' ? photoInput : audioInput).click(); };
   async function send(list, kind) {
     if (!list.length) return;
     upBtns.forEach(b => { b.disabled = true; });
@@ -372,27 +381,51 @@ function fileLists(m, { onChange, upload = true, onAttach = null } = {}) {
       }
       st.remove();
       toast(`已上傳 ${list.length} 個${kindLabel(kind)}`);
-      onChange && onChange();
+      onChange && onChange({ reuploadKind: '' });
     } catch (e) { st.remove(); toast('上傳失敗：' + e.message, 'err'); }
     finally { upBtns.forEach(b => { b.disabled = false; }); }
   }
   audioInput.onchange = () => { const fs = [...audioInput.files]; audioInput.value = ''; send(fs, 'audio'); };
   photoInput.onchange = () => { const fs = [...photoInput.files]; photoInput.value = ''; send(fs, 'photo'); };
   const remove = async (f, btn) => {
-    const ok = await modal('刪除' + kindLabel(f.kind), h('p', null, '確定刪除「', f.name || kindLabel(f.kind), '」？'), [['取消', false], ['刪除', true, 'primary']]);
+    const ok = await modal('刪除' + kindLabel(f.kind), h('p', null, '確定刪除「', f.name || kindLabel(f.kind), '」？刪除後可以立刻重新上傳。'), [['取消', false], ['刪除', true, 'danger']]);
     if (!ok) return;
-    const done = await withBusy(btn, '正在刪除…', async () => { await api('/meetings/' + encodeURIComponent(m.id) + '/files/' + encodeURIComponent(f.id), { method: 'DELETE' }); return true; }, { err: '刪除失敗：', ok: `已刪除${kindLabel(f.kind)}` });
-    if (done) onChange && onChange();
+    const go = async () => {
+      if (project) {
+        if (unsyncLocalAfterRemoteDelete(project, f)) await projects.save(project);
+      }
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      if (offline) {
+        await enqueueSync({ type: 'filedel', projectId: (project && project.id) || '', entityKey: f.id, payload: { meetingId: m.id, fileId: f.id, kind: f.kind, name: f.name || '' } });
+        return 'queued';
+      }
+      try {
+        await api('/meetings/' + encodeURIComponent(m.id) + '/files/' + encodeURIComponent(f.id), { method: 'DELETE' });
+        return 'ok';
+      } catch (e) {
+        if (isTransientNetError(e)) {
+          await enqueueSync({ type: 'filedel', projectId: (project && project.id) || '', entityKey: f.id, payload: { meetingId: m.id, fileId: f.id, kind: f.kind, name: f.name || '' } });
+          return 'queued';
+        }
+        throw e;
+      }
+    };
+    const done = await withBusy(btn, '正在刪除…', go, { err: '刪除失敗：', ok: `已刪除${kindLabel(f.kind)}` });
+    if (done) {
+      if (project && project._files) project._files = (project._files || []).filter(x => x.id !== f.id);
+      m.files = (m.files || []).filter(x => x.id !== f.id);
+      onChange && onChange({ reuploadKind: f.kind });
+    }
   };
   const gallery = h('div.gallery');
   photos.forEach(f => {
-    const fig = h('figure', null,
+    const fig = h('figure' + (canDelete ? '.has-x' : ''), null,
+      canDelete ? fileXBtn('刪除這張照片', btn => remove(f, btn)) : null,
       h('button.thumbbtn', { type: 'button', onclick: () => enlarge(m.id, f).catch(e => toast('無法開啟照片：' + e.message, 'err')) }, spinner('sm'), ' 載入預覽…'),
       h('figcaption', null, h('b', null, f.name || '照片'), h('span.muted', null, uploaderLine(f))),
       h('div.row.wrap', null,
         onAttach ? h('button.btn.sm.primary', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在加入附圖…', () => onAttach(f), { err: '加入附圖失敗：' }) }, '加入附圖') : null,
-        h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在下載…', () => downloadSaved(m.id, f), { err: '下載失敗：', ok: '已開始下載' }) }, '下載'),
-        h('button.link.danger', { type: 'button', onclick: e => remove(f, e.currentTarget) }, '刪除')));
+        h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在下載…', () => downloadSaved(m.id, f), { err: '下載失敗：', ok: '已開始下載' }) }, '下載')));
     gallery.append(fig);
     fileBlob(m.id, f.id).then(blob => {
       const img = h('img', { src: blobUrl(blob), alt: f.name || '照片' });
@@ -400,20 +433,25 @@ function fileLists(m, { onChange, upload = true, onAttach = null } = {}) {
       btn.replaceChildren(img);
     }).catch(() => { const btn = fig.querySelector('.thumbbtn'); if (btn) btn.textContent = '無法預覽，請下載'; });
   });
+  const addAudioBtn = () => { const b = h('button.btn.sm.primary', { type: 'button', onclick: () => openPicker('audio') }, audioUploadLabel(audios.length)); upBtns.push(b); return b; };
+  const addPhotoBtn = () => { const b = h('button.btn.sm', { type: 'button', onclick: () => openPicker('photo') }, photoUploadLabel(photos.length)); upBtns.push(b); return b; };
+  const reupload = reuploadKind ? h('div.reupload-slot', null,
+    h('span', null, '已刪除，可以立刻' + reuploadLabel(reuploadKind) + '。'),
+    (() => { const b = h('button.btn.sm.primary', { type: 'button', onclick: () => openPicker(reuploadKind) }, reuploadLabel(reuploadKind)); upBtns.push(b); return b; })()) : null;
   return h('div', null,
-    upload ? h('div.row.wrap', null,
-      (() => { const b = h('button.btn.sm.primary', { type: 'button', onclick: () => audioInput.click() }, '上傳錄音'); upBtns.push(b); return b; })(), audioInput,
-      (() => { const b = h('button.btn.sm', { type: 'button', onclick: () => photoInput.click() }, '上傳照片'); upBtns.push(b); return b; })(), photoInput) : null,
+    canUpload ? h('p.hint.share-files-intro', null, shareFilesIntro()) : null,
+    canUpload ? h('div.row.wrap', null, addAudioBtn(), audioInput, addPhotoBtn(), photoInput) : null,
     status,
-    h('h3.sec', null, upload ? '錄音' : '一起配搭的人分享的錄音'),
-    audios.length ? h('div.filelist', null, audios.map(f => h('div.filerow', null,
+    reupload,
+    h('h3.sec', null, '一起配搭的人分享的錄音'),
+    audios.length ? h('div.filelist', null, audios.map(f => h('div.filerow' + (canDelete ? '.has-x' : ''), null,
+      canDelete ? fileXBtn('刪除這段錄音', btn => remove(f, btn)) : null,
       h('div', null, h('b', null, f.name || '錄音'), h('div.muted', null, uploaderLine(f))),
       h('div.row.wrap', null,
         h('button.btn.sm.primary', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在下載錄音…', () => importSharedAudio(m, f), { err: '無法取用這段錄音：' }) }, '用這段錄音整理'),
-        h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在下載…', () => downloadSaved(m.id, f), { err: '下載失敗：', ok: '已開始下載' }) }, '下載'),
-        h('button.link.danger', { type: 'button', onclick: e => remove(f, e.currentTarget) }, '刪除'))))) : h('p.hint', null, upload ? '還沒有錄音。可以分段上傳，整理時會沿用現有的逐字稿流程。' : '還沒有。在下面第 1 步「錄音」錄好或選好的錄音，會自動分享到這裏。'),
-    h('h3.sec', null, upload ? '照片' : '一起配搭的人分享的照片'),
-    photos.length ? gallery : h('p.hint', null, upload ? '還沒有照片。可以上傳簡報、筆記、黑板或聚會現場的照片，點一下可以放大。' : '還沒有。在下面「黑板與圖表照片」或第 3 步「綱要」上傳的照片，會自動分享到這裏；按「加入附圖」可把別人分享的照片附到你的記錄裏。'));
+        h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在下載…', () => downloadSaved(m.id, f), { err: '下載失敗：', ok: '已開始下載' }) }, '下載'))))) : h('p.hint', null, canUpload ? '還沒有錄音。按上面的按鈕上傳，或在下面第 1 步錄好、選好後會自動分享到這裏。' : '還沒有錄音。'),
+    h('h3.sec', null, '一起配搭的人分享的照片'),
+    photos.length ? gallery : h('p.hint', null, canUpload ? '還沒有照片。按上面的按鈕上傳，或在下面「黑板與圖表照片」加入的照片會自動分享到這裏。按「加入附圖」可把別人分享的照片附到你的記錄裏。' : '還沒有照片。'));
 }
 
 export function projectCollabCard(p) {
@@ -453,12 +491,19 @@ export function projectCollabCard(p) {
       }
     } catch (e) { toast('套用分享方式失敗：' + e.message, 'err'); }
   };
-  const reloadFiles = () => { if (p.serverId) fill(p.serverId); };
+  let reuploadKind = '';
+  const reloadFiles = (info) => {
+    if (info && 'reuploadKind' in info) reuploadKind = info.reuploadKind || '';
+    if (p.serverId) fill(p.serverId);
+  };
   function fill(id) {
     files.replaceChildren(loadingEl('正在載入錄音與照片…'));
     api('/meetings/' + encodeURIComponent(id)).then(m => {
-      p._files = m.files || [];
-      files.replaceChildren(fileLists(m, { onChange: reloadFiles, upload: false, onAttach: async f => {
+      const pendingDel = new Set(getMemoryQueue().filter(x => x.type === 'filedel' && x.payload && x.payload.meetingId === id).map(x => x.entityKey));
+      m.files = (m.files || []).filter(f => !pendingDel.has(f.id));
+      p._files = m.files;
+      files.replaceChildren(fileLists(m, { onChange: reloadFiles, upload: true, project: p, reuploadKind, onAttach: async f => {
+
         const blob = await fileBlob(m.id, f.id, f);
         await addPhoto(p, new File([blob], f.name || '照片', { type: blob.type || 'image/jpeg' }));
         await projects.save(p); toast('已加入下方的「黑板與圖表照片」，匯出時會附上');

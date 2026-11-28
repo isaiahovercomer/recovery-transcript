@@ -2,7 +2,7 @@
 import { shouldHoldWorkPush } from './collab-work.js';
 import { isTransientNetError } from './net-resume.js';
 
-export const TYPE_ORDER = { share: 0, audio: 1, photo: 2, work: 3, meta: 4, ai: 5 };
+export const TYPE_ORDER = { share: 0, filedel: 0.5, audio: 1, photo: 2, work: 3, meta: 4, ai: 5 };
 
 let seq = 0;
 export function resetQueueSeq() { seq = 0; }

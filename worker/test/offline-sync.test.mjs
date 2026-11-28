@@ -49,6 +49,16 @@ test('恢復順序：share → audio → photo → work → meta → ai，同類
   assert.deepEqual(sortQueue(items).map(x => x.type + (x.entityKey || '')), ['share', 'audio', 'photoa', 'photob', 'work', 'meta', 'ai']);
 });
 
+test('離線刪除檔案排在分享之後、上傳之前，連線後才送到伺服器', () => {
+  const items = [
+    makeQueueItem({ type: 'audio', projectId: 'p1', now: 3 }),
+    makeQueueItem({ type: 'filedel', projectId: 'p1', entityKey: 'f1', payload: { meetingId: 'm1', fileId: 'f1' }, now: 2 }),
+    makeQueueItem({ type: 'share', projectId: 'p1', now: 1 }),
+  ];
+  assert.deepEqual(sortQueue(items).map(x => x.type), ['share', 'filedel', 'audio']);
+});
+
+
 test('同一場未完成的公開切換會擋住後續上傳', () => {
   const share = makeQueueItem({ type: 'share', projectId: 'p1', now: 1 });
   const audio = makeQueueItem({ type: 'audio', projectId: 'p1', now: 2 });

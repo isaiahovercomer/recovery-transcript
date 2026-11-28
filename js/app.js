@@ -56,6 +56,7 @@ import { configureWorkSync, scheduleWorkPush, flushWorkPushes, syncWorkOnOpen, p
 import { markAudioSynced, markPhotoSynced } from './cloud-sync.js';
 import { markOrigAudioSynced } from './cloud-sync.js';
 import { localAudioStatsText, compressReassureText, runShareAudioUploads, uploadSuccessText } from './audio-share.js';
+import { FILE_X, photoUploadLabel } from './file-card.js';
 import { enqueueSync, startOfflineSyncListeners, flushSyncQueue, getMemoryQueue, pendingCategoryCount, configureOfflineSync, aiWaitText } from './offline-sync.js';
 import { hasDownstreamWork, PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK, largeAudioRisk, largeAudioWarning, LARGE_AUDIO_TITLE, LARGE_AUDIO_OK } from './prepare-guard.js';
 export { VERSION };
@@ -525,16 +526,17 @@ function photoCard(p) {
       let tm;
       const cap = h('input.inp', { value: ph.caption || '', placeholder: '說明（例：黑板—神聖三一的分賜）', oninput: () => {
         ph.caption = cap.value.trim(); clearTimeout(tm); tm = setTimeout(async () => { await save(); await refreshCache(); }, 500); } });
-      figs.push(h('figure', null,
+      figs.push(h('figure.has-x', null,
+        h('button.file-x', { type: 'button', title: '刪除這張照片', 'aria-label': '刪除這張照片', onclick: async ev => {
+          ev.preventDefault(); ev.stopPropagation();
+          if (!await confirmBox('刪除照片？', '這張照片會從這場聚會移除，匯出時也不再附上。雲端上已分享的檔案請到上面清單按 ✕ 刪除。', '刪除')) return;
+          await removePhoto(p, ph.id); await save(); await refreshCache(); render();
+        } }, FILE_X),
         h('img', { src: u, alt: ph.caption || ph.name, onclick: () => modal(`圖 ${i + 1}　${ph.caption || ph.name}`, h('img', { src: u, style: 'max-width:100%' })) }),
         h('span.muted', null, `圖 ${i + 1}`), cap,
         h('div.row', null,
           h('button.btn.sm', { type: 'button', disabled: i === 0, 'aria-label': '往前', onclick: async () => { movePhoto(p, ph.id, -1); await save(); await refreshCache(); render(); } }, '◀'),
-          h('button.btn.sm', { type: 'button', disabled: i === list.length - 1, 'aria-label': '往後', onclick: async () => { movePhoto(p, ph.id, 1); await save(); await refreshCache(); render(); } }, '▶'),
-          h('button.link.danger', { type: 'button', onclick: async () => {
-            if (!await confirmBox('刪除照片？', '這張照片會從這場聚會移除，匯出時也不再附上。', '刪除')) return;
-            await removePhoto(p, ph.id); await save(); await refreshCache(); render();
-          } }, '刪除'))));
+          h('button.btn.sm', { type: 'button', disabled: i === list.length - 1, 'aria-label': '往後', onclick: async () => { movePhoto(p, ph.id, 1); await save(); await refreshCache(); render(); } }, '▶'))));
     }
     grid.replaceChildren(...figs);
   }
@@ -566,7 +568,7 @@ function photoCard(p) {
     h('p.photo-note', null, '📎 這裏的照片會以「圖片」的方式，附在逐字稿與會議記錄（合併稿、重點標註、歸納總結）匯出的 Word、PDF 最後的「附圖」，依順序編成圖 1、圖 2…；每張可寫說明。純文字（TXT）只會列出圖名。'),
     h('div.row.wrap', null,
       h('button.btn.sm.primary', { type: 'button', onclick: () => cam.click() }, '📷 拍黑板／圖表'), cam,
-      h('button.btn.sm', { type: 'button', onclick: () => pick.click() }, '🖼 選照片'), pick),
+      h('button.btn.sm', { type: 'button', onclick: () => pick.click() }, '🖼 ' + photoUploadLabel((p.photos || []).length)), pick),
     shared ? h('p.hint', null, '這場聚會是公開協作：照片也會分享給一起配搭的人。') : null,
     status, grid);
 }
@@ -1029,7 +1031,28 @@ function tabAudio(body, mode = 'audio') {
     const a = p.audio;
     const stats = localAudioStatsText(a) || `${fmtBytes(a.size)}・${fmtTime(a.duration)}・${a.chunks.length} 段`;
     const reassure = compressReassureText(a);
-    info.append(h('div', null, h('b', null, a.name), '　' + stats,
+    info.classList.add('has-x', 'ainfo');
+    const clearLocal = async ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      const hasWork = p.stages && Object.keys(p.stages).length;
+      if (!await confirmBox('移除這台裝置上的錄音？', hasWork
+        ? '這段錄音和目前的逐字稿會從這台裝置移除，你可以重新選檔。雲端上一起配搭的人分享的檔案不會一併刪除，若要刪請到上面清單按 ✕。'
+        : '這段錄音會從這台裝置移除，你可以重新選檔。雲端上一起配搭的人分享的檔案不會一併刪除，若要刪請到上面清單按 ✕。', '移除')) return;
+      for (const k of p.blobKeys || []) { try { await blobs.remove(k); } catch {} }
+      p.blobKeys = [];
+      p.audio = null;
+      p.stages = {};
+      p.corrections = [];
+      p.quotes = [];
+      p.translation = null;
+      p.analysis = null;
+      await save();
+      toast('已從這台裝置移除錄音，可以重新選檔');
+      route();
+    };
+    info.append(
+      h('button.file-x', { type: 'button', title: '移除這台裝置上的錄音', 'aria-label': '移除這台裝置上的錄音', onclick: clearLocal }, FILE_X),
+      h('div', null, h('b', null, a.name), '　' + stats,
       a.mode === 'text' ? h('span.chip.ok', null, '來自網址') : a.mode === 'whole' ? h('span.chip', null, '未壓縮（整檔）') : h('span.chip.ok', null, '已處理並存在這台裝置')),
       reassure ? h('div.muted', null, reassure) : null,
       a.note ? h('div.muted', null, '🎧 ', a.note) : null,
@@ -2527,6 +2550,18 @@ async function runQueuedItem(item, project) {
   if (item.type === 'meta') {
     if (!project || !project.serverId) return;
     await pushMeta(project);
+    return;
+  }
+  if (item.type === 'filedel') {
+    const meetingId = (item.payload && item.payload.meetingId) || (project && project.serverId);
+    const fileId = item.entityKey || (item.payload && item.payload.fileId);
+    if (!meetingId || !fileId) return;
+    try {
+      await api('/meetings/' + encodeURIComponent(meetingId) + '/files/' + encodeURIComponent(fileId), { method: 'DELETE' });
+    } catch (e) {
+      if (e && e.status === 404) return;
+      throw e;
+    }
     return;
   }
   if (item.type === 'audio') {

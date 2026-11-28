@@ -1003,3 +1003,19 @@ body.doc-editing .doc-edit-bar button { opacity: 1; pointer-events: auto; min-he
 .split-plan-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 4px; }
 .split-plan-row.muted { opacity: .78; }
 .split-plan-row small.hint { display: block; font-weight: 400; }
+
+/* 檔案卡片右上角刪除叉叉：觸控區至少 44px，X 形（✕），不用十字架或加號 */
+.filerow, .gallery figure, .photogrid figure, .ainfo { position: relative; }
+.filerow.has-x, .gallery figure.has-x, .photogrid figure.has-x, .ainfo.has-x { padding-right: 52px; }
+button.file-x {
+  position: absolute; top: 2px; right: 2px; z-index: 2;
+  width: 44px; height: 44px; min-width: 44px; min-height: 44px;
+  margin: 0; padding: 0; border: 0; border-radius: 999px;
+  background: #fdecec;
+  color: var(--danger, #b42318);
+  font-size: 22px; font-weight: 600; line-height: 1;
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+}
+button.file-x:hover, button.file-x:focus-visible { background: var(--danger, #b42318); color: #fff; outline: none; }
+.reupload-slot { margin: 8px 0; padding: 12px; border: 1px dashed var(--line); border-radius: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.share-files-intro { margin: 0 0 8px; }
