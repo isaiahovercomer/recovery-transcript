@@ -2,6 +2,11 @@
 import { getSetting, setSetting, encrypt, decrypt } from './secrets.js';
 
 export const ADMIN_URL = 'https://isaiahovercomer.github.io/recovery-transcript/admin.html';
+/** 管理後台網址：環境變數 ADMIN_URL 優先（Cloudflare Pages），否則用上面的預設 */
+export function adminUrl(env) {
+  const u = env && env.ADMIN_URL && String(env.ADMIN_URL).trim();
+  return u || ADMIN_URL;
+}
 const HOUR = 3600e3;
 
 function clean(v, n) {
@@ -12,14 +17,14 @@ export function providerLabel(provider) {
   if (provider === 'google') return 'Google';
   return clean(provider, 40) || '未知';
 }
-export function pendingNoticeText({ name, email, provider, at } = {}) {
+export function pendingNoticeText({ name, email, provider, at, adminUrl: url } = {}) {
   const who = clean(name, 80) || '（未命名）';
   const mail = clean(email, 160) || '未提供';
   const time = new Date(at || Date.now()).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false });
-  return `【待核准】有新的使用者申請使用逐字稿生成器\n名稱：${who}\nEmail：${mail}\n登入方式：${providerLabel(provider)}\n時間：${time}（台北時間）\n請到管理後台核准：${ADMIN_URL}`;
+  return `【待核准】有新的使用者申請使用逐字稿生成器\n名稱：${who}\nEmail：${mail}\n登入方式：${providerLabel(provider)}\n時間：${time}（台北時間）\n請到管理後台核准：${url || ADMIN_URL}`;
 }
-export function testNoticeText() {
-  return `【測試】審核通知已設定完成。\n若你看到這則訊息，表示管理後台的通知管道可以送出。\n管理後台：${ADMIN_URL}`;
+export function testNoticeText({ adminUrl: url } = {}) {
+  return `【測試】審核通知已設定完成。\n若你看到這則訊息，表示管理後台的通知管道可以送出。\n管理後台：${url || ADMIN_URL}`;
 }
 export function maskSecret(v) {
   if (!v) return '';
@@ -179,7 +184,8 @@ export async function sendPendingNotice(env, info) {
   const prev = await getSetting(env, key);
   if (prev && Date.now() - Number(prev) < HOUR) return { skipped: true, ok: true, results: [] };
   await setSetting(env, key, String(Date.now()));
-  const message = pendingNoticeText(info);
+  const url = adminUrl(env);
+  const message = pendingNoticeText({ ...info, adminUrl: url });
   const payload = {
     type: 'pending_user',
     applicant: {
@@ -190,16 +196,17 @@ export async function sendPendingNotice(env, info) {
       time: new Date(info.at || Date.now()).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false }),
     },
     message,
-    adminUrl: ADMIN_URL,
+    adminUrl: url,
   };
   return dispatch(env, { subject: '【待核准】有新的使用者申請', message, payload });
 }
 export async function sendTestNotice(env) {
-  const message = testNoticeText();
+  const url = adminUrl(env);
+  const message = testNoticeText({ adminUrl: url });
   const out = await dispatch(env, {
     subject: '【測試】審核通知',
     message,
-    payload: { type: 'test', message, adminUrl: ADMIN_URL },
+    payload: { type: 'test', message, adminUrl: url },
   });
   if (out.empty) throw Object.assign(new Error('還沒有設定任何通知管道'), { status: 400 });
   return out;

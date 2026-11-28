@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { handle } from '../src/index.js';
+import worker, { handle } from '../src/index.js';
 import { pendingNoticeText, sendPendingNotice, ADMIN_URL, assertWebhook } from '../src/notify.js';
 import { acceptBytes, sniffKind, validatePartSizes } from '../src/meetings.js';
 
@@ -512,4 +512,35 @@ test('Gemini 串流轉送：原樣回傳、背景記用量；session 自動延�
   assert.equal(row.in_tokens, 7); assert.equal(row.out_tokens, 3);
   const s = db.prepare("SELECT expires_at FROM sessions WHERE token = 'tok9'").get();
   assert.ok(s.expires_at > Date.now() + 59 * 864e5, '有使用就延長到 60 天');
+});
+
+import { adminUrl } from '../src/notify.js';
+import { appUrl, APP_URL } from '../src/pipeline.js';
+import { readFileSync as _rf } from 'node:fs';
+
+test('通知與開啟連結可用環境變數改成 Pages 網址，未設時仍用 github.io 預設', () => {
+  assert.equal(adminUrl({}), ADMIN_URL);
+  assert.equal(adminUrl({ ADMIN_URL: 'https://recovery-transcript.pages.dev/admin.html' }), 'https://recovery-transcript.pages.dev/admin.html');
+  assert.equal(appUrl({}), APP_URL);
+  assert.equal(appUrl({ APP_URL: 'https://recovery-transcript.pages.dev' }), 'https://recovery-transcript.pages.dev/');
+  const text = pendingNoticeText({ name: '甲', adminUrl: 'https://recovery-transcript.pages.dev/admin.html' });
+  assert.match(text, /https:\/\/recovery-transcript\.pages\.dev\/admin\.html/);
+});
+
+test('CORS 允許清單同時包含 github.io 與 pages.dev', () => {
+  const toml = _rf(new URL('../wrangler.toml', import.meta.url), 'utf8');
+  assert.match(toml, /ALLOWED_ORIGINS = "https:\/\/isaiahovercomer\.github\.io,https:\/\/recovery-transcript\.pages\.dev"/);
+  assert.match(toml, /APP_URL = "https:\/\/recovery-transcript\.pages\.dev\/"/);
+  assert.match(toml, /ADMIN_URL = "https:\/\/recovery-transcript\.pages\.dev\/admin\.html"/);
+});
+
+test('發自 pages.dev 的請求會拿到對應的 CORS 標頭，github.io 仍可用', async () => {
+  const env = envOf(fresh());
+  env.ALLOWED_ORIGINS = 'https://isaiahovercomer.github.io,https://recovery-transcript.pages.dev';
+  const a = await worker.fetch(req('/health', { headers: { Origin: 'https://recovery-transcript.pages.dev' } }), env);
+  assert.equal(a.headers.get('Access-Control-Allow-Origin'), 'https://recovery-transcript.pages.dev');
+  const b = await worker.fetch(req('/health', { headers: { Origin: 'https://isaiahovercomer.github.io' } }), env);
+  assert.equal(b.headers.get('Access-Control-Allow-Origin'), 'https://isaiahovercomer.github.io');
+  const c = await worker.fetch(req('/health', { headers: { Origin: 'https://evil.example' } }), env);
+  assert.equal(c.headers.get('Access-Control-Allow-Origin'), 'https://isaiahovercomer.github.io');
 });

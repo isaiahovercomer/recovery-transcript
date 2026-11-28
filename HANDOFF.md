@@ -1,4 +1,15 @@
-# 交接報告（2026-11-28，前台 0.28.0／後端 1.11.0）
+# 交接報告（2026-11-28，前台 0.28.1／後端 1.11.1）
+
+## v0.28.1 前台改由 Cloudflare Pages 提供（GitHub 帳號目前無法使用）
+
+**前台 v0.28.1，線上網址：https://recovery-transcript.pages.dev/ ；後端 Worker 1.11.1（已部署，只加法，無 D1 遷移）。** Isaiah 的 GitHub 帳號 `isaiahovercomer` 目前無法使用，GitHub Pages（https://isaiahovercomer.github.io/recovery-transcript/）整站 404。前台改以 Wrangler 直接上傳到同一個 Cloudflare 帳號的 Pages 專案 `recovery-transcript`（無 Git 整合）。
+
+**後端加法：** `ALLOWED_ORIGINS` 在保留 `https://isaiahovercomer.github.io` 之外，加上 `https://recovery-transcript.pages.dev`。新增可選變數 `APP_URL`、`ADMIN_URL`（寫在 `wrangler.toml`，指向 Pages 網址）；LINE／Email 通知裏的前台與管理後台連結改走這兩個變數，沒設時仍用原來的 github.io 預設。未改 `js/text.js`，未動任何線上聚會或檔案。
+
+**前台：** Open Graph 圖與網址改為 pages.dev 根路徑；Service Worker 對根路徑 `/` 也走網路優先（原本只特別處理 `/recovery-transcript/`）。相對路徑（`manifest` 的 `start_url`／`scope`、`sw.js` 預快取、`index.html`／`page.html`／`admin.html` 的腳本與連結）在根路徑可直接使用。LINE 登入的 `redirectUri` 本來就是 `location.origin + location.pathname`，換網址後會跟新網址走，但 LINE 後台與 Google OAuth 的授權網域仍須 Isaiah 在主控台手動補上（見該版報告）。
+
+**部署：** 前台 `npx wrangler pages deploy <靜態目錄> --project-name recovery-transcript`（目錄不含 `worker/`、`node_modules`、測試、`.git`）。後端 `cd worker && npm test && npx wrangler deploy`。本機已 commit，因 GitHub 帳號無法登入所以沒有 push。
+
 
 ## v0.28.0 對齊原則重新設計（Isaiah：對齊的太少）
 

@@ -4,7 +4,9 @@ compatibility_date = "2026-11-01"
 workers_dev = true
 
 [vars]
-ALLOWED_ORIGINS = "https://isaiahovercomer.github.io"
+ALLOWED_ORIGINS = "https://isaiahovercomer.github.io,https://recovery-transcript.pages.dev"
+APP_URL = "https://recovery-transcript.pages.dev/"
+ADMIN_URL = "https://recovery-transcript.pages.dev/admin.html"
 ADMIN_EMAILS = "isaiah.overcomer@gmail.com"
 GOOGLE_CLIENT_ID = "352153104447-72k7qok4gl0omq9sh3f2ee142njrc474.apps.googleusercontent.com"
 LINE_CHANNEL_ID = "2012817955"

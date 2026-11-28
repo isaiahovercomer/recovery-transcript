@@ -14,6 +14,11 @@ import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claude
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 export const APP_URL = 'https://isaiahovercomer.github.io/recovery-transcript/';
+/** 前台網址：環境變數 APP_URL 優先（Cloudflare Pages），否則用上面的預設 */
+export function appUrl(env) {
+  const u = (env && env.APP_URL && String(env.APP_URL).trim()) || APP_URL;
+  return u.endsWith('/') ? u : u + '/';
+}
 const MAX_SPEC = 1500 * 1024;
 const MAX_TRIES = 3;
 const KEEP_MS = 7 * 24 * 3600 * 1000;
@@ -461,7 +466,7 @@ async function notify(env, pl, spec, { bad = 0, n = pl.n, error = '' } = {}) {
     const idn = await env.DB.prepare("SELECT sub FROM identities WHERE user_id = ? AND provider = 'line' LIMIT 1").bind(pl.user_id).first();
     if (!idn) res = { ok: false, error: '沒有用 LINE 登入過，無法用 LINE 通知' };
     else {
-      const link = APP_URL + (spec.localId ? `#/p/${spec.localId}/transcript` : '');
+      const link = appUrl(env) + (spec.localId ? `#/p/${spec.localId}/transcript` : '');
       const text = error
         ? `⚠ 逐字稿處理停止：${pl.label}\n原因：${error}\n${link}`
         : `✅ 逐字稿完成：${pl.label}\n${spec.orig ? `錄音長度 ${clock(spec.orig.duration)}` : `共 ${n} 段`}${bad ? `，其中 ${bad} 個時間區段失敗（可在網頁上重做）` : '，去贅字、校正、分段都做好了'}。` +

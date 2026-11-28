@@ -1,6 +1,6 @@
 # 主恢復信息逐字稿與會議記錄生成器
 
-線上網址：<https://isaiahovercomer.github.io/recovery-transcript/>（可「安裝到手機主畫面」）
+線上網址：<https://recovery-transcript.pages.dev/>（可「安裝到手機主畫面」；GitHub Pages 原址 <https://isaiahovercomer.github.io/recovery-transcript/> 目前無法使用）
 
 前端是 PWA（GitHub Pages）；後端是 Cloudflare Worker（`worker/`）。使用者用 Google 或 LINE 登入（同一人可綁兩種），管理者在 `admin.html` 核准後才能用。Gemini／Groq／Claude 金鑰與模型都由管理者在後台設定，加密存在後端，前台拿不到；後端轉送 API 並依價格表估算費用，超過全體每月總上限就暫停。沒有發佈的聚會資料仍只存在使用者自己的瀏覽器（IndexedDB）。已發佈的閱讀頁可以免登入公開閱讀。
 
@@ -41,7 +41,7 @@ npx wrangler d1 execute recovery-transcript --remote --file=migrations/0002_meet
 npx wrangler deploy
 ```
 
-4. 打開管理後台的「審核通知設定」，填好要使用的管道，按「發送測試通知」。管理後台網址：<https://isaiahovercomer.github.io/recovery-transcript/admin.html>
+4. 打開管理後台的「審核通知設定」，填好要使用的管道，按「發送測試通知」。管理後台網址：<https://recovery-transcript.pages.dev/admin.html>
 
 ## 公開閱讀頁與網址載入（v0.15）
 
@@ -57,7 +57,7 @@ npx wrangler d1 execute recovery-transcript --remote --file=migrations/0003_publ
 npx wrangler deploy
 ```
 
-公開閱讀頁：<https://isaiahovercomer.github.io/recovery-transcript/#/pages>
+公開閱讀頁：<https://recovery-transcript.pages.dev/#/pages>
 
 ## 四個功能
 
