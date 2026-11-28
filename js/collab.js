@@ -744,6 +744,15 @@ function cloudCardSyncRow(p) {
       : '這台裝置上還有內容沒傳到雲端，網路正常時會自動上傳；想現在就傳，按下方「立即上傳本機變更」。'));
 }
 
+/** 離線或恢復連線時更新畫面上的雲端列，避免仍顯示「有 N 項未同步」而頂端已寫「離線中」。 */
+export function refreshMountedCloudBars(p) {
+  if (!p || p.sample || typeof document === 'undefined') return;
+  const el = document.querySelector('[data-cloudbar="1"]');
+  if (!el) return;
+  const next = projectCloudBar(p);
+  if (next) el.replaceWith(next);
+}
+
 export function projectCloudBar(p) {
   if (!p || p.sample) return null;
   const owner = isOwnerOrAdmin(p, currentUser());

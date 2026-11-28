@@ -1,10 +1,10 @@
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
-import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, progressDock, fmtElapsed, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn, textFieldTools, setNetBanner, autosizeTextarea } from './ui.js';
+import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, progressDock, fmtElapsed, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn, textFieldTools, setNetBanner, clearStaleOfflineBanner, errorSetsOfflineBanner, autosizeTextarea } from './ui.js';
 import { settings, projects, blobs, onProjectSave, syncQueue } from './store.js';
 import { generateJSON, uploadFile, buildBody, parseJSONLoose, currentTextProvider } from './gemini.js';
 import { submitJob, getJob, retryJob, deleteJob, jobText, waitText } from './jobs.js';
 import { P } from './prompts.js';
-import { outlineToMarkup, mergeOutlineParts, blocksToHtml, parseTranscript, minutesBlocks, HL } from './doc.js';
+import { outlineToMarkup, mergeOutlineParts, blocksToHtml, paintBlocks, parseTranscript, minutesBlocks, HL } from './doc.js';
 import { exportBar } from './export.js';
 import { bindProject } from './publish.js';
 import { viewPublicList, viewPublicRead } from './public.js';
@@ -42,7 +42,7 @@ import { exportBasename, withExt, extractMessageNo } from './filenames.js';
 import { finiteDuration } from './rec-file.js';
 import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint, waitForNetwork, isTransientNetError, cancelledError } from './net-resume.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, lineFriendship, logout, unlink, api } from './auth.js';
-import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, ensureMeeting, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject, projectCloudBar, maybePromptCloudSync, enqueueLocalMedia } from './collab.js';
+import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, ensureMeeting, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject, projectCloudBar, refreshMountedCloudBars, maybePromptCloudSync, enqueueLocalMedia } from './collab.js';
 
 import { chooseAudioRoute, cloudStatusText, cloudPercent, cloudPending, cloudReady, needsResume, onUploadState, isUploading, stopOriginalUpload, adoptUploadState } from './orig-upload.js';
 import { startCloudUpload, getOriginalFile, abandonCloudUpload } from './orig-upload-net.js';
@@ -66,6 +66,31 @@ import { FILE_X, photoUploadLabel } from './file-card.js';
 import { enqueueSync, startOfflineSyncListeners, flushSyncQueue, getMemoryQueue, pendingCategoryCount, configureOfflineSync, aiWaitText } from './offline-sync.js';
 import { hasDownstreamWork, PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK } from './prepare-guard.js';
 export { VERSION };
+
+/** 差異對照庫改為第一次要比對時才載入（v0.30.1 起不再預載）；載入失敗時 diffHtml 會退回只顯示新稿。 */
+let _diffLibP = null;
+function ensureDiffLib() {
+  if (globalThis.diff_match_patch) return Promise.resolve();
+  if (_diffLibP) return _diffLibP;
+  const src = 'vendor/diff-match-patch.js';
+  _diffLibP = new Promise((res, rej) => {
+    if (typeof document === 'undefined') { _diffLibP = null; rej(new Error('載入失敗：' + src)); return; }
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      if (globalThis.diff_match_patch) return res();
+      existing.addEventListener('load', () => res(), { once: true });
+      existing.addEventListener('error', () => { _diffLibP = null; rej(new Error('載入失敗：' + src)); }, { once: true });
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = () => res();
+    s.onerror = () => { _diffLibP = null; rej(new Error('載入失敗：' + src)); };
+    document.head.appendChild(s);
+  });
+  return _diffLibP;
+}
+
 const main = () => document.getElementById('main');
 let current = null; // 目前開啟的專案（含 _wholeFile 等執行期資料）
 bindProject(() => current);
@@ -2751,7 +2776,7 @@ function tabMinutes(body) {
   });
   ta.addEventListener('input', () => { if (clearMin.sync) clearMin.sync(); });
   const preview = h('div.doc.paper.narrow');
-  const drawMin = () => { preview.innerHTML = ta.value.trim() ? blocksToHtml(minutesBlocks(ta.value)) : '<p class="hint">（產生後會在這裏照記要格式排版）</p>'; };
+  const drawMin = () => { paintBlocks(preview, ta.value.trim() ? minutesBlocks(ta.value) : [], '<p class="hint">（產生後會在這裏照記要格式排版）</p>'); };
   let tmr = 0;
   ta.addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(drawMin, 400); });
   bindAutosave(ta, { write: v => { p.minutes = v; }, save: async () => { await save(); drawMin(); }, delay: 700 });
@@ -3023,7 +3048,7 @@ configureWorkSync({
   saveProject: p => projects.save(p),
   enqueueWork: p => enqueueSync({ type: 'work', projectId: p.id }),
   onError: e => {
-    if (isNetworkError(e) || isTransientNetError(e)) { setNetBanner('offline'); return; }
+    if (errorSetsOfflineBanner(e)) { setNetBanner('offline'); return; }
     toast('綱要或逐字稿尚未同步到伺服器：' + (e && e.message || e), 'err');
   },
 });
@@ -3115,15 +3140,21 @@ configureOfflineSync({
   run: runQueuedItem,
   onChange: (items, result) => {
     const online = typeof navigator === 'undefined' || navigator.onLine !== false;
-    if (!online || (result && result.last && result.last.action === 'offline')) setNetBanner('offline');
+    if (!online) { setNetBanner('offline'); if (current) refreshMountedCloudBars(current); return; }
+    // 瀏覽器仍在線時，不要因佇列回傳 offline 就一直顯示「離線中」
+    if (result) clearStaleOfflineBanner();
   },
 });
 startOfflineSyncListeners();
 addEventListener('online', () => {
   const n = pendingCategoryCount(getMemoryQueue(), current && current.id) || getMemoryQueue().length;
   setNetBanner('syncing', { count: n });
+  if (current) refreshMountedCloudBars(current);
 });
-addEventListener('offline', () => setNetBanner('offline'));
+addEventListener('offline', () => {
+  setNetBanner('offline');
+  if (current) refreshMountedCloudBars(current);
+});
 if (typeof navigator !== 'undefined' && navigator.onLine === false) setNetBanner('offline');
 
 async function restoreOwnerMeetingsIfNeeded() {
@@ -3143,7 +3174,8 @@ async function restoreOwnerMeetingsIfNeeded() {
   let lineBack = null;
   try { lineBack = await resumeLineLogin(); } catch (e) { toast('LINE 登入失敗：' + e.message, 'err'); }
   if (lineBack) setTimeout(() => promptLineFriend(), 1500);
-  try { await loadMe(); } catch (e) { if (isNetworkError(e) || isTransientNetError(e)) setNetBanner('offline'); else toast('連不上伺服器：' + e.message, 'err'); }
+  try { await loadMe(); } catch (e) { if (errorSetsOfflineBanner(e)) setNetBanner('offline');
+    else toast((isNetworkError(e) || isTransientNetError(e) ? '暫時連不上伺服器：' : '連不上伺服器：') + (e.message || e), 'err'); }
   paintNavAccount();
   try { await restoreOwnerMeetingsIfNeeded(); } catch { /* 離線或未核准就略過 */ }
   route();

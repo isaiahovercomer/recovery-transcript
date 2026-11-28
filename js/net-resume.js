@@ -1,3 +1,4 @@
+import { isNetworkError } from './friendly-error.js';
 // 斷線自動等待與續傳：判斷暫時性網路錯誤、指數退避、只補做未完成的分段。
 // 純邏輯、不依賴畫面，方便單元測試（可注入 online／延遲）。
 
@@ -48,6 +49,20 @@ export function isTransientNetError(e, { online } = {}) {
   if (/Failed to fetch|NetworkError|Load failed|網路斷|連線不穩|ERR_INTERNET|ERR_NETWORK|offline|The Internet connection appears to be offline|逾時/i.test(m)) return true;
   if (e.name === 'TypeError' && /fetch|network|Load failed/i.test(m)) return true;
   return false;
+}
+
+/** 瀏覽器是否判定為在線。navigator 不存在時視為在線（測試／非瀏覽器）。 */
+export function isBrowserOnline() {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
+/**
+ * 只有瀏覽器已判定離線，且錯誤看起來像網路問題時，才應顯示「離線中」橫幅。
+ * 仍在線卻遇到 Failed to fetch、5xx、逾時時不要誤報離線，否則橫幅不會因 online 事件而消失。
+ */
+export function errorSetsOfflineBanner(e, online = isBrowserOnline()) {
+  if (online !== false) return false;
+  return !!(isNetworkError(e) || isTransientNetError(e));
 }
 
 export function nextBackoff(prev, { start = 2000, max = 60000, factor = 1.6 } = {}) {

@@ -217,6 +217,12 @@ export function blocksToHtml(blocks, { highlight = null } = {}) {
   }).join('\n');
 }
 
+/** 把區塊畫進預覽節點；沒有內容時用 emptyHtml。供合併預覽、綱要預覽、標註與歸納使用。 */
+export function paintBlocks(el, blocks, emptyHtml = '') {
+  if (!el) return;
+  el.innerHTML = blocksToHtml(blocks) || emptyHtml || '';
+}
+
 /* ---------- 輸出：純文字 ---------- */
 export function blocksToText(blocks) {
   const tight = new Set(['point', 'verses', 'doctitle', 'subject', 'msgno', 'msgtitle', 'reading', 'text', 'table']);

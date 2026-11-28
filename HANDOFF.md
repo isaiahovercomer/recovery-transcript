@@ -1,3 +1,25 @@
+# 交接報告（2026-11-29，前台 0.30.2／後端 1.13.0 不變）
+
+## v0.30.2 修正合併頁「paintBlocks is not defined」，並補上漏寫的差異庫載入與離線橫幅誤報
+
+**前台 v0.30.2，後端仍是 1.13.0（沒改 Worker）。** 未改 `js/text.js`；未改線上聚會資料。本機已 commit，沒有 push。
+
+**切換原稿／翻譯稿（或合併預覽重繪）跳出「paintBlocks is not defined」（t216u）：**
+- 原因：v0.30.1 把合併、標註、綱要預覽的 `preview.innerHTML = blocksToHtml(...)` 改成 `await paintBlocks(...)`，卻沒有定義這個函式。按「原稿／翻譯稿」會走進 `afterSourceSwitch` → `paintResult` → `paintBlocks`，於是未處理錯誤被提示出來。不是操作問題。
+- 修正：在 `js/doc.js` 補上 `paintBlocks`（把區塊寫進預覽節點，空內容用備用 HTML），`js/app.js` 已匯入；歸納總結預覽也改走同一函式。
+
+**同一批改動還漏了 `ensureDiffLib`：**
+- v0.30.1 把 `diff-match-patch.js` 改成用到才載入，並在差異對照與書報對照處呼叫 `ensureDiffLib()`，但函式沒寫。已在 `js/app.js` 補上，第一次要比對時才載入該檔；載入失敗時 `diffHtml` 仍會退回只顯示新稿。
+
+**頂端「離線中，變更會先存在這台裝置」與「雲端：有 1 項未同步」（同張截圖）：**
+- 這兩行是兩件事。離線橫幅是瀏覽器回報沒有網路（`navigator.onLine`），或某次請求被當成網路錯誤；「雲端：有 1 項未同步」是這場公開協作聚會還有一項變更沒傳到雲端。若真的離線，雲端列應寫「離線，有 N 項待同步」；同畫面出現「有 1 項未同步」多半是雲端列還沒跟著離線事件重畫，或先前一次請求失敗把離線橫幅留下，即使後來已在線也不消失（沒有 `online` 事件就不會自動清掉）。
+- 這次的 `paintBlocks` 錯誤本身不會被當成離線（錯誤文案不含網路關鍵字；若被誤判，toast 也不會同時出現）。
+- 修正：只有瀏覽器已判定離線、且錯誤確實像網路問題時，才顯示離線橫幅；仍在線卻遇到 Failed to fetch／5xx／逾時時改提示「暫時連不上伺服器」，並在同步成功後清掉過期橫幅。離線或恢復連線時會即時更新雲端列。佇列在恢復連線後本來就會自動送出（`online` 事件會 `scheduleFlush`），「有 1 項未同步」在網路正常時會自動上傳。
+
+**測試：** `cd worker && npm test` 435 項通過（新增 `paint-blocks.test.mjs`、`net-banner.test.mjs`、`no-undef.test.mjs`）。Headless Chrome 390／1280：index／page／admin pageerror 0；步驟 4 實際切換原稿／翻譯稿並產生 PDF，不再出現 paintBlocks 錯誤，畫面顯示「已產生 PDF：…」。
+
+**部署：** 只部署前台 Pages（`npx wrangler pages deploy … --project-name recovery-transcript --branch production`）。後端不必重佈。
+
 # 交接報告（2026-11-29，前台 0.30.1／後端 1.13.0 不變）
 
 ## v0.30.1 合併稿「開始分析」旁出現 null、PDF 產生卡死、網站載入變輕

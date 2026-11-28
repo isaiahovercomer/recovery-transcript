@@ -1,6 +1,8 @@
 // 小工具：建立元素、提示、對話框、進度、按鈕執行中、動向說明、螢幕常亮
 import { stagedEta, formatPct } from './eta-progress.js';
 import { friendlyWithReason, friendlyErrorMessage, isNetworkError } from './friendly-error.js';
+import { isBrowserOnline, errorSetsOfflineBanner } from './net-resume.js';
+export { isBrowserOnline, errorSetsOfflineBanner };
 
 // append／replaceChildren／prepend／before／after 遇到 null／false 時略過，不要在畫面上印出「null」
 const _okKid = x => x != null && x !== false;
@@ -67,8 +69,16 @@ export function setNetBanner(state, { count } = {}) {
   }
 }
 
+/** 已恢復連線時清掉過期的離線橫幅（同步中的提示留給 setNetBanner('syncing') 處理）。 */
+export function clearStaleOfflineBanner() {
+  if (typeof document === 'undefined') return;
+  if (!isBrowserOnline()) return;
+  const el = document.getElementById('net-banner');
+  if (el && !el.hidden && !el.classList.contains('syncing') && /離線/.test(el.textContent || '')) setNetBanner('');
+}
+
 export function toast(msg, kind = '') {
-  if (kind === 'err' && isNetworkError(msg)) { setNetBanner('offline'); return; }
+  if (kind === 'err' && isNetworkError(msg) && errorSetsOfflineBanner(msg)) { setNetBanner('offline'); return; }
   let t = document.getElementById('toast');
   if (!t) { t = h('div', { role: 'status', 'aria-live': 'polite' }); t.id = 'toast'; document.body.appendChild(t); }
   const text = kind === 'err' ? ((typeof msg === 'string' && /[\u3400-\u9fff]/.test(msg) && msg.length <= 300) ? msg : friendlyWithReason(msg)) : msg; // 已是中文說明的長訊息照原樣顯示，不再被換成「請再試一次」
@@ -381,7 +391,7 @@ export function busyEnd() {
   busy = Math.max(0, busy - 1);
   if (!busy) { removeEventListener('beforeunload', beforeUnload); document.body.classList.remove('is-busy'); if (lock) { lock.release().catch(() => {}); lock = null; } }
 }
-document.addEventListener('visibilitychange', async () => {
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', async () => {
   if (busy && document.visibilityState === 'visible' && !lock) { try { lock = await navigator.wakeLock.request('screen'); } catch {} }
 });
 
