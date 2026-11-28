@@ -135,7 +135,7 @@ export function viewTools(main) {
     h('p.hint', null, '選好檔案就自動處理：先擷取約 60 秒判斷噪音和人聲大小，再決定降噪強度、加強說話頻段、把音量拉平，最後壓成小檔。檔案只在這台裝置處理，不會上傳。'),
     h('div.card', null,
       (() => { const zone = h('div.drop.big', { 'data-drop': 'tools-audio', onclick: () => pick.click() }, h('b', null, '🎧 一鍵處理錄音'), h('span', null, '把檔案拖到這裏，或按此選擇錄音或影片檔（mp3、m4a、wav、mp4…）'), pick);
-        bindDropZone(zone, { accept: 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr', onFiles: fs => { if (fs[0]) setFile(fs[0]); } });
+        bindDropZone(zone, { accept: 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr', onFiles: (fs, ev, sk) => { if (fs[0]) setFile(fs[0]); else if (sk && sk.length) toast(`「${sk[0].name}」不是錄音或影片檔，沒有處理。`, 'err'); } });
         return zone; })(),
       info, judge, prog,
       h('details.adv', null, h('summary', null, '進階（想自己調再打開）'),

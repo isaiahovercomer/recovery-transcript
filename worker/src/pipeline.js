@@ -6,6 +6,9 @@ import '../../js/opencc-global.js';
 import { json, err } from './http.js';
 import { createJob, readJob, requeueJob, kick } from './jobs.js';
 import { pushLine } from './notify.js';
+import { canEditContent } from './meetings.js';
+import { startIngest, ingestStatus } from './orig-audio.js';
+import { planSegments, fillTemplate, storedDuration, looksBroken, clock, SEG_MAX_SEC } from './orig-pipeline.js';
 import { buildBody, parseJSONLoose, finishRaw, coreClean, coreCorrect, corePara } from '../../js/stages-core.js';
 import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, textOnly, DEFAULT_GROQ_TEXT_MODEL } from '../../js/ai-chain.js';
 
@@ -31,6 +34,7 @@ export async function ensurePipelines(env) {
     data TEXT NOT NULL DEFAULT '{}', error TEXT, attempts INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL, PRIMARY KEY (pid, i))`).run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_pipelines_user ON pipelines(user_id, created_at)').run();
+  try { await env.DB.prepare('ALTER TABLE pipelines ADD COLUMN fails INTEGER NOT NULL DEFAULT 0').run(); } catch { /* 已經有這欄 */ }
   ensured.add(env.DB);
 }
 
@@ -54,9 +58,10 @@ export async function handlePipelines(env, req, user, path) {
     const raw = await req.text();
     if (raw.length > MAX_SPEC) return err('內容太大', 413);
     let b; try { b = JSON.parse(raw); } catch { return err('格式錯誤'); }
+    const cfg = b.cfg || {};
+    if (b.orig) return startOrigPipeline(env, user, b, cfg);
     const chunks = Array.isArray(b.chunks) ? b.chunks : [];
     if (!chunks.length || chunks.length > 60) return err('段落數不正確');
-    const cfg = b.cfg || {};
     if (!cfg.models || !/^[\w.\-]{2,80}$/.test(String(cfg.models.light || '')) || !/^[\w.\-]{2,80}$/.test(String(cfg.models.analyze || ''))) return err('模型設定不正確');
     for (const c of chunks) {
       if (c.raw == null && !(c.tx || c.llm)) return err(`第 ${(c.i | 0) + 1} 段缺少辨識內容`);
@@ -96,7 +101,64 @@ export async function handlePipelines(env, req, user, path) {
   // 太久沒動（Durable Object 沒被叫醒）就再叫一次
   if (pl.status === 'running' && now() - pl.updated_at > 60 * 1000) { try { await kick(env, pl.id); } catch {} }
   const { results } = await env.DB.prepare('SELECT * FROM pipeline_chunks WHERE pid = ? ORDER BY i').bind(pl.id).all();
-  return json(viewPipeline(pl, results));
+  const v = viewPipeline(pl, results);
+  try {
+    const spec = JSON.parse(pl.spec);
+    if (spec.orig) {
+      v.orig = { duration: spec.orig.duration, durationSource: spec.orig.durationSource, enhance: !!spec.orig.enhance };
+      v.prep = await ingestStatus(env, spec.orig.fileId);
+      v.segments = spec.chunks;
+    }
+  } catch { /* 舊格式 */ }
+  return json(v);
+}
+
+/* ---------- 原檔一條龍：後端用雲端原檔做逐字稿（前台只送一次範本，不再上傳錄音） ---------- */
+const MODEL_RE = /^[\w.\-]{2,80}$/;
+async function startOrigPipeline(env, user, b, cfg) {
+  const o = b.orig || {};
+  if (!cfg.models || !MODEL_RE.test(String(cfg.models.light || '')) || !MODEL_RE.test(String(cfg.models.analyze || ''))) return err('模型設定不正確');
+  if (!o.llm || !MODEL_RE.test(String(o.llm.model || '')) || !o.llm.body) return err('辨識設定不正確');
+  if (!/^[0-9a-f]{8,64}$/i.test(String(o.fileId || '')) || !String(o.meetingId || '')) return err('找不到雲端原檔');
+  const meeting = await env.DB.prepare('SELECT * FROM meetings WHERE id = ?').bind(String(o.meetingId)).first();
+  if (!meeting || !canEditContent(user, meeting)) return err('不能處理這場聚會的錄音', 403);
+  const file = await env.DB.prepare('SELECT * FROM meeting_files WHERE meeting_id = ? AND id = ?').bind(meeting.id, String(o.fileId)).first();
+  if (!file || file.kind !== 'audio') return err('找不到雲端原檔', 404);
+  // 長度：後端自己從 R2 讀檔頭；讀不到才用前台量到的
+  const server = env.FILES ? await storedDuration(env, file) : 0;
+  const client = Number(o.duration) || 0;
+  const duration = server > 0 ? server : client;
+  if (!(duration > 0)) return err('讀不到錄音的長度，無法切時間區段');
+  if (duration > 6 * 3600) return err('錄音超過 6 小時，請先分成兩個檔');
+  // 前台可指定要做哪些時間區段（例如既有聚會只重做空白的那一段；已有逐字稿的帶 raw 直接從去贅字接著做）；沒指定就由後端依長度切
+  let segs;
+  if (Array.isArray(o.chunks) && o.chunks.length) {
+    segs = [];
+    for (const c of o.chunks) {
+      const start = Number(c.start), dur = Number(c.dur);
+      if (!(start >= 0) || !(dur > 0) || dur > SEG_MAX_SEC + 120 || start + dur > duration + 10) return err(`時間區段不正確（${Math.round(start)} 秒起、${Math.round(dur)} 秒）`);
+      const raw = typeof c.raw === 'string' && c.raw.trim() ? c.raw : null;
+      segs.push({ i: c.i | 0, start, dur, overlap: +c.overlap || 0, ...(raw ? { raw } : {}) });
+    }
+  } else segs = planSegments(duration, Math.min(SEG_MAX_SEC, Number(o.segSec) || SEG_MAX_SEC));
+  if (!segs.length || segs.length > 60) return err('段落數不正確');
+  const id = 'p' + rid(12), t = now();
+  const spec = {
+    type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80),
+    cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600) },
+    chunks: segs.map(({ raw, ...c }) => c),
+    orig: { meetingId: meeting.id, fileId: file.id, duration, durationSource: server > 0 ? 'server' : 'client', clientDuration: client, enhance: !!o.enhance,
+      llm: { kind: 'generate', model: String(o.llm.model), body: o.llm.body } },
+  };
+  if (JSON.stringify(spec).length > MAX_SPEC) return err('內容太大', 413);
+  const stmts = [env.DB.prepare('INSERT INTO pipelines (id, user_id, label, status, spec, n, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, user.id, String(b.label || spec.name).slice(0, 200), 'running', JSON.stringify(spec), segs.length, t, t)];
+  for (const c of segs) stmts.push(env.DB.prepare('INSERT INTO pipeline_chunks (pid, i, stage, raw_spec, data, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(id, c.i, c.raw ? 'clean' : 'raw', c.raw ? null : JSON.stringify({ orig: 1 }), JSON.stringify(c.raw ? { raw: c.raw } : {}), t));
+  await env.DB.batch(stmts);
+  if (segs.some(c => !c.raw)) { try { await startIngest(env, user, file); } catch { /* 流程裏會再叫一次 */ } }
+  await kick(env, id);
+  return json({ id, status: 'running', duration, durationSource: spec.orig.durationSource, chunks: spec.chunks });
 }
 
 /* ---------- 後端呼叫 Gemini（串流，不會被 100 秒上限切斷） ---------- */
@@ -213,6 +275,26 @@ const fatalErr = e => e && (e.fatal || e.status === 401 || e.status === 403 || /
 
 /* ---------- 一步一步做（在 Durable Object 的 alarm 裏；每次只做一小步，做完存起來再排下一次） ---------- */
 export async function runPipeline(env, id, deps) {
+  try { return await runPipelineStep(env, id, deps); }
+  catch (e) {
+    // 沒預料到的錯誤：不要讓背景一直默默重試；連續 3 次就停下來，把真正的原因寫進流程，畫面和 LINE 都看得到
+    const msg = String((e && e.message) || e).slice(0, 300);
+    try {
+      await ensurePipelines(env);
+      const pl = await env.DB.prepare('SELECT * FROM pipelines WHERE id = ?').bind(id).first();
+      if (!pl || pl.status !== 'running') return {};
+      const fails = (Number(pl.fails) || 0) + 1;
+      if (fails >= 3) {
+        await env.DB.prepare("UPDATE pipelines SET status = 'error', error = ?, fails = ?, updated_at = ?, finished_at = ? WHERE id = ?").bind('後端處理出錯：' + msg, fails, now(), now(), id).run();
+        try { await notify(env, pl, JSON.parse(pl.spec), { error: '後端處理出錯：' + msg }); } catch { /* 通知失敗不影響 */ }
+        return {};
+      }
+      await env.DB.prepare('UPDATE pipelines SET fails = ?, error = ?, updated_at = ? WHERE id = ?').bind(fails, '暫時出錯，稍後自動重試：' + msg, now(), id).run();
+    } catch { /* D1 也不通：稍後再試 */ }
+    return { retryIn: 15000 };
+  }
+}
+async function runPipelineStep(env, id, deps) {
   await ensurePipelines(env);
   const pl = await env.DB.prepare('SELECT * FROM pipelines WHERE id = ?').bind(id).first();
   if (!pl || pl.status !== 'running') return {};
@@ -228,6 +310,19 @@ export async function runPipeline(env, id, deps) {
 
   let { results: rows } = await env.DB.prepare('SELECT * FROM pipeline_chunks WHERE pid = ? ORDER BY i').bind(id).all();
   let waiting = false;
+  // 原檔一條龍：先確定雲端原檔已交給 Gemini（後端自己做），拿到檔案網址才開始各段辨識
+  let origFile = null;
+  if (spec.orig && rows.some(r => r.stage === 'raw' && !r.raw_job)) {
+    let st = await ingestStatus(env, spec.orig.fileId);
+    if (st.status === 'none' || (st.status === 'done' && (!st.file || !st.file.uri))) {
+      const file = await env.DB.prepare('SELECT * FROM meeting_files WHERE id = ?').bind(spec.orig.fileId).first();
+      if (!file) return stop('雲端原檔不見了（可能已被刪除）');
+      st = await startIngest(env, { id: pl.user_id }, file);
+    }
+    if (st.status === 'error') return stop('把原檔交給 AI 失敗：' + (st.error || '原因不明'));
+    if (st.status === 'done' && st.file && st.file.uri) origFile = st.file;
+    else waiting = true;
+  }
 
   // 1. 逐字辨識：還沒交辦的交給後端工作（各段同時辨識），已交辦的查結果
   for (const r of rows) {
@@ -236,6 +331,19 @@ export async function runPipeline(env, id, deps) {
     if (r.stage === 'raw') {
       const rs = JSON.parse(r.raw_spec || '{}');
       if (!r.raw_job) {
+        if (rs.orig) {
+          if (!origFile) { waiting = true; continue; }
+          const ch = spec.chunks.find(x => x.i === r.i) || {};
+          const job = fillTemplate(spec.orig.llm, { uri: origFile.uri, mime: origFile.mime, start: ch.start || 0, dur: ch.dur || 0, clip: !d._noclip });
+          const jid = await createJob(env, pl.user_id, { ...job, label: `${pl.label}：${Math.round((ch.start || 0) / 60)} 分起` });
+          await saveChunk(env, id, r.i, { raw_job: jid, raw_mode: 'orig' });
+          waiting = true; continue;
+        }
+        if (!(rs.tx || rs.llm)) {
+          // 舊版前台送來的空段落（逐字稿是空字串）：直接說清楚，不要讓背景一直出錯
+          await saveChunk(env, id, r.i, { stage: 'error', error: '逐字辨識失敗：這一段沒有可辨識的錄音設定（上次的結果是空的）。請在網頁上按「重做」這一段。' });
+          continue;
+        }
         const mode = rs.tx ? 'tx' : 'llm';
         const jid = await createJob(env, pl.user_id, { ...rs[mode], label: `${pl.label}：第 ${r.i + 1} 段` });
         await saveChunk(env, id, r.i, { raw_job: jid, raw_mode: mode });
@@ -258,6 +366,18 @@ export async function runPipeline(env, id, deps) {
         failMsg = '後端辨識卡住了';
       } else { waiting = true; continue; }
 
+      if (r.raw_mode === 'orig') {
+        const ch = spec.chunks.find(x => x.i === r.i) || {};
+        const why = text == null ? failMsg : looksBroken(text, ch.dur);
+        if (why && !/金鑰|額度/.test(why) && !d._retried) {
+          // 第一次結果不好（失敗、幾乎沒字或重複迴圈）：換另一種方式再聽一次（有剪輯 ↔ 只用提示詞限定時間）
+          d._retried = 1; d._noclip = d._noclip ? 0 : 1; delete d._kicked;
+          d.flags = { ...(d.flags || {}), ['raw' + r.i]: `這一段第一次辨識${text == null ? '失敗' : '結果異常'}（${String(why).slice(0, 80)}），已自動重聽一次` };
+          await saveChunk(env, id, r.i, { raw_job: null, data: d });
+          waiting = true; continue;
+        }
+        if (why && text != null) d.flags = { ...(d.flags || {}), ['raw' + r.i]: `這一段重聽後仍${why}，請在網頁上聽一下這段` };
+      }
       if (text == null) {
         if (/金鑰|額度/.test(failMsg)) return stop(failMsg);
         if (r.raw_mode === 'tx' && rs.llm) {
@@ -272,7 +392,7 @@ export async function runPipeline(env, id, deps) {
         await saveChunk(env, id, r.i, { stage: 'error', error: '逐字辨識失敗：' + failMsg.slice(0, 300) });
         continue;
       }
-      delete d._kicked;
+      delete d._kicked; delete d._retried; delete d._noclip;
       d._rawText = text;
       await saveChunk(env, id, r.i, { stage: 'rawwait', data: d });
     }
@@ -344,7 +464,7 @@ async function notify(env, pl, spec, { bad = 0, n = pl.n, error = '' } = {}) {
       const link = APP_URL + (spec.localId ? `#/p/${spec.localId}/transcript` : '');
       const text = error
         ? `⚠ 逐字稿處理停止：${pl.label}\n原因：${error}\n${link}`
-        : `✅ 逐字稿完成：${pl.label}\n共 ${n} 段${bad ? `，其中 ${bad} 段失敗（可在網頁上重做）` : '，去贅字、校正、分段都做好了'}。` +
+        : `✅ 逐字稿完成：${pl.label}\n${spec.orig ? `錄音長度 ${clock(spec.orig.duration)}` : `共 ${n} 段`}${bad ? `，其中 ${bad} 個時間區段失敗（可在網頁上重做）` : '，去贅字、校正、分段都做好了'}。` +
           (switched.length ? `\n（${switched.map(x => PROVIDER_ZH[x]).join('、')} 額度不足，已自動改用下一家 AI）` : '') +
           `\n打開網頁就會自動取回：\n${link}`;
       res = await pushLine(env, idn.sub, text);

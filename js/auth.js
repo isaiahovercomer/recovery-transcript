@@ -170,3 +170,13 @@ export async function resumeLineLogin() {
     return me;
   } catch (e) { try { sessionStorage.removeItem(LKEY); } catch {} throw e; }
 }
+
+/** 是否已加 LINE 官方帳號好友（LIFF 要和官方帳號連結才查得到）；查不到回 null */
+export async function lineFriendship() {
+  try {
+    const L = await liffReady();
+    if (!L.isLoggedIn() || typeof L.getFriendship !== 'function') return null;
+    const r = await L.getFriendship();
+    return r && typeof r.friendFlag === 'boolean' ? r.friendFlag : null;
+  } catch { return null; }
+}

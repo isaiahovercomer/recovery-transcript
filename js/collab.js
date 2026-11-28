@@ -41,7 +41,7 @@ export function fmtStamp(t) {
 }
 const kindLabel = k => k === 'photo' ? '照片' : '錄音';
 
-export function shareField(initial = { mode: 'private', alsoCollab: false }) {
+export function shareField(initial = { mode: 'private', alsoCollab: false }, { onChange } = {}) {
   let mode = initial.mode || 'private';
   const group = 'share-' + Math.random().toString(36).slice(2, 7);
   const also = h('input', { type: 'checkbox', checked: !!initial.alsoCollab });
@@ -60,10 +60,21 @@ export function shareField(initial = { mode: 'private', alsoCollab: false }) {
       mode = label.querySelector('input').value;
       alsoRow.hidden = mode !== 'web';
       labels.forEach(el => el.classList.toggle('on', el.querySelector('input').checked));
+      if (onChange) onChange();
     });
   });
+  also.addEventListener('change', () => { if (onChange) onChange(); });
   const box = h('fieldset.choice', null, h('legend', null, '誰可以看見'), ...labels, alsoRow);
-  return { box, get() { return { mode, alsoCollab: mode === 'web' && also.checked }; } };
+  return {
+    box,
+    get() { return { mode, alsoCollab: mode === 'web' && also.checked }; },
+    /** 套用被取消或失敗時，把選項放回原本的分享方式 */
+    set(v) {
+      mode = v.mode || 'private'; also.checked = !!v.alsoCollab; alsoRow.hidden = mode !== 'web';
+      labels.forEach(el => { const i = el.querySelector('input'); i.checked = i.value === mode; el.classList.toggle('on', i.checked); });
+    },
+    lock(on) { box.disabled = !!on; },
+  };
 }
 
 export async function requireCollabUser() {
@@ -369,6 +380,7 @@ export async function importSharedAudio(meeting, file) {
   attachSourceMarks(f, file);
   window.__pendingAudio = f;
   window.__pendingAudioNote = `公開協作錄音，上傳者 ${file.uploaderName || '使用者'}，${fmtStamp(file.createdAt)}`;
+  window.__pendingGoNext = true;
   const to = `#/p/${local.id}/audio`;
   if (location.hash === to) window.dispatchEvent(new HashChangeEvent('hashchange'));
   else location.hash = to;
@@ -494,7 +506,10 @@ function fileLists(m, { onChange, upload = true, onAttach = null, project = null
 export function projectCollabCard(p) {
   const ownerToggle = isOwnerOrAdmin(p, currentUser());
   const mode = p.webPublished || p.webIntent ? 'web' : p.collab ? 'collab' : 'private';
-  const share = ownerToggle ? shareField({ mode, alsoCollab: !!(mode === 'web' && p.collab) }) : null;
+  const currentShare = () => ({ mode: p.webPublished || p.webIntent ? 'web' : p.collab ? 'collab' : 'private', alsoCollab: !!((p.webPublished || p.webIntent) && p.collab) });
+  let applying = false;
+  const shareMsg = h('p.hint', { hidden: true });
+  const share = ownerToggle ? shareField({ mode, alsoCollab: !!(mode === 'web' && p.collab) }, { onChange: () => applyNow() }) : null;
   const note = h('textarea.inp', { rows: 2, value: p.note || '', placeholder: '給一起配搭的人看的備註' });
   const content = h('textarea.inp', { rows: 4, value: p.content || '', placeholder: '共同筆記。已核准的使用者都可以改。' });
   const files = h('div');
@@ -505,28 +520,39 @@ export function projectCollabCard(p) {
     if (p.serverId) { await pushMeta(p); toast('已儲存'); }
     else toast('已存在這台裝置');
   };
+  // 選了分享方式就直接套用（需要確認的會先問）；取消或失敗就把選項放回原本的
+  const applyNow = async () => {
+    if (applying) return;
+    const before = currentShare(), next = share.get();
+    if (before.mode === next.mode && before.alsoCollab === next.alsoCollab) return;
+    applying = true; share.lock(true);
+    shareMsg.hidden = false; shareMsg.textContent = '正在套用分享方式…';
+    try { if (!await apply(null)) share.set(before); }
+    finally { applying = false; share.lock(false); shareMsg.hidden = true; }
+  };
   const apply = async btn => {
     const next = share.get();
     if (next.mode === 'private' && (p.collab || p.webPublished)) {
       const ok = await modal('改為只給自己參看', privateConfirmText(), [['返回', false], ['只給自己', true, 'primary']]);
-      if (!ok) return;
+      if (!ok) return false;
     } else if ((next.mode === 'collab' || (next.mode === 'web' && next.alsoCollab)) && !p.collab) {
-      if (!await requireCollabUser()) return;
+      if (!await requireCollabUser()) return false;
       const ok = await modal('改為公開協作並同步到雲端？', publishConfirmText(p), [['返回', false], ['改為公開並同步', true, 'primary']]);
-      if (!ok) return;
+      if (!ok) return false;
     } else if (next.mode === 'collab' && p.webPublished) {
       const ok = await modal('改為公開協作', '免登入的公開閱讀頁會下架。已登入且已核准的成員仍可一起編輯。', [['返回', false], ['改為公開協作', true, 'primary']]);
-      if (!ok) return;
+      if (!ok) return false;
     }
     try {
-      const ok = await withBusy(btn, '正在套用分享方式…', () => applyShareMode(p, next), { rethrow: true });
-      if (!ok) return;
+      const ok = btn ? await withBusy(btn, '正在套用分享方式…', () => applyShareMode(p, next), { rethrow: true }) : await applyShareMode(p, next);
+      if (!ok) return false;
       if (p.collab && p.serverId) await runCloudSyncFromUi(p, { btn });
       else {
         toast('已更新分享方式');
         window.dispatchEvent(new HashChangeEvent('hashchange'));
       }
-    } catch (e) { toast('套用分享方式失敗：' + e.message, 'err'); }
+      return true;
+    } catch (e) { toast('套用分享方式失敗：' + e.message, 'err'); return false; }
   };
   let reuploadKind = '';
   const reloadFiles = (info) => {
@@ -553,10 +579,11 @@ export function projectCollabCard(p) {
   return h('section.card', null,
     h('h2.sec.m0', null, '誰可以看見'),
     ownerToggle ? share.box : h('p', null, h('span.chip.ok', null, '公開協作'), ' 這場聚會由 ', p._ownerName || '建立者', ' 開放，你可以直接一起編輯。'),
+    shareMsg,
     p.collab && p.serverId ? cloudCardSyncRow(p) : null,
     link ? h('p', null, h('a', { href: link, target: '_blank', rel: 'noopener' }, '開啟公開閱讀頁')) : (p.webIntent ? h('p.hint', null, '已選擇公開發佈。內容整理好後，在下面匯出區按「發佈為網頁」，就會出現在公開列表。') : null),
     h('div.row.wrap', null,
-      ownerToggle ? h('button.btn.sm.primary', { type: 'button', onclick: e => apply(e.currentTarget) }, '套用分享方式') : null,
+      p.collab && p.serverId && needsSyncNow(p) ? uploadNowBtn(p) : null,
       link && ownerToggle ? h('button.btn.sm', { type: 'button', onclick: async e => {
         const btn = e.currentTarget;
         const ok = await modal('取消發佈', '下架後，免登入的訪客看不到這頁。若公開協作仍開啟，已登入的成員還是可以一起編輯。', [['返回', false], ['下架', true, 'primary']]);
@@ -702,11 +729,19 @@ export async function enqueueLocalMedia(p) {
   if (hasLocalWork(p)) await enqueueSync({ type: 'work', projectId: p.id });
 }
 
+/** 這台裝置上有沒有還沒傳到雲端的內容（已同步時不顯示上傳按鈕） */
+function needsSyncNow(p) { const k = cloudStatusOf(p).key; return k !== 'synced' && k !== 'syncing'; }
+function uploadNowBtn(p) {
+  return h('button.btn.sm.primary', { type: 'button', title: '把這台裝置上還沒傳到雲端的錄音、照片、綱要與逐字稿現在就上傳', onclick: e => runCloudSyncFromUi(p, { btn: e.currentTarget }) }, '立即上傳本機變更');
+}
 function cloudCardSyncRow(p) {
   const st = cloudStatusOf(p);
+  const synced = st.key === 'synced';
   return h('div.cloudbar', null,
     cloudBarTags(h('span.chip' + chipWarn(st), null, '雲端：' + st.text)),
-    cloudBarActions(h('button.btn.sm.primary', { type: 'button', onclick: e => runCloudSyncFromUi(p, { btn: e.currentTarget }) }, '同步到雲端')));
+    h('p.hint', { style: { margin: '4px 0 0' } }, synced
+      ? '這台裝置上的內容都已經傳到雲端；之後新增的錄音、照片與稿件會自動上傳。'
+      : '這台裝置上還有內容沒傳到雲端，網路正常時會自動上傳；想現在就傳，按下方「立即上傳本機變更」。'));
 }
 
 export function projectCloudBar(p) {
@@ -719,7 +754,7 @@ export function projectCloudBar(p) {
         h('span.chip.ok', null, '公開協作'),
         h('span.chip' + chipWarn(st), { title: st.error || '' }, '雲端：' + st.text)),
       cloudBarActions(
-        h('button.btn.sm.primary', { type: 'button', onclick: e => runCloudSyncFromUi(p, { btn: e.currentTarget }) }, '同步到雲端'),
+        st.key !== 'synced' && st.key !== 'syncing' ? uploadNowBtn(p) : null,
         owner ? h('button.btn.sm', { type: 'button', onclick: e => makePrivateFromUi(p, e.currentTarget) }, '改回只給自己') : null));
   }
   if (p.webPublished) return null;
@@ -742,7 +777,7 @@ export async function makePublicFromUi(p) {
     h('p', null, '改為公開協作後，這場聚會會出現在已核准使用者看得到的列表，他們可以一起查看並編輯。'),
     h('p', null, summary
       ? '接著會把這台裝置上的「' + summary + '」上傳到雲端。'
-      : '這台裝置目前還沒有錄音、照片、綱要或逐字稿要上傳；之後新增的內容仍可按「同步到雲端」。'),
+      : '這台裝置目前還沒有錄音、照片、綱要或逐字稿要上傳；之後新增的內容會自動上傳。'),
     h('p', null, '尚未登入或未經管理者核准的人，請先登入後再試。'));
   const ok = await modal('改為公開協作並同步到雲端？', body, [['取消', false], ['改為公開並同步', true, 'primary']]);
   if (!ok) return false;
@@ -792,7 +827,7 @@ export async function runCloudSyncFromUi(p, { btn, forceWork } = {}) {
       const c = await modal('綱要或逐字稿有兩份不同的修改', conflictText(),
         [['稍後', null], ['用雲端取代本機', 'remote'], ['用本機覆蓋雲端', 'local', 'primary']]);
       if (c === 'local' || c === 'remote') return go(c);
-      toast('已保留你在這台裝置尚未同步的修改。可再按「同步到雲端」選擇覆蓋或取代。');
+      toast('已保留你在這台裝置尚未同步的修改。可再按「立即上傳本機變更」選擇覆蓋或取代。');
       return r;
     }
     toast(syncResultText(r), r.errors && r.errors.length ? 'err' : undefined);

@@ -1,6 +1,6 @@
 // 小工具：建立元素、提示、對話框、進度、按鈕執行中、動向說明、螢幕常亮
 import { stagedEta, formatPct } from './eta-progress.js';
-import { friendlyErrorMessage, isNetworkError } from './friendly-error.js';
+import { friendlyWithReason, friendlyErrorMessage, isNetworkError } from './friendly-error.js';
 
 // append() 遇到 null／false 時略過，不要在畫面上印出「null」
 for (const P of [Element.prototype, DocumentFragment.prototype]) {
@@ -62,7 +62,7 @@ export function toast(msg, kind = '') {
   if (kind === 'err' && isNetworkError(msg)) { setNetBanner('offline'); return; }
   let t = document.getElementById('toast');
   if (!t) { t = h('div', { role: 'status', 'aria-live': 'polite' }); t.id = 'toast'; document.body.appendChild(t); }
-  const text = kind === 'err' ? friendlyErrorMessage(msg) : msg;
+  const text = kind === 'err' ? ((typeof msg === 'string' && /[\u3400-\u9fff]/.test(msg) && msg.length <= 300) ? msg : friendlyWithReason(msg)) : msg; // 已是中文說明的長訊息照原樣顯示，不再被換成「請再試一次」
   t.className = 'toast show ' + kind; t.textContent = text;
   clearTimeout(toastT); toastT = setTimeout(() => t.className = 'toast', kind === 'err' ? 6000 : 2800);
 }
@@ -210,13 +210,13 @@ export function progress(container, { onCancel = null, text = '準備中…' } =
   const acts = h('div.prog-acts', { hidden: true });
   const wrap = h('div.prog-wrap', null, bar, acts);
   container.appendChild(wrap);
-  const t0 = Date.now(); let last = t0, timer = null, gone = 0, etaTimer = null;
+  const t0 = Date.now(); let last = t0, timer = null, gone = 0, etaTimer = null, ended = false;
   const paint = () => {
     const s = (Date.now() - t0) / 1000, idle = (Date.now() - last) / 1000;
-    elT.textContent = s >= 1 ? `已 ${fmtElapsed(s)}` + (idle >= 20 && !etaTimer ? '・仍在進行' : '') : '';
+    elT.textContent = s >= 1 ? `已 ${fmtElapsed(s)}` + (!etaTimer ? (idle >= 30 ? `・已 ${Math.floor(idle)} 秒沒有新進度，可按 ✕ 停止後再試` : idle >= 20 ? '・仍在進行' : '') : '') : '';
   };
   const stop = () => { clearInterval(timer); timer = null; };
-  const start = () => { if (!timer) timer = setInterval(() => { if (!wrap.isConnected) { if (++gone > 30) { stop(); stopEta(); } return; } gone = 0; paint(); }, 500); };
+  const start = () => { if (!timer && !ended) timer = setInterval(() => { if (!wrap.isConnected) { if (++gone > 30) { stop(); stopEta(); } return; } gone = 0; paint(); }, 500); };
   start();
   const noX = () => { if (x) x.remove(); bar.classList.remove('has-x'); };
   const hideResume = () => { acts.replaceChildren(); acts.hidden = true; };
@@ -226,6 +226,7 @@ export function progress(container, { onCancel = null, text = '準備中…' } =
     pctEl.hidden = !s;
   };
   const apply = (v, t) => {
+    if (ended) return; // 完成或失敗後，遲到的進度回報不能再讓計時重新跳動
     last = Date.now(); start();
     if (v != null) { fillEl.style.width = Math.round(Math.max(0, Math.min(1, v)) * 100) + '%'; showPct(v); }
     if (t != null) txt.textContent = t;
@@ -250,8 +251,8 @@ export function progress(container, { onCancel = null, text = '準備中…' } =
     bar,
     set(v, t) { apply(v, t); },
     startEta, stopEta,
-    done(t) { stop(); stopEta(); apply(1, t); wrap.classList.add('ok'); bar.classList.add('ok'); hideResume(); noX(); const s = (Date.now() - t0) / 1000; elT.textContent = s >= 1 ? `用了 ${fmtElapsed(s)}` : ''; },
-    fail(t) { stop(); stopEta(); wrap.classList.add('fail'); bar.classList.add('fail'); txt.textContent = friendlyErrorMessage(t); elT.textContent = ''; pctEl.textContent = ''; pctEl.hidden = true; hideResume(); noX(); },
+    done(t) { apply(1, t); ended = true; stop(); stopEta(); wrap.classList.add('ok'); bar.classList.add('ok'); hideResume(); noX(); const s = (Date.now() - t0) / 1000; elT.textContent = s >= 1 ? `用了 ${fmtElapsed(s)}` : ''; },
+    fail(t) { ended = true; stop(); stopEta(); wrap.classList.add('fail'); bar.classList.add('fail'); txt.textContent = (typeof t === 'string' && /[\u3400-\u9fff]/.test(t) && t.length <= 400) ? t : friendlyWithReason(t); elT.textContent = ''; pctEl.textContent = ''; pctEl.hidden = true; hideResume(); noX(); },
     showResume({ onRetry, onCancel: onAbort } = {}) {
       acts.hidden = false;
       acts.replaceChildren(

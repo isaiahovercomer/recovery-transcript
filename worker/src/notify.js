@@ -226,7 +226,29 @@ export async function pushLine(env, to, text) {
       body: JSON.stringify({ to, messages: [{ type: 'text', text: String(text).slice(0, 4900) }] }),
       signal: AbortSignal.timeout(8000),
     });
-    if (!r.ok) return { ok: false, error: await errorText(r) };
+    if (!r.ok) {
+      const e = await errorText(r);
+      // 不是好友或已封鎖官方帳號：LINE 不讓推播，說清楚怎麼辦
+      if (r.status === 400 || r.status === 403 || r.status === 404) return { ok: false, error: '還不是 LINE 官方帳號好友（或已封鎖），收不到通知；請在 LINE 加官方帳號為好友（' + e + '）' };
+      return { ok: false, error: e };
+    }
     return { ok: true };
   } catch (e) { return { ok: false, error: String(e && e.message || e).slice(0, 180) }; }
+}
+
+/** 官方帳號的 LINE ID（例如 @123abcd）與名稱，給前台做「加好友」連結；抓不到就回空的 */
+let _oa = null;
+export async function lineOfficial(env) {
+  if (_oa && Date.now() - _oa.at < 3600e3) return _oa.v;
+  const token = await readSecret(env, 'notify:lineToken');
+  if (!token) return { basicId: '', name: '', addUrl: '' };
+  try {
+    const r = await fetch('https://api.line.me/v2/bot/info', { headers: { authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(6000) });
+    if (!r.ok) return { basicId: '', name: '', addUrl: '', error: 'HTTP ' + r.status };
+    const d = await r.json();
+    const basicId = String(d.basicId || '');
+    const v = { basicId, name: String(d.displayName || ''), addUrl: basicId ? 'https://line.me/R/ti/p/' + encodeURIComponent(basicId) : '' };
+    _oa = { at: Date.now(), v };
+    return v;
+  } catch (e) { return { basicId: '', name: '', addUrl: '', error: String(e && e.message || e).slice(0, 120) }; }
 }

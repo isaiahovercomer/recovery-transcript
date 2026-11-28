@@ -14,3 +14,11 @@ test('SW activate 只 claim，不再對所有分頁強制 navigate', () => {
   assert.match(activate, /clients\.claim/);
   assert.doesNotMatch(activate, /\.navigate\s*\(/);
 });
+
+test('SW 安裝時繞過瀏覽器 HTTP 快取，不會把舊檔存進新版外殼', () => {
+  const src = readFileSync(resolve(root, 'sw.js'), 'utf8');
+  const install = src.split("self.addEventListener('install'")[1].split("self.addEventListener('activate'")[0];
+  assert.match(install, /cache:\s*'reload'/);
+  assert.doesNotMatch(install, /addAll\(/);
+  assert.match(src, /js\/trace\.js/);
+});

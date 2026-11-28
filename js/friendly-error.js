@@ -71,8 +71,19 @@ export function friendlyErrorMessage(e) {
   if ((status >= 500 && status <= 599) || RE_SERVER.test(raw)) {
     return '模型服務暫時出了問題，請稍後再試。';
   }
+  if (/location is not supported/i.test(raw)) return 'AI 服務拒絕了這個連線地區（User location is not supported），請稍後再試；若一直如此請通知管理者。';
   if (looksShortChinese(raw)) return raw.replace(/[。．.]*$/, '。');
-  return '這次沒有完成，請再試一次。';
+  return GENERIC_FAIL;
+}
+export const GENERIC_FAIL = '這次沒有完成，請再試一次。';
+/** 看不出原因時，不只說「請再試一次」：把實際的錯誤原因附在後面（去掉網址與金鑰樣式，最多約 140 字）。 */
+export function friendlyWithReason(e) {
+  const f = friendlyErrorMessage(e);
+  if (f !== GENERIC_FAIL) return f;
+  const raw = rawErrorText(e).replace(/https?:\/\/\S+/g, '').replace(/\b(AIza[\w-]{10,}|sk-[\w-]{10,}|gsk_[\w-]{10,})\b/g, '').replace(/\s+/g, ' ').trim();
+  const code = e && typeof e === 'object' && e.status ? `HTTP ${e.status} ` : '';
+  const why = (code + raw).slice(0, 140).trim();
+  return why ? `${GENERIC_FAIL}（原因：${why}）` : f;
 }
 
 /** 文字類單次請求逾時（毫秒）。已切小段時不必傻等 85 秒。 */

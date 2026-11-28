@@ -292,3 +292,31 @@ export function adoptUploadState(dst, src) {
   }
   return true;
 }
+
+/**
+ * 舊流程留下來的錄音（整檔或壓縮分段）若已經分享到雲端，就直接拿雲端那份給後端做逐字稿，
+ * 不再從這台裝置把錄音一段一段傳去辨識。已經有逐字稿結果的不動，避免改掉現有稿件。
+ * 回傳 { fileId, size, sha256, compressed } 或 null。
+ */
+export function sharedOriginalOf(p) {
+  const a = p && p.audio;
+  if (!a || a.cloud || !p.serverId || !p.collab) return null;
+  if (!(a.duration > 0)) return null;
+  if (p.stages && Object.values(p.stages).some(list => Array.isArray(list) && list.some(x => x != null))) return null;
+  if (p.jobs && Object.keys(p.jobs).length) return null;
+  if (a.origServerFileId && a.origShareConfirmed) return { fileId: a.origServerFileId, size: a.size || 0, sha256: '', compressed: false };
+  if (a.serverFileId && a.shareConfirmed) return { fileId: a.serverFileId, size: a.mode === 'whole' ? (a.serverSize || a.size || 0) : (a.serverSize || 0), sha256: a.serverSha256 || '', compressed: a.mode !== 'whole' };
+  return null;
+}
+
+/** 上傳速度與剩餘時間：「2.1 MB/s・剩約 1 分 20 秒」。剛開始（資料太少）時不顯示，避免亂跳。 */
+export function uploadRateText(loaded, total, t0, now = Date.now()) {
+  const sec = (now - t0) / 1000;
+  if (!(loaded > 0) || !(total > 0) || sec < 3) return '';
+  const speed = loaded / sec;
+  const left = Math.max(0, (total - loaded) / speed);
+  const mb = speed / 1048576;
+  const sp = mb >= 1 ? `${mb.toFixed(1)} MB/s` : `${Math.round(speed / 1024)} KB/s`;
+  const eta = left < 60 ? `${Math.ceil(left)} 秒` : left < 3600 ? `${Math.floor(left / 60)} 分${Math.round(left % 60) ? ' ' + Math.round(left % 60) + ' 秒' : ''}` : `${Math.floor(left / 3600)} 小時 ${Math.round(left % 3600 / 60)} 分`;
+  return `　${sp}・剩約 ${eta}`;
+}

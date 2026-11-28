@@ -10,17 +10,17 @@ import { analyzeAudio, detectSilences, chooseCuts, chunkBounds, dedupeHead, DEFA
 import { filterAsrGlossary, detectTranscriptAnomaly, sanitizeTranscript, auditRawChunks } from './transcript-guard.js';
 import { dfnRun, dfnSupported } from './dfn.js';
 import { trimGlossary, glossaryLang } from './glossary-trim.js';
-import { coreClean, coreCorrect, corePara, applyCorrections, setStage, finishRaw } from './stages-core.js';
+import { coreClean, coreCorrect, corePara, applyCorrections, setStage, finishRaw, hasStageText } from './stages-core.js';
 import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, parseRefs, findHymn,
   splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny, cleanupVerseArtifacts } from './text.js';
 import { finiteDuration, isWebm, readWebmDuration } from './rec-file.js';
 import { rememberOriginalAudio } from './audio-share.js';
 import { api } from './auth.js';
-import { newCloud, cloudReady, cloudPercent, wholeChunks, geminiProgressText } from './orig-upload.js';
+import { uploadRateText, sharedOriginalOf, newCloud, cloudReady, cloudPercent, wholeChunks, geminiProgressText } from './orig-upload.js';
 import { sourceMarksOf, applySourceMarks } from './collab-hydrate.js';
 import { withNetResume, resumeChunkLoop, createXfer, xferMarkDone, xferSetWaiting, xferClear, isTransientNetError } from './net-resume.js';
 import { writeTranslationUnit, splitInHalf, shouldSplitTranslate, translateModelName } from './translate-units.js';
-import { isRequestTooLarge, friendlyErrorMessage, textTimeoutMs, textMaxTimeoutMs } from './friendly-error.js';
+import { isRequestTooLarge, friendlyErrorMessage, friendlyWithReason, textTimeoutMs, textMaxTimeoutMs } from './friendly-error.js';
 
 export const STAGES = [
   { id: 'raw', name: '逐字辨識', desc: '語音轉文字（原樣保留）' },
@@ -75,6 +75,20 @@ export async function audioDuration(file) {
   });
 }
 
+/** 瀏覽器讀不到長度時的備援：用 ffmpeg 讀檔頭（不轉檔、不解碼整個檔案），失敗回傳 0 */
+export async function probeDurationFfmpeg(file) {
+  try {
+    const ff = await ffmpeg();
+    try { await ff.createDir('/probe'); } catch {}
+    await ff.mount('WORKERFS', { files: [file] }, '/probe');
+    ffLog.length = 0;
+    try { await ff.exec(['-hide_banner', '-i', `/probe/${file.name}`], 60000); } catch {}
+    const m = ffLog.join('\n').match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+    try { await ff.unmount('/probe'); } catch {}
+    return m ? finiteDuration(+m[1] * 3600 + +m[2] * 60 + +m[3]) : 0;
+  } catch { return 0; }
+}
+
 /* ---------- ffmpeg.wasm：轉單聲道 16kHz Opus（2 小時約 20～30MB）並切段 ---------- */
 let _ff = null;
 const ffLog = []; // 最後幾行 ffmpeg 訊息：轉檔失敗時顯示原因
@@ -83,7 +97,7 @@ export const ffTail = (n = 4) => ffLog.slice(-n).join(' ／ ').slice(0, 300);
 export function errText(e) {
   if (!e) return '原因不明';
   if (!e.message && e.errno != null) return friendlyErrorMessage('找不到轉出的檔案，請再試一次。');
-  return friendlyErrorMessage(e);
+  return friendlyWithReason(e);
 }
 export async function ffmpeg(onLog) {
   if (_ff) return _ff;
@@ -163,7 +177,7 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
         phase = [0.03, 0.8, enhance ? '降噪與壓縮中' : '壓縮中'];
         ffLog.length = 0;
         const code = await ff.exec(['-i', `/in/${file.name}`, '-vn', ...(filters.length ? ['-af', filters.join(',')] : []), ...OUT, '-y', '/proc.ogg']);
-        if (code !== 0) throw new Error(`手機轉檔失敗（代碼 ${code}）${ffTail() ? '：' + ffTail() : ''}`);
+        if (code !== 0) throw new Error(`本機轉檔失敗（代碼 ${code}）${ffTail() ? '：' + ffTail() : ''}`);
       }
     } finally { try { await ff.unmount('/in'); } catch {} }
     // 原檔讀不到長度：壓好的 Opus 檔一定讀得到，用它的長度切段（不然整段會變成一段、長度變負的）
@@ -218,6 +232,19 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
  * 原檔直傳的錄音：原檔已在雲端（R2），由後端交給 Gemini Files（不經過這台裝置，也不用留在畫面）。
  * 這裏只負責要求並輪詢進度；Gemini 檔案 48 小時會過期，過期或快過期就請後端重新交一次。
  */
+/** 把「已分享到雲端」的舊錄音改成雲端原檔：之後逐字稿由後端直接取用，不再從這台裝置上傳。有變動回傳 true。 */
+export function adoptSharedOriginal(p) {
+  const sh = sharedOriginalOf(p);
+  if (!sh) return false;
+  const a = p.audio;
+  const chunkSec = Math.max(5, Number(settings.get().chunkMin) || DEFAULT_CHUNK_MIN) * 60;
+  const cloud = newCloud({ size: a.size || sh.size, name: a.name, type: '' }, { name: a.name });
+  Object.assign(cloud, { state: 'done', meetingId: p.serverId, uploadId: sh.fileId, fileId: sh.fileId, sent: a.size || sh.size, serverSize: sh.size || a.size || 0, sha256: sh.sha256 || '' });
+  a.mode = 'whole'; a.whole = null; a.cloud = cloud; a.chunks = wholeChunks(a.duration, chunkSec);
+  a.cutInfo = []; a.note = a.note || ''; a.adoptedShared = true;
+  return true;
+}
+
 export async function ensureCloudGemini(p, onProgress, signal) {
   const a = p.audio, c = a.cloud;
   if (a.whole && a.whole.expires && Date.parse(a.whole.expires) - Date.now() > 2 * 3600e3 && await fileAlive(a.whole.name)) return a.whole;
@@ -286,14 +313,16 @@ async function ensureUploaded(p, i, onProgress, signal) {
     if (!p._wholeFile) throw new Error('原始音檔已不在記憶體中：請重新選擇同一個音檔。');
     // Gemini 對 webm 用 video/webm 比較穩
     const mime = /webm/.test(p._wholeFile.type || a.name) ? 'video/webm' : (p._wholeFile.type || undefined);
-    a.whole = await uploadFile(p._wholeFile, { name: a.name, mime, signal, onProgress: (v, note) => onProgress && onProgress(v * 0.9, note || `正在上傳原檔到伺服器 ${Math.round(v * 100)}%`) });
+    const t0 = Date.now(), tot = p._wholeFile.size;
+    a.whole = await uploadFile(p._wholeFile, { name: a.name, mime, signal, onProgress: (v, note) => onProgress && onProgress(v * 0.9, note || `正在上傳原檔到伺服器${uploadRateText(v * tot, tot, t0)}`) });
     return a.whole;
   }
   const c = a.chunks[i];
   if (c.file && await fileAlive(c.file.name)) return c.file;
   const blob = await blobs.get(c.blobKey);
   if (!blob) throw new Error(`第 ${i + 1} 段音訊不見了，請重新處理音檔。`);
-  c.file = await uploadFile(blob, { mime: 'audio/ogg', name: `${a.name}-${i + 1}`, signal, onProgress: (v, note) => onProgress && onProgress(v * 0.9, note || `正在上傳錄音到伺服器 ${Math.round(v * 100)}%`) });
+  const t0c = Date.now();
+  c.file = await uploadFile(blob, { mime: 'audio/ogg', name: `${a.name}-${i + 1}`, signal, onProgress: (v, note) => onProgress && onProgress(v * 0.9, note || `正在上傳錄音到伺服器${uploadRateText(v * blob.size, blob.size, t0c)}`) });
   return c.file;
 }
 
@@ -415,7 +444,7 @@ export async function submitAllRaw(p, { all = false, only, onProgress, signal, o
   const eng = rawEngine(p);
   if (eng === 'groq') return 0;
   const allow = only && only.length ? new Set(only) : null;
-  const todo = [...Array(n).keys()].filter(i => (!allow || allow.has(i)) && (all || !(p.stages.raw && p.stages.raw[i] != null)));
+  const todo = [...Array(n).keys()].filter(i => (!allow || allow.has(i)) && (all || !hasStageText(p.stages.raw && p.stages.raw[i])));
   const already = i => !!(p.jobs && (p.jobs['raw' + i] || p.jobs['raw' + i + 'L']));
   const pending = todo.filter(i => !already(i));
   if (!pending.length) return 0;
@@ -428,10 +457,13 @@ export async function submitAllRaw(p, { all = false, only, onProgress, signal, o
     runOne: async i => {
       const key = 'raw' + i + (eng === 'llm' ? 'L' : '');
       const k = todo.indexOf(i);
-      onProgress && onProgress(k / todo.length, `第 ${i + 1}/${n} 段：準備上傳錄音…`);
+      // 整檔（原檔）只傳一次：進度就是這一次上傳的進度；分段才用「第幾段」
+      const whole = p.audio.mode === 'whole';
+      const rep = (v, t) => onProgress && onProgress(whole ? v : (k + v) / todo.length, whole ? t : `第 ${i + 1}/${n} 段：${t}`);
+      rep(0, '準備上傳錄音…');
       await jobFor(p, key, async () => {
-        const file = await ensureUploaded(p, i, (v, t) => onProgress && onProgress((k + v) / todo.length, `第 ${i + 1}/${n} 段：${t || ''}`), hooks.signal);
-        onProgress && onProgress((k + 0.95) / todo.length, `第 ${i + 1}/${n} 段：錄音已上傳，正在交給後端辨識…`);
+        const file = await ensureUploaded(p, i, (v, t) => rep(v, t || ''), hooks.signal);
+        rep(0.95, whole ? '錄音已上傳，正在交給後端辨識…' : '錄音已上傳，正在交給後端辨識…');
         return eng === 'llm' ? llmJob(p, i, file) : txJob(p, file);
       });
       sent++;
@@ -492,7 +524,12 @@ export function completeness(p) {
   const a = p.audio; if (!a || a.mode === 'text') return { bad: false, thin: [], anomalies: [], ok: true };
   const bad = !(a.duration > 0) || a.chunks.some(c => !(c.dur > 0));
   const { thin, anomalies, ok: auditOk } = auditRawChunks(a.chunks, p.stages.raw || []);
-  return { bad, thin, anomalies, ok: !bad && auditOk };
+  // 畫面上顯示的是最新一步的結果：最新一步是空的（或每一步都沒有），這一段就是沒有逐字稿
+  const empty = a.chunks.map(c => c.i).filter(i => {
+    for (const st of ['para', 'correct', 'clean', 'raw']) { const v = (p.stages[st] || [])[i]; if (v != null) return !hasStageText(v); }
+    return false;
+  });
+  return { bad, thin, anomalies, empty, ok: !bad && auditOk && !empty.length };
 }
 
 /** 清掉指定段的辨識結果與後端工作，以便重跑（後面的去贅字、校正、分段也一併作廢） */
@@ -509,6 +546,62 @@ export function clearRawChunk(p, i) {
 
 /* ---------- 後端自動處理（逐字稿一條龍）：上傳完就交給後端，手機離開頁面也不影響 ---------- */
 /** 這場能不能交給後端整個做完（Groq 是手機直接送，不能） */
+/** 這場錄音在雲端的那一份（直傳的原檔，或公開協作分享的整檔）；有的話逐字稿一律由後端取用，不再從這台裝置上傳 */
+export function cloudSourceOf(p) {
+  const a = p && p.audio;
+  if (!a || a.mode === 'text') return null;
+  if (a.cloud && a.cloud.state === 'done' && a.cloud.fileId && (a.cloud.meetingId || p.serverId)) return { meetingId: a.cloud.meetingId || p.serverId, fileId: a.cloud.fileId };
+  if (!p.serverId) return null;
+  if (!p.collab) return null;
+  if (a.origServerFileId && a.origShareConfirmed) return { meetingId: p.serverId, fileId: a.origServerFileId };
+  if (a.serverFileId && a.shareConfirmed) return { meetingId: p.serverId, fileId: a.serverFileId };
+  return null;
+}
+/** 雲端加強辨識（勾選「現場吵雜」時）：不改音檔，只請 AI 專心聽講者、忽略背景、聽不清楚就標出來，並多想一下 */
+export const NOISY_HINT = '這段錄音背景可能很吵（冷氣、回音、麥克風雜音、會眾的聲音、詩歌或音樂）。請專心聽講台上講話的那一位，忽略背景聲音；真的聽不清楚的地方寫「（聽不清）」，不要猜測、不要編造、不要重複上一句。';
+/** 交給後端的聽寫範本：檔案網址與起訖時間由後端填（每一段都只聽那一段） */
+export function origTemplate(p, { enhance = false } = {}) {
+  const s = settings.get();
+  let text = P.llmTranscribe('__FROM__', '__TO__', p.type, asrGlossary(p, 300).join('、'));
+  if (enhance) text += '\n' + NOISY_HINT;
+  return { kind: 'generate', model: s.models.analyze,
+    body: buildBody([{ file: { uri: '__ORIG_URI__', mime: '__ORIG_MIME__' } }, { text }], { temperature: 0.1, thinking: enhance ? 'medium' : 'low', maxTokens: 8192 }) };
+}
+/**
+ * 新流程：雲端原檔一條龍。只送一次「範本」給後端，不上傳錄音；後端自己讀實際長度、切時間區段、交給 AI、做完用 LINE 通知。
+ * only：只重做這幾段（例如逐字稿是空的那一段）；其他還沒做完的段落若已有逐字稿，帶過去從去贅字接著做。
+ */
+export async function startOrigPipeline(p, { only = null } = {}) {
+  const src = cloudSourceOf(p);
+  if (!src) throw new Error('找不到雲端原檔，請先在第 1 步上傳錄音');
+  const a = p.audio;
+  const fresh = !STAGE_LIST.some(st => (p.stages[st] || []).some(hasStageText));
+  let chunks = null;
+  if (!fresh) {
+    const redo = only && only.length ? new Set(only) : null;
+    chunks = a.chunks.filter(c => redo ? redo.has(c.i) : !hasStageText((p.stages.para || [])[c.i])).map(c => {
+      const raw = (p.stages.raw || [])[c.i];
+      return { i: c.i, start: c.start, dur: c.dur, overlap: c.overlap || 0, ...(hasStageText(raw) && !(redo && redo.has(c.i)) ? { raw } : {}) };
+    });
+    if (!chunks.length) return null;
+  }
+  const enhance = !!a.enhance;
+  const r = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, cfg: coreCfg(p),
+    orig: { ...src, duration: a.duration, enhance, llm: origTemplate(p, { enhance }), ...(chunks ? { chunks } : {}) } });
+  if (fresh && Array.isArray(r.chunks) && r.chunks.length) {
+    // 時間區段以後端讀到的實際長度為準
+    a.chunks = r.chunks.map(c => ({ i: c.i, start: c.start, dur: c.dur, overlap: c.overlap || 0 }));
+    if (r.duration > 0) a.duration = r.duration;
+    a.mode = 'whole';
+  }
+  for (const c of (chunks || a.chunks)) { if (p.flags) { delete p.flags['rawAlert' + c.i]; } }
+  p.pipeline = { id: r.id, at: Date.now(), n: (chunks || r.chunks || a.chunks).length, orig: true, redo: only && only.length ? only.slice() : null };
+  p.lastPipeline = null;
+  xferClear(p);
+  await projects.save(p);
+  return p.pipeline;
+}
+const STAGE_LIST = ['raw', 'clean', 'correct', 'para'];
 export function canServerPipeline(p) {
   return !!(p.audio && p.audio.mode !== 'text' && p.audio.chunks.length && rawEngine(p) !== 'groq');
 }
@@ -520,11 +613,11 @@ export async function startServerPipeline(p, { onProgress, signal, onWait, onRes
   const s = settings.get();
   const eng = rawEngine(p);
   const n = p.audio.chunks.length;
-  const todo = p.audio.chunks.filter(c => (p.stages.para || [])[c.i] == null);
+  const todo = p.audio.chunks.filter(c => !hasStageText((p.stages.para || [])[c.i]));
   if (!todo.length) return null;
   const chunks = [];
   const pushed = new Set();
-  p.xfer = createXfer({ kind: 'upload', total: todo.length, done: todo.filter(c => (p.stages.raw || [])[c.i] != null).map(c => c.i) });
+  p.xfer = createXfer({ kind: 'upload', total: todo.length, done: todo.filter(c => hasStageText((p.stages.raw || [])[c.i])).map(c => c.i) });
   await projects.save(p);
   const hooks = resumeHooks(p, { signal, onWait, onResume, ctl });
   await resumeChunkLoop({
@@ -534,7 +627,7 @@ export async function startServerPipeline(p, { onProgress, signal, onWait, onRes
       const i = c.i;
       const raw = (p.stages.raw || [])[i];
       const base = { i, start: c.start, dur: c.dur, overlap: c.overlap || 0 };
-      if (raw != null) { chunks.push({ ...base, raw }); pushed.add(i); return; }
+      if (hasStageText(raw)) { chunks.push({ ...base, raw }); pushed.add(i); return; }
       const k = todo.findIndex(x => x.i === i);
       onProgress && onProgress((k < 0 ? cur - 1 : k) / todo.length, `第 ${i + 1}/${n} 段：準備上傳錄音…`);
       const file = await ensureUploaded(p, i, (v, t) => onProgress && onProgress(((k < 0 ? cur - 1 : k) + v) / todo.length, `第 ${i + 1}/${n} 段：${t || ''}`), hooks.signal);

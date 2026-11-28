@@ -11,9 +11,9 @@ import { handleQuoteSearch } from './quote-search.js';
 import { handleJobs, sweepJobs, makeJobRunner } from './jobs.js';
 import { handlePipelines, runPipeline, sweepPipelines } from './pipeline.js';
 import { runGeminiIngest, sweepGeminiFiles } from './orig-audio.js';
-import { notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
+import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.10.0';
+export const VERSION = '1.11.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -379,6 +379,8 @@ export async function handle(req, env, ctx) {
 
   const user = await sessionUser(env, req);
   if (path === '/me') return user ? json(await meOf(env, user.id)) : err('還沒有登入', 401, { code: 'login' });
+  // LINE 官方帳號（給前台顯示「加好友」連結；完成通知要是好友才收得到）
+  if (path === '/line/oa' && req.method === 'GET') return json(await lineOfficial(env));
   if (!user) return err('請先登入', 401, { code: 'login' });
 
   if (path === '/me/unlink' && req.method === 'POST') {

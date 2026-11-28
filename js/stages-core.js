@@ -202,13 +202,15 @@ export async function corePara(p, i, { ai, cfg }) {
 const STAGE_ORDER = ['raw', 'clean', 'correct', 'para', 'quote'];
 
 /** 某一步已完成的段數：後一步已有文字時，前一步也視為完成（匯入／只存分段稿時不再顯示 0/1）。 */
+/** 這一段這一步「真的有結果」：空字串（辨識結果是空的）不算完成 */
+export function hasStageText(x) { return x != null && !(typeof x === 'string' && !x.trim()); }
 export function stageDoneCount(p, st, n) {
   const total = Math.max(0, Number(n) || 0);
   const idx = STAGE_ORDER.indexOf(st);
-  if (idx < 0) return ((p && p.stages && p.stages[st]) || []).filter(x => x != null).length;
+  if (idx < 0) return ((p && p.stages && p.stages[st]) || []).filter(hasStageText).length;
   let c = 0;
   for (let i = 0; i < total; i++) {
-    if (STAGE_ORDER.slice(idx).some(s => ((p && p.stages && p.stages[s]) || [])[i] != null)) c++;
+    if (STAGE_ORDER.slice(idx).some(s => hasStageText(((p && p.stages && p.stages[s]) || [])[i]))) c++;
   }
   return c;
 }

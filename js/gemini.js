@@ -17,14 +17,28 @@ function auth() {
   return { Authorization: 'Bearer ' + t };
 }
 
-async function call(url, opts = {}, { retries = 3 } = {}) {
+async function call(url, opts = {}, { retries = 3, onRetry, timeoutMs = 0 } = {}) {
   let last;
   const headers = { ...auth(), ...(opts.headers || {}) }; // 沒登入就立刻告知，不要當成網路錯誤重試
   for (let i = 0; i <= retries; i++) {
-    let r;
+    let r, to = null, timedOut = false;
+    // 有設逾時：伺服器一直不回應就不要無聲地等下去，改成明確報錯並可重試
+    const ctl = timeoutMs ? new AbortController() : null;
+    if (ctl) {
+      to = setTimeout(() => { timedOut = true; ctl.abort(); }, timeoutMs);
+      if (opts.signal) { if (opts.signal.aborted) ctl.abort(); else opts.signal.addEventListener('abort', () => ctl.abort(), { once: true }); }
+    }
     try {
-      r = await fetch(url, { ...opts, headers });
-    } catch (e) { if (opts.signal && opts.signal.aborted) throw e; last = Object.assign(new Error('連線不穩，連不上伺服器'), { network: true }); await sleep(1500 * (i + 1)); continue; }
+      r = await fetch(url, { ...opts, headers, ...(ctl ? { signal: ctl.signal } : {}) });
+      clearTimeout(to);
+    } catch (e) {
+      clearTimeout(to);
+      if (opts.signal && opts.signal.aborted) throw e;
+      last = timedOut ? Object.assign(new Error(`伺服器 ${Math.round(timeoutMs / 1000)} 秒沒有回應`), { network: true, timeout: true })
+        : Object.assign(new Error('連線不穩，連不上伺服器'), { network: true });
+      if (onRetry && i < retries) onRetry(last, i + 1);
+      await sleep(1500 * (i + 1)); continue;
+    }
     if (r.ok) return r;
     const body = await r.text().catch(() => '');
     let msg = body;
@@ -32,7 +46,7 @@ async function call(url, opts = {}, { retries = 3 } = {}) {
     last = new Error(r.status === 401 || r.status === 402 || r.status === 403 ? msg.slice(0, 300) : `Gemini ${r.status}：${msg.slice(0, 400)}`);
     last.status = r.status;
     if (r.status === 429 && isQuotaError('gemini', 429, msg) && /quota|RESOURCE_EXHAUSTED|billing/i.test(msg)) throw Object.assign(last, { quota: true, provider: 'gemini' }); // 額度用完：重試也沒用，直接丟出去讓上層換別家
-    if (r.status === 429 || r.status >= 500) { await sleep(4000 * (i + 1)); continue; }
+    if (r.status === 429 || r.status >= 500) { if (onRetry && i < retries) onRetry(last, i + 1); await sleep(4000 * (i + 1)); continue; }
     throw last;
   }
   throw last;
@@ -55,7 +69,7 @@ export async function uploadFile(blob, { mime, name = 'upload', onProgress, sign
       'X-Goog-Upload-Header-Content-Type': mime, 'Content-Type': 'application/json',
     },
     body: JSON.stringify({ file: { display_name: name.slice(0, 120) } }),
-  });
+  }, { retries: 2, timeoutMs: 30000, onRetry: (e, n) => onProgress && onProgress(0, `連線上傳區失敗（${e.status ? 'HTTP ' + e.status + '：' : ''}${String(e.message).slice(0, 120)}），第 ${n} 次重試…`) });
   const url = start.headers.get('x-goog-upload-url');
   if (!url) throw new Error('上傳網址取得失敗（瀏覽器可能擋住了回應標頭）。');
   const CH = 8 * 1024 * 1024;

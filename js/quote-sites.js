@@ -87,3 +87,40 @@ export function sourceLine(s) {
   if (s.status === 'nosearch') return `${name}：沒有站內搜尋，請手動查`;
   return `${name}：略過（${s.note || ''}）`;
 }
+
+/** 一鍵查全部：預設採用原文的門檻（最佳候選吻合度） */
+export const BULK_ADOPT_SCORE = 0.6;
+export function bulkDefaultChoice(q) {
+  const best = (q && q.siteCandidates || [])[0];
+  return best && (best.score || 0) >= BULK_ADOPT_SCORE ? 'adopt' : 'keep';
+}
+/**
+ * 一鍵查全部：逐一（不同時打，避免超過後端限流）查各網站原文。
+ * search(q) 回傳 {candidates, sources}；每處的結果寫回 q.siteCandidates／q.siteSources，失敗寫 q.bulkError。
+ */
+export async function searchAllQuotes(qs, { search, onProgress = () => {}, gapMs = 800, signal, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+  const list = qs || [];
+  for (let k = 0; k < list.length; k++) {
+    if (signal && signal.aborted) break;
+    const q = list[k];
+    onProgress(k, list.length, q);
+    q.bulkError = '';
+    for (let tries = 0; ; tries++) {
+      try {
+        const res = await search(q);
+        q.siteCandidates = slimCandidates(res.candidates);
+        q.siteSources = res.sources || [];
+        if (!q.siteCandidates.length) q.bulkError = '各網站都沒有找到相符的段落';
+        break;
+      } catch (e) {
+        q.bulkError = (e && e.message) || String(e);
+        // 被限流：等一下再查同一處（最多再試 2 次）
+        if (tries < 2 && /429|太頻繁|rate/i.test(q.bulkError) && !(signal && signal.aborted)) { await sleep(gapMs * 8); continue; }
+        break;
+      }
+    }
+    if (k < list.length - 1) await sleep(gapMs);
+  }
+  onProgress(list.length, list.length, null);
+  return list;
+}
