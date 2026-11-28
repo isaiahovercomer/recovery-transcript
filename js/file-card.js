@@ -33,7 +33,7 @@ export function reuploadLabel(kind) {
 }
 
 export function shareFilesIntro() {
-  return '這裏可以上傳多段錄音和多張照片，已有檔案時仍可再傳。若要換檔，先按右上角 ✕ 刪除，再選新檔。';
+  return '這裏可以上傳多段錄音和多張照片，已有檔案時仍可再傳。也可把檔案拖到這裏。若要換檔，先按右上角 ✕ 刪除，再選新檔。';
 }
 
 export function unsyncLocalAfterRemoteDelete(p, file) {

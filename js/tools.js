@@ -5,6 +5,7 @@ import { analyzeAudio, ensureModel } from './dsp.js';
 import { dfnRun, dfnSupported } from './dfn.js';
 import { projects } from './store.js';
 import { fmtTime } from './text.js';
+import { bindDropZone } from './drop-zone.js';
 
 const DENOISE = {
   auto: { name: '自動判斷（建議）', f: null },
@@ -133,7 +134,9 @@ export function viewTools(main) {
     h('p.lead', null, '只作單純降噪壓檔用；要轉逐字稿請直接回「聚會」第 1 步一次完成，不必重複跑兩次。'),
     h('p.hint', null, '選好檔案就自動處理：先擷取約 60 秒判斷噪音和人聲大小，再決定降噪強度、加強說話頻段、把音量拉平，最後壓成小檔。檔案只在這台裝置處理，不會上傳。'),
     h('div.card', null,
-      h('div.drop.big', { onclick: () => pick.click() }, h('b', null, '🎧 一鍵處理錄音'), h('span', null, '選擇錄音或影片檔（mp3、m4a、wav、mp4…）'), pick),
+      (() => { const zone = h('div.drop.big', { 'data-drop': 'tools-audio', onclick: () => pick.click() }, h('b', null, '🎧 一鍵處理錄音'), h('span', null, '把檔案拖到這裏，或按此選擇錄音或影片檔（mp3、m4a、wav、mp4…）'), pick);
+        bindDropZone(zone, { accept: 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr', onFiles: fs => { if (fs[0]) setFile(fs[0]); } });
+        return zone; })(),
       info, judge, prog,
       h('details.adv', null, h('summary', null, '進階（想自己調再打開）'),
         h('label.fld', null, h('span', null, '降噪'), den),

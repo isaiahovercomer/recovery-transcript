@@ -1,3 +1,13 @@
+# 交接報告（2026-11-28，前台 0.25.9／後端 1.9.0）
+
+**前台 v0.25.9、後端仍是 1.9.0**（未改 Worker、未遷移、未部署，也未刪雲端檔案）。本版一次修兩件事。
+
+**拖放虛線框（t147u）：** 電腦上把錄音拖進虛線框時，瀏覽器直接開啟／播放檔案，沒有走上傳。原因是第 1 步「選擇錄音檔」的 `div.drop.big`（以及降噪工具的同樣虛線框）只有 `onclick` 開選檔，沒有 `dragover` 的 `preventDefault` 與 `drop` 處理；瀏覽器對未攔截的音檔拖放會開新視窗播放。綱要虛線框原本已能拖放，但不完整（缺 dragenter、dragleave 進到內部按鈕會閃爍、沒有全頁防護）。本版新增 `js/drop-zone.js`：各虛線框（錄音、綱要、降噪、首頁開始卡、黑板照片、公開協作上傳區）統一處理 dragenter／dragover／dragleave／drop，反白，並把檔案交給和「選檔」相同的路徑。另在 document 捕捉階段攔截未對準的檔案拖放，避免再開檔。單元測試 `worker/test/drop-zone.test.mjs`。
+
+**公開協作上傳大錄音卡住（t148u）：** 在公開協作的聚會設定裏用選檔上傳大錄音（約 40MB／80 分）時，進度不出現，整頁卡住並跳出 Chrome「一個網頁無回應」。原因是 `uploadMeetingFile` 在畫出進度前，就在主執行緒對整檔（上限 80MB）做 `arrayBuffer()` 再一次算 SHA-256；這段長工作會擋住畫面繪製與點擊。本版改為分段雜湊（`js/sha256-stream.js`），大檔在 Web Worker（`js/sha256-worker.js`）計算並回報百分比；選檔後立刻顯示「正在準備上傳／正在核對檔案」。單元測試 `worker/test/sha256-stream.test.mjs`。
+
+未改 `js/text.js`。Headless Chrome 在 390 與 1280 對各拖放區送真實 DataTransfer drop，上傳流程有啟動；約 40MB 上傳期間無超過約 200ms 的 long task，pageerror 為 0。`worker npm test` 328 通過。
+
 # 交接報告（2026-11-28，前台 0.25.8／後端 1.9.0）
 
 **前台 v0.25.8、後端仍是 1.9.0**（未改 Worker、未遷移、未部署，也未刪雲端檔案）。Isaiah 回報「網頁主標題又變了，需要恢復」。

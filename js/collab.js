@@ -4,6 +4,7 @@ import { projects, blobs } from './store.js';
 import { addPhoto } from './photos.js';
 import { audioDuration } from './audio.js';
 import { fmtTime } from './text.js';
+import { bindDropZone, fileMatches, yieldPaint } from './drop-zone.js';
 import { api, apiRaw, currentUser, API, authHeader } from './auth.js';
 import { isOwnerOrAdmin } from './publish-access.js';
 import { linkOrCreateLocal, planCollabHydrate, applyCollabHydrate, summarizeHydrate, attachSourceMarks, findCachedMedia, isMediaCached, rememberCachedMedia, forgetCachedMedia, shareBlobKey } from './collab-hydrate.js';
@@ -245,17 +246,30 @@ export async function uploadMeetingFile(meetingId, file, kind, onProgress, durat
   if (!file.size) throw new Error('檔案是空的');
   const status = t => onProgress && onProgress(t);
   const label = kindLabel(kind);
-  if (kind === 'audio' && !(duration > 0)) duration = file._duration || await audioDuration(file).catch(() => 0);
   const origSize = Number((opts && opts.origSize) || file._origSize || 0) || 0;
-  const qs = kind === 'audio' ? uploadQuery({ duration, origSize }) : '';
   const retriesLeft = opts.retries == null ? 1 : opts.retries;
-  // 右下角進度圈：一兩秒就傳完的小檔不會出現
-  const d = progressDock(`上傳${label}：${file.name || label}`, file.size, { verb: '已上傳' });
+  // 大檔立刻顯示進度，避免核對雜湊時畫面像當掉；小檔仍稍等，免得閃一下。
+  const d = progressDock(`上傳${label}：${file.name || label}`, file.size, { verb: '已上傳', delay: file.size > 1e6 ? 0 : 350 });
   const show = sent => { d.set(sent, file.size); status(`正在上傳${label}… ${Math.floor(sent / file.size * 100)}%`); };
   try {
     let out;
+    status('正在準備上傳…');
+    d.text('正在準備上傳…');
+    await yieldPaint();
+    if (kind === 'audio' && !(duration > 0)) {
+      status('正在讀取錄音長度…');
+      d.text('正在讀取錄音長度…');
+      duration = file._duration || await audioDuration(file).catch(() => 0);
+    }
+    const qs = kind === 'audio' ? uploadQuery({ duration, origSize }) : '';
     status('正在核對檔案…');
-    const localHash = (opts && opts.hashHex) || await maybeSha256(file);
+    d.text('正在核對檔案…');
+    const localHash = (opts && opts.hashHex) || await maybeSha256(file, (done, total) => {
+      const pct = total ? Math.floor(done / total * 100) : 0;
+      d.text(`正在核對檔案… ${pct}%`);
+      status(`正在核對檔案… ${pct}%`);
+    });
+    d.restart();
     if (file.size <= SINGLE) {
       show(0);
       const headers = {
@@ -378,7 +392,8 @@ function fileLists(m, { onChange, upload = true, onAttach = null, project = null
   async function send(list, kind) {
     if (!list.length) return;
     upBtns.forEach(b => { b.disabled = true; });
-    const st = liveStatus(status, `正在上傳${kindLabel(kind)}…`, { hint: '上傳中請不要關掉這一頁' });
+    const st = liveStatus(status, `正在準備上傳${kindLabel(kind)}…`, { hint: '上傳中請不要關掉這一頁' });
+    await yieldPaint();
     try {
       let k = 0;
       for (const file of list) {
@@ -445,7 +460,8 @@ function fileLists(m, { onChange, upload = true, onAttach = null, project = null
   const reupload = reuploadKind ? h('div.reupload-slot', null,
     h('span', null, '已刪除，可以立刻' + reuploadLabel(reuploadKind) + '。'),
     (() => { const b = h('button.btn.sm.primary', { type: 'button', onclick: () => openPicker(reuploadKind) }, reuploadLabel(reuploadKind)); upBtns.push(b); return b; })()) : null;
-  return h('div', null,
+  const SHARE_ACCEPT = AUDIO_ACCEPT + ',' + PHOTO_ACCEPT;
+  const root = h('div' + (canUpload ? '.drop-host' : ''), canUpload ? { 'data-drop': 'share' } : null,
     canUpload ? h('p.hint.share-files-intro', null, shareFilesIntro()) : null,
     canUpload ? h('div.row.wrap', null, addAudioBtn(), audioInput, addPhotoBtn(), photoInput) : null,
     status,
@@ -459,6 +475,20 @@ function fileLists(m, { onChange, upload = true, onAttach = null, project = null
         h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在下載…', () => downloadSaved(m.id, f), { err: '下載失敗：', ok: '已開始下載' }) }, '下載'))))) : h('p.hint', null, canUpload ? '還沒有錄音。按上面的按鈕上傳，或在下面第 1 步錄好、選好後會自動分享到這裏。' : '還沒有錄音。'),
     h('h3.sec', null, '一起配搭的人分享的照片'),
     photos.length ? gallery : h('p.hint', null, canUpload ? '還沒有照片。按上面的按鈕上傳，或在下面「黑板與圖表照片」加入的照片會自動分享到這裏。按「加入附圖」可把別人分享的照片附到你的記錄裏。' : '還沒有照片。'));
+  if (canUpload) {
+    bindDropZone(root, {
+      accept: SHARE_ACCEPT,
+      onFiles: (files, ev, skipped) => {
+        const photos = files.filter(f => fileMatches(f, PHOTO_ACCEPT));
+        const audios = files.filter(f => !fileMatches(f, PHOTO_ACCEPT) && fileMatches(f, AUDIO_ACCEPT));
+        const other = (skipped || []).concat(files.filter(f => !photos.includes(f) && !audios.includes(f)));
+        if (other.length && !photos.length && !audios.length) toast('不支援的檔案：' + other.map(f => f.name).join('、') + '（請拖放錄音、影片或照片）', 'err');
+        if (audios.length) send(audios, 'audio');
+        if (photos.length) send(photos, 'photo');
+      },
+    });
+  }
+  return root;
 }
 
 export function projectCollabCard(p) {

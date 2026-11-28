@@ -47,6 +47,7 @@ import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, delet
 import { VERSION } from './version.js';
 import { friendlyErrorMessage, isNetworkError } from './friendly-error.js';
 import { setupUpdateBanner } from './update-banner.js';
+import { bindDropZone, installDocumentDropGuard } from './drop-zone.js';
 import { estimateStorage, storageUsageText } from './storage-space.js';
 import { bindAutosave, flushAllDrafts, setAutosaveErrorHandler } from './autosave.js';
 import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwitchLabel,
@@ -217,7 +218,8 @@ async function viewHome() {
       h('div.row.wrap', null,
         h('button.btn.primary', { type: 'button', onclick: async e => { e.target.disabled = true; try { await finishRecording(await assemble(left, t => toast(t)), left); } catch (err) { toast('整理失敗：' + err.message, 'err'); e.target.disabled = false; } } }, '整理這段錄音'),
         h('button.btn', { type: 'button', onclick: async () => { if (await confirmBox('捨棄錄音？', '這段錄音會從這台裝置刪除，無法復原。', '捨棄')) { await discardRecording(left); route(); } } }, '捨棄'))) : null,
-    h('section.card.startcard', null,
+    (() => {
+    const startCard = h('section.card.startcard.drop-host', { 'data-drop': 'home-audio' },
       h('div.startlogo', { 'aria-hidden': 'true' }),
       h('h1.pagetitle.m0', null, '開始整理一場聚會'),
       h('div.startgrid', null,
@@ -249,7 +251,10 @@ async function viewHome() {
         } }),
         h('button.btn', { type: 'button', onclick: () => start(null) }, '先建立，稍後再上傳')),
       h('p.hint', null, '已有錄音檔請按「選擇錄音檔」；在現場可按「直接錄音」。錄音時可換頁（iPhone 請用 Safari 開本網站）。誰可以看見這場聚會，到第 1 步或最後匯出、發佈時再選。'),
-      currentUser() ? null : h('p.hint', null, '請先登入後再選擇錄音檔或開始錄音（點上面的按鈕也會帶到登入）。先看範例不必登入。')),
+      currentUser() ? null : h('p.hint', null, '請先登入後再選擇錄音檔或開始錄音（點上面的按鈕也會帶到登入）。先看範例不必登入。'));
+    bindDropZone(startCard, { accept: AUDIO_ACCEPT, onFiles: fs => { if (fs[0]) start(fs[0]); } });
+    return startCard;
+    })(),
     h('div.samplebar', null, h('span.muted', null, '第一次用？先看範例（不必登入）：'),
       h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('message')}/merge`; } }, '📖 聚會信息範例'),
       h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('meeting')}/minutes`; } }, '📝 交通會議範例'),
@@ -577,14 +582,16 @@ function photoCard(p) {
     toast(shared ? '已加入附圖，並分享給一起配搭的人' : '已加入附圖');
   }
   render();
-  return h('section.card', null,
+  const card = h('section.card.drop-host', { 'data-drop': 'photos' },
     h('h2.sec.m0', null, '黑板與圖表照片'),
-    h('p.photo-note', null, '📎 這裏的照片會以「圖片」的方式，附在逐字稿與會議記錄（合併稿、重點標註、歸納總結）匯出的 Word、PDF 最後的「附圖」，依順序編成圖 1、圖 2…；每張可寫說明。純文字（TXT）只會列出圖名。'),
+    h('p.photo-note', null, '📎 這裏的照片會以「圖片」的方式，附在逐字稿與會議記錄（合併稿、重點標註、歸納總結）匯出的 Word、PDF 最後的「附圖」，依順序編成圖 1、圖 2…；每張可寫說明。純文字（TXT）只會列出圖名。也可把照片拖到這裏。'),
     h('div.row.wrap', null,
       h('button.btn.sm.primary', { type: 'button', onclick: () => cam.click() }, '📷 拍黑板／圖表'), cam,
       h('button.btn.sm', { type: 'button', onclick: () => pick.click() }, '🖼 ' + photoUploadLabel((p.photos || []).length)), pick),
     shared ? h('p.hint', null, '這場聚會是公開協作：照片也會分享給一起配搭的人。') : null,
     status, grid);
+  bindDropZone(card, { accept: 'image/*,.jpg,.jpeg,.png,.webp,.heic,.heif,.gif', onFiles: fs => add(fs) });
+  return card;
 }
 
 function pubStatusLabel(p) {
@@ -740,13 +747,13 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
   // 只收文件類型：Android 才會直接打開「檔案」選擇器（收任何類型時會先跳出相機、相簿）
   const pickFiles = h('input', { type: 'file', accept: '.pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain', multiple: true, hidden: true, onchange: () => { const fs = [...pickFiles.files]; pickFiles.value = ''; addFiles(fs); } });
   const pickPhotos = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => { const fs = [...pickPhotos.files]; pickPhotos.value = ''; addFiles(fs); } });
-  const drop = h('div.drop', { ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
-    ondrop: e => { e.preventDefault(); drop.classList.remove('over'); addFiles([...e.dataTransfer.files]); } },
-    h('b', null, '上傳綱要'), h('span', null, '「選檔案」選 PDF、Word（.docx）、文字檔；照片請按「拍照／相簿」。可一次選多個（依檔名順序）'),
+  const drop = h('div.drop', { 'data-drop': 'outline' },
+    h('b', null, '上傳綱要'), h('span', null, '把 PDF、Word、文字檔或照片拖到這裏，或按「選檔案」「拍照／相簿」。可一次選多個（依檔名順序）'),
     h('div.row.wrap.center', null,
       h('button.btn.primary', { type: 'button', onclick: () => pickFiles.click() }, '📄 選檔案'),
       h('button.btn', { type: 'button', onclick: () => pickPhotos.click() }, '📷 拍照／相簿')),
     pickFiles, pickPhotos);
+  bindDropZone(drop, { onFiles: fs => addFiles(fs) });
   const url = standalone ? null : urlField({ placeholder: '綱要 PDF、文字檔或公開網頁', onSubmit: loadOutlineUrl, hint: '可貼綱要 PDF、文字檔或公開網頁。由後端抓取公開網址，不接受內網或本機位址。' });
   const ta = h('textarea.editor', { spellcheck: false, value: o.text, placeholder: '辨識完成後會出現在這裏，也可以直接貼上綱要文字。\n\n格式：\n# 文件標題\n總題：…\n第一篇\n## 篇題\n讀經：…\n壹　…\n　一　…\n　　1　…\n　　　a　…' });
   const clearOutline = textFieldTools({
@@ -1171,7 +1178,9 @@ function tabAudio(body, mode = 'audio') {
             if (p.audio && Object.keys(p.stages).length && !await confirmBox('重新錄音？', '錄完會取代目前的錄音，並清除這場聚會目前的逐字稿結果。', '錄音')) return;
             if (await canRun() && await recordInto(p)) route();
           } }, h('b', null, '🎙 直接錄音'), h('span', null, rec ? '另一場聚會正在錄音' : '用這台裝置的麥克風錄；錄完照上面的處理方式')) : null,
-          h('div.drop.big', { onclick: async () => { if (!await canRun()) return; input.click(); } }, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, 'mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'), input)),
+          (() => { const zone = h('div.drop.big', { 'data-drop': 'audio', onclick: async () => { if (!await canRun()) return; input.click(); } }, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, '把檔案拖到這裏，或按此選擇。mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'), input);
+            bindDropZone(zone, { accept: AUDIO_ACCEPT, onFiles: fs => { if (fs[0]) pick(fs[0]); } });
+            return zone; })()),
         p.serverId && p.collab ? h('p.hint', null, '這場聚會是公開協作：錄好或選好的錄音，預設分享壓縮檔（時長與原檔相同，會顯示原檔與壓縮後大小）。若要一併保存原檔，請勾選「也上傳原始檔」。') : null,
         urlField({ placeholder: 'YouTube 影片網址，或其他文字、PDF、網頁網址', onSubmit: async url => {
           if (!await canRun()) return;
@@ -2693,3 +2702,4 @@ async function restoreOwnerMeetingsIfNeeded() {
   route();
 })();
 setupUpdateBanner();
+installDocumentDropGuard();

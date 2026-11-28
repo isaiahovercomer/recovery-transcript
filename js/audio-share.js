@@ -1,5 +1,6 @@
 // 分享錄音時記錄原檔／壓縮後大小與時長，上傳後核對伺服器回傳，避免被誤以為檔案截斷或遺失。
 import { fmtTime } from './text.js';
+import { sha256HexStream } from './sha256-stream.js';
 
 export const OPUS_SHARE_BITRATE = 20_000;
 export const HASH_MAX = 80 * 1024 * 1024;
@@ -113,19 +114,38 @@ export function receiptMismatchMessage(check, { retrying = false } = {}) {
   return '伺服器沒有回傳檔案大小，本機原檔仍保留，請再試一次。';
 }
 
-export async function sha256Hex(data) {
-  const buf = data instanceof ArrayBuffer ? data
-    : (data && data.buffer instanceof ArrayBuffer && data.byteLength != null)
-      ? (data.byteOffset === 0 && data.byteLength === data.buffer.byteLength ? data.buffer : data.slice().buffer)
-      : await data.arrayBuffer();
-  const hash = await crypto.subtle.digest('SHA-256', buf);
-  return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join('');
+export async function sha256Hex(data, opts = {}) {
+  return sha256HexStream(data, opts);
 }
 
-export async function maybeSha256(file) {
+const WORKER_MIN = 256 * 1024;
+
+function sha256InWorker(file, onProgress) {
+  return new Promise((res, rej) => {
+    const w = new Worker(new URL('./sha256-worker.js', import.meta.url), { type: 'module' });
+    const id = Math.random().toString(36).slice(2);
+    const t = setTimeout(() => { try { w.terminate(); } catch {} rej(new Error('核對檔案逾時')); }, 5 * 60 * 1000);
+    const finish = fn => ev => { clearTimeout(t); try { w.terminate(); } catch {} fn(ev); };
+    w.onmessage = ev => {
+      const m = ev && ev.data || {};
+      if (m.id !== id) return;
+      if (m.type === 'progress' && onProgress) onProgress(m.done, m.total);
+      else if (m.type === 'done') finish(() => res(m.hex))();
+      else if (m.type === 'error') finish(() => rej(new Error(m.message || '核對檔案失敗')))();
+    };
+    w.onerror = finish(e => rej(e && e.message ? e : new Error('核對檔案失敗')));
+    w.postMessage({ id, file });
+  });
+}
+
+export async function maybeSha256(file, onProgress) {
   if (!file || !(file.size > 0) || file.size > HASH_MAX) return '';
-  if (typeof crypto === 'undefined' || !crypto.subtle) return '';
-  return sha256Hex(file);
+  const progress = typeof onProgress === 'function' ? (done, total) => onProgress(done, total) : undefined;
+  const isBlob = typeof Blob !== 'undefined' && file instanceof Blob;
+  if (isBlob && file.size > WORKER_MIN && typeof Worker === 'function') {
+    try { return await sha256InWorker(file, progress); } catch { /* 改在本執行緒分段計算 */ }
+  }
+  return sha256Hex(file, { onProgress: progress });
 }
 
 export function shouldKeepOriginal(p) {
