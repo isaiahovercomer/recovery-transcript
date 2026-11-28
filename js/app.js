@@ -1640,11 +1640,16 @@ function tabAudio(body, mode = 'audio') {
     const r = q.result || {};
     const statusHost = h('div.qstat');
     const own = h('textarea.editor.short', { value: q.useText || r.text || '', placeholder: '已出版原文（可自行貼上或修改）' });
+    const qtext = `${q.title || ''} ${q.spoken || ''}`.trim().slice(0, 40);
+    const lr = qtext
+      ? `https://logos-rhema.com/index/ss?sel=6&type=99&single=1&scopes=all&keywords=${encodeURIComponent(qtext)}`
+      : 'https://logos-rhema.com/';
     const links = h('div.qlinks', null, '手動查：',
-      h('a', { href: `https://www.google.com/search?q=${encodeURIComponent((q.title || '') + ' ' + q.spoken.slice(0, 30))}`, target: '_blank', rel: 'noopener' }, 'Google'), '・',
+      h('a', { href: `https://www.google.com/search?q=${encodeURIComponent((q.title || '') + ' ' + (q.spoken || '').slice(0, 30))}`, target: '_blank', rel: 'noopener' }, 'Google'), '・',
       h('a', { href: 'https://www.lsmchinese.org/', target: '_blank', rel: 'noopener' }, 'lsmchinese.org'), '・',
       h('a', { href: 'https://bibleread.online/', target: '_blank', rel: 'noopener' }, 'bibleread.online'), '・',
-      h('a', { href: 'https://bibletool.online/', target: '_blank', rel: 'noopener' }, 'bibletool.online'));
+      h('a', { href: 'https://bibletool.online/', target: '_blank', rel: 'noopener' }, 'bibletool.online'), '・',
+      h('a', { href: lr, target: '_blank', rel: 'noopener' }, 'logos-rhema.com'));
     return h('div.qcard.' + q.status, null,
       h('div.row', null, h('b', null, `${k + 1}. ${q.title || '（未說書名）'}`), h('span.chip' + (q.status === 'accepted' ? '.ok' : q.status === 'notfound' ? '.warn' : q.status === 'found' ? '.ok' : ''), null, { todo: '未查', found: '已查到', notfound: '未找到', accepted: '已採用', rejected: '已保留口述' }[q.status] || '未查')),
       h('div.muted', null, '講者念的：', q.spoken.slice(0, 160) + (q.spoken.length > 160 ? '…' : '')),
@@ -2505,7 +2510,7 @@ const HELP = `
 <h3>免費語音辨識（Groq）</h3>
 <p>管理者可以在後台把逐字辨識改用 Groq 的 Whisper（免費），去贅字、校正、分段等後面的步驟仍用 Gemini。Groq 不能分辨發言者，所以交通會議會自動改用 Gemini。Groq 免費額度用完時會停下來告訴你等多久，之後按「繼續轉成逐字稿」就從沒做完的段落接著做。</p>
 <h3>書報原文搜尋</h3>
-<p>Gemini 的 Google 搜尋無法限定網站；管理者設定了 Claude 金鑰時，會改用 Claude 只在你指定的網站（lsmchinese.org、bibleread.online、bibletool.online…）搜尋並讀取整頁，逐字抄出原文。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
+<p>Gemini 的 Google 搜尋無法限定網站；管理者設定了 Claude 金鑰時，會改用 Claude 只在你指定的網站（lsmchinese.org、bibleread.online、bibletool.online、logos-rhema.com…）搜尋並讀取整頁，逐字抄出原文。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
 <h3>資料與隱私</h3>
 <ul>
 <li>建立聚會時可以選「只給自己參看」「公開協作（需登入）」或「公開發佈為網頁（免登入可閱覽）」。只給自己參看的聚會與草稿不會出現在公開列表。已建立的私密聚會，可在場次開頭勾選「公開協作」；確認後會把這台裝置上的錄音、照片、綱要與逐字稿同步到雲端，已核准的使用者就可以一起編輯。也可以再改回只給自己參看，雲端資料不會自動刪除。</li>

@@ -11,7 +11,7 @@ import { handleJobs, sweepJobs, makeJobRunner } from './jobs.js';
 import { handlePipelines, runPipeline, sweepPipelines } from './pipeline.js';
 import { notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.8.1';
+export const VERSION = '1.8.2';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -26,7 +26,7 @@ const DEFAULT_CONFIG = {
   textOrder: 'claude,gemini,groq',   // 文字工作（去贅字、校正、分段、歸納…）先用哪一家；額度不足就換下一家
   groqTextModel: 'openai/gpt-oss-120b',
   quoteEngine: 'auto',             // auto | claude | gemini
-  quoteDomains: 'lsmchinese.org\nbibleread.online\nbibletool.online\nministrybooks.org',
+  quoteDomains: 'lsmchinese.org\nbibleread.online\nbibletool.online\nministrybooks.org\nlogos-rhema.com',
   sharedVocab: '',                 // 管理者共用詞彙（每行一個），套用到所有使用者
   cap: 30,                         // 全體每月總上限（美元）；0 = 不限制
   // 價格：美元／每百萬 tokens；webSearch：美元／每千次搜尋
@@ -63,10 +63,20 @@ function cors(env, req) {
   };
 }
 /* ---------------- 設定與金鑰 ---------------- */
+/** 在既有清單後追加缺少的網域，不刪也不重排已有項目。 */
+export function ensureQuoteDomain(list, domain = 'logos-rhema.com') {
+  const parts = String(list || '').split(/[\s,，、]+/).map(s => s.trim()).filter(Boolean);
+  const host = x => x.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
+  if (!parts.some(p => host(p) === domain)) parts.push(domain);
+  return parts.join('\n');
+}
+
 async function getConfig(env) {
   const v = await getSetting(env, 'config');
   const c = v ? JSON.parse(v) : {};
-  return { ...DEFAULT_CONFIG, ...c, models: { ...DEFAULT_CONFIG.models, ...(c.models || {}) }, prices: { ...DEFAULT_CONFIG.prices, ...(c.prices || {}) } };
+  const cfg = { ...DEFAULT_CONFIG, ...c, models: { ...DEFAULT_CONFIG.models, ...(c.models || {}) }, prices: { ...DEFAULT_CONFIG.prices, ...(c.prices || {}) } };
+  cfg.quoteDomains = ensureQuoteDomain(cfg.quoteDomains);
+  return cfg;
 }
 const KEY_NAMES = ['gemini', 'groq', 'anthropic'];
 async function getKey(env, name) {

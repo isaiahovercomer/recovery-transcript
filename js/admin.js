@@ -99,7 +99,7 @@ function modelsCard() {
     ['gemini,groq,claude', 'Gemini → Groq → Claude'], ['claude,groq,gemini', 'Claude → Groq → Gemini'], ['gemini', '只用 Gemini']]);
   const groqTextModel = h('input.inp', { value: c.groqTextModel || 'openai/gpt-oss-120b' });
   const qe = sel(c.quoteEngine, [['auto', '自動（有 Claude 金鑰就用 Claude）'], ['claude', 'Claude：只搜指定網站並讀整頁（額度不足會自動改用 Gemini）'], ['gemini', 'Gemini：Google 搜尋（無法限定網站）']]);
-  const domains = h('textarea.inp', { rows: 4, value: c.quoteDomains });
+  const domains = h('textarea.inp', { rows: 5, value: c.quoteDomains });
   const fld = (label, input, hint) => h('label.fld', null, h('span', null, label), input, hint ? h('small.hint', null, hint) : null);
   const save = btn => post('/admin/config', {
     models: Object.fromEntries(Object.entries(m).map(([k, i]) => [k, i.value.trim()])),

@@ -551,7 +551,11 @@ export const stagePara = (p, i, { onProgress } = {}) => corePara(p, i, { ai: fro
 export { applyCorrections, setStage, finishRaw };
 
 /* ---------- ⑤ 書報引用核對（上網找已出版原文；由使用者決定採用） ---------- */
-export const quoteDomains = () => settings.get().quoteDomains.split(/[\s,，、]+/).map(x => x.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean);
+export const quoteDomains = () => {
+  const have = settings.get().quoteDomains.split(/[\s,，、]+/).map(x => x.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean);
+  if (!have.some(d => d.toLowerCase() === 'logos-rhema.com')) have.push('logos-rhema.com');
+  return have;
+};
 const quoteEngineCfg = () => { const s = settings.get(); return s.quoteEngine === 'auto' ? (s.anthropicKey ? 'claude' : 'gemini') : s.quoteEngine; };
 // 實際會用哪一家：設定是 Claude，但這次已因額度不足換掉 Claude 又有 Gemini 金鑰時，就是 Gemini（Groq 不能上網搜尋，查原文不會用）
 export const quoteEngine = () => { const e = quoteEngineCfg(); return e === 'claude' && isSkipped('claude') && settings.get().apiKey ? 'gemini' : e; };
