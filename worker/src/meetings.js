@@ -452,7 +452,7 @@ export async function handleMeetings(req, env, user) {
   if (!row) return err('找不到這場聚會', 404);
 
   if (bits.length === 2 && req.method === 'GET') return loadDetail(env, user, id);
-  if (bits.length === 2 && req.method === 'PATCH') {
+  if (bits.length === 2 && (req.method === 'PATCH' || req.method === 'POST')) {
     if (!canEditContent(user, row)) return err('不能修改這場聚會', 403);
     const b = await readJson(req);
     const date = 'date' in b ? meetDate(b.date, row.meet_date) : row.meet_date;
@@ -493,7 +493,7 @@ export async function handleMeetings(req, env, user) {
     if (!canRead(user, row)) return err('這場聚會沒有公開協作', 403);
     return json({ work: await loadWork(env, id) });
   }
-  if (bits.length === 3 && bits[2] === 'work' && req.method === 'PATCH') {
+  if (bits.length === 3 && bits[2] === 'work' && (req.method === 'PATCH' || req.method === 'POST')) {
     const b = await readJson(req);
     const saved = await saveMeetingWork(env, user, row, b.work || b);
     if (saved.error) return saved.error;

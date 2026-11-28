@@ -1,3 +1,25 @@
+# 交接報告（2026-11-29，前台 0.30.3／後端 1.13.1）
+
+## v0.30.3 修正公開協作「雲端：同步失敗／連線不穩，連不上後端」
+
+**前台 v0.30.3，後端 1.13.1（只加法：CORS 允許清單加上 PATCH；`POST /meetings/:id` 與 `POST /meetings/:id/work` 與既有 PATCH 做同一件事）。** 未改 `js/text.js`；未改、未刪線上真實聚會資料。本機已 commit，沒有 push。
+
+**原因（t216 之後、升到 0.30.2 才看清楚）：**
+- 後端 Worker 健康正常（1.13.0），CORS 來源也有 `https://recovery-transcript.pages.dev`。但 `Access-Control-Allow-Methods` 從一開始就只有 `GET, POST, PUT, DELETE, OPTIONS`，**沒有 PATCH**。
+- 前台把綱要、逐字稿、合併結果、以及聚會名稱／公開協作設定，都用 `PATCH` 送到後端。瀏覽器會先發 CORS 預檢，預檢不允許 PATCH，實際請求被擋下，變成 `Failed to fetch`，畫面就寫「連線不穩，連不上後端」。
+- 這不是新的 `_headers` 或 `sw.js` 攔截 API（Service Worker 只處理本站 GET，不會碰到 `workers.dev`）。也不是稿太大（太大時後端會回 413 與「超過大小上限」，不會變成 Failed to fetch）。也不是 0.30.2 打錯網址。
+- 0.30.2 只是不再把這種「其實在線、只是請求被擋」的情況顯示成「離線中」，所以本來就失敗的同步，這次才以紅色「同步失敗」出現。實測：從 pages.dev 送 PATCH → `Failed to fetch`；同一頁送 POST → 後端正常回 401「請先登入」（CORS 通過）。
+
+**修正：**
+- 後端允許清單加上 PATCH；並接受 POST 寫入工作稿與聚會（與 PATCH 相同），免得瀏覽器還快取著舊的預檢結果（最多一天）。
+- 前台改走 POST，更新後不必等預檢快取過期就能同步。
+
+**使用者那 1 項還沒同步的變更：** 仍在他這台裝置上。更新到 0.30.3 並重新整理後，打開那場聚會就會自動再送；也可按「立即上傳本機變更」。沒有刪除或覆蓋他本機的稿。
+
+**測試：** `cd worker && npm test` 全過。Headless Chrome 390／1280：index／page／admin pageerror 0。本機測試聚會用 POST 寫入工作稿後 GET 讀回成功；部署後從 pages.dev 再測 PATCH／POST，不再 Failed to fetch。未對真實線上聚會做寫入。
+
+**部署：** 先後端 `cd worker && npm test && npx wrangler deploy`，再前台 `npx wrangler pages deploy <靜態目錄> --project-name recovery-transcript --branch production`。
+
 # 交接報告（2026-11-29，前台 0.30.2／後端 1.13.0 不變）
 
 ## v0.30.2 修正合併頁「paintBlocks is not defined」，並補上漏寫的差異庫載入與離線橫幅誤報

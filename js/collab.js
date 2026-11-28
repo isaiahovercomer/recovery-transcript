@@ -122,7 +122,7 @@ export async function pushMeta(p) {
   if (!p || !p.serverId) return null;
   const body = { title: p.name, note: p.note || '', content: p.content || '', date: p.date || '', type: p.type || 'message' };
   try {
-    const m = await api('/meetings/' + encodeURIComponent(p.serverId), { method: 'PATCH', body });
+    const m = await api('/meetings/' + encodeURIComponent(p.serverId), { method: 'POST', body });
     applyMeeting(p, m);
     await projects.save(p);
     return m;
@@ -146,7 +146,7 @@ export async function syncPublic(p, on) {
       m = await api('/meetings', { method: 'POST', body });
       p.serverId = m.id;
     } else {
-      m = await api('/meetings/' + encodeURIComponent(p.serverId), { method: 'PATCH', body });
+      m = await api('/meetings/' + encodeURIComponent(p.serverId), { method: 'POST', body });
     }
   } catch (e) {
     if (isTransientNetError(e)) {
@@ -168,7 +168,7 @@ export async function ensureMeeting(p, { public: isPublic = false } = {}) {
   };
   if (!p.serverId || p.serverMine !== false) body.public = !!isPublic;
   const m = p.serverId
-    ? await api('/meetings/' + encodeURIComponent(p.serverId), { method: 'PATCH', body })
+    ? await api('/meetings/' + encodeURIComponent(p.serverId), { method: 'POST', body })
     : await api('/meetings', { method: 'POST', body });
   p.serverId = m.id;
   applyMeeting(p, m);

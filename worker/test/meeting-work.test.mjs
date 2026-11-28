@@ -133,3 +133,41 @@ test('公開協作可寫入綱要與逐字稿，GET 看得到，後寫覆蓋先�
   }), env));
   assert.equal(noWork.status, 403);
 });
+
+test('POST /work 與 PATCH 相同可寫入；POST 更新聚會亦可', async () => {
+  const db = fresh();
+  const env = envOf(db);
+  user(db, { id: 'ownerownerownerowner', name: '建立者', status: 'approved', role: 'user', token: 'owner-token' });
+  const created = await read(await handle(req('/meetings', {
+    method: 'POST', token: 'owner-token',
+    body: { title: '測試同步', date: '2026-11-29', public: true },
+  }), env));
+  assert.equal(created.status, 201);
+  const id = created.data.id;
+  const posted = await read(await handle(req('/meetings/' + id + '/work', {
+    method: 'POST', token: 'owner-token',
+    body: { work: { outline: { text: 'POST 寫入的綱要', lang: 'zh' }, stages: { para: ['這是測試用逐字稿。'] } } },
+  }), env));
+  assert.equal(posted.status, 200);
+  assert.equal(posted.data.work.rev, 1);
+  assert.equal(posted.data.work.outline.text, 'POST 寫入的綱要');
+  assert.deepEqual(posted.data.work.stages.para, ['這是測試用逐字稿。']);
+  const got = await read(await handle(req('/meetings/' + id + '/work', { token: 'owner-token' }), env));
+  assert.equal(got.status, 200);
+  assert.equal(got.data.work.outline.text, 'POST 寫入的綱要');
+  const meta = await read(await handle(req('/meetings/' + id, {
+    method: 'POST', token: 'owner-token', body: { title: '測試同步（已更名）' },
+  }), env));
+  assert.equal(meta.status, 200);
+  assert.equal(meta.data.title, '測試同步（已更名）');
+});
+
+test('前台改用 POST 寫入工作稿與聚會，避免 PATCH 被 CORS 預檢擋住', () => {
+  const root = new URL('../../js/', import.meta.url);
+  const work = readFileSync(new URL('./collab-work.js', root), 'utf8');
+  const collab = readFileSync(new URL('./collab.js', root), 'utf8');
+  assert.match(work, /method: 'POST'/);
+  assert.equal(/\/work', \{ method: 'PATCH'/.test(work), false);
+  assert.equal((collab.match(/method: 'POST', body/g) || []).length >= 3, true);
+  assert.equal(/method: 'PATCH', body/.test(collab), false);
+});

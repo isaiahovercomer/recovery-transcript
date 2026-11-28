@@ -154,7 +154,8 @@ export async function pushProjectWork(p, { api, saveProject } = {}) {
   if (!isWorkDirty(p) && p.workRev) return null;
   if (!hasLocalWork(p) && !p.workRev) return null;
   const body = { work: packWork(p), workRev: Number(p.workRev) || 0 };
-  const data = await api('/meetings/' + encodeURIComponent(p.serverId) + '/work', { method: 'PATCH', body });
+  // 用 POST：瀏覽器對 PATCH 會先做 CORS 預檢，舊後端 Allow-Methods 沒有 PATCH，預檢結果還會被快取最多一天。POST 本來就在允許清單裏。
+  const data = await api('/meetings/' + encodeURIComponent(p.serverId) + '/work', { method: 'POST', body });
   const work = data && data.work;
   if (work) {
     markWorkSynced(p, work);

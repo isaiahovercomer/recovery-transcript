@@ -13,7 +13,7 @@ import { handlePipelines, runPipeline, sweepPipelines } from './pipeline.js';
 import { runGeminiIngest, sweepGeminiFiles } from './orig-audio.js';
 import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.13.0';
+export const VERSION = '1.13.1';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -70,7 +70,7 @@ function cors(env, req) {
   const ok = allow.includes(origin);
   return {
     'Access-Control-Allow-Origin': ok ? origin : allow[0] || '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'authorization, content-type, x-file-name, x-file-kind, x-goog-upload-protocol, x-goog-upload-command, x-goog-upload-header-content-length, x-goog-upload-header-content-type, x-goog-upload-offset, anthropic-version, anthropic-beta',
     'Access-Control-Expose-Headers': 'x-goog-upload-url, x-goog-upload-status, x-goog-upload-size-received, retry-after',
     'Access-Control-Max-Age': '86400',

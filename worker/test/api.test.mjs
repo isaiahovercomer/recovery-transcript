@@ -545,6 +545,24 @@ test('發自 pages.dev 的請求會拿到對應的 CORS 標頭，github.io 仍�
   assert.equal(c.headers.get('Access-Control-Allow-Origin'), 'https://isaiahovercomer.github.io');
 });
 
+test('CORS 預檢允許 PATCH，pages.dev 來源可同步綱要與逐字稿', async () => {
+  const env = envOf(fresh());
+  env.ALLOWED_ORIGINS = 'https://isaiahovercomer.github.io,https://recovery-transcript.pages.dev';
+  const pre = await worker.fetch(req('/meetings/x/work', {
+    method: 'OPTIONS',
+    headers: {
+      Origin: 'https://recovery-transcript.pages.dev',
+      'Access-Control-Request-Method': 'PATCH',
+      'Access-Control-Request-Headers': 'authorization,content-type',
+    },
+  }), env);
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get('Access-Control-Allow-Origin'), 'https://recovery-transcript.pages.dev');
+  const methods = pre.headers.get('Access-Control-Allow-Methods') || '';
+  assert.match(methods, /PATCH/);
+  assert.match(methods, /POST/);
+});
+
 test('OpenAI 語音辨識轉送：沒設金鑰回清楚錯誤；有金鑰才轉送並記用量；金鑰無效不被當成登入失效', async () => {
   const db = fresh(); const env = envOf(db);
   user(db, { id: 'uo', name: 'O', status: 'approved', role: 'user', token: 'tok-o' });
