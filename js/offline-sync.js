@@ -2,7 +2,7 @@
 import { shouldHoldWorkPush } from './collab-work.js';
 import { isTransientNetError } from './net-resume.js';
 
-export const TYPE_ORDER = { share: 0, filedel: 0.5, audio: 1, photo: 2, work: 3, meta: 4, ai: 5 };
+export const TYPE_ORDER = { share: 0, filedel: 0.5, audio: 1, photo: 2, work: 3, meta: 4, ai: 5, origup: 6 };
 
 let seq = 0;
 export function resetQueueSeq() { seq = 0; }
@@ -75,7 +75,7 @@ export function pendingCategoryCount(items, projectId) {
   const kinds = new Set();
   for (const x of list) {
     if (x.type === 'photo') kinds.add('photo');
-    else if (x.type === 'audio') kinds.add('audio');
+    else if (x.type === 'audio' || x.type === 'origup') kinds.add('audio');
     else if (x.type === 'work' || x.type === 'meta') kinds.add('work');
     else kinds.add(x.type);
   }
@@ -223,6 +223,7 @@ export async function flushSyncQueue() {
   flushing = true;
   try {
     await loadQueue();
+    const startIds = new Set(memory.map(x => x.id));
     const r = await processAll(memory, {
       isOnline: isNowOnline,
       isNetError: hooks.isNetError || (e => isTransientNetError(e, { online: isNowOnline() })),
@@ -230,6 +231,9 @@ export async function flushSyncQueue() {
       run: hooks.run,
       now: hooks.now,
     });
+    // 處理期間新排進來的項目（例如剛選好錄音要續傳）不能被這一輪的結果蓋掉
+    const added = memory.filter(x => !startIds.has(x.id) && !r.items.some(y => y.key === x.key));
+    if (added.length) { r.items = r.items.concat(added); scheduleFlush(300); }
     await persistAll(r.items);
     if (hooks.onChange) try { hooks.onChange(r.items, r); } catch { /* 畫面更新失敗不擋佇列 */ }
     if (r.last && r.last.action === 'retry') scheduleFlush(r.last.waitMs || retryDelay(1));

@@ -1,6 +1,7 @@
 // 公開協作聚會。中繼資料在 D1，錄音與照片在 R2（env.FILES）。
 // 公開之後，所有已登入且已核准的使用者都可以查看、修改基本資料與筆記、上傳或刪除錄音／照片。
 // 沒有成員名單。更改「公開協作」與刪除整場聚會，只有建立者或管理者可以。
+import { verifyStoredFile, startIngest, ingestStatus } from './orig-audio.js';
 import { err, json } from './http.js';
 import { decoratePages } from './pages.js';
 import { loadWork, saveWork, deleteWork } from './work.js';
@@ -529,6 +530,24 @@ export async function handleMeetings(req, env, user) {
     return json(presentFile({ id: fileId, kind: spec.kind, name: spec.name, mime: spec.mime, size: read.bytes.byteLength, duration: meta.duration, sha256: meta.sha256, orig_size: meta.origSize, uploader_id: user.id, uploader_name: user.name, created_at: now }), 201);
   }
 
+  // 錄音原檔：上傳後核對（SHA-256）、交給 Gemini（後端從 R2 串流上傳，可離開頁面）
+  if (bits.length === 5 && bits[2] === 'files' && (bits[4] === 'verify' || bits[4] === 'gemini')) {
+    if (!canEditContent(user, row)) return err('不能處理這場聚會的檔案', 403);
+    const miss = needFiles(env);
+    if (miss) return miss;
+    const file = await first(env, 'SELECT * FROM meeting_files WHERE meeting_id = ? AND id = ?', id, bits[3]);
+    if (!file) return err('找不到檔案', 404);
+    if (bits[4] === 'verify' && req.method === 'POST') {
+      const r = await verifyStoredFile(env, file);
+      return json(r.body, r.status);
+    }
+    if (bits[4] === 'gemini' && file.kind === 'audio') {
+      if (req.method === 'POST') return json(await startIngest(env, user, file));
+      if (req.method === 'GET') return json(await ingestStatus(env, file.id));
+    }
+    return err('找不到', 404);
+  }
+
   if (bits.length === 4 && bits[2] === 'files' && req.method === 'GET') {
     if (!canRead(user, row)) return err('這場聚會沒有公開協作', 403);
     const file = await first(env, 'SELECT * FROM meeting_files WHERE meeting_id = ? AND id = ?', id, bits[3]);
@@ -570,6 +589,12 @@ export async function handleMeetings(req, env, user) {
     const miss = needFiles(env);
     if (miss) return miss;
     const mp = () => env.FILES.resumeMultipartUpload(up.r2_key, up.r2_upload_id);
+    if (req.method === 'GET' && bits.length === 4) {
+      // 續傳：回報後端已收到哪些片段，前台只補傳缺的
+      let list = [];
+      try { list = JSON.parse(up.parts || '[]'); } catch { list = []; }
+      return json({ uploadId: up.id, kind: up.kind, size: Number(up.size), partSize: LIMITS.part, parts: list.map(p => ({ partNumber: p.partNumber, size: p.size })), received: list.reduce((n, p) => n + p.size, 0) });
+    }
     if (req.method === 'DELETE') {
       try { await mp().abort(); } catch { /* 已中止 */ }
       await env.DB.prepare('DELETE FROM meeting_uploads WHERE id = ?').bind(up.id).run();

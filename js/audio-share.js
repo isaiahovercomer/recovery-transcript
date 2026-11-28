@@ -3,7 +3,7 @@ import { fmtTime } from './text.js';
 import { sha256HexStream } from './sha256-stream.js';
 
 export const OPUS_SHARE_BITRATE = 20_000;
-export const HASH_MAX = 80 * 1024 * 1024;
+export const HASH_MAX = 600 * 1024 * 1024; // 分批在 Worker 計算，不卡畫面；原檔直傳最大 512MB
 export const ORIG_KEY_SUFFIX = ':orig';
 
 function bytes(n) {
@@ -255,6 +255,7 @@ export async function runShareAudioUploads(p, deps = {}) {
     uploadMeetingFile, blobs, FileCtor, saveProject, onProgress,
     markCompressed, markOriginal,
   } = deps;
+  if (p && p.audio && p.audio.cloud) return []; // 原檔直傳的錄音由 orig-upload 負責，這裏不重複上傳
   const jobs = shareAudioJobs(p);
   if (!jobs.length) throw new Error('錄音檔已不在這台裝置，請重新選擇或錄製');
   if (!p.serverId) throw Object.assign(new Error('連線不穩，連不上後端'), { network: true });

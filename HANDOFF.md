@@ -1,3 +1,15 @@
+# 交接報告（2026-11-28，前台 0.26.0／後端 1.10.0）
+
+**前台 v0.26.0、後端 Cloudflare Worker 1.10.0。** Isaiah 決定：手機上本機壓縮無法保證切到別的 App 後繼續跑（iOS Safari／主畫面版會暫停背景頁面），所以錄音改為**直接上傳原檔**，不再先壓縮。
+
+**前台：** 選檔或拖放後立刻顯示「已附加」（檔名、大小、長度）與上傳進度條。原檔先存進 IndexedDB（`<id>:orig`），再以 8MB 一片經 `PUT /meetings/:id/uploads/:uploadId?part=n` 傳到 R2；每片完成就記到專案（`p.audio.cloud`：state／uploadId／partSize／sent／fileId）。中斷時：同頁內以停滯偵測（45 秒無進度）、回到前景立即重連、離線等 `online` 後自動續傳；頁面被系統結束或重新整理後，開啟該聚會、回到前景、上線（`visibilitychange`／`pageshow`／`online`），或離線佇列新類型 `origup`（排在最後）都會接續。續傳先 `GET /meetings/:id/uploads/:uploadId` 取後端已收片段，只補缺的；合併成功但回應遺失時，會從檔案清單認出已完成。SHA-256 在 Web Worker 算（`HASH_MAX` 提高到 600MB），完成後比對回傳大小與雜湊，再呼叫後端 `verify` 從 R2 重讀核對；不符就刪掉重傳。新檔 `js/orig-upload.js`（純邏輯、可測）、`js/orig-upload-net.js`（XHR、Wake Lock、接線），已加入 `sw.js`。
+
+**辨識怎麼用原檔：** `mode: 'whole'`（依時間區段聽寫）。`ensureCloudGemini` 要求後端把 R2 原檔交給 Gemini Files（背景 Durable Object，32MB 分段串流、可接續、不經手機），輪詢到完成；Gemini 檔案 48 小時過期，剩不到 2 小時就重交。原檔還沒傳完時，「開始轉成逐字稿」會提示等待，不會用壞資料。**舊專案（已壓縮切段、或已上傳壓縮檔）完全不動，仍可用。** 「本機壓縮」核取方塊與「也上傳原始檔」已移除；「本機降噪」（高品質）保留為明確選項，檔案超過 512MB、AI 不支援的格式（wma、amr 等）或讀不到長度時會提示並改走本機壓縮。從共享區拿來的錄音（已有 `serverFileId`）不重複上傳。雲端檔案被刪時，卡片變成「繼續上傳」，本機原檔還在就可重傳。
+
+**後端（只加法，無需 D1 遷移；`gemini_files` 表於首次使用時 `CREATE TABLE IF NOT EXISTS`）：** `GET /meetings/:id/uploads/:uploadId`（已收片段）、`POST /meetings/:id/files/:fileId/verify`、`POST|GET /meetings/:id/files/:fileId/gemini`；DO 的 `g<fileId>` 工作與每 10 分鐘排程清掃。權限同上傳（能編輯該聚會才可）。既有路由與資料未動。部署：`cd worker && npm test && npx wrangler deploy`。
+
+**限制：** iOS／Android 完全背景時系統會暫停網頁，原檔上傳也會暫停，回到畫面立即續傳（不是在背景持續傳）；單檔上限 512MB；後端核對的 CPU 時間無法在本機模擬（失敗時只提示，不影響已核對的大小）。未改 `js/text.js`。Headless Chrome 390／1280：丟檔立刻顯示已附加與進度、第 2 片起斷線、重新整理後只補傳第 2、3 片並完成核對，pageerror 為 0；`worker npm test` 348 通過。
+
 # 交接報告（2026-11-28，前台 0.25.9／後端 1.9.0）
 
 **前台 v0.25.9、後端仍是 1.9.0**（未改 Worker、未遷移、未部署，也未刪雲端檔案）。本版一次修兩件事。

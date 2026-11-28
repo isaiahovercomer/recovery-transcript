@@ -21,6 +21,6 @@ test('ensureQuoteDomain 空值時只補上該網域', () => {
   assert.equal(ensureQuoteDomain(null), 'logos-rhema.com');
 });
 
-test('後端版本為 1.9.0', () => {
-  assert.equal(VERSION, '1.9.0');
+test('後端版本為 1.10.0', () => {
+  assert.equal(VERSION, '1.10.0');
 });

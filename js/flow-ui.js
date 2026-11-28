@@ -16,7 +16,7 @@ export function writeAudioQuality(val, storage) {
 }
 
 export function audioQualityLabel(q) {
-  return q === 'hq' ? '高品質（降噪）' : '快速';
+  return q === 'hq' ? '本機降噪' : '直接上傳原檔';
 }
 
 export function audioQualityHint(q) {
@@ -24,7 +24,7 @@ export function audioQualityHint(q) {
 }
 
 export function audioQualitySwitchLabel(q) {
-  return q === 'hq' ? '改為快速' : '改為高品質（降噪）';
+  return q === 'hq' ? '改為直接上傳原檔' : '改為本機降噪';
 }
 
 export function hasOutlineText(p) {

@@ -19,14 +19,14 @@ function memStore(init = {}) {
 test('首頁處理方式預設快速，可一鍵改為高品質並讀回', () => {
   const s = memStore();
   assert.equal(readAudioQuality(s), 'fast');
-  assert.equal(audioQualityHint('fast'), '目前預設：快速');
-  assert.equal(audioQualitySwitchLabel('fast'), '改為高品質（降噪）');
+  assert.equal(audioQualityHint('fast'), '目前預設：直接上傳原檔');
+  assert.equal(audioQualitySwitchLabel('fast'), '改為本機降噪');
   assert.equal(writeAudioQuality('hq', s), 'hq');
   assert.equal(s.data[AUDIO_QUALITY_KEY], 'hq');
   assert.equal(readAudioQuality(s), 'hq');
-  assert.equal(audioQualityLabel('hq'), '高品質（降噪）');
-  assert.equal(audioQualityHint('hq'), '目前預設：高品質（降噪）');
-  assert.equal(audioQualitySwitchLabel('hq'), '改為快速');
+  assert.equal(audioQualityLabel('hq'), '本機降噪');
+  assert.equal(audioQualityHint('hq'), '目前預設：本機降噪');
+  assert.equal(audioQualitySwitchLabel('hq'), '改為直接上傳原檔');
   assert.equal(writeAudioQuality('nope', s), 'fast');
   assert.equal(readAudioQuality(null), 'fast');
 });

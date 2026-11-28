@@ -15,8 +15,10 @@ import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn,
   splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny, cleanupVerseArtifacts } from './text.js';
 import { finiteDuration, isWebm, readWebmDuration } from './rec-file.js';
 import { rememberOriginalAudio } from './audio-share.js';
+import { api } from './auth.js';
+import { newCloud, cloudReady, cloudPercent, wholeChunks, geminiProgressText } from './orig-upload.js';
 import { sourceMarksOf, applySourceMarks } from './collab-hydrate.js';
-import { withNetResume, resumeChunkLoop, createXfer, xferMarkDone, xferSetWaiting, xferClear } from './net-resume.js';
+import { withNetResume, resumeChunkLoop, createXfer, xferMarkDone, xferSetWaiting, xferClear, isTransientNetError } from './net-resume.js';
 import { writeTranslationUnit, splitInHalf, shouldSplitTranslate, translateModelName } from './translate-units.js';
 import { isRequestTooLarge, friendlyErrorMessage, textTimeoutMs, textMaxTimeoutMs } from './friendly-error.js';
 
@@ -212,9 +214,70 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
   return p;
 }
 
+/**
+ * 原檔直傳的錄音：原檔已在雲端（R2），由後端交給 Gemini Files（不經過這台裝置，也不用留在畫面）。
+ * 這裏只負責要求並輪詢進度；Gemini 檔案 48 小時會過期，過期或快過期就請後端重新交一次。
+ */
+export async function ensureCloudGemini(p, onProgress, signal) {
+  const a = p.audio, c = a.cloud;
+  if (a.whole && a.whole.expires && Date.parse(a.whole.expires) - Date.now() > 2 * 3600e3 && await fileAlive(a.whole.name)) return a.whole;
+  if (!cloudReady(p)) {
+    if (c && c.state === 'error') throw new Error(c.error || '原檔還沒上傳成功，請先按「繼續上傳」');
+    throw new Error(`原檔還在上傳到雲端（${cloudPercent(c)}%）。上傳完成後才能開始辨識，可以先去做別的事。`);
+  }
+  const base = `/meetings/${encodeURIComponent(p.serverId)}/files/${encodeURIComponent(c.fileId)}/gemini`;
+  let st = await api(base, { method: 'POST' });
+  const t0 = Date.now();
+  for (;;) {
+    if (signal && signal.aborted) { const e = new Error('已取消'); e.name = 'AbortError'; throw e; }
+    if (st.status === 'done' && st.file && st.file.uri) {
+      a.whole = { uri: st.file.uri, name: st.file.name, mime: st.file.mime, expires: st.file.expires };
+      await projects.save(p);
+      return a.whole;
+    }
+    if (st.status === 'error') throw new Error(st.error || 'AI 備檔失敗，請稍後再按一次');
+    if (Date.now() - t0 > 3 * 3600e3) throw new Error('雲端備檔逾時，請稍後再按一次');
+    onProgress && onProgress(st.size > 0 ? Math.min(0.9, (st.sent || 0) / st.size * 0.9) : 0, geminiProgressText(st));
+    await sleep(3000);
+    try {
+      st = await api(base);
+      if ((st.status === 'queued' || st.status === 'running') && st.updatedAt && Date.now() - st.updatedAt > 4 * 60e3) st = await api(base, { method: 'POST' });
+      if (st.status === 'none') st = await api(base, { method: 'POST' });
+    } catch (e) { if (!isTransientNetError(e)) throw e; await sleep(4000); }
+  }
+}
+
+/**
+ * 原檔直傳：不壓縮、不切檔。把原始檔存在這台裝置（斷線、重新整理後可續傳），錄音資料立刻就緒；
+ * 實際上傳由 orig-upload 負責。辨識時用「整檔＋時間區段」（Gemini 聽寫）。
+ */
+export async function attachOriginalAudio(p, file, { duration, linked = null } = {}) {
+  const s = settings.get();
+  const dur = finiteDuration(duration) || finiteDuration(file._duration) || 0;
+  if (!dur) throw new Error('讀不到錄音的實際長度，請再按一次「處理這段錄音」。');
+  const chunkSec = Math.max(5, Number(s.chunkMin) || DEFAULT_CHUNK_MIN) * 60;
+  const keepSource = sourceMarksOf(file).serverFileId ? sourceMarksOf(file) : sourceMarksOf(p.audio);
+  p.stages = {}; p.corrections = []; p.quotes = []; p.translation = null; p.analysis = null;
+  for (const k of p.blobKeys || []) await blobs.remove(k);
+  p.blobKeys = [];
+  p.audio = { name: file.name, size: file.size, duration: dur, mode: 'whole', whole: null, chunks: wholeChunks(dur, chunkSec), cloud: newCloud(file) };
+  if (linked && linked.fileId && p.serverId) { // 從雲端共享區拿來的錄音：雲端已經有這個檔，不必再傳
+    Object.assign(p.audio.cloud, { state: 'done', meetingId: p.serverId, uploadId: linked.fileId, fileId: linked.fileId, sent: file.size, serverSize: linked.size || file.size, sha256: linked.sha256 || '' });
+  }
+  p._wholeFile = file;
+  applySourceMarks(p.audio, keepSource);
+  let kept = true;
+  try { await rememberOriginalAudio(p, file, blobs); }
+  catch { kept = false; p.audio.origKey = ''; } // 本機空間不足：這次還是能傳，但重新整理後無法接續
+  if (p.audio.cloud.state === 'done') { p.audio.shareConfirmed = true; p.audio.origShareConfirmed = true; p.audio.serverFileId = linked.fileId; p.audio.cloudSyncToken = [p.audio.name || '', p.audio.size || 0, Math.round(p.audio.duration || 0)].join('|'); }
+  await projects.save(p);
+  return { kept };
+}
+
 async function ensureUploaded(p, i, onProgress, signal) {
   const a = p.audio;
   if (a.mode === 'whole') {
+    if (a.cloud) return ensureCloudGemini(p, onProgress, signal);
     if (a.whole && await fileAlive(a.whole.name)) return a.whole;
     if (!p._wholeFile && p.recording) { // 網頁錄音：原始錄音存在這台裝置，可以再拿出來
       const b = await blobs.get(p.recording.key);

@@ -1032,3 +1032,7 @@ button.file-x:hover, button.file-x:focus-visible { background: var(--danger, #b4
 .qcand .row .btn { min-height: 44px; }
 .qcand .row a { padding: 10px 4px; }
 .qsrc { font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere; }
+
+/* 原檔直傳：雲端上傳進度卡 */
+.cloudbox { margin-top: 10px; }
+.cloudbox .hint { margin-top: 6px; }

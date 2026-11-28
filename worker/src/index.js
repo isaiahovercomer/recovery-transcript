@@ -10,9 +10,10 @@ import { handleIngest } from './ingest.js';
 import { handleQuoteSearch } from './quote-search.js';
 import { handleJobs, sweepJobs, makeJobRunner } from './jobs.js';
 import { handlePipelines, runPipeline, sweepPipelines } from './pipeline.js';
+import { runGeminiIngest, sweepGeminiFiles } from './orig-audio.js';
 import { notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.9.0';
+export const VERSION = '1.10.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -493,6 +494,8 @@ export default {
   async scheduled(e, env) {
     try { await sweepJobs(env); }
     catch (x) { console.log(JSON.stringify({ level: 'error', event: 'sweep_jobs', error: String(x && x.message || x) })); }
+    try { await sweepGeminiFiles(env); }
+    catch (x) { console.log(JSON.stringify({ level: 'error', event: 'sweep_gemini_files', error: String(x && x.message || x) })); }
     try { await sweepPipelines(env); }
     catch (x) { console.log(JSON.stringify({ level: 'error', event: 'sweep_pipelines', error: String(x && x.message || x) })); }
     if (e && e.cron && e.cron !== '17 19 * * *') return;
@@ -503,4 +506,4 @@ export default {
 };
 
 /** 背景工作的 Durable Object（綱要辨識在這裏跑，不受前台連線影響） */
-export const JobRunner = makeJobRunner({ getKey, record, getConfig, monthCost, pipeline: runPipeline });
+export const JobRunner = makeJobRunner({ getKey, record, getConfig, monthCost, pipeline: runPipeline, ingest: runGeminiIngest });

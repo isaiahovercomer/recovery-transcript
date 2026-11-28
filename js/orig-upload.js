@@ -1,0 +1,294 @@
+// 原檔直傳：錄音不再先在手機上壓縮，直接把原始檔分片續傳到雲端（R2），
+// 之後由後端取用原檔做逐字稿。手機切到別的 App、斷線、重新整理都只是暫停，回來從最後一個完成的片段接著傳。
+// 本檔只放與畫面無關的邏輯（可單元測試）；網路與儲存由呼叫端注入。
+import { isTransientNetError } from './net-resume.js';
+import { verifyUploadReceipt, receiptMismatchMessage } from './audio-share.js';
+
+export const ORIG_MAX = 512 * 1024 * 1024; // 與後端單檔上限相同
+const PART_DEFAULT = 8 * 1024 * 1024;
+const MAX_STALL_FAILS = 6; // 連續這麼多次完全沒有進展才停下來等人按「繼續」
+const NO_GEMINI = /\.(wma|amr|3gp|3gpp|ra|rm)$/i;
+
+/** 這個檔要走原檔直傳，還是（高品質降噪／檔案太大／AI 不支援的格式）改在本機處理。 */
+export function chooseAudioRoute({ file, hq = false, max = ORIG_MAX } = {}) {
+  if (!file) return { mode: 'none' };
+  if (hq) return { mode: 'local', reason: '' };
+  if (!(file.size > 0)) return { mode: 'none', reason: '檔案是空的' };
+  if (file.size > max) return { mode: 'local', reason: `這個檔案超過 ${Math.round(max / 1048576)}MB，無法直接上傳原檔，改在這台裝置壓縮（處理時請留在畫面）。` };
+  if (NO_GEMINI.test(file.name || '')) return { mode: 'local', reason: '這個格式 AI 無法直接辨識，改在這台裝置轉檔壓縮（處理時請留在畫面）。' };
+  return { mode: 'original', reason: '' };
+}
+
+export function newCloud(file, { name } = {}) {
+  return {
+    state: 'uploading', meetingId: '', uploadId: '', fileId: '', partSize: PART_DEFAULT,
+    size: file.size, name: name || file.name || '錄音', mime: file.type || '',
+    sent: 0, sha256: '', error: '', startedAt: Date.now(), updatedAt: Date.now(),
+  };
+}
+
+export const cloudReady = p => !!(p && p.audio && p.audio.cloud && p.audio.cloud.state === 'done' && p.audio.cloud.fileId);
+export const cloudPending = p => !!(p && p.audio && p.audio.cloud && p.audio.cloud.state !== 'done');
+export const cloudPercent = c => (c && c.size > 0 ? Math.max(0, Math.min(100, Math.floor((c.sent || 0) / c.size * 100))) : 0);
+
+export function cloudStatusText(c) {
+  if (!c) return '';
+  const pct = cloudPercent(c);
+  switch (c.state) {
+    case 'done': return '原檔已存在雲端，大小已核對';
+    case 'verifying': return '已傳完，正在核對雲端的檔案…';
+    case 'waiting': return `網路中斷，已傳 ${pct}%（恢復後自動續傳）`;
+    case 'paused': return `已暫停在 ${pct}%。按「繼續上傳」會從這裏接著傳`;
+    case 'error': return c.error ? c.error : `上傳中斷在 ${pct}%，按「繼續上傳」再試`;
+    default: return `正在上傳原檔… ${pct}%`;
+  }
+}
+
+/** 逐段續傳要補哪幾片：伺服器已收到、且大小對的就跳過 */
+export function missingParts(size, partSize, have = []) {
+  const total = Math.max(1, Math.ceil(size / partSize));
+  const got = new Map((have || []).map(x => [Number(x.partNumber), Number(x.size)]));
+  const out = [];
+  for (let n = 1; n <= total; n++) {
+    const want = n < total ? partSize : size - partSize * (total - 1);
+    if (got.get(n) !== want) out.push(n);
+  }
+  return { total, missing: out };
+}
+
+function fail(msg, extra) { return Object.assign(new Error(msg), { fatal: true }, extra); }
+const aborted = signal => !!(signal && signal.aborted);
+const cancelledErr = () => Object.assign(new Error('已暫停上傳'), { cancelled: true, stopped: true, name: 'AbortError' });
+const REASSURE = '本機原檔仍保留。';
+
+const running = new Map();
+const listeners = new Map();
+export function onUploadState(projectId, fn) {
+  const set = listeners.get(projectId) || new Set();
+  set.add(fn); listeners.set(projectId, set);
+  return () => { set.delete(fn); };
+}
+function emit(p) {
+  const set = listeners.get(p.id);
+  if (!set) return;
+  for (const fn of [...set]) { try { fn(p.audio && p.audio.cloud, p); } catch { /* 畫面已離開 */ } }
+}
+export const isUploading = id => running.has(id);
+export function stopOriginalUpload(id) { const r = running.get(id); if (r) r.abort(); }
+/** 停止並等它真的結束（換掉錄音、移除錄音之前用，避免舊的上傳回頭改到新的資料） */
+export async function stopAndWait(id) {
+  const r = running.get(id);
+  if (!r) return;
+  r.abort();
+  try { await r.promise; } catch { /* 已暫停 */ }
+}
+
+/**
+ * 跑一次完整的原檔上傳（含斷線等待與自動續傳）。同一場聚會同時只會有一個在跑。
+ * d: { api, putPart(path, blob, {onProgress, signal}), getFile(), hash(file, onProgress), ensureMeeting(p),
+ *      save(p), waitOnline(signal, tries), onDone(p, remote), signal }
+ */
+export function runOriginalUpload(p, d) {
+  const hit = running.get(p.id);
+  if (hit) return hit.promise;
+  const ctl = new AbortController();
+  if (d.signal) {
+    if (d.signal.aborted) ctl.abort(); else d.signal.addEventListener('abort', () => ctl.abort(), { once: true });
+  }
+  const promise = (async () => {
+    try { return await drive(p, { ...d, signal: ctl.signal }); }
+    finally { running.delete(p.id); emit(p); }
+  })();
+  running.set(p.id, { promise, abort: () => ctl.abort() });
+  return promise;
+}
+
+async function setState(p, d, state, error = '') {
+  const c = p.audio.cloud;
+  c.state = state; c.error = error; c.updatedAt = Date.now();
+  emit(p);
+  if (state !== 'uploading') { try { await d.save(p); } catch { /* 稍後再存 */ } }
+}
+
+async function drive(p, d) {
+  const c = p.audio.cloud;
+  const ref = { hashP: null };
+  let fails = 0, best = c.sent || 0;
+  for (;;) {
+    if (aborted(d.signal)) { await setState(p, d, 'paused'); throw cancelledErr(); }
+    try {
+      return await pass(p, d, ref);
+    } catch (e) {
+      if (aborted(d.signal) || (e && (e.cancelled || e.name === 'AbortError'))) { await setState(p, d, 'paused'); throw cancelledErr(); }
+      if (e && e.restart) { c.uploadId = ''; c.sent = 0; best = 0; continue; }
+      const transient = !(e && e.fatal) && isTransientNetError(e, {});
+      if (!transient) {
+        await setState(p, d, 'error', (e && e.message) || '上傳失敗');
+        throw e;
+      }
+      if ((c.sent || 0) > best) { best = c.sent; fails = 0; }
+      fails += 1;
+      if (fails > MAX_STALL_FAILS) {
+        await setState(p, d, 'error', `連續 ${MAX_STALL_FAILS} 次連不上，已停在 ${cloudPercent(c)}%。${REASSURE}按「繼續上傳」再試。`);
+        throw e;
+      }
+      await setState(p, d, 'waiting', (e && e.message) || '連線不穩');
+      try { await d.waitOnline(d.signal, fails); }
+      catch { await setState(p, d, 'paused'); throw cancelledErr(); }
+    }
+  }
+}
+
+async function pass(p, d, ref) {
+  const a = p.audio, c = a.cloud;
+  const file = await d.getFile(p);
+  if (!file) throw fail('原檔已不在這台裝置，無法接續上傳。請重新選擇同一個錄音檔。');
+  if (file.size !== c.size) throw fail('這台裝置上的檔案大小與上次不同，請重新選擇錄音檔。');
+  if (!p.serverId) {
+    await setState(p, d, 'uploading');
+    await d.ensureMeeting(p);
+    await d.save(p);
+  }
+  const mid = p.serverId;
+  c.meetingId = mid;
+  const base = '/meetings/' + encodeURIComponent(mid);
+  if (!ref.hashP) {
+    ref.hashP = Promise.resolve().then(() => d.hash(file, null)).catch(() => '');
+  }
+  await setState(p, d, 'uploading');
+
+  // 先問後端：這次上傳收到哪些片段（或已經合併成檔案：例如合併成功但回應沒收到）
+  let have = [], remote = null;
+  const resetUpload = () => { c.uploadId = ''; c.sent = 0; have = []; };
+  if (c.uploadId) {
+    try {
+      const info = await d.api(`${base}/uploads/${encodeURIComponent(c.uploadId)}`);
+      if (info.size && Number(info.size) !== file.size) resetUpload();
+      else { have = info.parts || []; c.partSize = info.partSize || c.partSize || PART_DEFAULT; }
+    } catch (e) {
+      if (!(e && e.status === 404)) throw e;
+      const m = await d.api(base);
+      remote = ((m && m.files) || []).find(f => f.id === c.uploadId && f.kind === 'audio') || null;
+      if (!remote) resetUpload();
+    }
+  }
+  if (!remote) {
+    if (!c.uploadId) {
+      const st = await d.api(`${base}/uploads`, { method: 'POST', body: { kind: 'audio', name: c.name, mime: c.mime || 'audio/mpeg', size: file.size } });
+      c.uploadId = st.uploadId; c.partSize = st.partSize || PART_DEFAULT; c.sent = 0;
+      await d.save(p);
+    }
+    const { missing } = missingParts(file.size, c.partSize, have);
+    c.sent = file.size - missing.reduce((n, k) => n + partBytes(file.size, c.partSize, k), 0);
+    emit(p);
+    await sendParts(p, d, file, base, missing);
+    remote = await complete(p, d, file, base, ref);
+  }
+  return finish(p, d, file, base, remote, ref);
+}
+
+export function partBytes(size, partSize, n) {
+  const total = Math.max(1, Math.ceil(size / partSize));
+  return n < total ? partSize : size - partSize * (total - 1);
+}
+
+async function sendParts(p, d, file, base, missing) {
+  const c = p.audio.cloud;
+  for (const n of missing) {
+    if (aborted(d.signal)) throw cancelledErr();
+    const from = (n - 1) * c.partSize;
+    const to = Math.min(file.size, from + c.partSize);
+    const base0 = c.sent || 0;
+    try {
+      await d.putPart(`${base}/uploads/${encodeURIComponent(c.uploadId)}?part=${n}`, file.slice(from, to), {
+        signal: d.signal,
+        onProgress: sent => { c.sent = Math.min(file.size, base0 + Math.min(sent, to - from)); emit(p); },
+      });
+    } catch (e) {
+      if (e && e.status === 404) throw Object.assign(new Error('上傳工作已失效，重新開始'), { restart: true });
+      throw e;
+    }
+    c.sent = Math.min(file.size, base0 + (to - from));
+    emit(p);
+    await d.save(p);
+  }
+}
+
+async function complete(p, d, file, base, ref) {
+  const c = p.audio.cloud;
+  const sha256 = await ref.hashP;
+  if (aborted(d.signal)) throw cancelledErr();
+  const body = {};
+  if (p.audio.duration > 0) body.duration = p.audio.duration;
+  if (sha256) { body.sha256 = sha256; c.sha256 = sha256; }
+  return d.api(`${base}/uploads/${encodeURIComponent(c.uploadId)}/complete`, { method: 'POST', body });
+}
+
+async function finish(p, d, file, base, remote, ref) {
+  const c = p.audio.cloud;
+  c.sent = file.size;
+  c.fileId = remote.id;
+  await setState(p, d, 'verifying');
+  const localHash = (await ref.hashP) || c.sha256 || '';
+  const check = verifyUploadReceipt({ localSize: file.size, localHash, remote });
+  if (!check.ok) {
+    const msg = receiptMismatchMessage(check);
+    // 雲端的檔案不對：清掉重傳（本機原檔仍在）
+    try { await d.api(`${base}/files/${encodeURIComponent(c.fileId)}`, { method: 'DELETE' }); } catch { /* 留給使用者手動刪 */ }
+    c.uploadId = ''; c.fileId = ''; c.sent = 0;
+    throw fail(msg);
+  }
+  // 後端再從儲存空間讀一次算雜湊（盡力核對；暫時連不上不當成失敗）
+  try {
+    const v = await d.api(`${base}/files/${encodeURIComponent(c.fileId)}/verify`, { method: 'POST' });
+    if (v && v.ok === false) {
+      try { await d.api(`${base}/files/${encodeURIComponent(c.fileId)}`, { method: 'DELETE' }); } catch { /* 同上 */ }
+      c.uploadId = ''; c.fileId = ''; c.sent = 0;
+      throw fail('雲端檔案的內容核對不符，已清除；' + REASSURE + '請按「繼續上傳」重傳。');
+    }
+    if (v && v.sha256) c.sha256 = c.sha256 || v.sha256;
+  } catch (e) {
+    if (e && e.fatal) throw e;
+    if (e && e.status === 404) throw fail('雲端找不到剛上傳的檔案，請按「繼續上傳」重傳。', {});
+    /* 其他：核對服務暫時不可用，大小已核對，照常完成 */
+  }
+  if (typeof d.onDone === 'function') await d.onDone(p, remote);
+  c.serverSize = Number(remote.size) || file.size;
+  await setState(p, d, 'done');
+  return remote;
+}
+
+/** 純邏輯：這個專案是否需要在畫面回來／上線時自動接續上傳 */
+export function needsResume(p) {
+  const c = p && p.audio && p.audio.cloud;
+  if (!c || c.state === 'done') return false;
+  if (c.state === 'error') return /連續|網路|連線/.test(c.error || '');
+  return true;
+}
+
+/** 把後端的 Gemini 檔案狀態轉成進度文字 */
+export function geminiProgressText(st) {
+  if (!st) return '';
+  if (st.status === 'done') return '原檔已備妥，可以開始辨識';
+  if (st.status === 'error') return st.error || 'AI 備檔失敗';
+  const pct = st.size > 0 ? Math.floor((st.sent || 0) / st.size * 100) : 0;
+  return `雲端正在把原檔交給 AI… ${pct}%（不用留在畫面）`;
+}
+
+/** 依時間切成辨識區段（與原本整檔模式相同） */
+export function wholeChunks(duration, chunkSec) {
+  const n = Math.max(1, Math.ceil((duration || chunkSec) / chunkSec));
+  return Array.from({ length: n }, (_, i) => ({ i, start: i * chunkSec, dur: Math.min(chunkSec, (duration || n * chunkSec) - i * chunkSec) }));
+}
+
+const ADOPT_KEYS = ['cloud', 'whole', 'serverFileId', 'serverSize', 'serverSha256', 'cloudSyncToken', 'shareConfirmed', 'origShareConfirmed', 'origServerFileId', 'origName'];
+/** 另一份（正在上傳的）專案物件的雲端狀態，同步到畫面上這一份，避免之後存檔時蓋掉較新的進度 */
+export function adoptUploadState(dst, src) {
+  if (!dst || !src || dst === src || !dst.audio || !src.audio || !src.audio.cloud) return false;
+  if (dst.audio.cloud && dst.audio.cloud.size !== src.audio.cloud.size) return false;
+  for (const k of ADOPT_KEYS) {
+    if (src.audio[k] === undefined) continue;
+    dst.audio[k] = k === 'cloud' ? { ...src.audio.cloud } : src.audio[k];
+  }
+  return true;
+}

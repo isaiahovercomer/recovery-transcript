@@ -46,6 +46,11 @@ export function unsyncLocalAfterRemoteDelete(p, file) {
     a.cloudSyncToken = '';
     changed = true;
   }
+  if (a && a.cloud && a.cloud.fileId === file.id) { // 原檔直傳的錄音：雲端的檔案被刪了，本機原檔還在，可以按「繼續上傳」重傳
+    Object.assign(a.cloud, { state: 'paused', fileId: '', uploadId: '', sent: 0, error: '' });
+    a.whole = null;
+    changed = true;
+  }
   if (a && a.origServerFileId && a.origServerFileId === file.id) {
     a.origServerFileId = '';
     a.origShareConfirmed = false;

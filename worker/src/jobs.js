@@ -264,7 +264,9 @@ export function makeJobRunner(deps) {
       const id = await this.state.storage.get('id');
       if (!id) return;
       // p 開頭的是「後端自動處理流程」（逐字稿一條龍），其他是單一工作
-      const r = id.startsWith('p') && deps.pipeline ? await deps.pipeline(this.env, id, deps) : await runJob(this.env, id, deps);
+      // g 開頭的是「錄音原檔交給 Gemini」（R2 → Gemini Files）
+      const r = id.startsWith('g') && deps.ingest ? await deps.ingest(this.env, id, deps)
+        : id.startsWith('p') && deps.pipeline ? await deps.pipeline(this.env, id, deps) : await runJob(this.env, id, deps);
       if (r.retryIn) await this.state.storage.setAlarm(Date.now() + r.retryIn);
     }
   };
