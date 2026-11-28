@@ -4,7 +4,7 @@
 import { escapeHtml } from './text.js';
 import { ZH_FULL_REF_RE, SHORT_REF_RE, NOTE_REF_RE } from './zh-refs.js';
 import { settings } from './store.js';
-import { parseOutlineRows } from './outline-parse.js';
+import { parseOutlineRows, isContPunctStart } from './outline-parse.js';
 import { ZH_CAP_CHARS } from './zh-cap-num.js';
 import { pointLabelGap } from './point-label.js';
 
@@ -111,7 +111,17 @@ export function parseTranscript(src, { color } = {}) {
     }
     else blocks.push({ k: 'p', runs: refRuns(t.replace(/\n/g, ''), { color: col }) });
   }
-  return blocks;
+  const out = [];
+  for (const b of blocks) {
+    const prev = out[out.length - 1];
+    const t0 = (b.runs || []).map(r => r.t).join('');
+    if (prev && prev.k === 'p' && b.k === 'p' && isContPunctStart(t0)) {
+      prev.runs = [...prev.runs, ...b.runs];
+      continue;
+    }
+    out.push(b);
+  }
+  return out;
 }
 function quoteRuns(t, col) {
   const m = t.match(/^(《[^》]+》|[^『“]+?)(『[\s\S]*』|“[\s\S]*”)(.*)$/);

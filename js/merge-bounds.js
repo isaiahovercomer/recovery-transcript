@@ -62,9 +62,16 @@ export function snapAlignmentStarts(alignment, units) {
     }
     return i < n ? i : n;
   };
-  return (alignment || []).map(a => {
+  const listA = alignment || [];
+  const nextStart = i => {
+    for (let k = i + 1; k < listA.length; k++) if (listA[k] && listA[k].unit >= 0) return listA[k].unit;
+    return n;
+  };
+  return listA.map((a, i) => {
     if (!a || a.manual || !(a.unit >= 0)) return a;
-    const snapped = afterQuote(a.unit);
+    let snapped = afterQuote(a.unit);
+    const cap = nextStart(i);
+    if (snapped >= cap) snapped = a.unit; // 不可越過下一點起點
     return snapped === a.unit ? a : { ...a, unit: snapped, snapped: true };
   });
 }

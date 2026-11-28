@@ -184,31 +184,61 @@ export function wrapStyledRuns(runs, { firstWidth, laterWidth, measure } = {}) {
     else line.push({ ...style, t: token, w });
     lineW += w;
   };
+  // 行首不宜出現的標點（禁則）：經文出處後的「，」「；」不可獨佔下一行
+  const NO_LINE_START = /[，、；：。．！？,.!?;:）)』」》〉]/;
+  const placeLong = (style, token) => {
+    const gs = graphemes(token);
+    let i = 0;
+    while (i < gs.length) {
+      const room = maxW() - lineW;
+      let lo = 1, hi = gs.length - i, fit = 0;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const piece = gs.slice(i, i + mid).join('');
+        const pw = meas(piece, style.font);
+        if (pw <= room || (!line.length && mid === 1)) { fit = mid; lo = mid + 1; }
+        else hi = mid - 1;
+      }
+      if (!fit) { if (line.length) { flush(); continue; } fit = 1; }
+      // 若下一行會以逗號、分號開頭，把這些標點留在本行
+      while (i + fit < gs.length && NO_LINE_START.test(gs[i + fit])) fit++;
+      const piece = gs.slice(i, i + fit).join('');
+      emit(style, piece, meas(piece, style.font));
+      i += fit;
+      if (i < gs.length) flush();
+    }
+  };
   const addToken = (style, token) => {
     if (!token) return;
     const w = meas(token, style.font);
     const limit = maxW();
-    if (line.length && lineW + w > limit) flush();
-    const limit2 = maxW();
-    if (w > limit2 && graphemes(token).length > 1) {
+    const many = graphemes(token).length > 1;
+    // 禁則：行首標點（，。；）留在本行；若後面還有正文，再另行折排
+    if (line.length && NO_LINE_START.test(token[0])) {
       const gs = graphemes(token);
-      let i = 0;
-      while (i < gs.length) {
-        const room = maxW() - lineW;
-        let lo = 1, hi = gs.length - i, fit = 0;
-        while (lo <= hi) {
-          const mid = (lo + hi) >> 1;
-          const piece = gs.slice(i, i + mid).join('');
-          const pw = meas(piece, style.font);
-          if (pw <= room || (!line.length && mid === 1)) { fit = mid; lo = mid + 1; }
-          else hi = mid - 1;
+      let n = 0;
+      while (n < gs.length && NO_LINE_START.test(gs[n])) n++;
+      const lead = gs.slice(0, n).join('');
+      emit(style, lead, meas(lead, style.font));
+      const rest = gs.slice(n).join('');
+      if (rest) {
+        if (lineW + meas(rest, style.font) > maxW() && graphemes(rest).length > 1) placeLong(style, rest);
+        else {
+          if (line.length && lineW + meas(rest, style.font) > maxW()) flush();
+          if (meas(rest, style.font) > maxW() && graphemes(rest).length > 1) placeLong(style, rest);
+          else emit(style, rest, meas(rest, style.font));
         }
-        if (!fit) { if (line.length) { flush(); continue; } fit = 1; }
-        const piece = gs.slice(i, i + fit).join('');
-        emit(style, piece, meas(piece, style.font));
-        i += fit;
-        if (i < gs.length) flush();
       }
+      return;
+    }
+    // 長中文不要先整段換行：出處是獨立 run，後面「，…」整段過寬時會把逗號甩到下一行
+    if (line.length && lineW + w > limit && many) {
+      placeLong(style, token);
+      return;
+    }
+    if (line.length && lineW + w > limit) flush();
+    if (w > maxW() && many) {
+      placeLong(style, token);
       return;
     }
     emit(style, token, w);

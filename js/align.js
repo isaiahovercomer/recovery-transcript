@@ -168,6 +168,31 @@ const RULES = [
  * 掃描一句（或一小段）講稿，找出口說綱目編號錨點。
  * 必須帶有明確標記詞，避免把「一章」「三一神」「只有一個」當成中點或小點。
  */
+/** 預告或回顧的口說編號，不可當成該點的起點。 */
+const PREVIEW_RE = /等一下|待會[兒儿]?|待會兒|稍後|回頭再|下一段再|下面還要|等下|等會兒|將來再|以後再|等我們到|到下一段|還要來看|稍後再|等會再|待會再|將來會|回頭會|稍後會/;
+const REVIEW_RE = /剛剛|剛才|前面已經|上面已經|已經看過|已經看了|回頭看過|先前說過|剛才說的|我們已經看|剛才看的|前面看過|上面看過/;
+
+export function spokenAnchorIsPreviewOrReview(text, start) {
+  const s = String(text || '');
+  const i = Math.max(0, Number(start) || 0);
+  const before = s.slice(Math.max(0, i - 36), i);
+  const around = s.slice(Math.max(0, i - 20), Math.min(s.length, i + 28));
+  return PREVIEW_RE.test(before) || PREVIEW_RE.test(around) || REVIEW_RE.test(before) || REVIEW_RE.test(around);
+}
+
+/** 「還不是第二大點」「並非第一中點」是否定，不是該點起點。 */
+const NEGATE_RE = /還不[是到會]|並不是|並非|尚未[是到]|還沒(?:有)?(?:到|看|講|到)|不是(?=第|[一二三四五六七八九十壹貳參肆伍陸柒捌玖拾])/;
+export function spokenAnchorIsNegated(text, start) {
+  const s = String(text || '');
+  const i = Math.max(0, Number(start) || 0);
+  const before = s.slice(Math.max(0, i - 8), i);
+  return NEGATE_RE.test(before);
+}
+
+export function spokenAnchorIsNonStart(text, start) {
+  return spokenAnchorIsPreviewOrReview(text, start) || spokenAnchorIsNegated(text, start);
+}
+
 export function parseSpokenAnchors(text) {
   const src = normalizeSpoken(text);
   if (!src) return [];
@@ -183,6 +208,8 @@ export function parseSpokenAnchors(text) {
       const end = m.index + m[0].length;
       // 「羅馬一章」這類經文出處：標記後緊接章節書篇則不算
       if (TRAIL_SCRIPTURE.test(src.slice(end))) continue;
+      // 預告「等一下再看第十二中點」、回顧「剛剛看過第十一中點」不算該點起點
+      if (spokenAnchorIsNonStart(src, start)) continue;
       if (hits.some(h => h.start < end && start < h.end)) continue;
       hits.push({ level: rule.level, n, start, end, raw: m[0] });
     }
@@ -257,6 +284,7 @@ export function parseLooseAnchors(text) {
       const a = m.index, b = m.index + m[0].length;
       if (strong.some(h => h.start < b && a < h.end)) continue;
       if (TRAIL_SCRIPTURE.test(src.slice(b))) continue;
+      if (spokenAnchorIsNonStart(src, a)) continue;
       if (!out.includes(n)) out.push(n);
     }
   }
@@ -320,9 +348,11 @@ function scoreCtx(uc, pi, u, fence = uc.n, uncapped = false) {
   let exact = containment(pi.core, w);
   if (!cov.firstHit) exact *= 0.85;
   let sc = Math.max(text, exact >= LEGACY_BAR ? exact : 0);
-  // 經節出處對得上（只看起頭兩句，免得吃到下一點的經節）
-  if (pi.refs.length && win.slice(0, 2).some(k => refsOverlap(pi.refs, uc.refs[k]))) {
-    sc = text >= 0.12 ? Math.max(sc, Math.min(0.95, 0.6 + text * 0.6)) : Math.max(sc, 0.5);
+  // 經文出處加分只算「本句」有出處，避免前一句把下一句的出處算進去。
+  // 單獨靠出處不得壓過「標題高相似」或口說編號（上限 0.72，下限須過模糊門檻）。
+  if (pi.refs.length && refsOverlap(pi.refs, uc.refs[u])) {
+    const refOnly = text >= 0.12 ? Math.min(0.72, 0.48 + text * 0.35) : 0.52;
+    sc = Math.max(sc, refOnly);
   }
   const key = pi.key;
   if (key && uc.anchors[u].some(a => a.level === key.level && a.n === key.n)) {
@@ -368,7 +398,8 @@ export function align(points, units, { threshold = 0.7, overrides = {} } = {}) {
   const nodes = [];
   // Fenwick：依句子序號求「前面所有已選點」的最大累計值
   const tree = new Array(N + 2).fill(null);
-  const update = (u, ni) => { for (let i = u + 1; i <= N; i += i & -i) { if (!tree[i] || nodes[ni].best > nodes[tree[i]].best) tree[i] = ni; } };
+  // tree[i] 存的是 nodes 下標；0 是合法節點，不能用 !tree[i] 判斷空位
+  const update = (u, ni) => { for (let i = u + 1; i <= N; i += i & -i) { if (tree[i] == null || nodes[ni].best > nodes[tree[i]].best) tree[i] = ni; } };
   const query = u => { let m = null; for (let i = u + 1; i > 0; i -= i & -i) { if (tree[i] != null && (m == null || nodes[tree[i]].best > nodes[m].best)) m = tree[i]; } return m; };
   for (let j = 0; j < P; j++) {
     const pi = pointInfo(points[j]);
@@ -402,6 +433,38 @@ export function align(points, units, { threshold = 0.7, overrides = {} } = {}) {
   points.forEach((_, j) => { if (overrides[j] != null && overrides[j] < 0) res[j] = { j, unit: overrides[j], score: 0, manual: true }; });
   fillGaps(uc, points, res, overrides, thr);
   preferSpokenStarts(uc, points, res, overrides);
+  enforceMonotonicStarts(res, units);
+  return res;
+}
+
+/** 各點起點必須單調遞增，且不得越過下一已對齊點；無法安插的點改為未對上。 */
+export function enforceMonotonicStarts(alignment, units) {
+  const res = alignment || [];
+  const n = (units && units.length) || 0;
+  const nextAssigned = i => {
+    for (let k = i + 1; k < res.length; k++) if (res[k] && res[k].unit >= 0) return res[k].unit;
+    return n;
+  };
+  let last = -1;
+  for (let i = 0; i < res.length; i++) {
+    const a = res[i];
+    if (!a || !(a.unit >= 0)) continue;
+    const cap = nextAssigned(i);
+    let u = a.unit;
+    if (u <= last || u >= cap) {
+      const fwd = last + 1;
+      if (fwd > last && fwd < cap && fwd < n) {
+        res[i] = { ...a, unit: fwd, snapped: true };
+        last = fwd;
+      } else if (u <= last || u >= cap) {
+        res[i] = { ...a, unit: -1, skipped: true };
+      } else {
+        last = u;
+      }
+    } else {
+      last = u;
+    }
+  }
   return res;
 }
 
@@ -413,10 +476,12 @@ function preferSpokenStarts(uc, points, res, overrides) {
     if (!key) continue;
     const u0 = res[j].unit;
     if ((uc.anchors[u0] || []).some(a => a.level === key.level && a.n === key.n)) continue;
+    let lo = 0;
+    for (let k = j - 1; k >= 0; k--) if (res[k].unit >= 0) { lo = res[k].unit + 1; break; }
     let fence = uc.n;
     for (let k = j + 1; k < points.length; k++) if (res[k].unit >= 0) { fence = res[k].unit; break; }
-    const hit = findSpokenHit(points[j], uc.units, u0, fence);
-    if (hit > u0) res[j] = { ...res[j], unit: hit, snapped: true };
+    const hit = findSpokenHit(points[j], uc.units, lo, fence);
+    if (hit >= lo && hit < fence && hit !== u0) res[j] = { ...res[j], unit: hit, snapped: true };
   }
 }
 

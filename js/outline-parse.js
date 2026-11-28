@@ -12,6 +12,35 @@ const EN_L4 = /^([a-z])\.\s+/;
 const EN_L5 = /^\((\d{1,2}|[a-z])\)\s+/;
 const prevLetter = l => String.fromCharCode(l.charCodeAt(0) - 1);
 
+/** 行首是接續標點（，；。…）＝上一行標題或句子的延續，不應另起一塊。 */
+export const CONT_PUNCT_RE = /^[，、；：。．！？,.!?;:）)』」》〉]/;
+export function isContPunctStart(s) {
+  return CONT_PUNCT_RE.test(String(s || '').trim());
+}
+function shouldJoinOutline(prev, row) {
+  if (!prev || !row || row.k !== 'text') return false;
+  if (prev.k !== 'point' && prev.k !== 'text' && prev.k !== 'reading') return false;
+  if (isContPunctStart(row.text)) return true;
+  // 上一行在逗號、分號處被折行（官方長標題常見）
+  const prevT = String(prev.text || '').trim();
+  if ((prev.k === 'point' || prev.k === 'text') && /[，、；：,;:]$/.test(prevT)) return true;
+  return false;
+}
+/** 把被換行切開的綱要標題接回上一點（官方綱目長標題常在出處或逗號後折行）。 */
+export function joinOutlineContinuations(rows) {
+  const out = [];
+  for (const row of rows || []) {
+    const prev = out[out.length - 1];
+    if (prev && shouldJoinOutline(prev, row)) {
+      prev.text = String(prev.text || '') + String(row.text || '');
+      continue;
+    }
+    out.push({ ...row });
+  }
+  return out;
+}
+
+
 /** 解析綱要標記文字，回傳 {k, text, level?, label?} 列 */
 export function parseOutlineRows(src) {
   const rows = []; let lastL4 = null, depth = 0, lastL2en = null;
@@ -40,5 +69,5 @@ export function parseOutlineRows(src) {
       rows.push({ k: 'text', text: line });
     }
   }
-  return rows;
+  return joinOutlineContinuations(rows);
 }
