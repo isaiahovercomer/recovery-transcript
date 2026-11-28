@@ -6,6 +6,7 @@ import { audioDuration } from './audio.js';
 import { fmtTime } from './text.js';
 import { api, apiRaw, currentUser, API, authHeader } from './auth.js';
 import { isOwnerOrAdmin } from './publish-access.js';
+import { linkOrCreateLocal, planCollabHydrate, applyCollabHydrate, summarizeHydrate } from './collab-hydrate.js';
 
 const PART = 8 * 1024 * 1024;
 const SINGLE = 24 * 1024 * 1024;
@@ -432,8 +433,41 @@ export async function publicSection() {
     cards);
 }
 
-/** 打開公開協作的聚會：直接進入這台裝置上連結的聚會（第一次打開自動建立），
- *  跟自己的聚會一樣有 錄音 → 逐字稿 → 綱要 → 合併 → 標註匯出，配搭者分享的錄音與照片顯示在上方。 */
+/**
+ * 把伺服器上的照片寫進本機、錄音交給既有處理流程。已有本機錄音／已載入的照片不覆蓋。
+ * meeting 可省略，會用 p._files 或再讀一次詳情。
+ */
+export async function hydrateLinkedProject(p, meeting = null, { pendingAudio = false } = {}) {
+  if (!p || !p.serverId || p.sample) return { photos: 0, audioPending: false };
+  let m = meeting;
+  if (!m || !Array.isArray(m.files)) {
+    if (Array.isArray(p._files)) {
+      m = { id: p.serverId, title: p.name, date: p.date, type: p.type, public: p.collab, mine: p.serverMine, files: p._files };
+    } else {
+      m = await api('/meetings/' + encodeURIComponent(p.serverId));
+      applyMeeting(p, m);
+    }
+  }
+  const plan = planCollabHydrate(p, m, { pendingAudio: pendingAudio || !!(typeof window !== 'undefined' && window.__pendingAudio) });
+  if (!plan.audioToImport && !plan.photosToImport.length) return { photos: 0, audioPending: false, plan };
+  const result = await applyCollabHydrate(p, plan, {
+    downloadFile: f => fileBlob(m.id, f.id),
+    addPhoto,
+    saveProject: x => projects.save(x),
+  });
+  if (plan.audioToImport && typeof window !== 'undefined') {
+    const f = plan.audioToImport;
+    const blob = await fileBlob(m.id, f.id, f);
+    window.__pendingAudio = new File([blob], f.name || '錄音', { type: f.mime || blob.type || 'application/octet-stream' });
+    window.__pendingAudioNote = `公開協作錄音，上傳者 ${f.uploaderName || '使用者'}，${fmtStamp(f.createdAt)}`;
+    result.audioPending = true;
+  }
+  result.plan = plan;
+  result.message = summarizeHydrate(result, plan);
+  return result;
+}
+
+/** 打開公開協作的聚會：連到這台裝置上已有的場次（第一次才新建），並載入伺服器上的錄音與照片。 */
 export async function viewCollab(id, el) {
   el.replaceChildren(loadingEl('正在載入公開協作的聚會…'));
   let m;
@@ -442,12 +476,18 @@ export async function viewCollab(id, el) {
     el.replaceChildren(h('a.back', { href: '#/' }, '‹ 我的聚會'), h('div.notice.warn', null, e.status === 401 ? '請先登入。' : e.message));
     return;
   }
-  let local = (await projects.list()).find(p => p.serverId === m.id && !p.sample);
-  if (!local) {
-    local = await projects.create({ name: m.title || '未命名聚會', date: m.date || todayLocal(), type: m.type || 'message' });
-    local.serverId = m.id;
+  const { local } = await linkOrCreateLocal(await projects.list(), m, {
+    createProject: d => projects.create(d),
+    saveProject: p => projects.save(p),
+    today: todayLocal(),
+  });
+  el.replaceChildren(loadingEl('正在從伺服器載入錄音與照片…'));
+  try {
+    const r = await hydrateLinkedProject(local, m);
+    if (r.message) toast(r.message);
+  } catch (e) {
+    toast('錄音或照片還沒載入完成：' + e.message, 'err');
   }
-  applyMeeting(local, m);
-  await projects.save(local);
-  location.replace(`#/p/${local.id}/${local.type === 'meeting' ? 'audio' : 'outline'}`);
+  // 先進入第 1 步，讓待處理的錄音走既有流程；不要先跳到尚未解鎖的綱要。
+  location.replace(`#/p/${local.id}/audio`);
 }

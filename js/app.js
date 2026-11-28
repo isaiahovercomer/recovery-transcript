@@ -41,7 +41,7 @@ import { exportBasename, withExt, extractMessageNo } from './filenames.js';
 import { finiteDuration } from './rec-file.js';
 import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint, waitForNetwork, isTransientNetError, cancelledError } from './net-resume.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, logout, unlink, api } from './auth.js';
-import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode } from './collab.js';
+import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject } from './collab.js';
 
 import { VERSION } from './version.js';
 import { friendlyErrorMessage } from './friendly-error.js';
@@ -331,7 +331,13 @@ function moreMenu(items) {
 /* ================= 專案頁：一步步引導 ================= */
 async function viewProject(tab) {
   const p = current;
-  if (!p.sample && p.serverId) await pullMeta(p);
+  if (!p.sample && p.serverId) {
+    await pullMeta(p);
+    try {
+      const r = await hydrateLinkedProject(p);
+      if (r.message) toast(r.message);
+    } catch (e) { toast('錄音或照片還沒載入完成：' + e.message, 'err'); }
+  }
   photoCache = p.sample ? [] : await photoBlocks(p).catch(() => []);
   const el = main(); el.replaceChildren();
   const steps = stepsOf(p);
@@ -468,7 +474,9 @@ function photoSection(p) {
 /** 第 1 步的「誰可以看見、一起配搭」：預設收起來 */
 function collabSection(p) {
   const mode = p.webPublished || p.webIntent ? '公開發佈' : p.collab ? '公開協作' : '只給自己（私密）';
-  return h('details.fold', { id: 'collab-settings' },
+  // 若本機仍缺錄音或照片，先展開讓使用者看到伺服器上分享的檔案（自動載入失敗時的後路）
+  const open = !!(p.serverId && p.collab && (!p.audio || !((p.photos || []).length)));
+  return h('details.fold', { id: 'collab-settings', open },
     h('summary', null, '👥 誰可以看見、一起配搭', h('span.muted', null, `　目前：${mode}`)),
     projectCollabCard(p));
 }
@@ -2400,7 +2408,7 @@ const HELP = `
 <li>匯出區的「發佈為網頁」會把目前這份稿發佈成獨立閱讀頁，連結可分享。同一場可以再發佈更新，也可以隨時下架。</li>
 <li>上方「公開信息與記錄」不必登入，可依類別與關鍵字閱讀已發佈的聚會信息逐字稿與會議記錄。</li>
 <li>錄音旁可貼 YouTube、PDF、文字檔或網頁網址。YouTube 會先取公開字幕（繁體優先），沒有字幕時才用 Gemini 整理。PDF 會先擷取文字，掃描頁再做 OCR。一份檔案若有多篇信息，會先列出確認清單再依篇數分配或新開聚會（已有綱要的場次會略過）。</li>
-<li>公開協作開啟後，名稱、備註、共同筆記、錄音與照片會存到後端，已登入且已核准的使用者可以一起編輯。免登入訪客看不到錄音。逐字稿整理結果仍先存在這台裝置，要公開閱讀需再按「發佈為網頁」。</li>
+<li>公開協作開啟後，名稱、備註、共同筆記、錄音與照片會存到後端，已登入且已核准的使用者可以一起編輯。打開一場公開協作聚會時，會自動把伺服器上的錄音與照片載入這台裝置（本機已有的不會被覆蓋）。免登入訪客看不到錄音。綱要與逐字稿目前仍先存在原作者的裝置，不會隨公開協作自動同步；要公開閱讀需再按「發佈為網頁」。</li>
 <li>送到 AI 的音訊與文字只交給 Google Gemini 處理（選用 Groq 時，逐字辨識的音訊送到 Groq；選用 Claude 時，書報搜尋送到 Anthropic）。</li>
 <li>換手機或清除瀏覽器資料會讓專案消失，重要的稿件請匯出 Word 保存。</li>
 <li>職事書報的內容版權屬於水流職事站與台灣福音書房，產生的稿件請作為個人或召會內部使用。</li>
