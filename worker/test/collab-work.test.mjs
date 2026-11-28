@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   packWork, workSig, hasLocalWork, workHasContent, isWorkDirty,
   decideWorkSync, applyWorkToProject, markWorkSynced, canSyncWork, syncWorkOnOpen,
+  shouldHoldWorkPush, scheduleWorkPush, configureWorkSync, flushWorkPushes,
 } from '../../js/collab-work.js';
 
 const base = () => ({
@@ -97,4 +98,26 @@ test('衝突時記下 workHoldSig，相同內容不可自動上傳', async () =>
   assert.equal(shouldHoldWorkPush(p), true);
   p.outline.text = '本機又改了';
   assert.equal(shouldHoldWorkPush(p), false);
+});
+
+test('已排程的自動上傳在衝突打住後不可再送出', async () => {
+  const p = { ...base(), outline: { text: '本機未上傳', lang: 'zh', withVerses: false }, workSyncedAt: 1, workSyncedSig: 'old' };
+  let pushed = 0;
+  configureWorkSync({
+    api: async () => { pushed++; return { work: { rev: 5, updatedAt: 99, outline: { text: '本機未上傳', lang: 'zh' } } }; },
+    saveProject: async () => {},
+  });
+  scheduleWorkPush(p);
+  const remote = { outline: { text: '伺服器較新', lang: 'zh' }, updatedAt: 9, rev: 4 };
+  const r = await syncWorkOnOpen(p, remote, {
+    pushWork: async () => { pushed++; return remote; },
+    saveProject: async () => {},
+    onConflict: () => {},
+  });
+  assert.equal(r.action, 'conflict');
+  assert.equal(shouldHoldWorkPush(p), true);
+  await flushWorkPushes();
+  await new Promise(res => setTimeout(res, 1400));
+  assert.equal(pushed, 0);
+  assert.equal(p.outline.text, '本機未上傳');
 });

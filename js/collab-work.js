@@ -173,6 +173,8 @@ export function configureWorkSync({ api, saveProject, onError } = {}) {
 }
 
 async function runPush(p) {
+  // 打開時若已判定衝突並打住，即使稍早因存檔排了上傳，到點時也不可送出
+  if (shouldHoldWorkPush(p)) return;
   try {
     await pushProjectWork(p, hooks);
   } catch (e) {
