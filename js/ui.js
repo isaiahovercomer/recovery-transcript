@@ -2,10 +2,19 @@
 import { stagedEta, formatPct } from './eta-progress.js';
 import { friendlyWithReason, friendlyErrorMessage, isNetworkError } from './friendly-error.js';
 
-// append() 遇到 null／false 時略過，不要在畫面上印出「null」
-for (const P of [Element.prototype, DocumentFragment.prototype]) {
-  const orig = P.append;
-  P.append = function (...xs) { return orig.apply(this, xs.filter(x => x != null && x !== false)); };
+// append／replaceChildren／prepend／before／after 遇到 null／false 時略過，不要在畫面上印出「null」
+const _okKid = x => x != null && x !== false;
+const _patchInsert = (proto, name) => {
+  if (!proto || typeof proto[name] !== 'function') return;
+  const orig = proto[name];
+  proto[name] = function (...xs) { return orig.apply(this, xs.filter(_okKid)); };
+};
+for (const P of [typeof Element !== 'undefined' ? Element.prototype : null,
+  typeof DocumentFragment !== 'undefined' ? DocumentFragment.prototype : null].filter(Boolean)) {
+  for (const name of ['append', 'prepend', 'replaceChildren']) _patchInsert(P, name);
+}
+if (typeof Element !== 'undefined') {
+  for (const name of ['before', 'after', 'replaceWith']) _patchInsert(Element.prototype, name);
 }
 export function h(tag, attrs, ...kids) {
   const [name, ...cls] = tag.split('.');

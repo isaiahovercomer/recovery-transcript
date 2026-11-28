@@ -61,8 +61,10 @@ export function pdfRenderParams(pageCount, opts = {}) {
     dpi = Math.min(dpi, sampleDpi);
     quality = Math.min(quality, sampleQuality);
     while (pred(dpi, quality) > budget && (dpi > minDpi || quality > minQ)) {
-      if (quality > minQ + 0.01) quality = Math.max(minQ, Math.round((quality - 0.03) * 100) / 100);
+      const prevD = dpi, prevQ = quality;
+      if (quality > minQ) quality = Math.max(minQ, Math.round((quality - 0.03) * 100) / 100);
       else dpi = Math.max(minDpi, dpi - 4);
+      if (dpi === prevD && quality === prevQ) break;
     }
   }
   dpi = Math.max(minDpi, Math.min(maxDpi, Math.round(dpi)));
@@ -75,13 +77,59 @@ function margins(narrow) {
   return { t: 20 * MM, r: 27 * MM, b: 20 * MM, l: 27 * MM };
 }
 
+function quoteFam(name) {
+  const n = String(name || '').replace(/["']/g, '').trim();
+  return n ? `"${n}"` : '';
+}
+
+function serifList(fontBody) {
+  const body = fontBody ? [String(fontBody).replace(/["']/g, '').trim()] : [];
+  return [...body, 'Noto Serif TC', 'Noto Serif CJK TC', 'Source Han Serif TC', 'Songti TC', 'PMingLiU', 'MingLiU', 'Microsoft JhengHei', 'PingFang TC', 'Noto Sans TC', 'serif'];
+}
+function kaiList(fontBody) {
+  return ['BiauKai', 'DFKai-SB', '標楷體', 'Kaiti TC', 'STKaiti', ...serifList(fontBody)];
+}
+function tnrList(fontBody) {
+  return ['Times New Roman', 'Times', ...serifList(fontBody)];
+}
+
+/** 一次找出此裝置實際有的字型，避免每次測寬／繪字都走一長串後備字型（在沒有「新細明體」的環境會非常慢）。 */
+export function pickAvailableFont(ctx, families) {
+  const list = (families || []).map(n => String(n || '').replace(/["']/g, '').trim()).filter(Boolean);
+  if (!list.length) return 'serif';
+  if (!ctx || typeof ctx.measureText !== 'function') return list[0];
+  const probe = '國字經綸生命恢復召會';
+  ctx.font = '24px serif';
+  const baseline = ctx.measureText(probe).width;
+  for (const name of list) {
+    if (name === 'serif' || name === 'sans-serif' || name === 'Times') return name;
+    ctx.font = `24px ${quoteFam(name)}, serif`;
+    if (Math.abs(ctx.measureText(probe).width - baseline) > 0.5) return name;
+  }
+  return list[list.length - 1] || 'serif';
+}
+
+let resolvedFamilies = null;
 function fontStack(kind, fontBody) {
-  const body = fontBody ? `"${String(fontBody).replace(/"/g, '')}",` : '';
-  const serif = `${body}"Noto Serif TC","Noto Serif CJK TC","Source Han Serif TC","Songti TC","PMingLiU","MingLiU","Microsoft JhengHei","PingFang TC","Noto Sans TC",serif`;
-  if (kind === 'kai') return `"BiauKai","DFKai-SB","標楷體","Kaiti TC","STKaiti",${serif}`;
-  if (kind === 'tnr') return `"Times New Roman",Times,${serif}`;
+  if (resolvedFamilies) {
+    const fam = resolvedFamilies[kind] || resolvedFamilies.serif;
+    return quoteFam(fam) || 'serif';
+  }
+  const serif = serifList(fontBody).map(quoteFam).filter(Boolean).join(',');
+  if (kind === 'kai') return kaiList(fontBody).map(quoteFam).filter(Boolean).join(',');
+  if (kind === 'tnr') return tnrList(fontBody).map(quoteFam).filter(Boolean).join(',');
   return serif;
 }
+
+export function resolveExportFonts(ctx, fontBody) {
+  resolvedFamilies = {
+    serif: pickAvailableFont(ctx, serifList(fontBody)),
+    kai: pickAvailableFont(ctx, kaiList(fontBody)),
+    tnr: pickAvailableFont(ctx, tnrList(fontBody)),
+  };
+  return resolvedFamilies;
+}
+export function clearResolvedExportFonts() { resolvedFamilies = null; }
 
 export function fontCss(sizePt, { bold = false, italic = false, kind = 'serif', fontBody = '' } = {}) {
   return `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${sizePt}px ${fontStack(kind, fontBody)}`;
@@ -100,12 +148,19 @@ export function approximateMeasure(text, font) {
   return w;
 }
 
+let _seg;
 function graphemes(s) {
   const t = String(s || '');
   if (typeof Intl !== 'undefined' && Intl.Segmenter) {
-    return [...new Intl.Segmenter('zh', { granularity: 'grapheme' }).segment(t)].map(x => x.segment);
+    _seg = _seg || new Intl.Segmenter('zh', { granularity: 'grapheme' });
+    return [..._seg.segment(t)].map(x => x.segment);
   }
   return [...t];
+}
+
+function sameRunStyle(a, b) {
+  return a && b && a.font === b.font && (a.color || '') === (b.color || '')
+    && (a.bg || '') === (b.bg || '') && !!a.u === !!b.u && !!a.bold === !!b.bold && !!a.italic === !!b.italic;
 }
 
 /**
@@ -122,20 +177,44 @@ export function wrapStyledRuns(runs, { firstWidth, laterWidth, measure } = {}) {
     lines.push(line);
     line = []; lineW = 0; isFirst = false;
   };
+  const emit = (style, token, w) => {
+    const last = line[line.length - 1];
+    if (last && sameRunStyle(last, style)) { last.t += token; last.w += w; }
+    else line.push({ ...style, t: token, w });
+    lineW += w;
+  };
   const addToken = (style, token) => {
     if (!token) return;
     const w = meas(token, style.font);
-    if (line.length && lineW + w > maxW()) flush();
-    if (w > maxW() && [...token].length > 1) {
-      for (const g of graphemes(token)) addToken(style, g);
+    const limit = maxW();
+    if (line.length && lineW + w > limit) flush();
+    const limit2 = maxW();
+    if (w > limit2 && graphemes(token).length > 1) {
+      const gs = graphemes(token);
+      let i = 0;
+      while (i < gs.length) {
+        const room = maxW() - lineW;
+        let lo = 1, hi = gs.length - i, fit = 0;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          const piece = gs.slice(i, i + mid).join('');
+          const pw = meas(piece, style.font);
+          if (pw <= room || (!line.length && mid === 1)) { fit = mid; lo = mid + 1; }
+          else hi = mid - 1;
+        }
+        if (!fit) { if (line.length) { flush(); continue; } fit = 1; }
+        const piece = gs.slice(i, i + fit).join('');
+        emit(style, piece, meas(piece, style.font));
+        i += fit;
+        if (i < gs.length) flush();
+      }
       return;
     }
-    line.push({ ...style, t: token, w });
-    lineW += w;
+    emit(style, token, w);
   };
   for (const r of runs || []) {
     const text = String((r && r.t) || '');
-    const tokens = text.match(/[A-Za-z0-9.,;:'"%$+\-]+|[\s\u3000]+|./gu) || [];
+    const tokens = text.match(/[A-Za-z0-9.,;:'"%$+\-]+|[\s\u3000]+|[^\s\u3000A-Za-z0-9.,;:'"%$+\-]+/gu) || [];
     for (const tok of tokens) addToken(r, tok);
   }
   flush();
@@ -485,26 +564,49 @@ function fillRound(ctx, x, y, w, h, color) {
  * 在瀏覽器把排版結果逐頁畫到 canvas，再組成 PDF Blob。
  * onProgress(text) 用於忙碌提示，例如「正在產生 PDF（第 2/10 頁）…」。
  */
+function canvas2d(cv, { measure = false } = {}) {
+  return cv.getContext('2d', measure ? { willReadFrequently: true } : { alpha: false });
+}
+
 export async function createPdfBlob(blocks, opts = {}, onProgress) {
+  if (typeof document !== 'undefined' && document.fonts && document.fonts.status !== 'loaded') {
+    await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]);
+  }
   const measureCtxCanvas = makeCanvas(8, 8);
   if (!measureCtxCanvas) throw new Error('這個裝置沒有畫布，無法直接產生 PDF');
-  const mctx = measureCtxCanvas.getContext('2d');
+  const mctx = canvas2d(measureCtxCanvas, { measure: true });
   if (!mctx) throw new Error('無法建立繪圖環境');
+  resolveExportFonts(mctx, opts.fontBody);
+  const mcache = new Map();
+  let lastMFont = '';
   const measure = (text, font) => {
-    mctx.font = font;
-    return mctx.measureText(String(text || '')).width;
+    const t = String(text || '');
+    const k = font + '\0' + t;
+    let w = mcache.get(k);
+    if (w != null) return w;
+    if (lastMFont !== font) { mctx.font = font; lastMFont = font; }
+    w = mctx.measureText(t).width;
+    if (mcache.size < 20000) mcache.set(k, w);
+    return w;
   };
-  const laid = layoutDocument(blocks, { ...opts, measure });
+  let laid;
+  try {
+  laid = layoutDocument(blocks, { ...opts, measure });
   const total = laid.pages.length;
   const pdfMode = resolvePdfMode(opts.pdfMode || opts.mode);
   let params = pdfRenderParams(total, { mode: pdfMode });
   let scale = params.scale;
   let cw = Math.max(1, Math.round(laid.paper.w * scale));
   let ch = Math.max(1, Math.round(laid.paper.h * scale));
-  let canvas = makeCanvas(cw, ch);
-  if (!canvas) throw new Error('無法建立頁面畫布');
-  let ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('無法建立繪圖環境');
+
+  const makePage = () => {
+    const canvas = makeCanvas(cw, ch);
+    if (!canvas) throw new Error('無法建立頁面畫布');
+    const ctx = canvas2d(canvas);
+    if (!ctx) throw new Error('無法建立繪圖環境');
+    return { canvas, ctx };
+  };
+  let draw = makePage();
 
   const jpegs = [];
   let probed = false;
@@ -515,27 +617,24 @@ export async function createPdfBlob(blocks, opts = {}, onProgress) {
     scale = params.scale;
     cw = Math.max(1, Math.round(laid.paper.w * scale));
     ch = Math.max(1, Math.round(laid.paper.h * scale));
-    canvas = makeCanvas(cw, ch);
-    if (!canvas) throw new Error('無法建立頁面畫布');
-    ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('無法建立繪圖環境');
+    draw = makePage();
   };
 
-  for (let i = 0; i < total; i++) {
-    if (onProgress) onProgress(`正在產生 PDF（第 ${i + 1}/${total} 頁）…`);
+  const paintPage = (ctx, i) => {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, cw, ch);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, cw, ch);
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.textBaseline = 'alphabetic';
     const ox = ml, oy = mt;
+    let lastFont = '';
+    const useFont = (f) => { if (f !== lastFont) { ctx.font = f; lastFont = f; } };
     for (const it of laid.pages[i]) {
       if (it.type === 'line') {
         const base = oy + it.y + it.h * 0.8;
         for (const p of it.parts) {
           if (p.bg) fillRound(ctx, ox + p.x, oy + it.y + it.h * 0.08, p.w, it.h * 0.92, p.bg);
-          ctx.font = p.font;
+          useFont(p.font);
           ctx.fillStyle = p.color || '#000';
           ctx.fillText(p.t, ox + p.x, base);
           if (p.u) {
@@ -566,42 +665,52 @@ export async function createPdfBlob(blocks, opts = {}, onProgress) {
             let cx = x0 + c * it.colW + it.pad;
             const base = y0 + it.pad + (li + 0.8) * lh;
             for (const p of segs) {
-              ctx.font = p.font;
+              useFont(p.font);
               ctx.fillStyle = p.color || '#000';
               ctx.fillText(p.t, cx, base);
               cx += p.w || measure(p.t, p.font);
             }
           });
         });
-      } else if (it.type === 'image') {
-        const img = await loadImage(it);
-        if (img) ctx.drawImage(img, ox + it.x, oy + it.y, it.w, it.h);
-        if (img && img.close) try { img.close(); } catch { /* ImageBitmap */ }
       }
+      // images are drawn in the async pass below if present
     }
-    // 頁碼
     const num = String(i + 1);
     const foot = fontCss(9, { fontBody: opts.fontBody });
-    ctx.font = foot;
+    useFont(foot);
     ctx.fillStyle = '#555';
     const nw = measure(num, foot);
     ctx.fillText(num, laid.paper.w / 2 - nw / 2, laid.paper.h - laid.margins.b * 0.45);
+  };
 
-    const jpeg = await canvasJpeg(canvas, params.quality);
-    // 第一頁編碼後依實測大小微調，讓長文靠近約 3MB 目標
+  const pageHasImage = i => laid.pages[i].some(it => it.type === 'image');
+  const paintImages = async (ctx, i) => {
+    if (!pageHasImage(i)) return;
+    const ox = ml, oy = mt;
+    for (const it of laid.pages[i]) {
+      if (it.type !== 'image') continue;
+      const img = await loadImage(it);
+      if (img) ctx.drawImage(img, ox + it.x, oy + it.y, it.w, it.h);
+      if (img && img.close) try { img.close(); } catch { /* ImageBitmap */ }
+    }
+  };
+
+  for (let i = 0; i < total; i++) {
+    if (onProgress) onProgress(`正在產生 PDF（第 ${i + 1}/${total} 頁）…`);
+    paintPage(draw.ctx, i);
+    await paintImages(draw.ctx, i);
+    const jpeg = await canvasJpeg(draw.canvas, params.quality);
     if (i === 0 && total > 1 && !probed) {
       probed = true;
       const adjusted = pdfRenderParams(total, { mode: pdfMode, sampleBytes: jpeg.byteLength, sampleDpi: params.dpi, sampleQuality: params.quality });
       if (adjusted.dpi !== params.dpi || adjusted.quality !== params.quality) {
         if (adjusted.dpi !== params.dpi) resizeCanvas(adjusted);
         else params = adjusted;
-        // 解析度或品質變了，這一頁重畫一次
         i = -1;
         continue;
       }
     }
     jpegs.push(jpeg);
-    await new Promise(r => setTimeout(r, 0));
   }
 
   const bytes = buildPdfFromJpegPages(jpegs, {
@@ -612,4 +721,7 @@ export async function createPdfBlob(blocks, opts = {}, onProgress) {
     title: opts.title || '',
   });
   return new Blob([bytes], { type: 'application/pdf' });
+  } finally {
+    clearResolvedExportFonts();
+  }
 }

@@ -1,11 +1,8 @@
-// Service Worker：程式外殼預先快取；語料（經文、詩歌）看過就快取；Gemini 與 ffmpeg 不經過快取
-const VERSION = '0.30.0';
+// Service Worker：程式外殼預先快取；語料（經文、詩歌）看過就快取；OpenCC／docx／ffmpeg／pdfjs 第一次用到才快取；Gemini 不經過快取
+const VERSION = '0.30.1';
 const SHELL = `shell-${VERSION}`, DATA = 'corpus-v1', MODELS = 'models-dfn3-v1';
 const FILES = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'favicon.ico',
   'js/app.js', 'js/ui.js', 'js/store.js', 'js/gemini.js', 'js/prompts.js', 'js/doc.js', 'js/export.js', 'js/file-card.js', 'js/pdf-export.js', 'js/audio.js', 'js/audio-share.js', 'js/merge.js', 'js/align.js', 'js/align-fuzzy.js', 'js/zh-cap-num.js', 'js/outline-parse.js', 'js/text.js', 'js/books.js', 'js/install.js', 'js/tools.js', 'js/dsp.js', 'js/claude.js', 'js/groq.js', 'js/openai.js', 'js/xai.js', 'js/gemini-tier.js', 'js/auth.js', 'js/version.js', 'js/admin.js', 'js/collab.js', 'js/collab-work.js', 'js/cloud-sync.js', 'js/collab-hydrate.js', 'js/vocab.js', 'js/samples.js', 'js/recorder.js', 'js/dfn.js', 'js/docx-read.js', 'js/photos.js', 'js/jobs.js', 'js/dfn-worker.js', 'js/public.js', 'js/outline-nav.js', 'js/merge-source.js', 'js/merge-persist.js', 'js/doc-edit.js', 'js/publish-access.js', 'js/filenames.js', 'js/rec-file.js', 'js/net-resume.js', 'js/offline-sync.js', 'js/friendly-error.js', 'js/translate-units.js', 'js/eta-progress.js', 'js/storage-space.js', 'js/update-check.js', 'js/update-banner.js', 'js/gemini-sse.js', 'js/transcript-guard.js', 'js/zh-refs.js', 'js/steps.js', 'js/merge-hits.js', 'js/publish.js', 'js/source.js', 'js/split.js', 'js/outline-split.js', 'js/quote-sites.js', 'js/drop-zone.js', 'js/sha256-stream.js', 'js/sha256-worker.js', 'js/orig-upload.js', 'js/trace.js', 'js/orig-upload-net.js', 'js/stages-core.js', 'js/ai-chain.js', 'js/pdftext.js', 'js/autosave.js', 'js/wake-lock.js', 'js/prepare-guard.js', 'js/verse-color.js', 'js/glossary-trim.js', 'js/help-toc.js', 'js/local-cache.js', 'js/minute-meta.js', 'js/page.js', 'page.html', 'admin.html', 'vendor/rnnoise/sh.rnnn',
-  'vendor/opencc.js', 'vendor/diff-match-patch.js', 'vendor/docx.iife.js',
-  'vendor/ffmpeg/index.js', 'vendor/ffmpeg/classes.js', 'vendor/ffmpeg/const.js', 'vendor/ffmpeg/errors.js', 'vendor/ffmpeg/types.js', 'vendor/ffmpeg/utils.js', 'vendor/ffmpeg/worker.js',
-  'vendor/ffmpeg-util/index.js', 'vendor/ffmpeg-util/const.js', 'vendor/ffmpeg-util/errors.js', 'vendor/ffmpeg-util/types.js',
   'icons/emblem.svg', 'icons/favicon.svg', 'icons/favicon-32.png', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(SHELL).then(c => Promise.all(FILES.map(f => c.add(new Request(f, { cache: 'reload' }))))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
@@ -59,5 +56,14 @@ self.addEventListener('fetch', e => {
     }).catch(() => caches.match(e.request, { ignoreSearch: true })));
     return;
   }
-  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(hit => hit || fetch(e.request)));
+  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(hit => {
+    if (hit) return hit;
+    return fetch(e.request).then(r => {
+      if (r.ok) {
+        const copy = r.clone();
+        caches.open(SHELL).then(c => c.put(e.request, copy)).catch(() => {});
+      }
+      return r;
+    });
+  }));
 });

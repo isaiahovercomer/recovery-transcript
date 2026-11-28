@@ -775,7 +775,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
   const withV = h('input', { type: 'checkbox', checked: !!o.withVerses });
   let t, cachedOutline = [];
   const upd = async () => { cachedOutline = await outlineBlocks(ta.value, { withVerses: withV.checked }); };
-  const refresh = async () => { await upd(); preview.innerHTML = blocksToHtml(cachedOutline) || '<p class="hint">（預覽）</p>'; };
+  const refresh = async () => { await upd(); await paintBlocks(preview, cachedOutline, '<p class="hint">（預覽）</p>'); };
   const syncOutlineStep = () => { if (!standalone) refreshStepbar(host, 'outline'); };
   const commitOutline = async () => { o.text = ta.value; await doSave(); await refresh(); syncOutlineStep(); };
   ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(commitOutline, 400); });
@@ -1856,6 +1856,7 @@ function tabAudio(body, mode = 'audio') {
         prev.detach();
       }
       if (mutate) mutate();
+      if (vDiff) await ensureDiffLib();
       paintViewer();
     };
     viewerSwitch = viewerSwitch.then(run, run);
@@ -1950,7 +1951,11 @@ function tabAudio(body, mode = 'audio') {
       const btn = stagesBox.querySelector('.quote-entry');
       if (btn) btn.textContent = quoteEntryLabel(p.quotes || []);
     };
-    const draw = () => { wrap.replaceChildren(...qs.map((q, k) => quoteCard(q, k, draw))); paintQuoteEntry(); };
+    const draw = () => {
+      const go = () => { wrap.replaceChildren(...qs.map((q, k) => quoteCard(q, k, draw))); paintQuoteEntry(); };
+      if (qs.some(q => (q.result && q.result.text) || (q.chosen && q.chosen.text))) ensureDiffLib().then(go, go);
+      else go();
+    };
     draw();
     // 一鍵查全部：逐一查各網站（不同時打，避免限流），查完列出對照清單，每處選「採用原文／保留口述」，按一次套用
     const bulk = h('div.qbulk');
@@ -2435,7 +2440,7 @@ async function tabMerge(body) {
     onSave: async blocks => {
       persistEditedDoc(p, orig(), blocks);
       if (last) last.blocks = blocks;
-      preview.innerHTML = blocksToHtml(blocks);
+      await paintBlocks(preview, blocks);
       await save();
       updateEditNotice();
     },
@@ -2505,14 +2510,14 @@ async function tabMerge(body) {
   };
   mountPicker(afterSourceSwitch);
 
-  function paintResult(justAligned) {
+  async function paintResult(justAligned) {
     const text = orig();
     lead.textContent = `目前採用${mergeSourceLabel(p, text)}。${mergeHitSummary(last.alignment)}。` + (justAligned ? '已暫存對齊結果，重開聚會後會自動還原。' : '已還原先前的對齊結果。') + '在「對齊結果」看每一點對到哪一句，對不準的按「改起點」；確定後按下方「下一步：標註匯出」。';
     mountPicker(afterSourceSwitch);
     if (editBar.isEditing()) editBar.cancel();
     last.generated = last.blocks;
     last.blocks = resolveDocBlocks(p, text, last.generated);
-    preview.innerHTML = blocksToHtml(last.blocks);
+    await paintBlocks(preview, last.blocks);
     updateEditNotice();
     report.replaceChildren(...last.alignment.map(a => {
       const pt = last.points[a.j];
@@ -2531,7 +2536,7 @@ async function tabMerge(body) {
   async function restoreSaved() {
     if (!savedMergeMatches(p, orig())) return false;
     last = await buildMerged(p, mergeSourceText(p, orig()), { alignment: savedAlignment(p) });
-    paintResult(false);
+    await paintResult(false);
     return true;
   }
 
@@ -2539,7 +2544,7 @@ async function tabMerge(body) {
     const text = orig();
     if (!force && savedMergeMatches(p, text)) {
       last = await buildMerged(p, mergeSourceText(p, text), { alignment: savedAlignment(p) });
-      paintResult(false);
+      await paintResult(false);
       return;
     }
     mergeProg.replaceChildren();
@@ -2559,7 +2564,7 @@ async function tabMerge(body) {
       pr.fail(e.message || '對齊失敗');
       throw e;
     }
-    paintResult(true);
+    await paintResult(true);
   }
 
   async function pickStart(j) {
@@ -2639,7 +2644,7 @@ async function tabAnalyze(body) {
     onSave: async next => {
       persistEditedDoc(p, fullText(p), next);
       blocks = next;
-      preview.innerHTML = blocksToHtml(next);
+      await paintBlocks(preview, next);
       await save();
       updateEditNotice();
       updateStale();
@@ -2661,7 +2666,7 @@ async function tabAnalyze(body) {
     } else {
       blocks = p.outline.text.trim() ? (await buildMerged(p, mergeSrc(), alignOpt)).blocks : transcriptBlocks(mergeSrc(), p);
     }
-    preview.innerHTML = blocksToHtml(blocks);
+    await paintBlocks(preview, blocks);
     updateEditNotice();
     updateStale();
     paintAnalyzeChrome();

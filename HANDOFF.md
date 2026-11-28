@@ -1,3 +1,30 @@
+# 交接報告（2026-11-29，前台 0.30.1／後端 1.13.0 不變）
+
+## v0.30.1 合併稿「開始分析」旁出現 null、PDF 產生卡死、網站載入變輕
+
+**前台 v0.30.1，後端仍是 1.13.0（沒改 Worker）。** 未改 `js/text.js`；未改已儲存的設定或金鑰。不是 v0.30.0 引入的問題。
+
+**「開始分析」旁邊出現字面「null」（Isaiah t213u）：**
+- 原因：第 5 步還沒有標註時，`analyzeActions.replaceChildren(開始分析按鈕, null)` 把 `null` 寫成文字節點。`js/ui.js` 從 v0.7.2 起只補了 `append()` 會略過 null／false，沒補 `replaceChildren`／`prepend`／`before`／`after`／`replaceWith`。這段 UI 是 v0.24.5 加上的，v0.30.0 沒有改到這裏。
+- 修正：上述 DOM 插入方法一律略過 `null`／`false`，畫面上不再出現「null」。匯出列的「正在產生 PDF…」是另一件事（見下）。
+
+**PDF 產生很慢／停在「正在產生 PDF（第 1/12 頁）…」（t214u）：**
+- 主因：第一頁 JPEG 編碼後，`pdfRenderParams` 依 3MB 目標下修 DPI／品質時，若品質已經非常接近下限（例如 0.81，下限 0.80，條件寫成 `quality > minQ + 0.01`），迴圈既不降品質也不降 DPI，在主執行緒空轉，進度停在第 1 頁。12 頁實測第一頁約 552KB，預算約 241KB／頁，必定走進這段。這是既有邏輯，不是畫布或字型本身要數分鐘。
+- 另外加快（不改版面與清晰下限）：折行後把同一行、同樣式的中文合併再一次 `fillText`（不再逐字畫）；測寬結果快取；開頭一次選定此裝置實際有的中文字型（只用中文探測，避免把只有拉丁字的「Noto Serif TC」誤判成可用，繪中文時再逐字後備）；不再每頁 `setTimeout(0)`。
+- 實測（headless Chrome，12 頁、窄邊界 A4）：修正前卡在第 1 頁、主執行緒 100% 直到逾時；修正後 **399 毫秒** 完成（含第一頁依樣本微調後重畫一次）。版面演算法與清晰下限（144–150 dpi、JPEG 0.80–0.82）不變。
+
+**網站載入（t215u，本機 headless、未走 Service Worker）：**
+- 首頁／公開頁仍須先載入 OpenCC（約 1.20MB）：`js/text.js` 第一次簡轉繁時若還沒載到，會把轉換器永遠記成「什麼都不轉」，所以不能延後載入，也沒改 `text.js`。
+- 差異對照庫 `diff-match-patch.js`（78KB）改為核對「和上一步的差異」或書報對照時才載入；`docx.iife.js` 本來就是匯出 Word 才載。
+- Service Worker 安裝清單拿掉 OpenCC、docx、ffmpeg、diff-match-patch（約 2.36MB）；這些改為第一次用到（或頁面本身請求 OpenCC）再寫入快取，避免安裝時 `cache: 'reload'` 再下載一次。
+- 新增 Cloudflare Pages `_headers`：HTML／`version.json`／`sw.js` 每次驗證；`/vendor/*`、`/icons/*` 快取 1 天，`/js/*`、`/css/*` 5 分鐘並必須再驗證。
+- 合併／分析長文預覽在超過 60 段時先讓出畫面再寫入 HTML。
+- 本機 1280 首次載入（本機磁碟，毫秒偏低，供前後對照）：首頁 JS 約 2.12MB（少了 78KB 差異庫；OpenCC 仍佔 1.20MB），FCP／LCP 約 36／152ms；公開頁 JS 約 1.73MB；管理後台沒有 OpenCC，JS 約 117KB，FCP／LCP 約 28ms。TBT 在本機幾乎為 0。正式環境加上網路與 SW 安裝時，少下載那 2.36MB 會更明顯。
+
+**測試：** `cd worker && npm test` 425 項通過。Headless Chrome 390／1280：index／page／admin pageerror 0。`replaceChildren(按鈕, null)` 畫面只有按鈕文字。
+
+**部署：** 只部署前台 Pages（`npx wrangler pages deploy … --project-name recovery-transcript --branch production`）。後端不必重佈。本機已 commit，沒有 push。
+
 # 交接報告（2026-11-29，前台 0.30.0／後端 1.13.0）
 
 ## v0.30.0 Gemini Tier 1 限速（分段縮短、錯開送出、冷卻自動等完繼續）＋辨識與文字備援順序＋Grok／DeepSeek

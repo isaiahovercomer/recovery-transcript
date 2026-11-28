@@ -163,3 +163,43 @@ test('pdfRenderParams lite：可降到約 108 dpi／0.68，好讓長合訂本靠
   assert.ok(squeezed.dpi >= PDF_LITE_MIN_DPI && squeezed.dpi <= PDF_LITE_MAX_DPI);
   assert.ok(squeezed.quality >= PDF_LITE_MIN_QUALITY && squeezed.quality <= PDF_LITE_MAX_QUALITY);
 });
+
+
+test('中文折行會合併成較少片段，斷行與逐字切開相同', () => {
+  const font = fontCss(12);
+  const text = '主的恢復乃是恢復基督作我們的生命和一切，恢復召會作基督的身體，並恢復基督身體的一。我們需要在生命上長大。';
+  const merged = wrapStyledRuns([{ t: text, font }], { firstWidth: 96, laterWidth: 96, measure: approximateMeasure });
+  const chars = wrapStyledRuns(
+    text.split('').map(ch => ({ t: ch, font })),
+    { firstWidth: 96, laterWidth: 96, measure: approximateMeasure },
+  );
+  const linesOf = ls => ls.map(l => l.map(p => p.t).join(''));
+  assert.deepEqual(linesOf(merged), linesOf(chars));
+  assert.equal(linesOf(merged).join(''), text);
+  const partCount = merged.reduce((n, l) => n + l.length, 0);
+  assert.ok(partCount <= merged.length + 1, `應合併片段，實際 ${partCount} 片段／${merged.length} 行`);
+});
+
+test('replaceChildren 與 append 會略過 null，首頁不再預載差異庫，SW 不安裝時快取大型套件', () => {
+  const ui = readFileSync(join(root, 'js/ui.js'), 'utf8');
+  assert.match(ui, /replaceChildren/);
+  assert.match(ui, /_okKid|_patchInsert/);
+  const idx = readFileSync(join(root, 'index.html'), 'utf8');
+  assert.equal(/<script[^>]+diff-match-patch/.test(idx), false);
+  assert.match(idx, /opencc\.js/);
+  const sw = readFileSync(join(root, 'sw.js'), 'utf8');
+  const files = sw.slice(sw.indexOf('const FILES'), sw.indexOf('self.addEventListener'));
+  assert.equal(files.includes('docx.iife.js'), false);
+  assert.equal(files.includes('opencc.js'), false);
+  assert.equal(files.includes('vendor/ffmpeg/'), false);
+  assert.match(sw, /caches\.open\(SHELL\)\.then\(c => c\.put/);
+  assert.match(readFileSync(join(root, 'js/app.js'), 'utf8'), /ensureDiffLib/);
+});
+
+test('pdfRenderParams：第一頁樣本遠大於預算時會降到下限並結束，不會空轉', () => {
+  const t0 = Date.now();
+  const p = pdfRenderParams(12, { mode: 'sharp', sampleBytes: 552048, sampleDpi: 148, sampleQuality: 0.81 });
+  assert.ok(Date.now() - t0 < 1000, '必須立刻結束');
+  assert.equal(p.dpi, PDF_MIN_DPI);
+  assert.equal(p.quality, PDF_MIN_QUALITY);
+});
