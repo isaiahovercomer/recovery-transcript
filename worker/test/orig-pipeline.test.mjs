@@ -129,7 +129,7 @@ test('原檔一條龍：後端讀長度、切段、等 AI 備檔、各段剪輯�
     const tpl = { kind: 'generate', model: 'gemini-pro', body: { contents: [{ parts: [{ file_data: { file_uri: '__ORIG_URI__', mime_type: '__ORIG_MIME__' } }, { text: '請聽寫 __FROM__ 到 __TO__' }] }] } };
     const body = { label: '測試', name: '測試', type: 'message', localId: 'L9', cfg: { models: { light: 'gemini-light', analyze: 'gemini-pro' } },
       orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 9999, enhance: true, llm: tpl } };
-    const res = await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines');
+    const res = await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines', { geminiTier: '2' });
     assert.equal(res.status, 200);
     const out = await res.json();
     assert.equal(out.durationSource, 'server', '用後端讀到的長度，不用前台給的 9999');
@@ -238,5 +238,26 @@ test('音檔不加 video_metadata（Gemini 對 audio/* 會回 400：video_metada
     const j = fillTemplate(tpl, { uri: 'u', mime, start: 600, dur: 600 });
     assert.equal(j.body.contents[0].parts[0].video_metadata, undefined, mime);
     assert.equal(j.body.contents[0].parts[1].text, '從 10:00 到 20:00');
+  }
+});
+
+test('原檔一條龍：Tier 1（預設）每段最長 3.5 分鐘；Tier 2 才是 10 分鐘；每段辨識工作帶預估 token', async () => {
+  for (const [tier, expectSegs, maxDur] of [['1', 6, 210], ['2', 3, 600]]) {
+    const { db, env } = setup();
+    const log = { gemini: [], line: [] };
+    const orig = globalThis.fetch; globalThis.fetch = fakeFetch(log);
+    try {
+      const bytes = m4a(1260);
+      env.FILES = r2(bytes);
+      db.prepare("INSERT INTO meetings (id, owner_id, title, is_public, created_at, updated_at) VALUES ('m1', 'u1', '測試', 1, 0, 0)").run();
+      db.prepare("INSERT INTO meeting_files (id, meeting_id, kind, name, mime, size, r2_key, uploader_id, created_at) VALUES ('abcdef12', 'm1', 'audio', 'a.m4a', 'audio/mp4', ?, 'k', 'u1', 0)").run(bytes.length);
+      const user = { id: 'u1', role: 'user', status: 'approved' };
+      const tpl = { kind: 'generate', model: 'gemini-pro', body: { contents: [{ parts: [{ file_data: { file_uri: '__ORIG_URI__', mime_type: '__ORIG_MIME__' } }, { text: '請聽寫 __FROM__ 到 __TO__' }] }] } };
+      const body = { label: '測試', name: '測試', type: 'message', cfg: { models: { light: 'gemini-light', analyze: 'gemini-pro' } }, orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 1260, segSec: 540, llm: tpl } };
+      const res = await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines', { geminiTier: tier });
+      const out = await res.json();
+      assert.equal(out.chunks.length, expectSegs, 'Tier ' + tier);
+      assert.ok(out.chunks.every(c => c.dur <= maxDur + 90), JSON.stringify(out.chunks.map(c => c.dur)));
+    } finally { globalThis.fetch = orig; }
   }
 });

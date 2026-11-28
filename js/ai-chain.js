@@ -1,8 +1,10 @@
-// 文字類 AI 工作（去贅字、校正、分段、歸納、翻譯…）可以用三家：Claude → Gemini → Groq（順序由管理者設定）。
+// 文字類 AI 工作（去贅字、校正、分段、歸納、翻譯…）可以用五家：Claude → OpenAI → DeepSeek → Gemini → Groq（順序由管理者設定）。
 // 某一家額度不足時：前台與後端都會照順序自動改用下一家（前台同時跳出醒目提醒、不等使用者按）。
 // 前台與後端共用（不能用到瀏覽器專屬的東西）。
-export const PROVIDER_ZH = { claude: 'Claude', gemini: 'Gemini', groq: 'Groq' };
-export const DEFAULT_TEXT_ORDER = ['claude', 'gemini', 'groq'];
+export const PROVIDER_ZH = { claude: 'Claude', openai: 'OpenAI', deepseek: 'DeepSeek', gemini: 'Gemini', groq: 'Groq' };
+export const DEFAULT_TEXT_ORDER = ['claude', 'openai', 'deepseek', 'gemini', 'groq'];
+export const DEFAULT_DEEPSEEK_MODEL = 'deepseek-chat';   // DeepSeek 文字備援
+export const DEFAULT_OPENAI_TEXT_MODEL = 'gpt-6.2-sol';   // 文字工作用的 OpenAI 模型（管理後台可改）
 export const DEFAULT_GROQ_TEXT_MODEL = 'openai/gpt-oss-120b';
 
 /** 設定的順序（字串或陣列）→ 去掉不認得的、去重複 */
@@ -10,6 +12,8 @@ export function textOrder(v) {
   const arr = Array.isArray(v) ? v : String(v || '').split(/[\s,，>→]+/);
   const out = [];
   for (const x of arr.map(s => String(s).trim().toLowerCase())) if (PROVIDER_ZH[x] && !out.includes(x)) out.push(x);
+  // 舊的預設順序（Claude → Gemini → Groq）自動升級成新預設（Claude → OpenAI → DeepSeek → Gemini → Groq）；管理者明確選的其他順序不動
+  if (out.join() === 'claude,gemini,groq' || out.join() === 'claude,openai,gemini,groq') return DEFAULT_TEXT_ORDER.slice();
   return out.length ? out : DEFAULT_TEXT_ORDER.slice();
 }
 
@@ -20,9 +24,11 @@ export function isQuotaError(provider, status, message) {
   if (/request too large|tokens per minute|\bTPM\b|context length|prompt is too long|too many tokens/i.test(m)) return false; // 單次太長：應切段或換模型，不是額度用完
   if (status === 402) return true;
   // Gemini 的每分鐘／每秒上限（會寫 retry in Ns）過一下就恢復，不是額度用完；每日上限與帳單問題仍算額度不足
-  if (provider === 'gemini' && /per[ _]?minute|PerMinute|per[ _]?second|retry in \d/i.test(m) && !/per[ _]?day|PerDay|billing|exceeded your current quota/i.test(m)) return false;
+  if (provider === 'gemini' && /per[ _]?minute|PerMinute|per[ _]?second|retry in \d/i.test(m) && !/per[ _]?day|PerDay/i.test(m)) return false;
   if (provider === 'claude') return /credit balance|billing|insufficient|quota|exceeded your|spend limit/i.test(m) || status === 429 && /rate|limit|quota/i.test(m) && /credit|usage|quota|limit reached/i.test(m);
   if (provider === 'gemini') return status === 429 || /RESOURCE_EXHAUSTED|quota|billing/i.test(m);
+  if (provider === 'deepseek') return status === 402 || status === 429 || /insufficient balance|insufficient_quota|rate limit/i.test(m);   // DeepSeek 餘額不足或太忙：改用下一家
+  if (provider === 'openai') return status === 402 || status === 429 || /insufficient_quota|billing|exceeded your current quota|rate limit/i.test(m);   // OpenAI 額度不足或太忙：文字工作改用下一家
   if (provider === 'groq') return status === 429 || /rate limit|quota|tokens per day|TPD|RPD/i.test(m);
   return false;
 }
@@ -63,6 +69,28 @@ export function groqText(d) {
   const u = d.usage || {};
   return { text: (c && c.message && c.message.content) || '', inTok: u.prompt_tokens || 0, outTok: u.completion_tokens || 0, finish: (c && c.finish_reason) || '' };
 }
+
+/* ---------- OpenAI（chat completions；新一代模型用 max_completion_tokens，不送 temperature） ---------- */
+export function openaiRequest(parts, opts, model) {
+  const messages = [];
+  if (opts.system) messages.push({ role: 'system', content: opts.system + (opts.json ? jsonNote : '') });
+  messages.push({ role: 'user', content: textOf(parts) + (opts.json && !opts.system ? jsonNote : '') });
+  const b = { model, messages, max_completion_tokens: Math.min(opts.maxTokens || 16000, 64000) };
+  if (opts.json) b.response_format = { type: 'json_object' };
+  return b;
+}
+export const openaiText = groqText;
+
+/* ---------- DeepSeek（OpenAI 相容 chat completions，deepseek-chat 輸出上限 8192） ---------- */
+export function deepseekRequest(parts, opts, model) {
+  const messages = [];
+  if (opts.system) messages.push({ role: 'system', content: opts.system + (opts.json ? jsonNote : '') });
+  messages.push({ role: 'user', content: textOf(parts) + (opts.json && !opts.system ? jsonNote : '') });
+  const b = { model, messages, temperature: opts.temperature ?? 0.2, max_tokens: Math.min(opts.maxTokens || 8192, 8192) };
+  if (opts.json) b.response_format = { type: 'json_object' };
+  return b;
+}
+export const deepseekText = groqText;
 
 /** 只有文字（沒有錄音、圖片、PDF、上網搜尋）的工作才能換別家 */
 export const textOnly = (parts, opts = {}) => !opts.search && parts.every(p => p.text != null);

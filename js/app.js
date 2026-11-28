@@ -2,7 +2,7 @@
 import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, progressDock, fmtElapsed, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn, textFieldTools, setNetBanner, autosizeTextarea } from './ui.js';
 import { settings, projects, blobs, onProjectSave, syncQueue } from './store.js';
 import { generateJSON, uploadFile, buildBody, parseJSONLoose, currentTextProvider } from './gemini.js';
-import { submitJob, getJob, retryJob, deleteJob, jobText } from './jobs.js';
+import { submitJob, getJob, retryJob, deleteJob, jobText, waitText } from './jobs.js';
 import { P } from './prompts.js';
 import { outlineToMarkup, mergeOutlineParts, blocksToHtml, parseTranscript, minutesBlocks, HL } from './doc.js';
 import { exportBar } from './export.js';
@@ -1095,12 +1095,23 @@ function cloudStageOf(v) {
   return { cur, pct, prep };
 }
 function cloudStatusPct(v) { const s = cloudStageOf(v); return s.cur >= 4 ? 100 : s.pct; }
+/** 有段落在等 Google 冷卻（或排隊領號）時的倒數說明：「等待 Google 冷卻 42 秒後自動繼續（第 3/12 段）」；沒有就回空字串 */
+function cooldownLine(v) {
+  if (!v || !v.chunks) return '';
+  const ws = v.chunks.filter(c => c.waitUntil > v.now);
+  if (!ws.length) return '';
+  const c = ws.reduce((a, b) => (b.waitUntil < a.waitUntil ? b : a));
+  const rem = (c.waitUntil - v.now) / 1000 - (Date.now() - (v._rx || Date.now())) / 1000;
+  if (rem <= 0) return '';
+  return waitText(c, rem, c.i, v.chunks.length);
+}
 function cloudStatusLine(v, p) {
   if (!v) return '後端處理中…正在查詢進度';
   const s = cloudStageOf(v);
   const el = '・已 ' + fmtElapsed(Math.max(0, ((v.now || Date.now()) - (v.createdAt || (p.pipeline && p.pipeline.at) || Date.now())) / 1000));
   if (s.cur >= 4) return '全部做完，正在收尾' + el;
-  return `階段 ${s.cur + 1}/4・${CLOUD_STAGE_NAMES[s.cur]}${s.prep ? '（把雲端原檔交給 AI）' : ''} ${s.pct}%${el}`;
+  const cd = cooldownLine(v);
+  return `階段 ${s.cur + 1}/4・${CLOUD_STAGE_NAMES[s.cur]}${s.prep ? '（把雲端原檔交給 AI）' : ''} ${s.pct}%${el}${cd ? '・' + cd : ''}`;
 }
 function cloudCard(p) {
   const box = h('div.cloudbox');
@@ -1691,6 +1702,7 @@ function tabAudio(body, mode = 'audio') {
     if (!stagesBox.isConnected || !p.pipeline) return;
     try {
       const v = await pullServerPipeline(p);
+      if (v) v._rx = Date.now();
       lastView = v;
       if (v && v.status !== 'running') {
         if (v.status === 'done') toast(v.error ? `後端處理完成（${v.error}）` : '後端處理完成：逐字稿都做好了');
@@ -1713,7 +1725,7 @@ function tabAudio(body, mode = 'audio') {
     const done = v ? v.chunks.filter(c => c.stage === 'done').length : 0;
     const frac = v && n ? v.chunks.reduce((a, c) => a + (STAGE_W[c.stage] ?? 0), 0) / n : 0;
     const bar = h('div.prog', null, h('div.prog-fill', { style: { width: Math.round(frac * 100) + '%' } }),
-      h('div.prog-txt', null, v ? `後端處理中：${done}/${n} 段完成（${Math.round(frac * 100)}%）` : '後端處理中…正在查詢進度'));
+      h('div.prog-txt', null, v ? `後端處理中：${done}/${n} 段完成（${Math.round(frac * 100)}%）${cooldownLine(v) ? '・' + cooldownLine(v) : ''}` : '後端處理中…正在查詢進度'));
     return h('div.jobbox.srvbox', null,
       h('b', null, '☁ 已交給後端處理'),
       h('div.hint', null, '可以離開這頁、關掉螢幕或用手機做別的事，不會中斷。全部做完會用 LINE 通知你（用 LINE 登入、並加入官方帳號好友才收得到）；回來打開這頁就會自動取回結果。'),
@@ -1734,6 +1746,7 @@ function tabAudio(body, mode = 'audio') {
   function cloudPipeBox() {
     const v = lastView && lastView.chunks ? lastView : null;
     const line = h('div.prog-txt', null, cloudStatusLine(v, p));
+    if (cooldownLine(v)) { const tk = setInterval(() => { if (!line.isConnected) return clearInterval(tk); line.textContent = cloudStatusLine(v, p); }, 1000); }   // 冷卻倒數每秒更新
     const errs = v ? v.chunks.filter(c => c.error) : [];
     const span = c => { const ch = (v.segments || p.audio.chunks || []).find(x => x.i === c.i) || {}; return `${fmtTime(ch.start || 0)}–${fmtTime((ch.start || 0) + (ch.dur || 0))}`; };
     return h('div.jobbox.srvbox', null,
@@ -2960,6 +2973,9 @@ const HELP = `
 <p>管理者可以在後台把逐字辨識改用 Groq 的 Whisper（免費），去贅字、校正、分段等後面的步驟仍用 Gemini。Groq 不能分辨發言者，所以交通會議會自動改用 Gemini。Groq 免費額度用完時會停下來告訴你等多久，之後按「繼續轉成逐字稿」就從沒做完的段落接著做。</p>
 <h3>OpenAI 語音辨識（gpt-4o-transcribe）</h3>
 <p>管理者也可以在後台把逐字辨識改用 OpenAI 的 gpt-4o-transcribe（付費、依錄音長度計費），中文準確度高，輸出會轉成繁體並套用「藉著」用字。它同樣不能分辨發言者，交通會議會自動改用 Gemini；一段超過約 23 分鐘或 25MB 時，請把設定裏的「每段長度」調短。OpenAI 額度不足時會停下來說明，其他失敗會自動改用 Gemini 聽寫。</p>
+<h3>辨識順序、Grok 與 Gemini 限速</h3>
+<p>逐字辨識失敗時依序換：OpenAI、Grok（xAI，可分辨發言者，交通會議也能用）、Gemini。文字工作（校正、翻譯、標註…）依序用 Claude、OpenAI、DeepSeek、Gemini，某一家額度不足、太忙或出錯就自動換下一家。</p>
+<p>Gemini Tier 1 每分鐘只能送 10000 個輸入 token（音檔約每秒 32 個），所以交給 Gemini 的錄音會自動切成每段最長 3.5 分鐘，段與段錯開時間送出；碰到 Google 的冷卻，畫面會顯示「等待 Google 冷卻 42 秒後自動繼續（第 3/12 段）」倒數，時間到自動往下做，不用手動重按。管理者升級到 Tier 2 後，可在後台「Gemini 方案」改選 Tier 2，每段回到最長 10 分鐘、不事先限速。</p>
 <h3>書報原文搜尋</h3>
 <p>Gemini 的 Google 搜尋無法限定網站；管理者設定了 Claude 金鑰時，會改用 Claude 只在你指定的網站（lsmchinese.org、bibleread.online、bibletool.online、logos-rhema.com…）搜尋並讀取整頁，逐字抄出原文。</p>
 <p>另外，每一處書報引用都有「查各網站原文」：由後端直接到屬靈書報 logos-rhema.com（書報、恢復本聖經，會再開文章頁取回整段）、職事書報真理檢索 bibletool.online（中文），以及 ministrybooks.org、bibleread.online（英文）取回相關段落，簡體自動轉成繁體並套用職事用字（例如統一寫成「藉着」），依和講者所念的吻合度排序，標明來源、書名與篇章。lsmchinese.org 沒有站內搜尋，只能手動開網站翻書。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
@@ -2970,7 +2986,7 @@ const HELP = `
 <li>上方「公開信息與記錄」不必登入，可依類別與關鍵字閱讀已發佈的聚會信息逐字稿與會議記錄。</li>
 <li>錄音旁可貼 YouTube、PDF、文字檔或網頁網址。YouTube 會先取公開字幕（繁體優先），沒有字幕時才用 Gemini 整理。PDF 會先擷取文字，掃描頁再做 OCR。一份檔案若有多篇信息，會先列出確認清單再依篇數分配或新開聚會（已有綱要的場次會略過）。</li>
 <li>公開協作開啟後，名稱、備註、共同筆記、綱要、逐字稿（含合併與標註結果）、錄音與照片會同步到後端。場次開頭與「誰可以看見」都有「同步到雲端」按鈕，可把這台裝置尚未上傳的內容立即推上雲端，並拉下伺服器較新的稿；兩邊都有未同步修改時，會先保留本機，再讓你選「用本機覆蓋雲端」或「用雲端取代本機」。打開時若這台裝置還有尚未同步的檔案或稿件，會詢問要不要現在同步。沒有網路時，錄音、照片、綱要、合併編修、標註、共同筆記與分享方式仍可先在這台裝置完成；需上傳的內容會排入佇列，恢復連線後自動同步（同步狀態顯示「離線，有 N 項待同步」）。需要連到伺服器的處理（例如轉成逐字稿、AI 整理）會先記下，並提示「將在恢復連線後進行」。已登入且已核准的使用者打開時，會載入伺服器上較新的綱要與逐字稿，並自動把伺服器上的錄音與照片載入這台裝置；你在這台裝置尚未同步的修改不會被覆蓋。免登入訪客看不到錄音。要公開閱讀需再按「發佈為網頁」。</li>
-<li>送到 AI 的音訊與文字只交給 Google Gemini 處理（選用 Groq 或 OpenAI 時，逐字辨識的音訊送到 Groq 或 OpenAI；選用 Claude 時，書報搜尋送到 Anthropic）。</li>
+<li>送到 AI 的音訊與文字只交給 Google Gemini 處理（選用 Groq、OpenAI 或 Grok 時，逐字辨識的音訊送到 Groq、OpenAI 或 xAI；設定了 Claude、OpenAI、DeepSeek 金鑰時，文字工作也可能送到它們；選用 Claude 時，書報搜尋送到 Anthropic）。</li>
 <li>換手機或清除瀏覽器資料會讓專案消失，重要的稿件請匯出 Word 保存。</li>
 <li>職事書報的內容版權屬於水流職事站與台灣福音書房，產生的稿件請作為個人或召會內部使用。</li>
 </ul>

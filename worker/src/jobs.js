@@ -2,7 +2,9 @@
 // 後端用 Durable Object 的 alarm 在背景呼叫 Gemini（最長 15 分鐘），結果存在 D1。
 // 前台斷線、關掉頁面都不影響；回來用工作 id 查狀態、拿結果。失敗會自動重試，也可手動「重新辨識」。
 import { json, err } from './http.js';
-import { maxTriesFor, retryDelayMs } from './retry.js';
+import { newState, reserve, cooldown } from './pacer.js';
+import { giveUp, rateKind, retryDelayMs, hintMs, limitFromMsg } from './retry.js';
+import { tierOf, TIERS, estimateTokens, bodyChars } from '../../js/gemini-tier.js';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const MAX_BODY = 900 * 1024;          // 工作內容上限（檔案要先上傳，這裏只放檔案網址與提示）
@@ -21,6 +23,8 @@ export async function ensure(env) {
     result TEXT, finish TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER)`).run();
   try { await env.DB.prepare('ALTER TABLE jobs ADD COLUMN ext TEXT').run(); } catch { /* 已經有這欄 */ }
+  // 冷卻與節奏：est＝預估輸入 token；wait_until＝最早何時再送；paced＝1 表示已領到送出時間（醒來直接送）
+  for (const col of ['est INTEGER', 'wait_until INTEGER', 'paced INTEGER']) { try { await env.DB.prepare('ALTER TABLE jobs ADD COLUMN ' + col).run(); } catch { /* 已經有這欄 */ } }
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_jobs_user ON jobs(user_id, created_at)').run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, updated_at)').run();
   ensured.add(env.DB);
@@ -41,6 +45,7 @@ function view(j, withResult) {
   return {
     id: j.id, kind: j.kind, label: j.label, model: j.model, status, attempts: j.attempts, error: j.error || '',
     createdAt: j.created_at, startedAt: j.started_at, finishedAt: j.finished_at, updatedAt: j.updated_at, now: t,
+    ...(status === 'queued' && j.wait_until && j.wait_until > t ? { waitUntil: j.wait_until, waitKind: j.error && rateKind(j.error) ? 'cooldown' : 'pace' } : {}),
     ...(withResult && j.status === 'done' ? { result: j.result || '', finish: j.finish || '' } : {}),
   };
 }
@@ -57,8 +62,9 @@ export async function handleJobs(env, req, user, path) {
     const kind = String(b.kind || 'ocr').slice(0, 20);
     if (!b.body || (kind === 'transcribe' ? !Array.isArray(b.body.input) : !Array.isArray(b.body.contents))) return err('缺少內容');
     const id = 'j' + rid(12), t = now();
-    await env.DB.prepare('INSERT INTO jobs (id, user_id, kind, label, model, body, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, user.id, kind, String(b.label || '').slice(0, 200), model, JSON.stringify(b.body), 'queued', t, t).run();
+    const est = Math.max(0, Math.min(2e6, Math.round(Number(b.est)) || 0));
+    await env.DB.prepare('INSERT INTO jobs (id, user_id, kind, label, model, body, status, created_at, updated_at, est) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, user.id, kind, String(b.label || '').slice(0, 200), model, JSON.stringify(b.body), 'queued', t, t, est || null).run();
     await kick(env, id);
     return json({ id, status: 'queued' });
   }
@@ -68,7 +74,7 @@ export async function handleJobs(env, req, user, path) {
   if (!j || (j.user_id !== user.id && user.role !== 'admin')) return err('找不到這個工作（可能已超過 7 天被清除）', 404);
   if (m[2] && req.method === 'POST') {
     // 重新辨識：不論目前狀態都從頭再跑一次（已上傳的檔案沿用）
-    await env.DB.prepare("UPDATE jobs SET status = 'queued', result = NULL, error = NULL, ext = NULL, attempts = 0, started_at = NULL, finished_at = NULL, updated_at = ? WHERE id = ?").bind(now(), j.id).run();
+    await env.DB.prepare("UPDATE jobs SET status = 'queued', result = NULL, error = NULL, ext = NULL, attempts = 0, started_at = NULL, finished_at = NULL, wait_until = NULL, paced = 0, updated_at = ? WHERE id = ?").bind(now(), j.id).run();
     await kick(env, j.id);
     return json(view(await env.DB.prepare('SELECT * FROM jobs WHERE id = ?').bind(j.id).first(), false));
   }
@@ -79,11 +85,11 @@ export async function handleJobs(env, req, user, path) {
 }
 
 /** 交辦一個工作（後端自動處理流程也用這個） */
-export async function createJob(env, userId, { kind, model, body, label = '' }) {
+export async function createJob(env, userId, { kind, model, body, label = '', est = 0 }) {
   await ensure(env);
   const id = 'j' + rid(12), t = now();
-  await env.DB.prepare('INSERT INTO jobs (id, user_id, kind, label, model, body, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(id, userId, kind, String(label).slice(0, 200), model, typeof body === 'string' ? body : JSON.stringify(body), 'queued', t, t).run();
+  await env.DB.prepare('INSERT INTO jobs (id, user_id, kind, label, model, body, status, created_at, updated_at, est) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, userId, kind, String(label).slice(0, 200), model, typeof body === 'string' ? body : JSON.stringify(body), 'queued', t, t, Math.round(Number(est)) || null).run();
   await kick(env, id);
   return id;
 }
@@ -94,8 +100,70 @@ export async function readJob(env, id) {
   return j ? view(j, true) : null;
 }
 export async function requeueJob(env, id) {
-  await env.DB.prepare("UPDATE jobs SET status = 'queued', result = NULL, error = NULL, ext = NULL, attempts = 0, started_at = NULL, finished_at = NULL, updated_at = ? WHERE id = ?").bind(now(), id).run();
+  await env.DB.prepare("UPDATE jobs SET status = 'queued', result = NULL, error = NULL, ext = NULL, attempts = 0, started_at = NULL, finished_at = NULL, wait_until = NULL, paced = 0, updated_at = ? WHERE id = ?").bind(now(), id).run();
   await kick(env, id);
+}
+
+/* ---------- 送出節奏（共用的 token 預算帳本在一個固定的 Durable Object 裏）與冷卻 ---------- */
+const pacerStub = env => env.JOBS.get(env.JOBS.idFromName('pacer@wnam'), { locationHint: 'wnam' });
+async function pacerCall(env, path, payload) {
+  const r = await pacerStub(env).fetch('https://job' + path, { method: 'POST', body: JSON.stringify(payload) });
+  return r.json();
+}
+/** 這個工作預估會用掉多少輸入 token（前台或流程有給就用，沒有就依內容估） */
+export function jobEstimate(j) {
+  if (Number(j.est) > 0) return Number(j.est);
+  let body = {}; try { body = JSON.parse(j.body); } catch {}
+  const hasAudio = /file_data|fileData|"audio"|"type":"audio"/.test(String(j.body || '').slice(0, 20000));
+  return estimateTokens({ audioSec: hasAudio ? TIERS['1'].maxSegSec : 0, chars: bodyChars(body) });
+}
+/** 送出前的關卡：回傳要等幾毫秒（0 = 現在可以送）。圖片辨識（ocr）不限速 */
+async function gate(env, j, deps) {
+  if (j.kind === 'ocr') return 0;
+  const t = now();
+  if (j.wait_until && j.wait_until > t + 1500) return j.wait_until - t;    // 還在冷卻或排隊：再等
+  if (j.paced) {                                                             // 已領到送出時間，時間到了：直接送
+    await env.DB.prepare('UPDATE jobs SET paced = 0, wait_until = NULL WHERE id = ?').bind(j.id).run();
+    return 0;
+  }
+  let w = 0;
+  try {
+    const c = await deps.getConfig(env);
+    const tier = TIERS[tierOf(c.geminiTier)];
+    w = (await pacerCall(env, '/reserve', { model: j.model, tokens: jobEstimate(j), defaultBudget: j.kind === 'ocr' ? 0 : tier.budget })).waitMs || 0;
+  } catch { return 0; }                                                      // 帳本不可用就不限速，照舊送出
+  if (w <= 1500) return 0;
+  const keepErr = j.error && rateKind(j.error) ? j.error : null;   // 還在等 Google 冷卻就保留原因，畫面才會寫「等待 Google 冷卻」
+  await env.DB.prepare("UPDATE jobs SET status = 'queued', error = ?, wait_until = ?, paced = 1, updated_at = ? WHERE id = ?").bind(keepErr, t + w, t, j.id).run();
+  return w;
+}
+/** 失敗收尾（共用）：每分鐘 429 → 登記冷卻、依 Google 給的秒數等、不放棄；每日額度 → 停下來說清楚 */
+async function failJob(env, j, { msg, retry, attempts, keepExt = false, setAttempts = null }) {
+  let m = String(msg || '');
+  const kind = rateKind(m);
+  if (kind === 'day') m = `Gemini 額度已用完（每日上限或帳單問題，重試也沒用）：${m.slice(0, 200)}`;
+  const final = !retry || giveUp(msg, attempts, now() - j.created_at);
+  const delay = final ? 0 : retryDelayMs(m, attempts);
+  const t = now();
+  const att = kind === 'minute' && !final ? Math.max(0, attempts - 1) : (setAttempts != null ? setAttempts : attempts);   // 每分鐘冷卻不算「失敗次數」
+  await env.DB.prepare('UPDATE jobs SET status = ?, error = ?, attempts = ?, wait_until = ?, paced = 0, updated_at = ?, finished_at = ?' + (keepExt ? '' : ', ext = NULL') + ' WHERE id = ?')
+    .bind(final ? 'error' : 'queued', m, att, final ? null : t + delay, t, final ? t : null, j.id).run();
+  if (!final && (kind === 'minute' || kind === 'other')) {
+    try { await pacerCall(env, '/cooldown', { model: j.model, until: t + delay, limit: limitFromMsg(m) }); } catch { /* 帳本不可用：仍會照時間等 */ }
+  }
+  return final ? {} : { retryIn: delay };
+}
+/** Gemini 錯誤訊息：訊息文字，加上 RetryInfo 的 retryDelay（訊息裏沒寫 retry in 時補上） */
+function geminiErrMsg(d, text) {
+  let msg = (d && d.error && d.error.message) || String(text || '').slice(0, 300);
+  try {
+    if (!hintMs(msg)) {
+      const info = ((d && d.error && d.error.details) || []).find(x => x && x.retryDelay);
+      const sec = info && parseFloat(info.retryDelay);
+      if (sec > 0) msg += ` (Please retry in ${Math.ceil(sec)}s)`;
+    }
+  } catch { /* 沒有就算了 */ }
+  return msg;
 }
 
 /** 真正執行（在 Durable Object 的 alarm 裏）。回傳 {retryIn} 表示要稍後重試 */
@@ -107,16 +175,13 @@ export async function runJob(env, id, deps) {
   if (j.kind === 'transcribe') return runTranscribe(env, j, deps);
   if (j.status === 'running' && j.started_at && now() - j.started_at < STALL_MS) return {}; // 另一次執行還在跑
   const attempts = j.attempts + 1;
-  const fail = async (msg, retry) => {
-    const final = !retry || attempts >= maxTriesFor(msg);
-    await env.DB.prepare('UPDATE jobs SET status = ?, error = ?, updated_at = ?, finished_at = ? WHERE id = ?')
-      .bind(final ? 'error' : 'queued', msg, now(), final ? now() : null, id).run();
-    return final ? {} : { retryIn: retryDelayMs(msg, attempts) };
-  };
+  const fail = (msg, retry, o = {}) => failJob(env, j, { msg, retry, attempts, keepExt: true, ...o });
+  if (j.status === 'queued' && j.wait_until && j.wait_until > now() + 1500) return { retryIn: j.wait_until - now() }; // 冷卻中：時間到才送（排程重複叫醒時不提早送）
   const c = await getConfig(env);
   if (c.cap > 0 && await monthCost(env) >= c.cap) return fail('本月的總額度已用完，請聯絡管理者。', false);
   const key = await getKey(env, 'gemini');
   if (!key) return fail('管理者還沒有設定 Gemini 金鑰。', false);
+  { const w = await gate(env, j, deps); if (w > 0) return { retryIn: w }; }
   await env.DB.prepare("UPDATE jobs SET status = 'running', attempts = ?, started_at = ?, updated_at = ?, error = NULL WHERE id = ?").bind(attempts, now(), now(), id).run();
   // 用串流（SSE）：Gemini 邊想邊回，馬上有回應標頭，不會被 Cloudflare 的 100 秒等待上限切斷（524）
   let r;
@@ -127,7 +192,7 @@ export async function runJob(env, id, deps) {
   if (!r.ok) {
     const text = await r.text().catch(() => '');
     let d = {}; try { d = JSON.parse(text); if (Array.isArray(d)) d = d[0] || {}; } catch {}
-    const msg = (d.error && d.error.message) || text.slice(0, 300);
+    const msg = geminiErrMsg(d, text);
     const expired = /file.*(not exist|not found|expired|permission)/i.test(msg);
     const region = /location is not supported/i.test(msg);
     return fail(expired ? '上傳的檔案已過期（超過 48 小時），請重新上傳。' : region ? '伺服器所在地區被 Gemini 拒絕，請按「重新辨識」' : `Gemini ${r.status}：${msg.slice(0, 300)}`, region || (!expired && (r.status === 429 || r.status >= 500)));
@@ -160,7 +225,9 @@ export async function runJob(env, id, deps) {
       inTok: u.promptTokenCount || 0, outTok: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) });
   } catch {}
   if (!out) return fail('模型沒有回應' + (finish ? '（' + finish + '）' : ''), true);
-  if (!finish && attempts < MAX_TRIES) return fail('Gemini 串流提早結束（沒有收到結束訊號，內容可能不完整）', true); // 連線被切斷：重做，不把截斷的結果當完成
+  // 連線被切斷：重做（最多 2 次），不把截斷的結果當完成；次數記在 ext，不受 429 冷卻重試的影響
+  const trunc = Number((/^trunc:(\d+)$/.exec(j.ext || '') || [])[1]) || 0;
+  if (!finish && trunc < 2) { await env.DB.prepare('UPDATE jobs SET ext = ? WHERE id = ?').bind('trunc:' + (trunc + 1), id).run(); return fail('Gemini 串流提早結束（沒有收到結束訊號，內容可能不完整）', true, { setAttempts: 0 }); }
   if (finish && finish !== 'STOP' && finish !== 'MAX_TOKENS') return fail('模型停止：' + finish, false);
   const cand = { finishReason: finish };
   await env.DB.prepare("UPDATE jobs SET status = 'done', result = ?, finish = ?, error = NULL, finished_at = ?, updated_at = ? WHERE id = ?")
@@ -189,27 +256,25 @@ function interactionText(d, diarize) {
   }
   return { text, segments };
 }
-async function runTranscribe(env, j, { getKey, record, getConfig, monthCost }) {
+async function runTranscribe(env, j, deps) {
+  const { getKey, record, getConfig, monthCost } = deps;
   const id = j.id;
   const key = await getKey(env, 'gemini');
-  const fail = async (msg, retry) => {
-    const attempts = j.attempts + (j.ext ? 0 : 1);
-    const final = !retry || attempts >= maxTriesFor(msg);
-    await env.DB.prepare('UPDATE jobs SET status = ?, error = ?, ext = NULL, attempts = ?, updated_at = ?, finished_at = ? WHERE id = ?')
-      .bind(final ? 'error' : 'queued', msg, attempts, now(), final ? now() : null, id).run();
-    return final ? {} : { retryIn: retryDelayMs(msg, attempts) };
-  };
+  const attempts = j.attempts + (j.ext ? 0 : 1);
+  const fail = (msg, retry) => failJob(env, j, { msg, retry, attempts });
   if (!key) return fail('管理者還沒有設定 Gemini 金鑰。', false);
+  if (!j.ext && j.status === 'queued' && j.wait_until && j.wait_until > now() + 1500) return { retryIn: j.wait_until - now() };
   const H = { 'content-type': 'application/json', 'x-goog-api-key': key };
   let d;
   try {
     if (!j.ext) {
       const c = await getConfig(env);
       if (c.cap > 0 && await monthCost(env) >= c.cap) return fail('本月的總額度已用完，請聯絡管理者。', false);
+      { const w = await gate(env, j, deps); if (w > 0) return { retryIn: w }; }
       const r = await fetch(`${GEMINI}/v1beta/interactions`, { method: 'POST', headers: H, body: j.body });
       d = await r.json().catch(() => ({}));
       if (!r.ok) {
-        const msg = (d.error && d.error.message) || ('HTTP ' + r.status);
+        const msg = geminiErrMsg(d, '') || ('HTTP ' + r.status);
         const expired = /file.*(not exist|not found|expired|permission)/i.test(msg);
         return fail(expired ? '上傳的錄音已過期（超過 48 小時），請重新處理錄音。' : `Gemini ${r.status}：${msg.slice(0, 300)}`, !expired && (r.status === 429 || r.status >= 500));
       }
@@ -219,7 +284,7 @@ async function runTranscribe(env, j, { getKey, record, getConfig, monthCost }) {
     } else {
       const r = await fetch(`${GEMINI}/v1beta/${j.ext.startsWith('interactions/') ? j.ext : 'interactions/' + j.ext}`, { headers: H });
       d = await r.json().catch(() => ({}));
-      if (!r.ok) return fail(`查詢轉錄狀態失敗：${(d.error && d.error.message) || r.status}`, r.status === 429 || r.status >= 500 || r.status === 404);
+      if (!r.ok) return fail(`查詢轉錄狀態失敗：${geminiErrMsg(d, '') || r.status}`, r.status === 429 || r.status >= 500 || r.status === 404);
       await env.DB.prepare('UPDATE jobs SET updated_at = ? WHERE id = ?').bind(now(), id).run();
     }
   } catch (e) { return fail('連不上 Gemini：' + (e && e.message || e), true); }
@@ -257,6 +322,17 @@ export function makeJobRunner(deps) {
   return class JobRunner {
     constructor(state, env) { this.state = state; this.env = env; }
     async fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === '/reserve' || path === '/cooldown') {
+        // 送出節奏帳本（所有 Gemini 背景工作共用；Durable Object 一次只處理一個請求，所以不會搶號）
+        const b = await req.json();
+        const st = (await this.state.storage.get('pacer')) || newState();
+        let out;
+        if (path === '/reserve') out = { waitMs: reserve(st, { model: String(b.model || ''), tokens: b.tokens, now: Date.now(), defaultBudget: Number(b.defaultBudget) || 0 }) };
+        else { cooldown(st, { model: String(b.model || ''), until: Number(b.until) || 0, limit: Number(b.limit) || 0 }); out = { ok: true }; }
+        await this.state.storage.put('pacer', st);
+        return new Response(JSON.stringify(out), { headers: { 'content-type': 'application/json' } });
+      }
       const { id, delay = 0 } = await req.json();
       await this.state.storage.put('id', id);
       await this.state.storage.setAlarm(Date.now() + delay);

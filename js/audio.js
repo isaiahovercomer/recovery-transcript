@@ -3,7 +3,8 @@ import { settings, projects, blobs } from './store.js';
 import { fetchBlobWithProgress } from './ui.js';
 import { uploadFile, fileAlive, generate, generateJSON, transcribe, transcribeBody, buildBody, isSkipped, markSkipped, notifyQuotaSwitch, notifyNoBackup, currentTextProvider } from './gemini.js';
 import { isQuotaError } from './ai-chain.js';
-import { submitJob, getJob, retryJob, deleteJob, jobText, pipelineApi } from './jobs.js';
+import { segSecFor, estimateTokens, bodyChars } from './gemini-tier.js';
+import { submitJob, getJob, retryJob, deleteJob, jobText, jobWaitSec, waitText, pipelineApi } from './jobs.js';
 import { P } from './prompts.js';
 import { CORPUS_TERMS } from './vocab.js';
 import { analyzeAudio, detectSilences, chooseCuts, chunkBounds, dedupeHead, DEFAULT_CHUNK_MIN } from './dsp.js';
@@ -120,6 +121,25 @@ export async function ffmpeg(onLog) {
 }
 
 /**
+ * 每段幾秒：使用者設的「每段長度」，但交給 Gemini 聽的段落（原檔整檔模式、Gemini 引擎、需要分辨發言者的交通會議）
+ * 依後台的 Gemini 方案縮短（Tier 1 每分鐘只有 10000 輸入 token：每段最長 3.5 分鐘）。OpenAI／Grok 直接送的段落不受影響。
+ */
+function chunkSecFor(p, s, forGemini) {
+  const want = Math.max(5, Number(s.chunkMin) || DEFAULT_CHUNK_MIN) * 60;
+  const direct = isDirectEngine(s.engine) && !(p && p.type === 'meeting' && s.engine !== 'xai');
+  return (forGemini || !direct) ? segSecFor(s.geminiTier, want) : want;
+}
+/** 還沒開始辨識的原檔專案：段落比目前方案的上限長，就依上限重切（已有逐字稿或已交辦的不動） */
+export function retileForTier(p) {
+  const a = p.audio; if (!a || a.mode !== 'whole' || !(a.duration > 0)) return false;
+  const sec = chunkSecFor(p, settings.get(), true);
+  if (!a.chunks.some(c => c.dur > sec + 1)) return false;
+  if ((p.stages.raw || []).some(hasStageText) || Object.keys(p.jobs || {}).length || p.pipeline) return false;
+  a.chunks = wholeChunks(a.duration, sec);
+  return true;
+}
+
+/**
  * 準備音檔：壓縮＋切段，存進 IndexedDB（重新整理也能接續）
  * compress=false 時不切檔，改用「整檔＋時間區段」交給 Gemini 聽寫
  */
@@ -133,7 +153,7 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
   const check = () => { if (signal && signal.aborted) { const e = new Error('已取消處理'); e.name = 'AbortError'; throw e; } };
   check();
   let duration = finiteDuration(await audioDuration(file)) || finiteDuration(file._duration);
-  const chunkSec = Math.max(5, Number(s.chunkMin) || DEFAULT_CHUNK_MIN) * 60;
+  const chunkSec = chunkSecFor(p, s, !compress);
   p.stages = {}; p.corrections = []; p.quotes = []; p.translation = null; p.analysis = null;
   for (const k of p.blobKeys || []) await blobs.remove(k);
   p.blobKeys = [];
@@ -216,9 +236,7 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
   } else {
     // 不壓縮：整檔上傳一次，之後依時間區段聽寫（僅適用 Gemini 聽寫引擎）
     if (!duration) throw new Error('讀不到錄音的實際長度，請再按一次「處理這段錄音」。');
-    const n = Math.max(1, Math.ceil((duration || chunkSec) / chunkSec));
-    p.audio = { name: file.name, size: file.size, duration, mode: 'whole', whole: null,
-      chunks: Array.from({ length: n }, (_, i) => ({ i, start: i * chunkSec, dur: Math.min(chunkSec, (duration || n * chunkSec) - i * chunkSec) })) };
+    p.audio = { name: file.name, size: file.size, duration, mode: 'whole', whole: null, chunks: wholeChunks(duration, chunkSec) };
     p._wholeFile = file; // 這次開啟期間也可直接取用
     p.audio.uploadOriginal = keepUploadOriginal;
     applySourceMarks(p.audio, keepSource);
@@ -238,7 +256,7 @@ export function adoptSharedOriginal(p) {
   const sh = sharedOriginalOf(p);
   if (!sh) return false;
   const a = p.audio;
-  const chunkSec = Math.max(5, Number(settings.get().chunkMin) || DEFAULT_CHUNK_MIN) * 60;
+  const chunkSec = chunkSecFor(p, settings.get(), true);
   const cloud = newCloud({ size: a.size || sh.size, name: a.name, type: '' }, { name: a.name });
   Object.assign(cloud, { state: 'done', meetingId: p.serverId, uploadId: sh.fileId, fileId: sh.fileId, sent: a.size || sh.size, serverSize: sh.size || a.size || 0, sha256: sh.sha256 || '' });
   a.mode = 'whole'; a.whole = null; a.cloud = cloud; a.chunks = wholeChunks(a.duration, chunkSec);
@@ -283,7 +301,7 @@ export async function attachOriginalAudio(p, file, { duration, linked = null } =
   const s = settings.get();
   const dur = finiteDuration(duration) || finiteDuration(file._duration) || 0;
   if (!dur) throw new Error('讀不到錄音的實際長度，請再按一次「處理這段錄音」。');
-  const chunkSec = Math.max(5, Number(s.chunkMin) || DEFAULT_CHUNK_MIN) * 60;
+  const chunkSec = chunkSecFor(p, s, true);
   const keepSource = sourceMarksOf(file).serverFileId ? sourceMarksOf(file) : sourceMarksOf(p.audio);
   p.stages = {}; p.corrections = []; p.quotes = []; p.translation = null; p.analysis = null;
   for (const k of p.blobKeys || []) await blobs.remove(k);
@@ -380,13 +398,15 @@ export function rawEngine(p) {
   if (s.engine === 'llm' || (p.audio && p.audio.mode === 'whole')) return 'llm';
   if (s.engine === 'groq' && p.type !== 'meeting') return 'groq';
   if (s.engine === 'openai' && p.type !== 'meeting') return 'openai';
+  if (s.engine === 'xai') return 'xai';                                   // Grok 能分辨發言者，交通會議也能用
+  if (s.engine === 'openai' && s.xaiKey) return 'xai';                    // OpenAI 不能分辨發言者：有 Grok 金鑰就交給 Grok（順序 OpenAI → Grok → Gemini）
   return 'transcribe';
 }
-/** 手機直接送的辨識引擎（Groq、OpenAI）：不交給後端整個做完 */
-const isDirectEngine = e => e === 'groq' || e === 'openai';
-const DIRECT_ZH = { groq: 'Groq', openai: 'OpenAI' };
+/** 手機直接送的辨識引擎（Groq、OpenAI、Grok）：不交給後端整個做完 */
+const isDirectEngine = e => e === 'groq' || e === 'openai' || e === 'xai';
+const DIRECT_ZH = { groq: 'Groq', openai: 'OpenAI', xai: 'Grok' };
 /** 這些引擎不能分辨發言者：交通會議這一段改用 Gemini 專用辨識的提示 */
-const meetingFlag = (p, s) => p.type === 'meeting' && isDirectEngine(s.engine) ? `${DIRECT_ZH[s.engine]} 不能分辨發言者，交通會議這一段改用 Gemini 專用辨識` : '';
+const meetingFlag = (p, s) => p.type === 'meeting' && isDirectEngine(s.engine) && rawEngine(p) !== 'xai' ? `${DIRECT_ZH[s.engine]} 不能分辨發言者，交通會議這一段改用 Gemini 專用辨識` : '';
 export function backupRawEngine(p) {
   const cur = rawEngine({ ...p, _rawEngine: null });
   return (cur === 'transcribe' || isDirectEngine(cur)) ? 'llm' : 'transcribe';
@@ -395,19 +415,20 @@ function llmJob(p, i, file) {
   const s = settings.get(); const c = p.audio.chunks[i];
   const from = p.audio.mode === 'whole' ? fmtTime(c.start) : '00:00';
   const to = p.audio.mode === 'whole' ? fmtTime(c.start + c.dur) : fmtTime(c.dur);
-  return { kind: 'generate', model: s.models.analyze,
-    body: buildBody([{ file }, { text: P.llmTranscribe(from, to, p.type, asrGlossary(p, 300).join('、')) }], { temperature: 0.1, thinking: 'low', maxTokens: 8192 }) };
+  const body = buildBody([{ file }, { text: P.llmTranscribe(from, to, p.type, asrGlossary(p, 300).join('、')) }], { temperature: 0.1, thinking: 'low', maxTokens: 8192 });
+  return { kind: 'generate', model: s.models.analyze, body, est: estimateTokens({ audioSec: c.dur, chars: bodyChars(body) }) };   // est：預估輸入 token，後端依它錯開送出
 }
-function txJob(p, file) {
+function txJob(p, file, dur) {
   const s = settings.get(); const meeting = p.type === 'meeting';
-  return { kind: 'transcribe', model: s.models.transcribe, body: transcribeBody(file, { diarize: meeting, smart: false, vocab: meeting ? [] : asrGlossary(p, 500).map(t2s) }) };
+  const body = transcribeBody(file, { diarize: meeting, smart: false, vocab: meeting ? [] : asrGlossary(p, 500).map(t2s) });
+  return { kind: 'transcribe', model: s.models.transcribe, body, est: estimateTokens({ audioSec: dur || 0, chars: bodyChars(body) }) };
 }
 /** 交給後端（已交過就沿用）；p.jobs[key] 記住工作，關掉頁面回來可接續 */
 async function jobFor(p, key, make) {
   p.jobs = p.jobs || {};
   if (!p.jobs[key]) {
-    const { kind, model, body } = await make();
-    const { id } = await submitJob({ kind, model, body, label: `${p.name}：${key}` });
+    const { kind, model, body, est } = await make();
+    const { id } = await submitJob({ kind, model, body, est, label: `${p.name}：${key}` });
     p.jobs[key] = { id, kind, at: Date.now() };
     await projects.save(p);
   }
@@ -432,6 +453,17 @@ async function waitJob(p, key, onProgress) {
       if (kicked) { delete p.jobs[key]; await projects.save(p); deleteJob(rec.id); throw Object.assign(new Error('後端辨識卡住了'), { jobFailed: true }); }
       kicked = true; await retryJob(rec.id).catch(() => {});
     }
+    // 在等 Google 冷卻（或排隊領號）：不用一直問後端，在這裏每秒倒數，最多數 15 秒就再問一次狀態；時間到後端會自動送出，不用手動重按
+    const ws = jobWaitSec(j);
+    if (ws > 0) {
+      const idx = Number((key.match(/\d+/) || [])[0]); const n = p.audio ? p.audio.chunks.length : 0;
+      const t0 = Date.now(), span = Math.min(ws, 15);
+      while ((Date.now() - t0) / 1000 < span) {
+        onProgress && onProgress(0.5, waitText(j, Math.max(0, ws - (Date.now() - t0) / 1000), Number.isFinite(idx) ? idx : -1, n));
+        await sleep(1000);
+      }
+      continue;
+    }
     onProgress && onProgress(0.5, jobText(j));
     await sleep(4000);
   }
@@ -447,6 +479,7 @@ async function runJob(p, key, make, onProgress) {
 
 /** 先把還沒辨識的段落全部上傳、交給後端（各段在後端同時辨識）；回傳交辦了幾段 */
 export async function submitAllRaw(p, { all = false, only, onProgress, signal, onWait, onResume, ctl } = {}) {
+  if (retileForTier(p)) await projects.save(p);   // Tier 1：段落比上限長就先重切短
   const n = p.audio.chunks.length; let sent = 0;
   const eng = rawEngine(p);
   if (isDirectEngine(eng)) return 0;
@@ -471,7 +504,7 @@ export async function submitAllRaw(p, { all = false, only, onProgress, signal, o
       await jobFor(p, key, async () => {
         const file = await ensureUploaded(p, i, (v, t) => rep(v, t || ''), hooks.signal);
         rep(0.95, whole ? '錄音已上傳，正在交給後端辨識…' : '錄音已上傳，正在交給後端辨識…');
-        return eng === 'llm' ? llmJob(p, i, file) : txJob(p, file);
+        return eng === 'llm' ? llmJob(p, i, file) : txJob(p, file, p.audio.chunks[i].dur);
       });
       sent++;
     },
@@ -488,31 +521,45 @@ export async function stageRaw(p, i, { onProgress } = {}) {
   let text;
   let eng = rawEngine(p);
   p.flags = p.flags || {}; p.flags['raw' + i] = '';
-  // Groq（Whisper）、OpenAI（gpt-4o-transcribe）：直接送本機切好的段落，很快，不必交給後端
+  // Groq、OpenAI、Grok：直接送本機切好的段落，很快，不必交給後端。失敗（額度、太忙、錯誤）依序換下一家：OpenAI → Grok → Gemini
   if (isDirectEngine(eng)) {
-    const who = DIRECT_ZH[eng];
-    try {
-      const blob = await blobs.get(p.audio.chunks[i].blobKey);
-      if (!blob) throw new Error(`第 ${i + 1} 段音訊不見了，請重新處理音檔。`);
-      const name = `${p.audio.name}-${i + 1}.ogg`;
-      if (eng === 'openai') {
-        const { openaiTranscribe } = await import('./openai.js');
-        text = await openaiTranscribe(blob, { name, prompt: groqPrompt(p), durSec: p.audio.chunks[i].dur });
-      } else {
-        const { groqTranscribe } = await import('./groq.js');
-        text = await groqTranscribe(blob, { name, prompt: groqPrompt(p) });
+    const meeting = p.type === 'meeting';
+    const chain = [eng, ...['openai', 'xai'].filter(x => x !== eng && s[x + 'Key'] && !(meeting && x === 'openai'))];
+    const blob = await blobs.get(p.audio.chunks[i].blobKey);
+    if (!blob) throw new Error(`第 ${i + 1} 段音訊不見了，請重新處理音檔。`);
+    const name = `${p.audio.name}-${i + 1}.ogg`;
+    const tried = [];
+    for (const prov of chain) {
+      try {
+        if (prov === 'openai') {
+          const { openaiTranscribe } = await import('./openai.js');
+          text = await openaiTranscribe(blob, { name, prompt: groqPrompt(p), durSec: p.audio.chunks[i].dur });
+        } else if (prov === 'xai') {
+          const { xaiTranscribe } = await import('./xai.js');
+          text = await xaiTranscribe(blob, { name, terms: asrGlossary(p, 100), diarize: meeting });
+        } else {
+          const { groqTranscribe } = await import('./groq.js');
+          text = await groqTranscribe(blob, { name, prompt: groqPrompt(p) });
+        }
+        if (!text) throw new Error(`${DIRECT_ZH[prov]} 沒有回傳文字`);
+        if (tried.length) p.flags['raw' + i] = `這一段改用 ${DIRECT_ZH[prov]} 辨識（${tried.join('；')}）`;
+        break;
+      } catch (e) {
+        text = null;
+        tried.push(`${DIRECT_ZH[prov]} 失敗：${String(e.message || e).slice(0, 60)}`);
+        if (e.name === 'AbortError') throw e;
       }
-      if (!text) throw new Error(`${who} 沒有回傳文字`);
-    } catch (e) {
-      if (e.quota || e.status === 401 || e.status === 403 || !s.apiKey) throw e; // 額度、金鑰問題就停下來說清楚
+    }
+    if (text == null) {
+      if (!s.apiKey) throw new Error(tried.join('；'));   // 沒有 Gemini 可接手：把原因說清楚
       eng = 'llm';
-      p.flags['raw' + i] = `這一段改用 ${s.models.analyze} 聽寫（${who} 辨識失敗：${e.message.slice(0, 80)}）`;
+      p.flags['raw' + i] = `這一段改用 ${s.models.analyze} 聽寫（${tried.join('；')}）`;
     }
   } else { const mf = meetingFlag(p, s); if (mf) p.flags['raw' + i] = mf; }
   if (text == null && eng === 'transcribe') {
     const meeting = p.type === 'meeting';
     try {
-      const r = JSON.parse(await runJob(p, 'raw' + i, async () => txJob(p, await ensureUploaded(p, i, onProgress)), onProgress));
+      const r = JSON.parse(await runJob(p, 'raw' + i, async () => txJob(p, await ensureUploaded(p, i, onProgress), p.audio.chunks[i].dur), onProgress));
       if (meeting && r.segments && r.segments.length) text = r.segments.map(sg => `@${sg.speaker}：${sg.text}`).join('\n');
       else text = r.text;
       if (!text || !text.trim()) throw new Error('專用辨識沒有回傳文字');
@@ -601,7 +648,7 @@ export async function startOrigPipeline(p, { only = null } = {}) {
   }
   const enhance = !!a.enhance;
   const r = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, cfg: coreCfg(p),
-    orig: { ...src, duration: a.duration, enhance, llm: origTemplate(p, { enhance }), ...(chunks ? { chunks } : {}) } });
+    orig: { ...src, duration: a.duration, enhance, segSec: chunkSecFor(p, settings.get(), true), llm: origTemplate(p, { enhance }), ...(chunks ? { chunks } : {}) } });
   if (fresh && Array.isArray(r.chunks) && r.chunks.length) {
     // 時間區段以後端讀到的實際長度為準
     a.chunks = r.chunks.map(c => ({ i: c.i, start: c.start, dur: c.dur, overlap: c.overlap || 0 }));
@@ -646,7 +693,7 @@ export async function startServerPipeline(p, { onProgress, signal, onWait, onRes
       onProgress && onProgress((k < 0 ? cur - 1 : k) / todo.length, `第 ${i + 1}/${n} 段：準備上傳錄音…`);
       const file = await ensureUploaded(p, i, (v, t) => onProgress && onProgress(((k < 0 ? cur - 1 : k) + v) / todo.length, `第 ${i + 1}/${n} 段：${t || ''}`), hooks.signal);
       const llm = llmJob(p, i, file);
-      chunks.push({ ...base, llm, ...(eng === 'transcribe' ? { tx: txJob(p, file) } : {}),
+      chunks.push({ ...base, llm, ...(eng === 'transcribe' ? { tx: txJob(p, file, c.dur) } : {}),
         rawFlag: meetingFlag(p, s) });
       pushed.add(i);
     },
@@ -830,7 +877,7 @@ export async function translateUnit(p, unitSrc, dir, index, opts = {}) {
     const res = await generate([{ text: src }], {
       system: P.translate(dir, gl, (p && p.outline && p.outline.text) || ''),
       model: translateModelName(s.models) || s.models.analyze,
-      thinking: 'low', onProvider, signal,
+      thinking: 'low', onProvider, signal, seg: Number.isFinite(index) && total > 0 ? { i: index, n: total } : null,
       timeoutKind: 'translate',
       timeoutMs: textTimeoutMs(src.length, 'translate'),
       maxTimeoutMs: textMaxTimeoutMs(src.length, 'translate'),

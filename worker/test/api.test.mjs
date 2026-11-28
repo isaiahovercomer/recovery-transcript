@@ -612,3 +612,78 @@ test('管理後台：OpenAI 金鑰與辨識引擎設定；金鑰不會出現在�
   assert.ok(!me.includes('sk-SECRET'));
   assert.match(me, /"openai":true/);
 });
+
+test('Grok（xAI）語音辨識轉送：沒設金鑰回清楚錯誤；multipart 原樣轉送（file 在最後）；記錄秒數；金鑰無效不被當成登入失效', async () => {
+  const db = fresh(); const env = envOf(db);
+  user(db, { id: 'ux', name: 'X', status: 'approved', role: 'user', token: 'tok-x' });
+  const mk = () => req('/xai/stt', { method: 'POST', token: 'tok-x', raw: 'x', headers: { 'content-type': 'multipart/form-data; boundary=b' } });
+  assert.equal((await handle(req('/xai/models'), env)).status, 401);
+  let res = await handle(mk(), env);
+  assert.equal(res.status, 503);
+  assert.match((await res.json()).error.message, /還沒有設定 Grok/);
+  const { setSetting, encrypt } = await import('../src/secrets.js');
+  await setSetting(env, 'key:xai', await encrypt(env, 'xai-TEST'));
+  const real = globalThis.fetch;
+  try {
+    let seen;
+    globalThis.fetch = async (u, init) => { seen = { u: String(u), auth: init.headers.get('Authorization'), body: new TextDecoder().decode(init.body) }; return new Response(JSON.stringify({ text: '你好', duration: 12.5, words: [{ text: '你好', start: 0, end: 1, speaker: 0 }] }), { status: 200, headers: { 'content-type': 'application/json' } }); };
+    res = await handle(mk(), env);
+    assert.equal(res.status, 200);
+    assert.equal(seen.u, 'https://api.x.ai/v1/stt'); assert.equal(seen.auth, 'Bearer xai-TEST'); assert.equal(seen.body, 'x');
+    assert.equal((await res.json()).words[0].speaker, 0);
+    const row = db.prepare("SELECT provider, model, in_tokens FROM usage WHERE user_id = 'ux'").get();
+    assert.equal(row.provider, 'xai'); assert.equal(row.model, 'grok-voice-transcribe-2.0'); assert.equal(row.in_tokens, 13);
+    assert.equal((await handle(req('/xai/files', { method: 'POST', token: 'tok-x', raw: 'x' }), env)).status, 400);
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: 'bad key' }), { status: 401, headers: { 'content-type': 'application/json' } });
+    res = await handle(mk(), env);
+    assert.equal(res.status, 502);
+    assert.match((await res.json()).error.message, /金鑰無效/);
+  } finally { globalThis.fetch = real; }
+});
+
+test('管理後台：Grok、DeepSeek 金鑰與測試；辨識引擎 xai；Gemini 方案與 OpenAI 文字模型設定（不合法就改回預設）', async () => {
+  const db = fresh(); const env = envOf(db);
+  user(db, { id: 'ua', name: 'A', status: 'approved', role: 'admin', token: 'tok-a' });
+  user(db, { id: 'uu', name: 'U', status: 'approved', role: 'user', token: 'tok-u' });
+  let res = await handle(req('/admin/keys', { method: 'POST', token: 'tok-a', body: { xai: 'xai-SECRET5678', deepseek: 'sk-DEEP9999' } }), env);
+  const st = await res.json();
+  assert.equal(st.keys.xai, '••••5678'); assert.equal(st.keys.deepseek, '••••9999');
+  res = await handle(req('/admin/config', { method: 'POST', token: 'tok-a', body: { engine: 'xai', geminiTier: '2', openaiTextModel: 'gpt-6.2-astra' } }), env);
+  let c = (await res.json()).config;
+  assert.equal(c.engine, 'xai'); assert.equal(c.geminiTier, '2'); assert.equal(c.openaiTextModel, 'gpt-6.2-astra');
+  res = await handle(req('/admin/config', { method: 'POST', token: 'tok-a', body: { geminiTier: '9', openaiTextModel: 'bad model!' } }), env);
+  c = (await res.json()).config;
+  assert.equal(c.geminiTier, '1'); assert.equal(c.openaiTextModel, 'gpt-6.2-sol');
+  assert.equal(c.textOrder, 'claude,openai,deepseek,gemini,groq');
+  const real = globalThis.fetch;
+  try {
+    const urls = [];
+    globalThis.fetch = async u => { urls.push(String(u)); return new Response('{}', { status: 200 }); };
+    for (const name of ['xai', 'deepseek']) assert.equal((await handle(req('/admin/test', { method: 'POST', token: 'tok-a', body: { name } }), env)).status, 200);
+    assert.deepEqual(urls, ['https://api.x.ai/v1/models', 'https://api.deepseek.com/models']);
+  } finally { globalThis.fetch = real; }
+  const me = await (await handle(req('/me', { token: 'tok-u' }), env)).text();
+  assert.ok(!me.includes('SECRET5678') && !me.includes('DEEP9999'));
+  assert.match(me, /"xai":true/); assert.match(me, /"deepseek":true/); assert.match(me, /"geminiTier":"1"/);
+});
+
+test('OpenAI、DeepSeek 文字工作轉送（chat/completions）：記用量；DeepSeek 沒設金鑰回清楚錯誤', async () => {
+  const db = fresh(); const env = envOf(db);
+  user(db, { id: 'ut', name: 'T', status: 'approved', role: 'user', token: 'tok-t' });
+  const post = path => req(path, { method: 'POST', token: 'tok-t', body: { model: 'm', messages: [] } });
+  let res = await handle(post('/deepseek/chat/completions'), env);
+  assert.equal(res.status, 503); assert.match((await res.json()).error.message, /還沒有設定 DeepSeek 金鑰/);
+  const { setSetting, encrypt } = await import('../src/secrets.js');
+  await setSetting(env, 'key:openai', await encrypt(env, 'sk-O')); await setSetting(env, 'key:deepseek', await encrypt(env, 'sk-D'));
+  const real = globalThis.fetch;
+  try {
+    const seen = [];
+    globalThis.fetch = async (u, init) => { seen.push({ u: String(u), auth: init.headers.get('Authorization') }); return new Response(JSON.stringify({ model: String(u).includes('deepseek') ? 'deepseek-chat' : 'gpt-6.2-sol', choices: [{ message: { content: 'ok' } }], usage: { prompt_tokens: 100, completion_tokens: 20 } }), { status: 200, headers: { 'content-type': 'application/json' } }); };
+    assert.equal((await handle(post('/openai/chat/completions'), env)).status, 200);
+    assert.equal((await handle(post('/deepseek/chat/completions'), env)).status, 200);
+    assert.deepEqual(seen, [{ u: 'https://api.openai.com/v1/chat/completions', auth: 'Bearer sk-O' }, { u: 'https://api.deepseek.com/chat/completions', auth: 'Bearer sk-D' }]);
+    const rows = db.prepare("SELECT provider, model, in_tokens, out_tokens FROM usage WHERE user_id = 'ut' ORDER BY id").all();
+    assert.deepEqual(rows.map(r => r.provider + ':' + r.model), ['openai:gpt-6.2-sol', 'deepseek:deepseek-chat']);
+    assert.equal((await handle(post('/deepseek/files'), env)).status, 400);
+  } finally { globalThis.fetch = real; }
+});

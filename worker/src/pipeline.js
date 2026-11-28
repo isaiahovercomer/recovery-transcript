@@ -8,9 +8,10 @@ import { createJob, readJob, requeueJob, kick } from './jobs.js';
 import { pushLine } from './notify.js';
 import { canEditContent } from './meetings.js';
 import { startIngest, ingestStatus } from './orig-audio.js';
+import { segSecFor, estimateTokens, bodyChars } from '../../js/gemini-tier.js';
 import { planSegments, fillTemplate, storedDuration, looksBroken, clock, SEG_MAX_SEC } from './orig-pipeline.js';
 import { buildBody, parseJSONLoose, finishRaw, coreClean, coreCorrect, corePara } from '../../js/stages-core.js';
-import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, textOnly, DEFAULT_GROQ_TEXT_MODEL } from '../../js/ai-chain.js';
+import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, openaiRequest, openaiText, deepseekRequest, deepseekText, textOnly, DEFAULT_GROQ_TEXT_MODEL, DEFAULT_OPENAI_TEXT_MODEL, DEFAULT_DEEPSEEK_MODEL } from '../../js/ai-chain.js';
 import { maxTriesFor, retryDelayMs } from './retry.js';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
@@ -58,14 +59,14 @@ function viewPipeline(pl, rows, { withData = true } = {}) {
   };
 }
 
-export async function handlePipelines(env, req, user, path) {
+export async function handlePipelines(env, req, user, path, conf = {}) {
   await ensurePipelines(env);
   if (path === '/pipelines' && req.method === 'POST') {
     const raw = await req.text();
     if (raw.length > MAX_SPEC) return err('內容太大', 413);
     let b; try { b = JSON.parse(raw); } catch { return err('格式錯誤'); }
     const cfg = b.cfg || {};
-    if (b.orig) return startOrigPipeline(env, user, b, cfg);
+    if (b.orig) return startOrigPipeline(env, user, b, cfg, conf);
     const chunks = Array.isArray(b.chunks) ? b.chunks : [];
     if (!chunks.length || chunks.length > 60) return err('段落數不正確');
     if (!cfg.models || !/^[\w.\-]{2,80}$/.test(String(cfg.models.light || '')) || !/^[\w.\-]{2,80}$/.test(String(cfg.models.analyze || ''))) return err('模型設定不正確');
@@ -108,6 +109,17 @@ export async function handlePipelines(env, req, user, path) {
   if (pl.status === 'running' && now() - pl.updated_at > 60 * 1000) { try { await kick(env, pl.id); } catch {} }
   const { results } = await env.DB.prepare('SELECT * FROM pipeline_chunks WHERE pid = ? ORDER BY i').bind(pl.id).all();
   const v = viewPipeline(pl, results);
+  try {   // 各段辨識工作若在等 Google 冷卻或排隊領號，把「幾點再送」帶給前台顯示倒數
+    const ids = results.filter(r => r.stage === 'raw' && r.raw_job).map(r => r.raw_job);
+    if (ids.length) {
+      const { results: js } = await env.DB.prepare(`SELECT id, status, error, wait_until FROM jobs WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
+      const byId = new Map((js || []).map(x => [x.id, x]));
+      for (const c of v.chunks) {
+        const r = results.find(x => x.i === c.i); const j = r && byId.get(r.raw_job);
+        if (j && j.status === 'queued' && j.wait_until && j.wait_until > v.now) { c.waitUntil = j.wait_until; c.waitKind = j.error ? 'cooldown' : 'pace'; }
+      }
+    }
+  } catch { /* 沒有冷卻資訊就算了 */ }
   try {
     const spec = JSON.parse(pl.spec);
     if (spec.orig) {
@@ -121,7 +133,7 @@ export async function handlePipelines(env, req, user, path) {
 
 /* ---------- 原檔一條龍：後端用雲端原檔做逐字稿（前台只送一次範本，不再上傳錄音） ---------- */
 const MODEL_RE = /^[\w.\-]{2,80}$/;
-async function startOrigPipeline(env, user, b, cfg) {
+async function startOrigPipeline(env, user, b, cfg, conf = {}) {
   const o = b.orig || {};
   if (!cfg.models || !MODEL_RE.test(String(cfg.models.light || '')) || !MODEL_RE.test(String(cfg.models.analyze || ''))) return err('模型設定不正確');
   if (!o.llm || !MODEL_RE.test(String(o.llm.model || '')) || !o.llm.body) return err('辨識設定不正確');
@@ -146,8 +158,8 @@ async function startOrigPipeline(env, user, b, cfg) {
       const raw = typeof c.raw === 'string' && c.raw.trim() ? c.raw : null;
       segs.push({ i: c.i | 0, start, dur, overlap: +c.overlap || 0, ...(raw ? { raw } : {}) });
     }
-  } else segs = planSegments(duration, Math.min(SEG_MAX_SEC, Number(o.segSec) || SEG_MAX_SEC));
-  if (!segs.length || segs.length > 60) return err('段落數不正確');
+  } else segs = planSegments(duration, segSecFor(conf.geminiTier, Math.min(SEG_MAX_SEC, Number(o.segSec) || SEG_MAX_SEC)));   // Tier 1：每段最長 3.5 分鐘（每分鐘 token 上限）
+  if (!segs.length || segs.length > 120) return err('段落數不正確');
   const id = 'p' + rid(12), t = now();
   const spec = {
     type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80),
@@ -208,14 +220,14 @@ function makeAI(env, deps, pl, tag, conf = {}, notes = []) {
     return { text: out };
   };
   const other = async (prov, parts, opts) => {
-    const key = await deps.getKey(env, prov === 'claude' ? 'anthropic' : 'groq');
-    const model = prov === 'claude' ? (conf.claudeModel || 'claude-sonnet-5-5') : (conf.groqTextModel || DEFAULT_GROQ_TEXT_MODEL);
-    const req = prov === 'claude' ? claudeRequest(parts, opts, model) : groqRequest(parts, opts, model);
+    const key = await deps.getKey(env, prov === 'claude' ? 'anthropic' : prov === 'openai' ? 'openai' : prov === 'deepseek' ? 'deepseek' : 'groq');
+    const model = prov === 'claude' ? (conf.claudeModel || 'claude-sonnet-5-5') : prov === 'openai' ? (conf.openaiTextModel || DEFAULT_OPENAI_TEXT_MODEL) : prov === 'deepseek' ? DEFAULT_DEEPSEEK_MODEL : (conf.groqTextModel || DEFAULT_GROQ_TEXT_MODEL);
+    const req = prov === 'claude' ? claudeRequest(parts, opts, model) : prov === 'openai' ? openaiRequest(parts, opts, model) : prov === 'deepseek' ? deepseekRequest(parts, opts, model) : groqRequest(parts, opts, model);
     let r;
     try {
       r = prov === 'claude'
         ? await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(req) })
-        : await fetch('https://api.groq.com/openai/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key }, body: JSON.stringify(req) });
+        : await fetch(prov === 'openai' ? 'https://api.openai.com/v1/chat/completions' : prov === 'deepseek' ? 'https://api.deepseek.com/chat/completions' : 'https://api.groq.com/openai/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key }, body: JSON.stringify(req) });
     } catch (e) { throw new Error(`連不上 ${PROVIDER_ZH[prov]}：` + (e && e.message || e)); }
     const d = await r.json().catch(() => ({}));
     if (!r.ok) {
@@ -223,26 +235,29 @@ function makeAI(env, deps, pl, tag, conf = {}, notes = []) {
       if (isQuotaError(prov, r.status, msg)) throw new QuotaError(prov, msg);
       throw Object.assign(new Error(`${PROVIDER_ZH[prov]} ${r.status}：${msg.slice(0, 300)}`), { status: r.status });
     }
-    const o = prov === 'claude' ? claudeText(d) : groqText(d);
+    const o = prov === 'claude' ? claudeText(d) : prov === 'openai' ? openaiText(d) : prov === 'deepseek' ? deepseekText(d) : groqText(d);
     await rec(prov, d.model || model, o.inTok, o.outTok);
     if (!o.text) throw new Error(`${PROVIDER_ZH[prov]} 沒有回應` + (o.finish ? `（${o.finish}）` : ''));
     return { text: o.text };
   };
-  // 文字工作照管理者設定的順序（預設 Claude → Gemini → Groq）；額度不足就自動換下一家（背景處理沒人可問）
+  // 文字工作照管理者設定的順序（預設 Claude → OpenAI → DeepSeek → Gemini → Groq）；額度不足就自動換下一家（背景處理沒人可問）
   const generate = async (parts, opts = {}) => {
     if (!textOnly(parts, opts)) return gemini(parts, opts);
-    const keys = { claude: !!(await deps.getKey(env, 'anthropic').catch(() => '')), gemini: !!(await deps.getKey(env, 'gemini').catch(() => '')), groq: !!(await deps.getKey(env, 'groq').catch(() => '')) };
+    const keys = { claude: !!(await deps.getKey(env, 'anthropic').catch(() => '')), openai: !!(await deps.getKey(env, 'openai').catch(() => '')), deepseek: !!(await deps.getKey(env, 'deepseek').catch(() => '')), gemini: !!(await deps.getKey(env, 'gemini').catch(() => '')), groq: !!(await deps.getKey(env, 'groq').catch(() => '')) };
     const list = textOrder(conf.textOrder).filter(x => keys[x]);
     if (!list.length) return gemini(parts, opts);
     let lastQuota = null;
     for (const prov of list) {
       try { return prov === 'gemini' ? await gemini(parts, opts) : await other(prov, parts, opts); }
       catch (e) {
-        if (!e.quota) throw e;
+        // 額度不足、太忙（429）、伺服器錯誤（5xx）或連不上：換下一家；其他錯誤（例如請求格式）照舊丟出去
+        const switchable = e.quota || e.status === 429 || e.status >= 500 || (!e.status && /連不上|逾時|timeout/i.test(e.message || ''));
+        if (!switchable || e.fatal) throw e;
         lastQuota = e;
         if (!notes.includes(prov)) notes.push(prov);
       }
     }
+    if (!lastQuota.quota) throw lastQuota;   // 每一家都只是暫時出錯：照一般錯誤處理（會自動重試）
     throw Object.assign(new Error(`${lastQuota.message}；其他 AI 也都額度不足`), { fatal: true });
   };
   return { generate, generateJSON: async (parts, opts = {}) => { const { text } = await generate(parts, { ...opts, json: opts.json || true }); return { data: parseJSONLoose(text) }; } };
@@ -341,7 +356,7 @@ async function runPipelineStep(env, id, deps) {
           if (!origFile) { waiting = true; continue; }
           const ch = spec.chunks.find(x => x.i === r.i) || {};
           const job = fillTemplate(spec.orig.llm, { uri: origFile.uri, mime: origFile.mime, start: ch.start || 0, dur: ch.dur || 0, clip: !d._noclip });
-          const jid = await createJob(env, pl.user_id, { ...job, label: `${pl.label}：${Math.round((ch.start || 0) / 60)} 分起` });
+          const jid = await createJob(env, pl.user_id, { ...job, est: estimateTokens({ audioSec: ch.dur || 0, chars: bodyChars(job.body) }), label: `${pl.label}：${Math.round((ch.start || 0) / 60)} 分起` });
           await saveChunk(env, id, r.i, { raw_job: jid, raw_mode: 'orig' });
           waiting = true; continue;
         }

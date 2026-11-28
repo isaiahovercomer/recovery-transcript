@@ -1,4 +1,28 @@
-# 交接報告（2026-11-29，前台 0.29.0／後端 1.12.0）
+# 交接報告（2026-11-29，前台 0.30.0／後端 1.13.0）
+
+## v0.30.0 Gemini Tier 1 限速（分段縮短、錯開送出、冷卻自動等完繼續）＋辨識與文字備援順序＋Grok／DeepSeek
+
+**前台 v0.30.0（管理後台 1.4.0）、後端 1.13.0（只加法：新路由、新設定欄位、`jobs` 表自動加 `est`／`wait_until`／`paced` 三欄，無 D1 遷移檔）。** 未改 `js/text.js`；未改任何已儲存的設定（金鑰、`engine`、`textOrder` 都沒動，只是程式讀取時把舊預設順序視為新預設）。
+
+**Gemini Tier 1（Isaiah t207u）：**
+- 新設定 `geminiTier`（後台「Gemini 方案」，預設 Tier 1；存在 config，會下發到前台）。共用邏輯在 `js/gemini-tier.js`（前台與 Worker 共用）。
+- **每段長度：** Tier 1 每段最長 **210 秒（3.5 分鐘）**。依據：Gemini 聽音檔約 32 token／秒，3.5 分鐘約 6720，加提示詞（綱要、詞彙約 700～1000 token）約 7.7k，低於 10000 且留 15% 餘裕；5 分鐘就已約 9.6k 太貼近。Tier 2：回到最長 10 分鐘。前台 `chunkSecFor`（原檔整檔模式一律縮短；本機切段模式只在交給 Gemini 時縮短，OpenAI／Grok 直接送的不縮短）；`retileForTier` 把「還沒開始辨識」的舊原檔專案依上限重切；後端 `startOrigPipeline` 也用 `segSecFor` 再封頂（段數上限由 60 放寬到 120）。已有逐字稿或已交辦的舊段落不動。
+- **送出節奏（token bucket）：** 新檔 `worker/src/pacer.js`。所有 Gemini 背景工作（`generate`、`transcribe`；圖片 OCR 不限）送出前，向固定的 Durable Object `pacer@wnam`（同一個 `JobRunner` 類別新增 `/reserve`、`/cooldown` 路徑，不需要 wrangler 遷移）領「送出時間」：任何連續 60 秒內預估輸入 token 不超過預算（Tier 1 為 8500 ＝ 10000 的 85%）。預估 token＝前台／流程帶的 `est`（音訊秒數×32＋提示詞字數×1.2＋200），沒帶就後端估。單一請求就超過預算（舊的 9 分鐘段落）時，視窗空了才放行。預算依「模型」分開記帳。Tier 2 不事先限速。
+- **429 冷卻：** `worker/src/retry.js` 把 429 分成 `minute`（每分鐘，等冷卻）、`day`（每日或帳單，立刻停並說「額度已用完」，含「額度」二字，前台與流程都會停）、`other`（看不出來，最多 8 次）。每分鐘 429：不放棄、不算失敗次數（只設 3 小時上限避免永遠重試）；等待秒數＝訊息裏的 `retry in Ns`（沒有就讀 RetryInfo 的 `retryDelay`，再沒有就 65 秒）加 3 秒；同時向帳本登記冷卻，所有同模型的工作一起等到時間，再依預算一個一個出發；訊息裏若寫了 `limit: N input tokens per minute`，帳本會學起來並從此照 85% 限速（Tier 2 也一樣自我修正）。後端工作的串流截斷重試次數改記在 `ext`（`trunc:N`，最多 2 次），不受冷卻重試影響。冷卻中被排程重複叫醒不會提早送。
+- **畫面：** 後端工作視圖多 `waitUntil`／`waitKind`（`cooldown`／`pace`）；前台逐段等待時每秒倒數「等待 Google 冷卻 42 秒後自動繼續（第 3/12 段）」（排隊領號時寫「為了不超過 Google 每分鐘上限，N 秒後自動送出（第 3/12 段）」）；後端一條龍的進度列也帶同樣倒數（流程視圖每段帶 `waitUntil`）。前台直接呼叫 Gemini（翻譯等）碰到每分鐘 429 也不再 3 次放棄：畫面下方 `.cooldown-banner` 每秒倒數，最多連等 60 次，等 Google 冷卻時暫停「沒回應」計時。既有的續傳、部分結果行為不變。
+
+**供應商順序（Isaiah t208u／t210u／t211u／t212u）：**
+- **金鑰顯示順序：** Claude、OpenAI、DeepSeek、Grok、Gemini，Groq 放最後（標示目前不用）。
+- **文字工作：** Claude → OpenAI → DeepSeek → Gemini（Groq 最後）。`ai-chain.js` 新增 `openai`（`/openai/chat/completions`，模型設定 `openaiTextModel` 預設 `gpt-6.2-sol`，後台可選 `gpt-6.2-astra`，用 `max_completion_tokens`、不送 `temperature`）與 `deepseek`（`/deepseek/chat/completions`，`deepseek-chat`，`max_tokens` 上限 8192）。額度不足、太忙（429）、5xx、逾時或連不上就換下一家（前台與後端一條龍都是）；其他錯誤（請求格式）不換。舊的預設順序字串 `claude,gemini,groq` 讀取時自動視為新預設；管理者明確選的其他順序不動。
+- **語音辨識：** OpenAI → Grok → Gemini。逐字辨識失敗（含額度）依序換，換了會在該段旗標說明；沒有其他可換的才停下來說清楚。
+- **Grok（xAI）語音辨識：** 後台金鑰「Grok（選填，語音辨識 grok-voice-transcribe-2.0）」（鍵名 `xai`，存／測試／刪除同其他金鑰，測試打 `GET https://api.x.ai/v1/models`），「逐字辨識用」新增選項 `xai`。Worker 新增 `/xai/stt`（原樣轉送 multipart 到 `https://api.x.ai/v1/stt`；前台 `js/xai.js` 欄位順序 model、language=zh、diarize、keyterm（最多 100 個、每個 50 字內）、**file 放最後**；401 轉成 502 `xai_key`；用量記錄秒數、不估費用）與 `/xai/models`。**Grok 可分辨發言者：** 交通會議選 Grok 時用 `diarize=true`，由 `words[].speaker`（整數）組成 `@spk_N：…`，跟 Gemini 專用辨識同格式；引擎選 OpenAI 且有 Grok 金鑰時，交通會議也交給 Grok。**目前還沒有 Grok 金鑰**（Isaiah 暫不儲值），所以線上不會用到；欄位、路由、測試都已就位。原檔整檔模式（雲端原檔）一律走 Gemini（別家要整段 Blob）。
+- **後台：** DeepSeek 金鑰（鍵名 `deepseek`，測試打 `GET https://api.deepseek.com/models`）；「文字工作先用哪一家 AI」下拉改成含 OpenAI、DeepSeek 的新順序；新增「Gemini 方案」「OpenAI 文字模型」欄位。Worker `/admin/config` 驗證：`geminiTier` 只收 `1`／`2`，`openaiTextModel` 格式不合就改回預設。
+
+**測試：** `cd worker && npm test` 422 項通過（新增 `gemini-cooldown.test.mjs`：429 分類與不放棄、帳本節奏、冷卻自動繼續、每日額度停止、排隊領號、供應商順序、Grok 純函式與欄位順序、靜態檢查；`api.test.mjs` 新增 Grok／DeepSeek／OpenAI 文字轉送與後台設定；`pipeline.test.mjs` 新增 Claude→OpenAI→DeepSeek→Gemini 備援；`orig-pipeline.test.mjs` 新增 Tier 1／2 分段）。既有測試只改了：版本號、`jobs.test.mjs` 的 `fire()` 模擬時間經過、一條原檔一條龍測試明確指定 Tier 2。Headless Chrome 390／1280：首頁與後台（含 mock 後端渲染管理後台）pageerror 0，冷卻倒數橫幅實測會顯示並消失。
+
+**部署：** 後端 `cd worker && npm test && npx wrangler deploy`；前台 `npx wrangler pages deploy <靜態目錄> --project-name recovery-transcript --branch production`。本機已 commit，GitHub 帳號仍無法登入所以沒有 push。
+
+**限制／備註：** 已經切好段的舊專案維持原本段長（只有尚未開始辨識的會重切）。後端帳本對所有非 OCR 的 Gemini 音訊工作套用 Tier 1 預算（含 analyze 模型），並從 429 訊息學習真正上限。原檔整檔模式若不剪音檔，Gemini 可能把整個檔都算進輸入 token，預估會偏低，但碰到 429 會自動冷卻重試。Tier 1 下 2 小時錄音約 35 段、約 35 分鐘做完（每分鐘 1 段）。OpenAI 文字模型價格表是估計值。
 
 ## v0.29.0 新增 OpenAI 語音辨識（gpt-4o-transcribe）＋ Gemini 斷線／限速修正
 

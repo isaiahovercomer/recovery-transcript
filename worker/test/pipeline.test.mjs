@@ -157,6 +157,8 @@ test('後端自動處理：Claude 額度不足時自動改用 Gemini，並在 LI
   const base = fakeFetch(log);
   const orig = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
+    if (String(url).includes('api.openai.com')) { log.openai = (log.openai || 0) + 1; return new Response(JSON.stringify({ error: { message: 'Rate limit reached', type: 'rate_limit_error' } }), { status: 429 }); }
+    if (String(url).includes('api.deepseek.com')) { log.deepseek = (log.deepseek || 0) + 1; return new Response(JSON.stringify({ error: { message: 'Insufficient Balance' } }), { status: 402 }); }
     if (String(url).includes('api.anthropic.com')) { log.claude++; return new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API.' } }), { status: 400 }); }
     return base(url, init);
   };
@@ -172,7 +174,37 @@ test('後端自動處理：Claude 額度不足時自動改用 Gemini，並在 LI
     assert.equal(view.status, 'done');
     assert.ok(log.claude >= 1, '先試 Claude');
     assert.ok(log.gemini.length >= 3, '再改用 Gemini 做完');
-    assert.deepEqual(view.chunks[0].data.aiNote, ['claude']);
-    assert.match(log.line[0].messages[0].text, /Claude 額度不足，已自動改用下一家/);
+    assert.deepEqual(view.chunks[0].data.aiNote, ['claude', 'openai', 'deepseek'], '舊預設順序自動升級：Claude → OpenAI（太忙）→ DeepSeek（餘額不足）→ Gemini');
+    assert.match(log.line[0].messages[0].text, /Claude、OpenAI、DeepSeek 額度不足，已自動改用下一家/);
+  } finally { globalThis.fetch = orig; }
+});
+
+test('後端文字工作：Claude 失敗後先用 OpenAI（chat completions），不必用到 Gemini', async () => {
+  const { db, env } = setup();
+  const log = { gemini: [], line: [], claude: 0, openai: [] };
+  const base = fakeFetch(log);
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('api.anthropic.com')) { log.claude++; return new Response(JSON.stringify({ error: { message: 'overloaded' } }), { status: 529 }); }
+    if (String(url).includes('api.openai.com/v1/chat/completions')) {
+      const b = JSON.parse(init.body);
+      assert.ok(b.max_completion_tokens && !('temperature' in b), '新一代模型參數');
+      const sys = b.messages[0].role === 'system' ? b.messages[0].content : ''; const user = b.messages.at(-1).content;
+      log.openai.push(b.model);
+      const out = sys.includes('"starts"') ? '{"starts":[2]}' : sys.includes('"edits"') ? JSON.stringify({ edits: [] }) : sys.includes('"verses"') ? '{"verses":[],"hymns":[],"books":[]}' : user.replace('嗯，', '');
+      return new Response(JSON.stringify({ model: b.model, choices: [{ message: { content: out }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 5 } }), { status: 200 });
+    }
+    return base(url, init);
+  };
+  try {
+    const user = { id: 'u9', role: 'user' };
+    const allKeys = { ...deps, getKey: async () => 'k', getConfig: async () => ({ cap: 0, textOrder: 'claude,openai,gemini,groq', openaiTextModel: 'gpt-6.2-sol' }) };
+    const body = { label: '測試', type: 'message', cfg: { models: { light: 'a1', analyze: 'a2' } }, chunks: [{ i: 0, start: 0, dur: 300, raw: '嗯，主耶穌愛我們。這是第二句。' }] };
+    const { id } = await (await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines')).json();
+    for (let k = 0; k < 30; k++) { const r = await runPipeline(env, id, allKeys); if (!r.retryIn) break; }
+    const view = await (await handlePipelines(env, new Request('https://x/pipelines/' + id), user, '/pipelines/' + id)).json();
+    assert.equal(view.status, 'done');
+    assert.ok(log.claude >= 1 && log.openai.length >= 3 && log.openai.every(m => m === 'gpt-6.2-sol'));
+    assert.equal(log.gemini.length, 0, 'OpenAI 做得了就不用 Gemini');
   } finally { globalThis.fetch = orig; }
 });

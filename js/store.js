@@ -10,6 +10,10 @@ const DEFAULTS = {
   groqModel: 'whisper-large-v3',
   openaiKey: '',                   // 選填：OpenAI 語音辨識（gpt-4o-transcribe）；真正的金鑰只在後端
   openaiModel: 'gpt-4o-transcribe',
+  openaiTextModel: 'gpt-6.2-sol',   // OpenAI 文字工作用的模型（後台設定）
+  deepseekKey: '',                 // 選填：DeepSeek 文字備援；真正的金鑰只在後端
+  xaiKey: '',                      // 選填：Grok（xAI）語音辨識；真正的金鑰只在後端
+  geminiTier: '1',                 // Gemini 方案（後台設定）：1＝每段最長 3.5 分鐘並錯開送出；2＝不限速
   claudeModel: 'claude-sonnet-5-5',
   quoteEngine: 'auto',            // auto（有 Claude 金鑰就用 Claude）| claude | gemini
   quoteDomains: 'lsmchinese.org\nbibleread.online\nbibletool.online\nministrybooks.org\nlogos-rhema.com',
@@ -19,7 +23,7 @@ const DEFAULTS = {
     light: 'gemini-4-hydrogen',    // 簡單工作：去贅字、分段
     analyze: 'gemini-4-neon',      // 難的工作：校正、引用核對、翻譯、標註
   },
-  engine: 'transcribe',            // transcribe | llm | groq | openai
+  engine: 'transcribe',            // transcribe | llm | groq | openai | xai
   chunkMin: 9,
   paper: 'A4',                     // A4 | Letter
   fontBody: '新細明體',
@@ -42,7 +46,7 @@ function merge(a, b) {
 }
 
 // 金鑰與模型由管理者在後台設定；登入後從後端取得，蓋過本機設定（不存進 localStorage）
-const SERVER_KEYS = ['models', 'engine', 'groqModel', 'openaiModel', 'claudeModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'textOrder', 'groqTextModel'];
+const SERVER_KEYS = ['models', 'engine', 'groqModel', 'openaiModel', 'openaiTextModel', 'geminiTier', 'claudeModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'textOrder', 'groqTextModel'];
 export const settings = {
   _c: null, _srv: null,
   _local() {
@@ -59,14 +63,15 @@ export const settings = {
   },
   get() {
     const c = this._local();
-    if (!this._srv) return { ...c, apiKey: '', anthropicKey: '', groqKey: '', openaiKey: '' };
+    if (!this._srv) return { ...c, apiKey: '', anthropicKey: '', groqKey: '', openaiKey: '', xaiKey: '', deepseekKey: '' };
     const o = { ...c };
     for (const k of SERVER_KEYS) if (this._srv[k] != null) o[k] = this._srv[k];
     const have = this._srv.have || {};
     // 這三個欄位只表示「後端有沒有設定」，真正的金鑰不會到前台
-    o.apiKey = have.gemini ? 'server' : ''; o.anthropicKey = have.anthropic ? 'server' : ''; o.groqKey = have.groq ? 'server' : ''; o.openaiKey = have.openai ? 'server' : '';
+    o.apiKey = have.gemini ? 'server' : ''; o.anthropicKey = have.anthropic ? 'server' : ''; o.groqKey = have.groq ? 'server' : ''; o.openaiKey = have.openai ? 'server' : ''; o.xaiKey = have.xai ? 'server' : ''; o.deepseekKey = have.deepseek ? 'server' : '';
     if (o.engine === 'groq' && !have.groq) o.engine = 'transcribe';
     if (o.engine === 'openai' && !have.openai) o.engine = 'transcribe';
+    if (o.engine === 'xai' && !have.xai) o.engine = 'transcribe';
     return o;
   },
   applyServer(cfg) { this._srv = cfg || null; },

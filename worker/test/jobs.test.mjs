@@ -16,7 +16,7 @@ function envOf() {
     if (!objs.has(id)) { const store = new Map(); objs.set(id, new Runner({ storage: { put: async (k, v) => store.set(k, v), get: async k => store.get(k), setAlarm: async t => { env.alarms.push({ id, t }); } } }, env)); }
     const o = objs.get(id); return { fetch: (u, init) => o.fetch(new Request(u, init)), alarm: () => o.alarm() };
   } };
-  env.alarms = []; env.fire = async () => { const a = env.alarms.splice(0); for (const x of a) await objs.get(x.id).alarm(); };
+  env.alarms = []; env.fire = async () => { const a = env.alarms.splice(0); try { await env.DB.prepare('UPDATE jobs SET wait_until = NULL').run(); } catch { /* 還沒有這欄 */ } /* 模擬時間已過 */ for (const x of a) await objs.get(x.id).alarm(); };
   return env;
 }
 const user = { id: 'u1', role: 'user' };
@@ -94,7 +94,7 @@ test('專用轉錄失敗會重建 interaction 重試；缺內容拒收', async (
   };
   const body = { model: 'gemini-3.5-transcribe', input: [{ type: 'audio', uri: 'u' }] };
   const { id } = await J(await handleJobs(env, R('/jobs', 'POST', { kind: 'transcribe', model: 'gemini-3.5-transcribe', body }), user, '/jobs'));
-  for (let k = 0; k < 4 && env.alarms.length; k++) await env.fire();
+  for (let k = 0; k < 8 && env.alarms.length; k++) await env.fire();
   const v = await J(await handleJobs(env, R('/jobs/' + id), user, '/jobs/' + id));
   assert.equal(v.status, 'done'); assert.equal(creates, 2); assert.equal(JSON.parse(v.result).text, '好');
   assert.equal((await handleJobs(env, R('/jobs', 'POST', { kind: 'transcribe', model: 'm', body: { contents: [] } }), user, '/jobs')).status, 400);

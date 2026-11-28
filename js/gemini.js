@@ -4,10 +4,11 @@ import { buildBody, parseJSONLoose } from './stages-core.js';
 export { buildBody, parseJSONLoose };
 import { API, session } from './auth.js';
 import { modal, toast } from './ui.js';
-import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, textOnly, DEFAULT_GROQ_TEXT_MODEL } from './ai-chain.js';
+import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, openaiRequest, openaiText, deepseekRequest, deepseekText, textOnly, DEFAULT_GROQ_TEXT_MODEL, DEFAULT_OPENAI_TEXT_MODEL, DEFAULT_DEEPSEEK_MODEL } from './ai-chain.js';
 import { isRequestTooLarge, friendlyErrorMessage, textTimeoutMs, textMaxTimeoutMs, inputTextLength } from './friendly-error.js';
 import { consumeGeminiSse, geminiTimeoutError } from './gemini-sse.js';
 import { waitForNetwork, isTransientNetError } from './net-resume.js';
+import { cooldownText } from './gemini-tier.js';
 
 const BASE = API + '/gemini';
 
@@ -17,8 +18,27 @@ function auth() {
   return { Authorization: 'Bearer ' + t };
 }
 
-async function call(url, opts = {}, { retries = 3, onRetry, timeoutMs = 0 } = {}) {
-  let last;
+/* 等 Google 冷卻：畫面下方顯示「等待 Google 冷卻 42 秒後自動繼續（第 3/12 段）」每秒倒數，時間到自動往下做 */
+const COOLDOWN_MAX_WAITS = 60;   // 每分鐘上限最多連續等 60 次（約 1 小時），再不行才停
+export async function cooldownWait(ms, { signal, seg } = {}) {
+  const end = Date.now() + ms;
+  let el = null;
+  try {
+    if (typeof document !== 'undefined') {
+      el = document.createElement('div'); el.className = 'cooldown-banner'; el.setAttribute('role', 'status');
+      document.body.appendChild(el);
+    }
+    for (;;) {
+      const left = (end - Date.now()) / 1000;
+      if (left <= 0) break;
+      if (signal && signal.aborted) throw Object.assign(new Error('已取消'), { name: 'AbortError' });
+      if (el) el.textContent = cooldownText(left, seg ? seg.i : -1, seg ? seg.n : 0);
+      await sleep(Math.min(1000, Math.max(50, left * 1000)));
+    }
+  } finally { if (el) el.remove(); }
+}
+async function call(url, opts = {}, { retries = 3, onRetry, timeoutMs = 0, seg = null, onCooldown = null } = {}) {
+  let last, rateWaits = 0;
   const headers = { ...auth(), ...(opts.headers || {}) }; // 沒登入就立刻告知，不要當成網路錯誤重試
   for (let i = 0; i <= retries; i++) {
     let r, to = null, timedOut = false;
@@ -46,11 +66,18 @@ async function call(url, opts = {}, { retries = 3, onRetry, timeoutMs = 0 } = {}
     last = new Error(r.status === 401 || r.status === 402 || r.status === 403 ? msg.slice(0, 300) : `Gemini ${r.status}：${msg.slice(0, 400)}`);
     last.status = r.status;
     if (r.status === 429 && isQuotaError('gemini', 429, msg) && /quota|RESOURCE_EXHAUSTED|billing/i.test(msg)) throw Object.assign(last, { quota: true, provider: 'gemini' }); // 額度用完：重試也沒用，直接丟出去讓上層換別家
+    if (r.status === 429 && rateWaits < COOLDOWN_MAX_WAITS) {
+      // 每分鐘上限（不是額度用完）：照 Google 說的秒數等（「Please retry in 39s」，沒寫就等約 60 秒），不算失敗次數、不限 3 次，等完自動繼續
+      const rm = /retry in ([\d.]+)\s*s/i.exec(msg);
+      if (onRetry) onRetry(last, i + 1);
+      rateWaits++; i--;
+      if (onCooldown) onCooldown('start');
+      try { await cooldownWait(Math.min(120000, rm ? (Number(rm[1]) + 3) * 1000 : 65000), { signal: opts.signal, seg }); } finally { if (onCooldown) onCooldown('end'); }
+      continue;
+    }
     if (r.status === 429 || r.status >= 500) {
       if (onRetry && i < retries) onRetry(last, i + 1);
-      // 429（每分鐘上限）訊息會寫「Please retry in 39s」：照它等，不要 4 秒、8 秒就放棄
-      const rm = r.status === 429 && /retry in ([\d.]+)\s*s/i.exec(msg);
-      await sleep(rm ? Math.min(60000, (Number(rm[1]) + 2) * 1000) : 4000 * (i + 1)); continue;
+      await sleep(4000 * (i + 1)); continue;
     }
     throw last;
   }
@@ -152,7 +179,8 @@ async function generateGemini(parts, opts = {}) {
   const maxMs = opts.maxTimeoutMs != null ? opts.maxTimeoutMs : Math.max(idleMs, GEMINI_TIMEOUT);
   const ac = new AbortController();
   let headerTimedOut = false;
-  const headerTimer = idleMs > 0 ? setTimeout(() => { headerTimedOut = true; ac.abort(); }, idleMs) : null;
+  const armHeader = () => (idleMs > 0 ? setTimeout(() => { headerTimedOut = true; ac.abort(); }, idleMs) : null);
+  let headerTimer = armHeader();
   const onAbort = () => ac.abort();
   if (opts.signal) { if (opts.signal.aborted) ac.abort(); else opts.signal.addEventListener('abort', onAbort, { once: true }); }
   try {
@@ -161,7 +189,7 @@ async function generateGemini(parts, opts = {}) {
       try {
         const r = await call(`${BASE}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
           method: 'POST', signal: ac.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-        });
+        }, { seg: opts.seg || null, onCooldown: ph => { if (ph === 'start') { clearTimeout(headerTimer); headerTimer = null; } else if (!headerTimer) headerTimer = armHeader(); } });   // 等 Google 冷卻時暫停「沒回應」計時
         if (headerTimer) clearTimeout(headerTimer);
         const out = await consumeGeminiSse(r, { idleMs, maxMs, signal: ac.signal, onText: opts.onText || opts.onChunk });
         if (!out.finish && attempt < 2 && !ac.signal.aborted) { await sleep(1500 * (attempt + 1)); continue; }
@@ -190,7 +218,7 @@ export function currentTextProvider() { const l = chain(); return l.length ? PRO
 export const markSkipped = p => { skipped.add(p); };
 function chain() {
   const s = settings.get();
-  const have = { claude: !!s.anthropicKey, gemini: !!s.apiKey, groq: !!s.groqKey };
+  const have = { claude: !!s.anthropicKey, openai: !!s.openaiKey, deepseek: !!s.deepseekKey, gemini: !!s.apiKey, groq: !!s.groqKey };
   return textOrder(s.textOrder).filter(x => have[x] && !skipped.has(x));
 }
 const esc = s => String(s || '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
@@ -242,6 +270,18 @@ async function generateWith(prov, parts, opts = {}) {
     const o = claudeText(data); if (!o.text || !o.text.trim()) throw new Error('Claude 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
     return { text: o.text, sources: [], finish: o.finish };
   }
+  if (prov === 'deepseek') {
+    const { data, error, status, timeout } = await postJSON('/deepseek/chat/completions', deepseekRequest(parts, opts, DEFAULT_DEEPSEEK_MODEL), {}, { signal: opts.signal, timeoutMs: opts.maxTimeoutMs || opts.timeoutMs });
+    if (error) { if (isQuotaError('deepseek', status, error)) throw new QuotaError('deepseek', error); throw Object.assign(new Error('DeepSeek：' + error.slice(0, 300)), { status, timeout, provider: 'deepseek' }); }
+    const o = deepseekText(data); if (!o.text || !o.text.trim()) throw new Error('DeepSeek 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
+    return { text: o.text, sources: [], finish: o.finish };
+  }
+  if (prov === 'openai') {
+    const { data, error, status, timeout } = await postJSON('/openai/chat/completions', openaiRequest(parts, opts, s.openaiTextModel || DEFAULT_OPENAI_TEXT_MODEL), {}, { signal: opts.signal, timeoutMs: opts.maxTimeoutMs || opts.timeoutMs });
+    if (error) { if (isQuotaError('openai', status, error)) throw new QuotaError('openai', error); throw Object.assign(new Error('OpenAI：' + error.slice(0, 300)), { status, timeout, provider: 'openai' }); }
+    const o = openaiText(data); if (!o.text || !o.text.trim()) throw new Error('OpenAI 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
+    return { text: o.text, sources: [], finish: o.finish };
+  }
   const { data, error, status, timeout } = await postJSON('/groq/chat/completions', groqRequest(parts, opts, s.groqTextModel || DEFAULT_GROQ_TEXT_MODEL), {}, { signal: opts.signal, timeoutMs: opts.maxTimeoutMs || opts.timeoutMs });
   if (error) { if (isQuotaError('groq', status, error)) throw new QuotaError('groq', error); throw Object.assign(new Error('Groq：' + error.slice(0, 300)), { status, timeout, provider: 'groq' }); }
   const o = groqText(data); if (!o.text || !o.text.trim()) throw new Error('Groq 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
@@ -265,7 +305,7 @@ export async function generate(parts, opts = {}) {
     catch (e) {
       const tooLarge = isRequestTooLarge(e);
       const quota = !tooLarge && (e.quota || isQuotaError(prov, e.status, e.message));
-      const timedOut = !quota && !tooLarge && isSwitchableTimeout(e);
+      const timedOut = !quota && !tooLarge && (isSwitchableTimeout(e) || e.status >= 500);
       if (!quota && !timedOut && !tooLarge) throw e;
       const reason = quota ? '額度不足' : tooLarge ? '這次請求太大' : '回應逾時或伺服器忙碌';
       const next = list.slice(k + 1).find(x => !skipped.has(x));
