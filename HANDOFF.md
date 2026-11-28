@@ -1,3 +1,19 @@
+# 交接報告（2026-11-28，前台 0.25.7／後端 1.9.0）
+
+**前台 v0.25.7、後端 Cloudflare Worker 1.9.0。** Isaiah 要求「查原文」不只開新分頁：由後端直接到各網站取回相關文字，簡體轉繁體，列成候選，採用後把繁體原文放進逐字稿。
+
+後端（只加法，無 D1 遷移，既有路由與資料未動）：新增 `POST /quote-search`（需登入且已核准；`worker/src/quote-search.js`）。只連固定網站，不收使用者給的網址；結果快取一天（Cache API）；每人每 10 分鐘 40 次；單站失敗不影響其他站並回報原因。各站做法：
+- logos-rhema.com（簡體）：抓 `/index/ss?...keywords=` 搜尋頁；恢復本聖經直接取經文；書報合辑再開文章頁，取回含關鍵句的整段（並帶書名 h1、篇題 h4）。
+- bibletool.online（簡體）：官方「職事書報真理檢索」介面——先取 CSRF 與 cookie，POST `/truthSearch/api/questions`，讀 SSE 的 `citations`（書名、篇題、原文段落），拿到就送 DELETE 取消，不讓對方多跑 AI 回答。robots 禁止的 `/search.php` 沒有用。
+- ministrybooks.org（英文）：POST `/search/` 取結果與 `search_sess`，再 POST 片段 AJAX（需同一組 cookie）；公開只給片段，後面是 Sign in to Read More，故標「片段」。
+- bibleread.online（英文）：`/api/verses/find` 取恢復本英文經節；該 API 不回書卷名，只標節號。
+- lsmchinese.org：靜態書頁，無站內搜尋也無全文索引（robots 另禁止 /life-study-index），只保留手動開網站連結。
+語言決定查哪幾站：中文引文查 logos-rhema、bibletool；英文引文查 ministrybooks、bibleread。
+
+前台：新增 `js/quote-sites.js`（未改 `js/text.js`）。每一處書報引用卡片有「查各網站原文」：從講者所念抽出 3 個簡體片語送後端；收到後用既有 `normalizeChinese`（OpenCC s2t＋職事用字，借着／借著→藉着）轉繁體，依和講者原文的吻合度排序，每筆標來源、書名、篇章、吻合百分比與「片段」；「採用這段」寫入 `q.result`（title／where／text）與 `q.useText`、狀態 accepted，之後走原本的 `rebuildQuoteStage` 插入（《書名》（篇章）『原文』）。候選存在 `q.siteCandidates`（最多 8 筆）。
+
+部署：無遷移，`npx wrangler deploy`。已用暫時的探測 Worker 確認 Cloudflare 出口能連上各站，探測 Worker 已刪除。未改 `js/text.js`，未改寫或刪除線上聚會與檔案。
+
 # 交接報告（2026-11-28，前台 0.25.6／後端 1.8.2）
 
 **前台 v0.25.6、後端 Cloudflare Worker 1.8.2。** Isaiah 要求把 https://logos-rhema.com/ 加入「上網查原文」的來源。該站是「属灵书报」，免費提供恢復本聖經、生命讀經、倪柝聲文集、李常受信息、詩歌、七次特會等全文線上閱讀與搜尋。站內搜尋網址為 `/index/ss?sel=6&type=99&single=1&scopes=all&keywords=…`，免登入可查；robots 只禁止 `/sys-cache-7b3f9a2/`。該站沒有開放 CORS（也設了 `X-Frame-Options: SAMEORIGIN`），所以不在瀏覽器直接抓結果，沿用既有做法：列入 Claude 只搜網站清單，並在「手動查」加上預填關鍵字的連結。

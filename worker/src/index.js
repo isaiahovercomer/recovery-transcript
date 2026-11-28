@@ -7,11 +7,12 @@ import { encrypt, decrypt, getSetting, setSetting } from './secrets.js';
 import { handleMeetings, handleAdminMeetings, cleanupUploads } from './meetings.js';
 import { handlePublicPages, handlePageWrite, handleAdminPages } from './pages.js';
 import { handleIngest } from './ingest.js';
+import { handleQuoteSearch } from './quote-search.js';
 import { handleJobs, sweepJobs, makeJobRunner } from './jobs.js';
 import { handlePipelines, runPipeline, sweepPipelines } from './pipeline.js';
 import { notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.8.2';
+export const VERSION = '1.9.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -391,6 +392,7 @@ export async function handle(req, env, ctx) {
   if (pageWrite) return pageWrite;
   const meetingRes = await handleMeetings(req, env, user);
   if (meetingRes) return meetingRes;
+  if (path === '/quote-search' && req.method === 'POST') return handleQuoteSearch(req, env, user);
   if (path === '/ingest/url' && req.method === 'POST') {
     if (user.status !== 'approved') return err(user.status === 'disabled' ? '你的帳號已被停用' : '等待管理者核准後才能使用', 403, { code: user.status });
     return handleIngest(req, env);

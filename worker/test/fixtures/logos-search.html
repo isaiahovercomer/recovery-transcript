@@ -1,0 +1,420 @@
+
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>属灵书报</title>
+  <!--  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />-->
+   <meta  charset="utf-8" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0" name="viewport" />
+<link rel="stylesheet" type="text/css" href="/static/semantic-ui/semantic.min.css?core=20261003safe01" />
+<link rel="stylesheet" type="text/css" href="/static/home-dashboard.css?core=20261115fonts1&v=2026090202" />
+<link rel="stylesheet" href="/static/site-fonts.css?v=20261115fonts1" data-lr-site-fonts>
+
+<style id="btmnav-reserve">@media(max-width:767px){body{padding-left:0!important;padding-right:0!important;padding-bottom:72px!important;box-sizing:border-box!important;overflow-x:hidden!important}}</style>
+</head>
+
+<body class="search-page">
+<div class="ui padded  segment">
+    <style>
+    @media screen and (max-width: 767px) {
+        body { overflow-x: hidden; }
+
+        /* 结果页直接使用页面底色，不再套外层卡片。 */
+        body {
+            margin-left: 0 !important;
+            margin-right: 0 !important;
+        }
+        body > .ui.padded.segment {
+            margin: 0 !important;
+            border: 0 !important;
+            border-radius: 0 !important;
+            background: transparent !important;
+        }
+        /* 外层减少padding，给搜索栏更多空间 */
+        .ui.padded.segment {
+            padding: 10px !important;
+            box-sizing: border-box !important;
+        }
+
+        /* 搜索区段全宽 */
+        .ui.padded.segment > .ui.segment {
+            padding: 8px !important;
+            box-sizing: border-box !important;
+            width: 100% !important;
+            margin: 0 0 10px 0 !important;
+        }
+
+        button[type="submit"] {
+            font-size: 16px !important;
+            padding: 12px 16px !important;
+            white-space: nowrap !important;
+        }
+    }
+
+/* ── 搜索结果移动端适配 ── */
+* { box-sizing: border-box; }
+html { overflow-x: hidden !important; }
+body {
+    overflow-x: hidden !important;
+    max-width: 100% !important;
+    padding-bottom: calc(72px + env(safe-area-inset-bottom,8px)) !important;
+}
+.ui.list { padding: 0 16px !important; }
+.ui.list .item {
+    padding: 10px 0 !important;
+    word-break: break-word;
+}
+.ui.list .item .header {
+    font-size: clamp(15px, 4.2vw, 17px) !important;
+    font-weight: bold !important;
+    line-height: 1.5 !important;
+    color: #1a1a1a !important;
+    margin-bottom: 5px !important;
+}
+.ui.list .item .description {
+    font-size: clamp(14px, 3.8vw, 15px) !important;
+    line-height: 1.7 !important;
+    color: #444 !important;
+}
+hr { margin: 8px 0 !important; }
+.search-results__group > hr { display: none !important; }
+.ui.pagination.menu.search-pagination {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 8px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 24px 0 12px !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+.search-pagination[hidden] { display: none !important; }
+.ui.pagination.menu.search-pagination .item {
+    display: grid !important;
+    place-items: center !important;
+    min-width: 44px !important;
+    min-height: 44px !important;
+    flex: 0 0 auto !important;
+    box-sizing: border-box !important;
+    padding: 0 10px !important;
+    border: 1px solid #d5dfdc !important;
+    border-radius: 8px !important;
+    background: #fff !important;
+    color: #244c47 !important;
+    font-size: 14px !important;
+    text-decoration: none !important;
+    box-shadow: none !important;
+    white-space: nowrap !important;
+    touch-action: manipulation;
+}
+.ui.pagination.menu.search-pagination .item::before,
+.ui.pagination.menu.search-pagination .item::after { display: none !important; }
+.ui.pagination.menu.search-pagination .active.item {
+    background: #176f68 !important;
+    color: #fff !important;
+}
+.ui.pagination.menu.search-pagination .item[aria-disabled=true] { color: #717c79 !important; background: #f0f3f2 !important; cursor: default; }
+.search-pagination__total { margin-left: auto; color: #52645f; font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+form.ui.menu.form.grid.search-pagination__jump {
+    display: flex !important; align-items: center !important; justify-content: flex-end !important;
+    gap: 8px !important; width: 100% !important; max-width: none !important; box-sizing: border-box;
+    margin: 0 0 24px !important; padding: 0 !important; border: 0 !important;
+    background: transparent !important; box-shadow: none !important; color: #52645f; font-size: 14px;
+}
+.search-pagination__jump input[type=number] {
+    width: 64px !important; height: 44px; border: 1px solid #d5dfdc !important; border-radius: 8px !important;
+    padding: 0 8px !important; text-align: center; font-size: 16px !important; color: #233a34 !important; background: #fff !important;
+}
+.search-pagination__jump button {
+    min-height: 44px; margin: 0 !important; padding: 0 14px !important; border: 1px solid #d5dfdc !important;
+    border-radius: 8px !important; background: #fff !important; color: #244c47 !important; font-size: 14px !important; cursor: pointer;
+}
+.search-pagination a:focus-visible, .search-pagination__jump input:focus-visible, .search-pagination__jump button:focus-visible {
+    outline: 2px solid #176f68 !important; outline-offset: 2px;
+}
+@media (hover:hover) {
+    .ui.pagination.menu.search-pagination a.item:not(.active):hover, .search-pagination__jump button:hover { border-color: #176f68 !important; background: #edf5f2 !important; }
+}
+@media(max-width:600px) {
+    .ui.pagination.menu.search-pagination { gap: 4px !important; }
+    .ui.pagination.menu.search-pagination .search-pagination__number:not(.active) { display: none !important; }
+    .ui.pagination.menu.search-pagination .item { padding: 0 8px !important; }
+    .search-pagination__total { font-size: 12px; }
+}
+.search-preview-note { color: #52645f; font-size: 14px; line-height: 1.7; margin: 12px 0; }
+.search-preview-note a { display: inline-block; padding: 8px 12px 8px 0; color: #176f68; text-decoration: underline; }
+/* ─── 按正文/按关键字：上下文整段，只关键词标色，最多7行 ─── */
+.item.ss-fwd .header {
+    font-weight: normal !important;
+    line-height: 1.75 !important;
+    color: #222 !important;
+    display: -webkit-box !important;
+    -webkit-line-clamp: 7 !important;
+    -webkit-box-orient: vertical !important;
+    overflow: hidden !important;
+}
+
+    </style>
+<div id="srch-box" class="site-search">
+  <form data-site-search action="/index/ss" method="get">
+    <input type="hidden" name="sel" value="6">
+    <input type="hidden" name="type" value="99">
+    <input type="hidden" name="single" value="1">
+    <input type="hidden" name="scopes" value="all">
+    <div class="site-search__row">
+      <button class="site-search__scope" type="button" data-search-scope-trigger aria-label="选择搜索范围" aria-haspopup="dialog" aria-expanded="false">
+        <span data-search-scope-label>智能</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+      </button>
+      <label class="site-search__field">
+        <span class="site-search__label">搜索关键词</span>
+        <input class="site-search__input" type="text" name="keywords" value="神的经纶" placeholder="输入关键词" autocomplete="off">
+        <button class="site-search__clear" type="button" data-search-clear aria-label="清空关键词" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
+        </button>
+      </label>
+      <button class="site-search__submit" type="submit" aria-label="搜索">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+      </button>
+    </div>
+    <p class="site-search__status" data-search-status aria-live="polite"></p>
+  </form>
+</div>
+<div class="search-results" data-search-results>
+  <section class="search-results__section">
+    <h2 class="search-results__title" data-search-primary-title hidden></h2>
+    <div data-search-result-body data-search-total-pages="18">
+<div class="search-preview-note">综合搜索显示各类内容的匹配结果。<br>
+<a href="/books/ss?keywords=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6">书报合辑：查看全部 1713 条</a><a href="/index/ss?sel=6&amp;type=99&amp;source=seven-feasts&amp;keywords=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6">七次特会：查看全部 1864 条</a><a href="/index/ss?keywords=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6&amp;sel=6&amp;type=2&amp;page=1&amp;limit=10">恢复本圣经：查看全部 1 条</a></div>
+    <div class="ui list search-results__group">
+
+                <a href="/books/2/2197-1#hl=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6" class="item" data-result-source="整本书">
+            <div class="content">
+                <div class="header"><span class="search-result-source">整本书</span><span class="search-result-title">神圣启示的中心路线－<span style="color:red">神的经纶</span>与神的分赐</span></div>
+                <div class="description">共28篇</div>
+            </div>
+        </a>
+        <hr>
+                <a href="/books/2/2148-1#hl=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6" class="item" data-result-source="整本书">
+            <div class="content">
+                <div class="header"><span class="search-result-source">整本书</span><span class="search-result-title"><span style="color:red">神的经纶</span></span></div>
+                <div class="description">共24篇</div>
+            </div>
+        </a>
+        <hr>
+                <a href="/books/2/2252-1#hl=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6" class="item" data-result-source="整本书">
+            <div class="content">
+                <div class="header"><span class="search-result-source">整本书</span><span class="search-result-title"><span style="color:red">神的经纶</span>与神圣三一输送的奥秘</span></div>
+                <div class="description">共12篇</div>
+            </div>
+        </a>
+        <hr>
+                <a href="/books/2/2181-1#hl=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6" class="item" data-result-source="整本书">
+            <div class="content">
+                <div class="header"><span class="search-result-source">整本书</span><span class="search-result-title"><span style="color:red">神的经纶</span>与分赐</span></div>
+                <div class="description">共10篇</div>
+            </div>
+        </a>
+        <hr>
+                <a href="/books/3/3031-1#hl=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6" class="item" data-result-source="整本书">
+            <div class="content">
+                <div class="header"><span class="search-result-source">整本书</span><span class="search-result-title"><span style="color:red">神的经纶</span>与基督身体的建造</span></div>
+                <div class="description">共6篇</div>
+            </div>
+        </a>
+        <hr>
+                <a href="/sjhub/sv/#53/1/3" class="item" data-result-source="恢复本圣经">
+            <div class="content">
+                <div class="header"><span class="search-result-source">恢复本圣经</span><span class="search-result-title">提摩太前书 1:3</span></div>
+                <div class="description">我往马其顿去的时候，曾劝你仍住在以弗所，好嘱咐那几个人，不可教导与<span style="color:red">神的经纶</span>不同的事，</div>
+            </div>
+        </a>
+        <hr>
+                <a href="/books/zswz/8026-0104/2-4-10.html#hl=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6" class="item" data-result-source="书报合辑">
+            <div class="content">
+                <div class="header"><span class="search-result-source">书报合辑</span><span class="search-result-title">职事文摘 · 神圣启示的中心路线 <span style="color:red">神的经纶</span>与神的分赐</span></div>
+                <div class="description">…章二十一节，以弗所书一章十三至十四节，四章三十节。 关于<span style="color:red">神的经纶</span>与神的分赐这神圣的启示，乃是圣经许多条线里的中心路线。“<span style="color:red">神的经纶</span>”和“神的分赐”这两个辞，对大多数基督徒来说，乃是新的，因为很少人认识在新约中神经纶的教训。“经纶”这…</div>
+            </div>
+        </a>
+        <hr>
+                <a href="/books/zswz/8026-0104/2-4-8.html#hl=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6" class="item" data-result-source="书报合辑">
+            <div class="content">
+                <div class="header"><span class="search-result-source">书报合辑</span><span class="search-result-title">职事文摘 · 神圣启示的中心路线 <span style="color:red">神的经纶</span>与神的分赐</span></div>
+                <div class="description">第二十五篇 在神于基督里全备救赎和救恩的完成里（五） 读经：罗马书十二章二节上，哥林多后书三章十六节，十八节。 祷告：主啊，我们何等感谢你，使我们能藉着你的话和你的灵来到你面前。我们感谢你，今天你之于我们是何其多。你是生命的话，你…</div>
+            </div>
+        </a>
+        <hr>
+                <a href="/books/zswz/8026-0104/2-4-9.html#hl=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6" class="item" data-result-source="书报合辑">
+            <div class="content">
+                <div class="header"><span class="search-result-source">书报合辑</span><span class="search-result-title">职事文摘 · 神圣启示的中心路线 <span style="color:red">神的经纶</span>与神的分赐</span></div>
+                <div class="description">第二十六篇 在神于基督里全备救赎和救恩的完成里（六） 读经：罗马书八章二十九节，腓立比书三章十至十一节，四章八节。 今天很少基督徒明白什么是神在基督里全备救恩的主要项目。神全备的救恩不只是救我们免去永远的沉沦。当然，从永远的沉沦里…</div>
+            </div>
+        </a>
+        <hr>
+                <a href="/books/zswz/8026-0306/2-1-1.html#hl=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6" class="item" data-result-source="书报合辑">
+            <div class="content">
+                <div class="header"><span class="search-result-source">书报合辑</span><span class="search-result-title">职事文摘 · <span style="color:red">神的经纶</span>与分赐</span></div>
+                <div class="description">第一篇 <span style="color:red">神的经纶</span> 读经：创世记三15，希伯来书二14，创世记十二3下，加拉太书三8，以赛亚书十二3，马可福音十六15，提摩太前书二4，民数记六24！27，出埃及记二十12，申命记二八3～6，哥林多后书十三14，以弗所书六2～3，哥…</div>
+            </div>
+        </a>
+        <hr>
+                <div class="ui pagination menu">
+                        <a class="active item" href="/index/ss?keywords=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6&sel=6&page=1&type=99&source=">1</a>
+            <a href="/index/ss?keywords=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6&sel=6&page=2&type=99&source=" class="item">2</a><a href="/index/ss?keywords=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6&sel=6&page=3&type=99&source=" class="item">3</a><a class="item" href="/index/ss?keywords=%E7%A5%9E%E7%9A%84%E7%BB%8F%E7%BA%B6&sel=6&page=2&type=99&source=">下一页</a>        </div>
+        
+
+    </div>
+    </div>
+  </section>
+  <div data-search-supplemental></div>
+  <p class="search-results__overall-status" data-search-results-status aria-live="polite" hidden></p>
+</div>
+</div>
+
+
+<script>
+// ── 搜索关键词传递到文章页（定位高亮用）──
+var _HLQ = (function(){
+  var inp = document.querySelector('[data-site-search] [name="keywords"]');
+  return inp && inp.value ? encodeURIComponent(inp.value) : '';
+})();
+// 给所有静态文章链接加 #hl=keyword|sentence_locator（精确定位到搜索结果所在段落）
+if(_HLQ){
+  document.querySelectorAll('a.item[href]').forEach(function(a){
+    var h = a.getAttribute('href');
+    if(!h || h.startsWith('/index/') || h.indexOf('?')>=0 || h.indexOf('#')>=0) return;
+    var locator = a.getAttribute('data-sentence') || '';
+    if(!locator){
+      var _d = a.querySelector('.header');
+      locator = _d ? _d.textContent.trim().replace(/\s+/g,'').replace(/^[\u2026\.]+/,'') : '';
+    }
+    var hash = '#hl=' + _HLQ;
+    if(locator) hash += '|' + encodeURIComponent(locator.slice(0, 40));
+    a.setAttribute('href', h + hash);
+  });
+}
+// ── 展开"共N篇"书目篇目列表 ──
+(function(){
+  function normalizeSearchPagination(container){
+    var fallbackTotal=parseInt('18',10)||0;
+    (container||document).querySelectorAll('.ui.pagination.menu').forEach(function(menu){
+      if(menu.getAttribute('data-pagination-ready')) return;
+      menu.classList.add('search-pagination');
+      var active=menu.querySelector('.active.item');
+      var current=parseInt(active&&active.textContent,10)||1;
+      var seed=active||menu.querySelector('a.item[href]');
+      var base=new URL(seed&&seed.getAttribute('href')||'/index/ss',document.baseURI);
+      var form=menu.nextElementSibling;
+      if(!form||!form.matches('form.ui.menu.form.grid')){
+        form=document.createElement('form');
+        form.className='ui menu form grid';form.method='get';form.action='/index/ss';
+        menu.insertAdjacentElement('afterend',form);
+      }
+      var match=form.textContent.match(/共\s*(\d+)\s*页/);
+      var resultBody=menu.closest('[data-search-result-body]');
+      var total=parseInt(match&&match[1],10)||parseInt(resultBody&&resultBody.getAttribute('data-search-total-pages'),10)||fallbackTotal;
+      if(!total){menu.hidden=true;form.hidden=true;return;}
+      var hidden=Array.prototype.slice.call(form.querySelectorAll('input[type=hidden]'));
+      var context=new URLSearchParams(base.search);
+      hidden.forEach(function(input){context.set(input.name,input.value);});
+      context.delete('page');
+      form.textContent='';
+      form.classList.add('search-pagination-jump','search-pagination__jump');
+      context.forEach(function(value,key){var el=document.createElement('input');el.type='hidden';el.name=key;el.value=value;form.appendChild(el);});
+      var label=document.createElement('label'),input=document.createElement('input'),suffix=document.createElement('span'),button=document.createElement('button');
+      label.textContent='跳至';input.type='number';input.name='page';input.autocomplete='off';input.min='1';input.max=String(total);input.required=true;
+      input.setAttribute('aria-label','跳转页码');suffix.textContent='页';button.type='submit';button.textContent='跳转';
+      form.appendChild(label);form.appendChild(input);form.appendChild(suffix);form.appendChild(button);
+      menu.textContent='';menu.setAttribute('role','navigation');menu.setAttribute('aria-label','搜索结果分页');
+      function pageItem(number,text,extra){
+        var valid=number>=1&&number<=total;
+        var item=document.createElement(valid?'a':'span');item.className='item '+(extra||'');item.textContent=text;
+        if(valid){var url=new URL(base.href);url.searchParams.set('page',String(number));item.href=url.pathname+url.search;}
+        else item.setAttribute('aria-disabled','true');
+        if(extra&&extra.indexOf('active')>=0)item.setAttribute('aria-current','page');
+        menu.appendChild(item);
+      }
+      pageItem(current-1,'上一页');
+      for(var n=Math.max(1,current-2);n<=Math.min(total,current+2);n++)pageItem(n,String(n),'search-pagination__number'+(n===current?' active':''));
+      pageItem(current+1,'下一页');
+      var totalLabel=document.createElement('span');totalLabel.className='search-pagination__total';totalLabel.textContent='共 '+total+' 页';menu.appendChild(totalLabel);
+      menu.setAttribute('data-pagination-ready','true');
+    });
+  }
+  window.normalizeSearchPagination=normalizeSearchPagination;
+  function init(){
+    normalizeSearchPagination();
+    document.querySelectorAll('.ui.list .item').forEach(function(item){
+      var desc = item.querySelector('.description');
+      if(!desc) return;
+      var m = desc.textContent.trim().match(/^共(\d+)篇$/);
+      if(!m) return;
+      var href = item.getAttribute('href') || '';
+      var lnMatch = href.match(/\/(\d+)-\d+/);
+      if(!lnMatch) return;
+      var listNum = lnMatch[1];
+
+      // Add expand button
+      var btn = document.createElement('span');
+      btn.innerHTML = '&nbsp;<span class="_exp-btn" style="font-size:12px;color:#8d321c;border:1px solid #ded4ca;border-radius:3px;padding:1px 7px;cursor:pointer;white-space:nowrap">&#9660;展开篇目</span>';
+      desc.appendChild(btn);
+
+      // Panel inserted after the <hr> following this item
+      var panel = document.createElement('div');
+      panel.className = '_exp-panel';
+      panel.style.cssText = 'display:none;margin:-4px 0 8px 0;padding:6px 10px 8px;background:#faf7f2;border-left:3px solid #c8a878;border-radius:0 4px 4px 0;max-width:100%;box-sizing:border-box;overflow:hidden;';
+      var after = item.nextElementSibling;
+      if(after && after.tagName==='HR') after = after.nextSibling;
+      item.parentNode.insertBefore(panel, after || item.nextSibling);
+
+      var loaded = false, open = false;
+      var spanEl = btn.querySelector('._exp-btn');
+
+      function toggle(e){
+        e.preventDefault();
+        open = !open;
+        spanEl.textContent = open ? '▲收起' : '▼展开篇目';
+        if(!loaded && open){
+          panel.innerHTML = '<span style="color:#999;font-size:13px">加载中…</span>';
+          panel.style.display = 'block';
+          fetch('/index/artList?list_num='+listNum)
+            .then(function(r){return r.json();})
+            .then(function(data){
+              loaded = true;
+              if(!data.articles || !data.articles.length){
+                panel.innerHTML='<span style="color:#999;font-size:13px">暂无数据</span>';return;
+              }
+              panel.innerHTML = '<div style="display:flex;flex-wrap:wrap;gap:5px;padding:2px 0">'
+                + data.articles.map(function(a){
+                    return '<a href="'+(a.url+(_HLQ?'#hl='+_HLQ:''))+'" style="font-size:13px;color:#71311f;padding:3px 9px;border:1px solid #ded4ca;border-radius:4px;background:#fff;text-decoration:none;line-height:1.6;word-break:break-word;overflow-wrap:break-word">'+a.title+'</a>';
+                  }).join('')
+                + '</div>';
+            })
+            .catch(function(){panel.innerHTML='<span style="color:#c00;font-size:13px">加载失败，请刷新重试</span>';loaded=false;});
+        } else {
+          panel.style.display = open ? 'block' : 'none';
+        }
+      }
+      item.addEventListener('click', toggle);
+    });
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init);
+  else init();
+})();
+
+// ── Service Worker 注册 ──
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('/sw.js').catch(function(){});
+}
+</script>
+<script src="/static/home-dashboard.js?r=20261124devices1&v=2026091306"></script>
+<script src="/static/btm-nav.js?r=20261120mobileui1&v=2026092902" async></script><script src="/static/mybook.js?core=20261124devices1&v=20261017release1" defer></script><script src="/static/pwa.js?core=20261124feedback3&v=13" defer></script><script src="/static/sharecard.js?core=20261003safe01&v=2026090201" defer></script><a href="/sys-cache-7b3f9a2/" rel="nofollow" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden">.</a><script>(function(){try{if(window.fetch){fetch("/_hv",{credentials:"same-origin",cache:"no-store"}).catch(function(){});}else{var i=new Image();i.src="/_hv?"+Date.now();}}catch(e){}})();</script></body>
+
+
+
+</html>

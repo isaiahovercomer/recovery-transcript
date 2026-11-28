@@ -35,6 +35,7 @@ const PAGE_SPLIT = 3;
 import { addPhoto, removePhoto, movePhoto, photoBlocks } from './photos.js';
 import { openSample } from './samples.js';
 import { quoteEngine } from './audio.js';
+import { searchQuoteSites, applyCandidate, slimCandidates, sourceLine } from './quote-sites.js';
 import { startRecording, recording, unfinished, discardRecording, assemble, supported as recSupported, isIOS } from './recorder.js';
 import { dfnClearCheckpoints } from './dfn.js';
 import { exportBasename, withExt, extractMessageNo } from './filenames.js';
@@ -1633,7 +1634,7 @@ function tabAudio(body, mode = 'audio') {
     const draw = () => { wrap.replaceChildren(...qs.map((q, k) => quoteCard(q, k, draw))); paintQuoteEntry(); };
     draw();
     await modal(`書報引用核對（${qs.length} 處）`, h('div', null,
-      h('p.hint', null, `AI 會在指定網站找已出版的原文（目前用 ${quoteEngine() === 'claude' ? 'Claude，只搜指定網站；Claude 額度不足時會自動改用 Gemini 的 Google 搜尋並跳出提醒，那時不再限於指定網站' : 'Gemini 的 Google 搜尋，無法限定網站'}）。找到後請對照，按「採用」才會放進逐字稿（書名用《》、內文『』斜體）。找不到時可以自己貼上原文。`), wrap));
+      h('p.hint', null, `按「查各網站原文」，後端會到屬靈書報、職事書報真理檢索（中文，簡體會自動轉成繁體並套用職事用字）與 ministrybooks.org、bibleread.online（英文）找相符的原文，列成候選，按「採用這段」就把繁體原文放進逐字稿。也可以用 AI 上網查（目前用 ${quoteEngine() === 'claude' ? 'Claude，只搜指定網站；Claude 額度不足時會自動改用 Gemini 的 Google 搜尋並跳出提醒，那時不再限於指定網站' : 'Gemini 的 Google 搜尋，無法限定網站'}）。找到後請對照，按「採用」才會放進逐字稿（書名用《》、內文『』斜體）。找不到時可以自己貼上原文。`), wrap));
     rebuildQuoteStage(p); await save(); renderStages();
   }
   function quoteCard(q, k, redraw) {
@@ -1644,21 +1645,50 @@ function tabAudio(body, mode = 'audio') {
     const lr = qtext
       ? `https://logos-rhema.com/index/ss?sel=6&type=99&single=1&scopes=all&keywords=${encodeURIComponent(qtext)}`
       : 'https://logos-rhema.com/';
-    const links = h('div.qlinks', null, '手動查：',
+    const links = h('div.qlinks', null, '手動開網站：',
       h('a', { href: `https://www.google.com/search?q=${encodeURIComponent((q.title || '') + ' ' + (q.spoken || '').slice(0, 30))}`, target: '_blank', rel: 'noopener' }, 'Google'), '・',
       h('a', { href: 'https://www.lsmchinese.org/', target: '_blank', rel: 'noopener' }, 'lsmchinese.org'), '・',
       h('a', { href: 'https://bibleread.online/', target: '_blank', rel: 'noopener' }, 'bibleread.online'), '・',
       h('a', { href: 'https://bibletool.online/', target: '_blank', rel: 'noopener' }, 'bibletool.online'), '・',
       h('a', { href: lr, target: '_blank', rel: 'noopener' }, 'logos-rhema.com'));
+    const candHost = h('div.qcands');
+    const drawCands = () => {
+      const list = q.siteCandidates || [], srcs = q.siteSources || [];
+      candHost.replaceChildren(
+        ...(list.length ? [h('div.qcand-title', null, `各網站找到的原文（${list.length} 段，吻合度高的在前）`)] : []),
+        ...list.map(c => h('div.qcand' + (q.status === 'accepted' && q.useText === c.text.replace(/^[…\s]+|[…\s]+$/g, '') ? '.on' : ''), null,
+          h('div.qcand-head', null, h('b', null, c.sourceName || c.source), h('span.chip' + ((c.score || 0) >= 0.5 ? '.ok' : ''), null, `吻合 ${Math.round((c.score || 0) * 100)}%`), c.partial ? h('span.chip.warn', null, '片段') : null),
+          h('div.muted.qcand-ref', null, [c.book, c.chapter].filter(Boolean).join('　')),
+          h('div.qcand-text', null, c.text),
+          h('div.row', null,
+            h('button.btn.sm.primary', { type: 'button', onclick: async () => { applyCandidate(q, c); await save(); toast('已採用，會放進逐字稿'); redraw(); } }, '採用這段'),
+            c.url ? h('a', { href: c.url, target: '_blank', rel: 'noopener' }, '看原網頁') : null))),
+        ...(srcs.length ? [h('div.muted.qsrc', null, srcs.map(sourceLine).join('；'))] : []));
+    };
+    const siteSearch = async ev => {
+      const st = liveStatus(statusHost, `正在到各網站找${quoteBookName(q)}的原文…`, { hint: '通常 5～15 秒' });
+      const ok = await withBusy(ev.currentTarget, '正在查各網站…', async () => {
+        const res = await searchQuoteSites(q, { wording: settings.get().wording !== false });
+        q.siteCandidates = slimCandidates(res.candidates);
+        q.siteSources = res.sources;
+        await save();
+        st.remove();
+        drawCands();
+        if (!res.candidates.length) toast('各網站都沒有找到相符的段落，可以改用 AI 上網查或手動開網站', 'err');
+      }, { err: '查各網站原文失敗：' });
+      if (ok === undefined && statusHost.querySelector('.livestat.fail')) return;
+    };
+    drawCands();
     return h('div.qcard.' + q.status, null,
       h('div.row', null, h('b', null, `${k + 1}. ${q.title || '（未說書名）'}`), h('span.chip' + (q.status === 'accepted' ? '.ok' : q.status === 'notfound' ? '.warn' : q.status === 'found' ? '.ok' : ''), null, { todo: '未查', found: '已查到', notfound: '未找到', accepted: '已採用', rejected: '已保留口述' }[q.status] || '未查')),
       h('div.muted', null, '講者念的：', q.spoken.slice(0, 160) + (q.spoken.length > 160 ? '…' : '')),
       r.engine ? h('div.muted', null, '搜尋：', r.engine === 'claude' ? 'Claude（只搜指定網站）' : 'Gemini（Google 搜尋）', r.offsite ? h('b', { style: { color: 'var(--danger)' } }, '　⚠ 來源不在指定網站，請特別核對') : '') : null,
       r.found ? h('div.muted', null, '找到：', r.title || '', r.where ? `（${r.where}）` : '', r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, ' 來源') : '', r.confidence != null ? `　可信度 ${Math.round(r.confidence * 100)}%` : '') : null,
       r.text ? h('div.diff.small', { html: diffHtml(q.spoken, r.text) }) : null,
-      own, links,
+      own, candHost, links,
       statusHost,
       h('div.row', null,
+        h('button.btn.sm.primary', { type: 'button', onclick: siteSearch }, (q.siteCandidates && q.siteCandidates.length) ? '重查各網站原文' : '查各網站原文'),
         h('button.btn.sm' + (q.status === 'notfound' ? '.q-miss' : (q.status === 'found' || r.text || r.found) ? '.q-found' : ''), { type: 'button', onclick: async ev => {
           const st = liveStatus(statusHost, `正在上網查${quoteBookName(q)}原文…`, { hint: '通常要 20～60 秒' });
           const ok = await withBusy(ev.currentTarget, (q.status === 'found' || q.status === 'notfound' || r.text) ? '正在重新查…' : '正在上網查原文…', async () => {
@@ -2510,7 +2540,8 @@ const HELP = `
 <h3>免費語音辨識（Groq）</h3>
 <p>管理者可以在後台把逐字辨識改用 Groq 的 Whisper（免費），去贅字、校正、分段等後面的步驟仍用 Gemini。Groq 不能分辨發言者，所以交通會議會自動改用 Gemini。Groq 免費額度用完時會停下來告訴你等多久，之後按「繼續轉成逐字稿」就從沒做完的段落接著做。</p>
 <h3>書報原文搜尋</h3>
-<p>Gemini 的 Google 搜尋無法限定網站；管理者設定了 Claude 金鑰時，會改用 Claude 只在你指定的網站（lsmchinese.org、bibleread.online、bibletool.online、logos-rhema.com…）搜尋並讀取整頁，逐字抄出原文。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
+<p>Gemini 的 Google 搜尋無法限定網站；管理者設定了 Claude 金鑰時，會改用 Claude 只在你指定的網站（lsmchinese.org、bibleread.online、bibletool.online、logos-rhema.com…）搜尋並讀取整頁，逐字抄出原文。</p>
+<p>另外，每一處書報引用都有「查各網站原文」：由後端直接到屬靈書報 logos-rhema.com（書報、恢復本聖經，會再開文章頁取回整段）、職事書報真理檢索 bibletool.online（中文），以及 ministrybooks.org、bibleread.online（英文）取回相關段落，簡體自動轉成繁體並套用職事用字（例如統一寫成「藉着」），依和講者所念的吻合度排序，標明來源、書名與篇章。lsmchinese.org 沒有站內搜尋，只能手動開網站翻書。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
 <h3>資料與隱私</h3>
 <ul>
 <li>建立聚會時可以選「只給自己參看」「公開協作（需登入）」或「公開發佈為網頁（免登入可閱覽）」。只給自己參看的聚會與草稿不會出現在公開列表。已建立的私密聚會，可在場次開頭勾選「公開協作」；確認後會把這台裝置上的錄音、照片、綱要與逐字稿同步到雲端，已核准的使用者就可以一起編輯。也可以再改回只給自己參看，雲端資料不會自動刪除。</li>
