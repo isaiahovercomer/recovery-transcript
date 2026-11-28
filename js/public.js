@@ -113,7 +113,7 @@ export async function viewPublicRead(el, id, { standalone = false } = {}) {
   }
   const blocks = hideEmptyMinuteMeta(safeBlocks(page.blocks));
   const link = new URL(pageHref(page.id), location.href).href;
-  document.title = (page.title || '公開頁面') + '｜主恢復信息逐字稿與會議記錄';
+  document.title = (page.title || '公開頁面') + '｜主恢復信息逐字稿與會議記錄生成器';
   const article = h('article.reader-article.doc');
   article.innerHTML = blocksToHtml(blocks) || '<p class="hint">（這篇沒有正文）</p>';
   const photos = (page.showPhotos && page.photos || []).map(f => h('figure', null,
