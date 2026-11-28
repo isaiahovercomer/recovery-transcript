@@ -75,8 +75,13 @@ export function decideWorkSync(p, work) {
   const dirty = isWorkDirty(p);
   const syncedAt = Number(p && p.workSyncedAt) || 0;
   const serverAt = Number(work && work.updatedAt) || 0;
+  const neverSynced = !syncedAt && !(p && p.workSyncedSig);
+  const localOutline = textish(p && p.outline && p.outline.text);
+  const remoteOutline = textish(work && work.outline && work.outline.text);
   if (!local && !remote) return 'none';
   if (local && !remote) return 'push';
+  // 第一次打開：本機還沒同步過、綱要是空的，但伺服器已有綱要 → 拉下（不要把空綱要當成衝突去覆蓋伺服器）
+  if (neverSynced && remote && !localOutline && remoteOutline) return 'pull';
   if (!local && remote) return 'pull';
   if (!dirty && serverAt > syncedAt) return 'pull';
   if (!dirty) return 'none';
@@ -114,6 +119,7 @@ export function markWorkSynced(p, work) {
   p.workRev = Number(work && work.rev) || 0;
   p.workSyncedAt = Number(work && work.updatedAt) || Date.now();
   p.workSyncedSig = workSig(packWork(p));
+  p.workHoldSig = '';
   return p;
 }
 
@@ -135,6 +141,7 @@ export async function syncWorkOnOpen(p, work, { pushWork, saveProject, onConflic
     return { action, work: saved };
   }
   if (action === 'conflict') {
+    p.workHoldSig = workSig(packWork(p));
     if (onConflict) onConflict(p, work);
     return { action };
   }
@@ -173,8 +180,14 @@ async function runPush(p) {
   }
 }
 
+export function shouldHoldWorkPush(p) {
+  return !!(p && p.workHoldSig && workSig(packWork(p)) === p.workHoldSig);
+}
+
 export function scheduleWorkPush(p) {
   if (!p || p._skipWorkPush || !canSyncWork(p)) return;
+  if (shouldHoldWorkPush(p)) return;
+  if (p.workHoldSig) p.workHoldSig = '';
   if (!isWorkDirty(p)) return;
   if (!hasLocalWork(p) && !p.workRev) return;
   const id = p.id;

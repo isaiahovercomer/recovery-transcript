@@ -79,3 +79,22 @@ test('hasLocalWork／workHasContent 判斷空稿', () => {
   assert.equal(workHasContent({ rev: 0, updatedAt: 0 }), false);
   assert.equal(workHasContent({ rev: 2, outline: { text: '' } }), true);
 });
+
+test('從未同步且本機綱要為空、伺服器已有綱要 → 拉下（即使本機已有逐字稿階段）', () => {
+  const p = { ...base(), stages: { para: ['本機先有的逐字稿'] }, outline: { text: '', lang: 'zh', withVerses: false } };
+  const remote = { outline: { text: '伺服器綱要', lang: 'zh' }, updatedAt: 50, rev: 2 };
+  assert.equal(hasLocalWork(p), true);
+  assert.equal(decideWorkSync(p, remote), 'pull');
+});
+
+test('衝突時記下 workHoldSig，相同內容不可自動上傳', async () => {
+  const { shouldHoldWorkPush } = await import('../../js/collab-work.js');
+  const p = { ...base(), outline: { text: '本機未上傳', lang: 'zh', withVerses: false }, workSyncedAt: 1, workSyncedSig: 'old' };
+  const remote = { outline: { text: '伺服器較新', lang: 'zh' }, updatedAt: 9, rev: 4 };
+  const r = await syncWorkOnOpen(p, remote, { onConflict: () => {} });
+  assert.equal(r.action, 'conflict');
+  assert.ok(p.workHoldSig);
+  assert.equal(shouldHoldWorkPush(p), true);
+  p.outline.text = '本機又改了';
+  assert.equal(shouldHoldWorkPush(p), false);
+});
