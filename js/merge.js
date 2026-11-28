@@ -1,7 +1,7 @@
 // 綱要＋逐字稿合併；重點標註
 import { parseOutline, parseTranscript, refRuns, HL } from './doc.js';
 import { splitSentences, getVerses, verseLabel } from './text.js';
-import { extractRefs } from './zh-refs.js';
+import { extractRefs, linesForOutlineRefs } from './zh-refs.js';
 import { settings } from './store.js';
 import { generateJSON, currentTextProvider } from './gemini.js';
 import { P } from './prompts.js';
@@ -29,7 +29,7 @@ export function transcriptUnits(text) {
 
 /** 綱要 blocks（可生成綱目附經文）
  * 依「綱目附經文」標準：每個出處逐節列在該點（或讀經）下面，一節一行「弗3:16　經文」；
- * 一個出處 10 節以內逐節列出，超過 10 節寫「從畧。」；同一點裏重複的節不再列。 */
+ * 一個出處（含跨章範圍）40 節以內逐節列出，超過 40 節寫「從畧。」；同一點裏重複的節不再列。 */
 export async function outlineBlocks(outlineText, { withVerses = false } = {}) {
   const blocks = parseOutline(outlineText);
   if (!withVerses) return blocks;
@@ -41,16 +41,7 @@ export async function outlineBlocks(outlineText, { withVerses = false } = {}) {
     const refs = extractRefs(text, lastBook);
     if (refs.length) lastBook = refs[refs.length - 1].osis;
     if (!refs.length) continue;
-    const lines = [], seen = new Set();
-    for (const r of refs.slice(0, 40)) {
-      const to = Math.max(r.from, r.to || r.from);
-      if (to - r.from + 1 > 10) { lines.push(`${verseLabel({ ...r, to })}　從畧。`); continue; }
-      for (const v of await getVerses({ ...r, to })) {
-        const key = `${r.osis}.${r.ch}.${v.n}`;
-        if (seen.has(key)) continue; seen.add(key);
-        lines.push(`${verseLabel({ osis: r.osis, ch: r.ch, from: v.n })}　${v.zh}`);
-      }
-    }
+    const lines = await linesForOutlineRefs(refs, getVerses, verseLabel);
     if (lines.length) out.push({ k: 'verses', level: b.k === 'reading' ? 0 : b.level, runs: [{ t: lines.join('\n'), color: settings.get().colors.verse }] });
   }
   return out;

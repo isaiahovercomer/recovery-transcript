@@ -797,7 +797,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
       share ? h('p.hint', null, '這場聚會是公開協作：上傳的照片會同時分享給一起配搭的人。') : null),
     h('div.col.outline-text', null, h('div.colhead', null, h('b', null, '可編輯文字'), clearOutline), ta),
     h('div.row.wrap', null, h('label.tog', null, withV, ' 生成綱目附經文')),
-    h('p.hint', null, '勾選後，綱目每一點（和讀經）引用的經節，會自動查恢復本，逐節列在該點下面（一節一行；一個出處超過 10 節寫「從畧」）。'),
+    h('p.hint', null, '勾選後，綱目每一點（和讀經）引用的經節，會自動查恢復本，逐節列在該點下面（一節一行；一個出處超過 40 節寫「從畧」）。'),
     h('div.col.outline-preview', null, h('div.colhead', null, h('b', null, '排版預覽')), preview),
     h('div.xlabel', null, '匯出綱要'), exportBar(() => cachedOutline, name, { compact: true }),
     helpBox('說明：綱要的格式與注意事項',
@@ -806,7 +806,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
         h('li', null, 'Word 檔若用「自動編號」（壹、一、1 是 Word 自己產生的），編號讀不到；請另存成 PDF 再上傳，或在「可編輯文字」補上編號。'),
         h('li', null, '也可以不上傳，直接把綱要文字貼到「可編輯文字」。'),
         h('li', null, '每行開頭：「# 」文件標題、「總題：」、「第一篇」、「## 」篇題、「讀經：」；綱目點以 壹／一／1／a／i 開頭（英文 I. A. 1. a.）。'),
-        h('li', null, '經節出處（如 弗三16～19，或「腓立比書一章二十一節上半」「羅馬書八章一至二節」）會自動標成暗紅色。勾「生成綱目附經文」，經文取自恢復本，依「綱目附經文」格式：一節一行「弗3:16　經文」，一個出處 10 節以內逐節列出，超過 10 節寫「從畧。」。'))));
+        h('li', null, '經節出處（如 弗三16～19，或「腓立比書一章二十一節上半」「羅馬書八章一至二節」）會自動標成暗紅色。勾「生成綱目附經文」，經文取自恢復本，依「綱目附經文」格式：一節一行「弗3:16　經文」，一個出處 40 節以內逐節列出，超過 40 節寫「從畧。」。'))));
   refresh();
 
   async function addFiles(files) {
@@ -2571,7 +2571,15 @@ function scrollToMergePoint(preview, point) {
   }));
   const i = matchPointInPreviewItems(items, point);
   const el = i >= 0 ? items[i].el : null;
-  if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (!el) return;
+  // 左右並排時預覽本身是捲動容器，不要連整頁一起捲
+  if (preview.scrollHeight > preview.clientHeight + 1) {
+    const rootRect = preview.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    preview.scrollTo({ top: preview.scrollTop + (elRect.top - rootRect.top) - 8, behavior: 'smooth' });
+    return;
+  }
+  if (el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 function jumpToCollabSettings() {
   const box = document.getElementById('collab-settings');
@@ -2932,7 +2940,7 @@ const HELP = `
 </ul>
 <h3>錄音品質差或檔案太大</h3>
 <p>只想把錄音降噪、不做逐字稿：按上方「工具」→「錄音降噪」→「🎧 一鍵處理錄音」選檔案就好：程式先擷取約 60 秒（開頭附近與中段）量出背景噪音、人聲大小、低頻嗡嗡聲，自動決定 AI 降噪強度、加強 3kHz 附近的說話頻段、把忽大忽小的音量拉平，再壓成小檔。處理前後各有 30 秒可試聽。全程在你的裝置上，不上傳。</p>
-<p>只有綱目、還沒附經文的綱要：按上方「工具」→「生成綱目附經文」，上傳 PDF、Word、文字檔或照片（或直接貼上），就會把每一點引用的經節查恢復本，逐節列在該點下面（一節一行；一個出處超過 10 節寫「從畧」），可匯出 Word、PDF。不用建立聚會。</p>
+<p>只有綱目、還沒附經文的綱要：按上方「工具」→「生成綱目附經文」，上傳 PDF、Word、文字檔或照片（或直接貼上），就會把每一點引用的經節查恢復本，逐節列在該點下面（一節一行；一個出處超過 40 節寫「從畧」），可匯出 Word、PDF。不用建立聚會。</p>
 <p>做逐字稿時會自動做同樣的處理，並把長錄音切在語句之間的停頓處（找每約 8～10 分鐘附近最長的停頓），不會切在講話中間。只有在附近完全沒有停頓時才硬切，這時下一段會往前重疊 3 秒，轉成文字後程式會自動去掉重複的字。</p>
 <h3>免費語音辨識（Groq）</h3>
 <p>管理者可以在後台把逐字辨識改用 Groq 的 Whisper（免費），去贅字、校正、分段等後面的步驟仍用 Gemini。Groq 不能分辨發言者，所以交通會議會自動改用 Gemini。Groq 免費額度用完時會停下來告訴你等多久，之後按「繼續轉成逐字稿」就從沒做完的段落接著做。</p>
