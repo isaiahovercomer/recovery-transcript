@@ -168,6 +168,31 @@ test('describeAudioSource 優先用壓縮檔', () => {
   assert.equal(describeAudioSource(missing).reason, 'missing-blob');
 });
 
+test('describeAudioSource 沒有壓縮檔時可用留下的原檔', () => {
+  const p = base({ audio: { name: '現場.webm', duration: 9, origKey: 'p1:orig', origName: '現場.webm', origMime: 'audio/webm', origSize: 41 } });
+  const s = describeAudioSource(p);
+  assert.equal(s.available, true);
+  assert.equal(s.via, 'orig');
+  assert.equal(s.key, 'p1:orig');
+  assert.equal(s.origSize, 41);
+});
+
+test('勾選也上傳原檔時，壓縮檔已上雲仍算未同步直到原檔確認', () => {
+  const p = base({
+    audio: {
+      name: '現場.m4a', size: 1000, duration: 120, serverFileId: 'f1', procKey: 'p1:proc',
+      cloudSyncToken: audioSyncToken({ audio: { name: '現場.m4a', size: 1000, duration: 120 } }),
+      uploadOriginal: true, origShareConfirmed: false,
+    },
+  });
+  const files = [{ id: 'f1', kind: 'audio', name: '現場（壓縮）.ogg', duration: 120 }];
+  assert.equal(isAudioSynced(p, files), false);
+  p.audio.origShareConfirmed = true;
+  p.audio.origServerFileId = 'f2';
+  files.push({ id: 'f2', kind: 'audio', name: '現場.m4a', duration: 120 });
+  assert.equal(isAudioSynced(p, files), true);
+});
+
 test('syncToCloud：上傳未同步的錄音與照片並去重，工作稿可推可拉', async () => {
   const blobs = new Map();
   blobs.set('p1:proc', { type: 'audio/ogg', data: 'ogg' });

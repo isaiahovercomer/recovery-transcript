@@ -53,7 +53,9 @@ import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwit
   matchPointInPreviewItems } from './flow-ui.js';
 import { planOutlineDistribution, applyOutlinePlan, summarizeApplyResult, restoreMissingOwnerMeetings, messageLabel } from './outline-split.js';
 import { configureWorkSync, scheduleWorkPush, flushWorkPushes, syncWorkOnOpen, pushProjectWork, applyWorkToProject, decideWorkSync, shouldHoldWorkPush } from './collab-work.js';
-import { markAudioSynced, markPhotoSynced, describeAudioSource } from './cloud-sync.js';
+import { markAudioSynced, markPhotoSynced } from './cloud-sync.js';
+import { markOrigAudioSynced } from './cloud-sync.js';
+import { localAudioStatsText, compressReassureText, runShareAudioUploads, uploadSuccessText } from './audio-share.js';
 import { enqueueSync, startOfflineSyncListeners, flushSyncQueue, getMemoryQueue, pendingCategoryCount, configureOfflineSync, aiWaitText } from './offline-sync.js';
 import { hasDownstreamWork, PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK, largeAudioRisk, largeAudioWarning, LARGE_AUDIO_TITLE, LARGE_AUDIO_OK } from './prepare-guard.js';
 export { VERSION };
@@ -1013,13 +1015,23 @@ function tabAudio(body, mode = 'audio') {
     h('div.xlabel', null, '處理方式'),
     qOpt('fast', '⚡ 快速（安靜場合）', '約 1 分鐘・會所一般錄音即可', '不在手機降噪，只壓縮、切段後上傳；錄音較清楚時適用。技術細節見下方「進階設定與說明」。'),
     qOpt('hq', '✨ 高品質（現場較吵雜）', '較久・雜音大再用', '先在本機加強人聲並降噪，背景較吵時較清楚；處理時請留在畫面。DeepFilterNet3／RNNoise 等技術細節見下方「進階設定與說明」。'));
+  let uploadOriginal = !!(p.audio && p.audio.uploadOriginal);
+  const origCk = h('input', { type: 'checkbox', checked: uploadOriginal });
+  origCk.addEventListener('change', () => {
+    uploadOriginal = !!origCk.checked;
+    if (p.audio) { p.audio.uploadOriginal = uploadOriginal; projects.save(p); }
+  });
+  const origBox = h('label.tog', null, origCk, ' 也上傳原始檔（較佔雲端空間；預設只傳壓縮檔，時長與原檔相同）');
   const prog = h('div'); const info = h('div.ainfo');
   const showInfo = () => {
     info.replaceChildren();
     if (!p.audio) return;
     const a = p.audio;
-    info.append(h('div', null, h('b', null, a.name), `　${fmtBytes(a.size)}・${fmtTime(a.duration)}・${a.chunks.length} 段`,
+    const stats = localAudioStatsText(a) || `${fmtBytes(a.size)}・${fmtTime(a.duration)}・${a.chunks.length} 段`;
+    const reassure = compressReassureText(a);
+    info.append(h('div', null, h('b', null, a.name), '　' + stats,
       a.mode === 'text' ? h('span.chip.ok', null, '來自網址') : a.mode === 'whole' ? h('span.chip', null, '未壓縮（整檔）') : h('span.chip.ok', null, '已處理並存在這台裝置')),
+      reassure ? h('div.muted', null, reassure) : null,
       a.note ? h('div.muted', null, '🎧 ', a.note) : null,
       a.cutInfo && a.cutInfo.length ? h('div.muted', null, '✂ 切點：', a.cutInfo.join('；')) : null);
   };
@@ -1078,13 +1090,14 @@ function tabAudio(body, mode = 'audio') {
       const extra = window.__pendingAudioNote;
       window.__pendingAudioNote = '';
       if (extra && p.audio) { p.audio.note = [extra, p.audio.note].filter(Boolean).join(' '); await save(); }
-      // 公開協作的聚會：原始錄音同時分享給一起配搭的人（從共享區拿來的就不重複上傳）
+      if (p.audio) { p.audio.uploadOriginal = uploadOriginal; await save(); }
+      // 公開協作的聚會：預設分享壓縮檔（時長與原檔相同）；勾選才再傳原檔。從共享區拿來的不重複上傳。
       if (p.serverId && p.collab && !extra) {
         toast('正在把錄音分享給一起配搭的人…');
-        // 傳壓縮後的版本（小很多，省流量）；沒有壓縮版才傳原檔
-        const pb = p.audio.procKey ? await blobs.get(p.audio.procKey) : null;
-        const shareFile = pb ? new File([pb], file.name.replace(/\.[^.]+$/, '') + '（壓縮）.ogg', { type: 'audio/ogg' }) : file;
-        const shareAudio = () => uploadMeetingFile(p.serverId, shareFile, 'audio', null, p.audio.duration || file._duration || 0).then(out => { if (out) markAudioSynced(p, out); save(); toast('錄音已分享給一起配搭的人'); });
+        const shareAudio = () => runShareAudioUploads(p, {
+          uploadMeetingFile, blobs, FileCtor: File, saveProject: save,
+          markCompressed: markAudioSynced, markOriginal: markOrigAudioSynced,
+        }).then(uploaded => { toast(uploadSuccessText(uploaded)); });
         if (typeof navigator !== 'undefined' && navigator.onLine === false) enqueueSync({ type: 'audio', projectId: p.id });
         else shareAudio().catch(e => {
           if (isTransientNetError(e) || isNetworkError(e)) enqueueSync({ type: 'audio', projectId: p.id });
@@ -1112,16 +1125,17 @@ function tabAudio(body, mode = 'audio') {
     const rec = recording();
     const recHere = rec && rec.pid === p.id;
     body.append(
-      recHere ? stepCard('🎙 錄音中', '畫面下方的錄音列會一直顯示。可以換頁、切到別的 App；按「結束並處理」後，照選好的處理方式處理。', qBox)
+      recHere ? stepCard('🎙 錄音中', '畫面下方的錄音列會一直顯示。可以換頁、切到別的 App；按「結束並處理」後，照選好的處理方式處理。', qBox, origBox)
       : stepCard('錄音', '直接在網頁錄音，或選擇已有的錄音檔。先選處理方式：快速（安靜場合）或高品質（現場較吵雜）。處理完成後請按底部「下一步：逐字稿 ›」再開始轉逐字稿。',
         qBox,
+        origBox,
         h('div.recpick', null,
           recSupported() ? h('button.drop.big.recdrop', { type: 'button', disabled: !!rec, onclick: async () => {
             if (p.audio && Object.keys(p.stages).length && !await confirmBox('重新錄音？', '錄完會取代目前的錄音，並清除這場聚會目前的逐字稿結果。', '錄音')) return;
             if (await canRun() && await recordInto(p)) route();
           } }, h('b', null, '🎙 直接錄音'), h('span', null, rec ? '另一場聚會正在錄音' : '用這台裝置的麥克風錄；錄完照上面的處理方式')) : null,
           h('div.drop.big', { onclick: async () => { if (!await canRun()) return; input.click(); } }, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, 'mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'), input)),
-        p.serverId && p.collab ? h('p.hint', null, '這場聚會是公開協作：錄好或選好的錄音，會同時分享給一起配搭的人。') : null,
+        p.serverId && p.collab ? h('p.hint', null, '這場聚會是公開協作：錄好或選好的錄音，預設分享壓縮檔（時長與原檔相同，會顯示原檔與壓縮後大小）。若要一併保存原檔，請勾選「也上傳原始檔」。') : null,
         urlField({ placeholder: 'YouTube 影片網址，或其他文字、PDF、網頁網址', onSubmit: async url => {
           if (!await canRun()) return;
           const pr = progress(prog); await busyStart();
@@ -1142,7 +1156,7 @@ function tabAudio(body, mode = 'audio') {
         h('div.opts', null,
           h('label.tog', null, compress, ' 本機壓縮、切在語句停頓處（關掉＝整個原檔上傳，用 AI 依時間聽寫）')),
         h('ul.tl', null,
-          h('li', null, '檔案在你的裝置上處理，2 小時約壓成 20～30MB 再上傳；第一次使用會下載音訊處理元件（約 31MB）。'),
+          h('li', null, '檔案在你的裝置上處理，壓成單聲道語音格式（約每秒 20kb，2 小時約 18～20MB）再上傳；卡片會顯示原檔大小、壓縮後大小與時長。第一次使用會下載音訊處理元件（約 31MB）。'),
           h('li', null, '直接錄音：錄的是麥克風原音（不套手機通話的降噪，免得吃掉小聲的話和詩歌），每 5 秒存一次；錄完才依整段錄音的噪音程度決定 AI 降噪強度，效果比邊錄邊降噪好，也保留原始錄音可下載。手機放在講台附近、別放口袋，收音最好。'),
           h('li', null, 'Android 用 Chrome 錄音時可以切到別的 App。iPhone 請用 Safari 開本網站錄音；從主畫面圖示打開的版本，切到別的 App 時系統會停掉麥克風，回來會自動接續，但中間那段沒錄到。'),
           h('li', null, 'AI 降噪用 DeepFilterNet3（開源，比舊的 RNNoise 清楚很多），在這台裝置上跑、多核心並行；第一次會下載約 17MB 模型。很舊的手機或瀏覽器不支援時，自動改用 RNNoise。2 小時的錄音在手機上可能要十幾到幾十分鐘。'),
@@ -2444,7 +2458,7 @@ const HELP = `
 </ul>
 <h3>長錄音</h3>
 <ul>
-<li>勾「本機壓縮、切在語句停頓處」（預設已勾）時，音檔在你的裝置上轉成語音專用格式（2 小時約 20～30MB）並切成每段約 8～10 分鐘，再上傳。處理到一半關掉也沒關係，再開會從沒做完的段落接續。</li>
+<li>勾「本機壓縮、切在語句停頓處」（預設已勾）時，音檔在你的裝置上轉成語音專用格式（單聲道、約每秒 20kb，2 小時約 18～20MB）並切成每段約 8～10 分鐘。公開協作預設只上傳這份壓縮檔（時長與原檔相同），本機原檔會留到上傳確認後才釋放；也可勾選「也上傳原始檔」。處理到一半關掉也沒關係，再開會從沒做完的段落接續。</li>
 <li>處理中請保持畫面開著（程式會盡量讓螢幕不關）。手機記憶體不足時，可改用電腦處理，或取消壓縮改傳整檔。</li>
 <li>錄音品質很差時：先用降噪工具處理再上傳，例如 Adobe Podcast「Enhance Speech」（網頁版，免費額度）、ElevenLabs Voice Isolator、開源的 Inworld Voice Isolator 或 ClearerVoice。只要前幾分鐘辨識結果明顯錯很多，就值得先處理。</li>
 </ul>
@@ -2517,16 +2531,10 @@ async function runQueuedItem(item, project) {
   }
   if (item.type === 'audio') {
     if (!project.serverId) throw Object.assign(new Error('連線不穩，連不上後端'), { network: true });
-    const src = describeAudioSource(project);
-    let file = null;
-    if (src.via === 'whole' && project._wholeFile) file = project._wholeFile;
-    else if (src.available && src.key) {
-      const blob = await blobs.get(src.key);
-      if (blob) file = new File([blob], src.name, { type: src.mime || blob.type || 'audio/ogg' });
-    }
-    if (!file) throw new Error('錄音檔已不在這台裝置，請重新選擇或錄製');
-    const out = await uploadMeetingFile(project.serverId, file, 'audio', null, src.duration || (project.audio && project.audio.duration) || 0);
-    if (out) { markAudioSynced(project, out); await projects.save(project); }
+    await runShareAudioUploads(project, {
+      uploadMeetingFile, blobs, FileCtor: File, saveProject: x => projects.save(x),
+      markCompressed: markAudioSynced, markOriginal: markOrigAudioSynced,
+    });
     return;
   }
   if (item.type === 'photo') {

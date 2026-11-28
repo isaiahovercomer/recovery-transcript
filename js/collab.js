@@ -18,6 +18,8 @@ import {
 import { hasLocalWork } from './collab-work.js';
 import { isTransientNetError } from './net-resume.js';
 import { enqueueSync, getMemoryQueue, pendingCategoryCount, flushSyncQueue } from './offline-sync.js';
+import { uploadQuery, verifyUploadReceipt, receiptMismatchMessage, maybeSha256 } from './audio-share.js';
+import { fileSizeDurationText } from './audio-share.js';
 
 
 const PART = 8 * 1024 * 1024;
@@ -221,31 +223,48 @@ function xhrSend(path, { method, headers = {}, body, onProgress }) {
     x.send(body);
   });
 }
-/** duration：錄音總長（秒），清單上顯示；沒給就從檔案讀 */
-export async function uploadMeetingFile(meetingId, file, kind, onProgress, duration = 0) {
+async function xhrSendRetry(path, opts, tries = 3) {
+  let last;
+  for (let i = 0; i < tries; i++) {
+    try { return await xhrSend(path, opts); }
+    catch (e) {
+      last = e;
+      const retryable = e && (e.network || !e.status || e.status >= 500);
+      if (!retryable || i === tries - 1) throw e;
+      await new Promise(r => setTimeout(r, 400 * (i + 1)));
+    }
+  }
+  throw last;
+}
+
+/** duration：錄音總長（秒），清單上顯示；沒給就從檔案讀。opts.origSize 供卡片顯示壓縮前大小。 */
+export async function uploadMeetingFile(meetingId, file, kind, onProgress, duration = 0, opts = {}) {
   const max = kind === 'photo' ? PHOTO_MAX : AUDIO_MAX;
   if (file.size > max) throw new Error(kind === 'photo' ? '照片超過 20MB' : '錄音超過 512MB');
   if (!file.size) throw new Error('檔案是空的');
   const status = t => onProgress && onProgress(t);
   const label = kindLabel(kind);
   if (kind === 'audio' && !(duration > 0)) duration = file._duration || await audioDuration(file).catch(() => 0);
-  // 長度放在網址參數（不加新的標頭，舊版後端也不會擋）
-  const durQs = kind === 'audio' && duration > 0 ? '?duration=' + (Math.round(duration * 10) / 10) : '';
+  const origSize = Number((opts && opts.origSize) || file._origSize || 0) || 0;
+  const qs = kind === 'audio' ? uploadQuery({ duration, origSize }) : '';
+  const retriesLeft = opts.retries == null ? 1 : opts.retries;
   // 右下角進度圈：一兩秒就傳完的小檔不會出現
   const d = progressDock(`上傳${label}：${file.name || label}`, file.size, { verb: '已上傳' });
   const show = sent => { d.set(sent, file.size); status(`正在上傳${label}… ${Math.floor(sent / file.size * 100)}%`); };
   try {
     let out;
+    status('正在核對檔案…');
+    const localHash = (opts && opts.hashHex) || await maybeSha256(file);
     if (file.size <= SINGLE) {
       show(0);
-      out = await xhrSend('/meetings/' + encodeURIComponent(meetingId) + '/files' + durQs, {
-        method: 'POST',
-        headers: {
-          'content-type': file.type || 'application/octet-stream',
-          'x-file-name': encodeURIComponent(file.name || label),
-          'x-file-kind': kind,
-        },
-        body: file, onProgress: show,
+      const headers = {
+        'content-type': file.type || 'application/octet-stream',
+        'x-file-name': encodeURIComponent(file.name || label),
+        'x-file-kind': kind,
+      };
+      if (origSize > 0) headers['x-orig-size'] = String(Math.round(origSize));
+      out = await xhrSendRetry('/meetings/' + encodeURIComponent(meetingId) + '/files' + qs, {
+        method: 'POST', headers, body: file, onProgress: show,
       });
     } else {
       const start = await api('/meetings/' + encodeURIComponent(meetingId) + '/uploads', {
@@ -256,24 +275,45 @@ export async function uploadMeetingFile(meetingId, file, kind, onProgress, durat
         let n = 1;
         for (let i = 0; i < file.size; i += partSize, n++) {
           show(i);
-          await xhrSend('/meetings/' + encodeURIComponent(meetingId) + '/uploads/' + encodeURIComponent(start.uploadId) + '?part=' + n, {
+          await xhrSendRetry('/meetings/' + encodeURIComponent(meetingId) + '/uploads/' + encodeURIComponent(start.uploadId) + '?part=' + n, {
             method: 'PUT', body: file.slice(i, i + partSize), headers: { 'content-type': 'application/octet-stream' },
             onProgress: sent => show(i + sent),
           });
         }
-        out = await api('/meetings/' + encodeURIComponent(meetingId) + '/uploads/' + encodeURIComponent(start.uploadId) + '/complete', { method: 'POST', body: duration > 0 ? { duration } : {} });
+        const body = {};
+        if (kind === 'audio' && duration > 0) body.duration = duration;
+        if (kind === 'audio' && origSize > 0) body.origSize = origSize;
+        if (localHash) body.sha256 = localHash;
+        out = await api('/meetings/' + encodeURIComponent(meetingId) + '/uploads/' + encodeURIComponent(start.uploadId) + '/complete', { method: 'POST', body });
       } catch (e) {
         try { await api('/meetings/' + encodeURIComponent(meetingId) + '/uploads/' + encodeURIComponent(start.uploadId), { method: 'DELETE' }); } catch { /* 中止失敗不遮住原本的錯誤 */ }
         throw e;
       }
     }
-    d.done('上傳完成');
+    const check = verifyUploadReceipt({ localSize: file.size, localHash, remote: out });
+    if (!check.ok) {
+      if (retriesLeft > 0) {
+        d.fail(receiptMismatchMessage(check, { retrying: true }));
+        status(receiptMismatchMessage(check, { retrying: true }));
+        return uploadMeetingFile(meetingId, file, kind, onProgress, duration, { ...opts, origSize, hashHex: localHash, retries: retriesLeft - 1 });
+      }
+      const msg = receiptMismatchMessage(check);
+      d.fail(msg);
+      throw new Error(msg);
+    }
+    d.done(kind === 'audio' && duration > 0 ? `上傳完成（${fileSizeDurationText({ size: out.size, origSize, duration, compressed: origSize > out.size })}）` : '上傳完成');
     return out;
   } catch (e) { d.fail('上傳失敗：' + e.message); throw e; }
 }
 
 function uploaderLine(f) {
-  return `上傳者 ${f.uploaderName || '使用者'}・${fmtStamp(f.createdAt)}・${f.duration ? '長 ' + fmtTime(f.duration) + '・' : ''}${fmtBytes(f.size || 0)}`;
+  const stats = fileSizeDurationText({
+    size: f.size || 0,
+    origSize: f.origSize || 0,
+    duration: f.duration || 0,
+    compressed: /（壓縮）|\(壓縮\)/.test(f.name || '') || !!(f.origSize && f.size && f.origSize > f.size),
+  });
+  return `上傳者 ${f.uploaderName || '使用者'}・${fmtStamp(f.createdAt)}・${stats}`;
 }
 async function downloadSaved(meetingId, file) {
   const blob = await fileBlob(meetingId, file.id, file);

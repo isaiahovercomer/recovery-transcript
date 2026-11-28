@@ -14,6 +14,7 @@ import { coreClean, coreCorrect, corePara, applyCorrections, setStage, finishRaw
 import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, parseRefs, findHymn,
   splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny, cleanupVerseArtifacts } from './text.js';
 import { finiteDuration, isWebm, readWebmDuration } from './rec-file.js';
+import { rememberOriginalAudio } from './audio-share.js';
 import { withNetResume, resumeChunkLoop, createXfer, xferMarkDone, xferSetWaiting, xferClear } from './net-resume.js';
 import { writeTranslationUnit, splitInHalf, shouldSplitTranslate, translateModelName } from './translate-units.js';
 import { isRequestTooLarge, friendlyErrorMessage, textTimeoutMs, textMaxTimeoutMs } from './friendly-error.js';
@@ -107,6 +108,7 @@ export async function ffmpeg(onLog) {
 /** 降噪接續用：同一個檔才接續（網頁錄音每次取出 lastModified 會變，改用錄音的存放位置） */
 export const dfnKey = f => [f._recKey || f.lastModified || 0, f.name, f.size].join('|');
 export async function prepareAudio(p, file, { compress = true, enhance = true, onProgress = () => {}, signal } = {}) {
+  const keepUploadOriginal = !!(p.audio && p.audio.uploadOriginal);
   const s = settings.get();
   const check = () => { if (signal && signal.aborted) { const e = new Error('已取消處理'); e.name = 'AbortError'; throw e; } };
   check();
@@ -182,19 +184,23 @@ export async function prepareAudio(p, file, { compress = true, enhance = true, o
       p.blobKeys.push(key);
       chunks.push({ i, start: b.start, dur: (b.end || duration) - b.start, overlap: b.overlap, blobKey: key, file: null });
     }
-    // 壓縮後的整檔也留一份：公開協作分享錄音時傳這個（2 小時約 20MB），不傳幾百 MB 的原檔
+    // 壓縮後的整檔也留一份：公開協作分享錄音時預設傳這個（2 小時約 18～20MB），不傳幾百 MB 的原檔；本機原檔會先留下，上傳確認後才釋放
     let procKey = null;
     try { const all = await ff.readFile('/proc.ogg'); procKey = `${p.id}:proc`; await blobs.put(procKey, new Blob([all.buffer], { type: 'audio/ogg' })); p.blobKeys.push(procKey); } catch { procKey = null; }
     try { await ff.deleteFile('/proc.ogg'); } catch {}
     p.audio = { name: file.name, size: file.size, duration, mode: 'chunks', chunks, note, procKey,
       cutInfo: cuts.map(c => c.overlap ? `${fmtTime(c.at)} 硬切（前後重疊 3 秒）` : `${fmtTime(c.at)} 停頓 ${c.pause.toFixed(1)} 秒處`) };
+    p.audio.uploadOriginal = keepUploadOriginal;
+    await rememberOriginalAudio(p, file, blobs);
   } else {
     // 不壓縮：整檔上傳一次，之後依時間區段聽寫（僅適用 Gemini 聽寫引擎）
     if (!duration) throw new Error('讀不到錄音的實際長度，請再按一次「處理這段錄音」。');
     const n = Math.max(1, Math.ceil((duration || chunkSec) / chunkSec));
     p.audio = { name: file.name, size: file.size, duration, mode: 'whole', whole: null,
       chunks: Array.from({ length: n }, (_, i) => ({ i, start: i * chunkSec, dur: Math.min(chunkSec, (duration || n * chunkSec) - i * chunkSec) })) };
-    p._wholeFile = file; // 只在這次開啟期間有效
+    p._wholeFile = file; // 這次開啟期間也可直接取用
+    p.audio.uploadOriginal = keepUploadOriginal;
+    await rememberOriginalAudio(p, file, blobs);
   }
   onProgress(1, `完成：共 ${p.audio.chunks.length} 段`);
   await projects.save(p);

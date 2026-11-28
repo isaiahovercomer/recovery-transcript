@@ -1,3 +1,11 @@
+# 交接報告（2026-11-28，前台 0.25.3／後端 1.8.1）
+
+**前台 v0.25.3、後端 Cloudflare Worker 1.8.1。** Isaiah 回報公開協作卡片上「感恩節特會 第二篇（壓縮）.ogg」只有 11.6 MB，上傳者說原檔 41 MB。根因不是截斷或遺失：分享流程本來就只上傳第 1 步壓成的單聲道 Opus（約 20 kbps）。以唯讀方式自 R2 取出該物件（D1 大小 12,182,712 位元組，與物件相同），ffprobe 得時長 **5037.17 秒（1 小時 23 分 57 秒）**、位元率約 19.3 kbps，與 20k 目標及檔案大小一致，是一場特會信息的完整壓縮檔。遠端 `meeting_files` 先前沒有 `duration` 欄（0006 未套用），卡片只顯示 11.6 MB，容易讓人以為檔案少了。本次未改寫或刪除該筆線上資料。
+
+優化：處理後與上傳前後顯示原檔大小／壓縮後大小／時長與壓縮比例；上傳後核對伺服器回傳大小與 SHA-256（可行時），不符就重傳並提示，本機原檔在確認前不釋放；大檔單段失敗會重試；離線佇列一併傳可選的原始檔。預設仍只傳壓縮檔，可勾選「也上傳原始檔」（注意雲端容量）。Worker 只做加法：套用 0006（duration）與 0008（sha256、orig_size），回傳雜湊與原檔大小；既有列維持原值。未改 `js/text.js`。
+
+部署順序：先 `npx wrangler d1 execute recovery-transcript --remote --file=migrations/0006_file_duration.sql`，再 `npx wrangler d1 execute recovery-transcript --remote --file=migrations/0008_file_hash.sql`，然後 `npx wrangler deploy`。若 0006 因欄已存在而報錯可略過，不可對既有檔案列做 UPDATE／DELETE。
+
 # 交接報告（2026-11-28，前台 0.25.2／後端 1.8.0）
 
 **前台 v0.25.2、後端仍是 1.8.0**（未改 Worker）。依 Isaiah 回報調整公開協作按鈕排版，並改為離線優先：本機操作先完成，需上傳的內容進持久化佇列，恢復連線後自動同步。紅色「網路已中斷」大 toast 改為頂部小提示。未改 `js/text.js`。

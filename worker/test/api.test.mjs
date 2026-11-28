@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
@@ -227,6 +228,7 @@ test('公開協作權限、上傳與後台管理', async () => {
   assert.equal(photo.data.name, '板書.png');
 
   const audio = new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4]);
+  const audioSha = createHash('sha256').update(Buffer.from(audio)).digest('hex');
   const started = await read(await handle(req('/meetings/' + id + '/uploads', {
     method: 'POST', token: 'owner-token', body: { kind: 'audio', name: '第一段.mp3', mime: 'audio/mpeg', size: audio.byteLength },
   }), env));
@@ -236,18 +238,24 @@ test('公開協作權限、上傳與後台管理', async () => {
   }), env));
   assert.equal(part.status, 200);
   const done = await read(await handle(req('/meetings/' + id + '/uploads/' + started.data.uploadId + '/complete', {
-    method: 'POST', token: 'owner-token', body: { duration: 3725.44 },
+    method: 'POST', token: 'owner-token', body: { duration: 3725.44, sha256: audioSha, origSize: 41 * 1024 * 1024 },
   }), env));
   assert.equal(done.status, 201);
   assert.equal(done.data.uploaderName, '建立者');
   assert.equal(done.data.duration, 3725.4);
+  assert.equal(done.data.sha256, audioSha);
+  assert.equal(done.data.origSize, 41 * 1024 * 1024);
+  assert.equal(done.data.size, audio.byteLength);
 
-  const single = await read(await handle(req('/meetings/' + id + '/files?duration=61.27', {
+  const single = await read(await handle(req('/meetings/' + id + '/files?duration=61.27&origSize=8888', {
     method: 'POST', token: 'owner-token', raw: audio,
     headers: { 'content-type': 'audio/mpeg', 'x-file-kind': 'audio', 'x-file-name': encodeURIComponent('短的.mp3') },
   }), env));
   assert.equal(single.status, 201);
   assert.equal(single.data.duration, 61.3);
+  assert.equal(single.data.sha256, audioSha);
+  assert.equal(single.data.origSize, 8888);
+  assert.equal(single.data.size, audio.byteLength);
   const goneSingle = await handle(req('/meetings/' + id + '/files/' + single.data.id, { method: 'DELETE', token: 'owner-token' }), env);
   assert.equal(goneSingle.status, 200);
 

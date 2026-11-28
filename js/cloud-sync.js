@@ -3,6 +3,7 @@ import {
   hasLocalWork, isWorkDirty, canSyncWork, decideWorkSync, applyWorkToProject, shouldHoldWorkPush,
 } from './collab-work.js';
 import { offlineStatusText } from './offline-sync.js';
+import { runShareAudioUploads } from './audio-share.js';
 
 const skippedPrompts = new Set();
 const cloudErrors = new Map();
@@ -122,7 +123,14 @@ export function matchServerPhoto(ph, serverFiles) {
 }
 
 export function isAudioSynced(p, serverFiles) {
-  return !!matchServerAudio(p, serverFiles);
+  if (!matchServerAudio(p, serverFiles)) return false;
+  const a = p && p.audio;
+  if (a && a.uploadOriginal && !a.origShareConfirmed) {
+    const files = (serverFiles || []).filter(f => f.kind === 'audio');
+    if (a.origServerFileId && files.some(f => f.id === a.origServerFileId)) return true;
+    return false;
+  }
+  return true;
 }
 
 export function isPhotoSynced(ph, serverFiles) {
@@ -243,14 +251,18 @@ export function shouldDeleteCloudOnPrivate() {
 export function describeAudioSource(p) {
   const a = p && p.audio;
   if (!hasLocalAudio(p)) return { available: false, reason: 'none' };
+  const extra = a ? { origSize: a.origSize || a.size || 0, procSize: a.procSize || 0 } : {};
   if (a && a.procKey) {
-    return { available: true, via: 'proc', key: a.procKey, name: shareAudioName(a.name), mime: 'audio/ogg', duration: a.duration || 0 };
+    return { available: true, via: 'proc', key: a.procKey, name: shareAudioName(a.name), mime: 'audio/ogg', duration: a.duration || 0, ...extra };
   }
   if (p._wholeFile) {
-    return { available: true, via: 'whole', name: (a && a.name) || '錄音', mime: p._wholeFile.type || '', duration: (a && a.duration) || 0 };
+    return { available: true, via: 'whole', name: (a && a.name) || '錄音', mime: p._wholeFile.type || '', duration: (a && a.duration) || 0, ...extra };
+  }
+  if (a && a.origKey) {
+    return { available: true, via: 'orig', key: a.origKey, name: a.origName || a.name || '錄音', mime: a.origMime || '', duration: a.duration || 0, ...extra };
   }
   if (p.recording && p.recording.key) {
-    return { available: true, via: 'recording', key: p.recording.key, name: p.recording.name || (a && a.name) || '錄音', mime: '', duration: (a && a.duration) || 0 };
+    return { available: true, via: 'recording', key: p.recording.key, name: p.recording.name || (a && a.name) || '錄音', mime: '', duration: (a && a.duration) || 0, ...extra };
   }
   return { available: false, reason: 'missing-blob' };
 }
@@ -259,6 +271,13 @@ export function markAudioSynced(p, file) {
   if (!p || !p.audio || !file) return;
   p.audio.serverFileId = file.id;
   p.audio.cloudSyncToken = audioSyncToken(p);
+  p.audio.shareConfirmed = true;
+}
+
+export function markOrigAudioSynced(p, file) {
+  if (!p || !p.audio || !file) return;
+  p.audio.origServerFileId = file.id;
+  p.audio.origShareConfirmed = true;
 }
 
 export function markPhotoSynced(ph, file) {
@@ -315,21 +334,14 @@ export async function syncToCloud(p, deps = {}) {
   const audioPending = hasLocalAudio(p) && !isAudioSynced(p, files);
   if (audioPending) {
     try {
-      const src = describeAudioSource(p);
-      let file = null;
-      if (src.via === 'whole' && p._wholeFile) file = p._wholeFile;
-      else if (src.available && src.key && blobs) {
-        const blob = await blobs.get(src.key);
-        if (blob && MakeFile) file = new MakeFile([blob], src.name, { type: src.mime || blob.type || 'audio/ogg' });
-      }
-      if (!file) {
-        results.errors.push({ kind: 'audio', name: p.audio && p.audio.name, message: '錄音檔已不在這台裝置，請重新選擇或錄製' });
-      } else {
-        const out = await uploadMeetingFile(p.serverId, file, 'audio', onProgress, src.duration || (p.audio && p.audio.duration) || 0);
-        markAudioSynced(p, out);
+      const uploaded = await runShareAudioUploads(p, {
+        uploadMeetingFile, blobs, FileCtor: MakeFile, saveProject,
+        onProgress, markCompressed: markAudioSynced, markOriginal: markOrigAudioSynced,
+      });
+      for (const { out } of uploaded) {
         if (out && !files.some(f => f.id === out.id)) files.push(out);
-        results.uploaded.push({ kind: 'audio', label: '錄音', name: p.audio && p.audio.name });
       }
+      results.uploaded.push({ kind: 'audio', label: '錄音', name: p.audio && p.audio.name });
     } catch (e) {
       results.errors.push({ kind: 'audio', name: p.audio && p.audio.name, message: e.message || String(e) });
     }
