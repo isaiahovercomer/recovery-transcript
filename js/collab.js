@@ -76,6 +76,7 @@ function applyMeeting(p, m) {
   p.serverMine = !!m.mine;
   p._ownerName = m.ownerName || '';
   p._files = m.files || [];
+  if (m.work) p._work = m.work;
 }
 export async function pullMeta(p) {
   if (!p || !p.serverId || p.sample) return p;

@@ -120,10 +120,10 @@ test('applyMeetingMeta 不清除本機錄音、照片、綱要', () => {
   assert.equal(findLinkedProject([p, { id: 'x', serverId: 'srv-2', sample: true }], 'srv-2'), p);
 });
 
-test('結果說明會誠實寫出綱要不在伺服器', () => {
+test('結果說明只講已載入的錄音與照片', () => {
   const plan = planCollabHydrate({ photos: [], audio: null }, meeting);
   const s = summarizeHydrate({ photos: 3, audioPending: true }, plan);
   assert.match(s, /照片 3 張/);
   assert.match(s, /錄音 1 段/);
-  assert.match(s, /綱要與逐字稿沒有存在伺服器/);
+  assert.equal(/綱要與逐字稿沒有存在伺服器/.test(s), false);
 });

@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { handle } from '../src/index.js';
+import { sanitizeWork, WORK_LIMITS } from '../src/work.js';
+
+const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
+const MASTER_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+
+function d1(db) {
+  const runWith = (sql, args) => ({
+    sql, args,
+    async first() { return db.prepare(sql).get(...args) || null; },
+    async all() { return { results: db.prepare(sql).all(...args) }; },
+    async run() {
+      const info = db.prepare(sql).run(...args);
+      return { success: true, meta: { changes: info.changes || 0 } };
+    },
+  });
+  return {
+    prepare(sql) { return { ...runWith(sql, []), bind: (...args) => runWith(sql, args) }; },
+    async batch(stmts) {
+      db.exec('BEGIN');
+      try {
+        const out = [];
+        for (const s of stmts) out.push(await s.run());
+        db.exec('COMMIT');
+        return out;
+      } catch (e) {
+        try { db.exec('ROLLBACK'); } catch { /* 已結束 */ }
+        throw e;
+      }
+    },
+  };
+}
+function envOf(db) {
+  return { DB: d1(db), FILES: { async put() {}, async get() { return null; }, async delete() {} }, MASTER_KEY, ALLOWED_ORIGINS: 'https://isaiahovercomer.github.io', GOOGLE_CLIENT_ID: 'g', LINE_CHANNEL_ID: 'l', LIFF_ID: 'liff' };
+}
+function fresh() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(schema);
+  return db;
+}
+function req(path, { method = 'GET', token, body } = {}) {
+  const h = new Headers();
+  if (token) h.set('authorization', 'Bearer ' + token);
+  let payload;
+  if (body != null) { h.set('content-type', 'application/json'); payload = JSON.stringify(body); }
+  return new Request('https://api.test' + path, { method, headers: h, body: payload });
+}
+async function read(res) {
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  return { status: res.status, data };
+}
+function user(db, { id, name, status, role, token }) {
+  const now = Date.now();
+  db.prepare('INSERT INTO users (id, name, picture, status, role, note, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, name, '', status, role, '', now, now);
+  db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(token, id, now + 864e5);
+}
+
+test('sanitizeWork 會擋超過上限的稿', () => {
+  const huge = { outline: { text: '甲'.repeat(WORK_LIMITS.outline + 1) } };
+  const clipped = sanitizeWork(huge);
+  assert.ok(!clipped.error);
+  assert.equal(clipped.packed.outline.text.length, WORK_LIMITS.outline);
+  const tooBig = { stages: { raw: Array.from({ length: 12 }, () => '甲'.repeat(40000)) } };
+  const bad = sanitizeWork(tooBig);
+  assert.match(bad.error, /超過大小上限/);
+});
+
+test('公開協作可寫入綱要與逐字稿，GET 看得到，後寫覆蓋先寫，私密與未核准不可寫', async () => {
+  const db = fresh();
+  const env = envOf(db);
+  user(db, { id: 'ownerownerownerowner', name: '建立者', status: 'approved', role: 'user', token: 'owner-token' });
+  user(db, { id: 'peerpeerpeerpeerpeer', name: '同伴', status: 'approved', role: 'user', token: 'peer-token' });
+  user(db, { id: 'pendpendpendpendpend', name: '待核准', status: 'pending', role: 'user', token: 'pend-token' });
+  user(db, { id: 'adminadminadminadmin', name: '管理者', status: 'approved', role: 'admin', token: 'admin-token' });
+
+  const created = await read(await handle(req('/meetings', {
+    method: 'POST', token: 'owner-token',
+    body: { title: '第二篇', date: '2026-11-27', public: true },
+  }), env));
+  assert.equal(created.status, 201);
+  const id = created.data.id;
+  assert.equal(created.data.work, undefined);
+
+  const empty = await read(await handle(req('/meetings/' + id, { token: 'peer-token' }), env));
+  assert.equal(empty.status, 200);
+  assert.equal(empty.data.work.rev, 0);
+  assert.equal(empty.data.work.outline, null);
+
+  const deniedPend = await read(await handle(req('/meetings/' + id + '/work', {
+    method: 'PATCH', token: 'pend-token', body: { work: { outline: { text: '不行' } } },
+  }), env));
+  assert.equal(deniedPend.status, 403);
+
+  const first = await read(await handle(req('/meetings/' + id + '/work', {
+    method: 'PATCH', token: 'owner-token',
+    body: { work: { outline: { text: '第一版綱要', lang: 'zh', withVerses: true }, stages: { para: ['講者說了第一句。'] } } },
+  }), env));
+  assert.equal(first.status, 200);
+  assert.equal(first.data.work.rev, 1);
+  assert.equal(first.data.work.outline.text, '第一版綱要');
+  assert.deepEqual(first.data.work.stages.para, ['講者說了第一句。']);
+  const t1 = first.data.work.updatedAt;
+
+  const second = await read(await handle(req('/meetings/' + id + '/work', {
+    method: 'PATCH', token: 'peer-token',
+    body: { work: { outline: { text: '同伴改的綱要', lang: 'zh' }, stages: { para: ['同伴補的逐字稿'] } }, workRev: 1 },
+  }), env));
+  assert.equal(second.status, 200);
+  assert.equal(second.data.work.rev, 2);
+  assert.ok(second.data.work.updatedAt >= t1);
+  assert.equal(second.data.work.outline.text, '同伴改的綱要');
+
+  const got = await read(await handle(req('/meetings/' + id, { token: 'admin-token' }), env));
+  assert.equal(got.data.work.rev, 2);
+  assert.equal(got.data.work.outline.text, '同伴改的綱要');
+
+  const list = await read(await handle(req('/meetings/public', { token: 'peer-token' }), env));
+  assert.equal(list.data.meetings[0].work, undefined);
+
+  const closed = await read(await handle(req('/meetings/' + id, {
+    method: 'PATCH', token: 'owner-token', body: { public: false },
+  }), env));
+  assert.equal(closed.data.public, false);
+  const noWork = await read(await handle(req('/meetings/' + id + '/work', {
+    method: 'PATCH', token: 'owner-token', body: { work: { outline: { text: '私密不該同步' } } },
+  }), env));
+  assert.equal(noWork.status, 403);
+});

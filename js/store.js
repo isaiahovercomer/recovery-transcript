@@ -94,13 +94,19 @@ async function tx(store, mode, fn) {
   });
 }
 
+const afterSaveHooks = [];
+/** 本機存檔成功後的輕量回呼（例如公開協作同步）。不可丟例外擋住存檔。 */
+export function onProjectSave(fn) { if (typeof fn === 'function') afterSaveHooks.push(fn); }
+
 export const projects = {
   async list() { const a = await tx('projects', 'readonly', s => s.getAll()); return (a || []).sort((x, y) => y.updated - x.updated); },
   get(id) { return tx('projects', 'readonly', s => s.get(id)); },
   async save(p) {
     p.updated = Date.now();
     const clean = {}; for (const k in p) if (!k.startsWith('_')) clean[k] = p[k];
-    await tx('projects', 'readwrite', s => s.put(clean)); return p;
+    await tx('projects', 'readwrite', s => s.put(clean));
+    for (const fn of afterSaveHooks) try { fn(p); } catch { /* 同步失敗不擋本機存檔 */ }
+    return p;
   },
   async remove(id) {
     const p = await this.get(id);

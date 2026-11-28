@@ -1,6 +1,6 @@
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
 import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn, textFieldTools } from './ui.js';
-import { settings, projects, blobs } from './store.js';
+import { settings, projects, blobs, onProjectSave } from './store.js';
 import { generateJSON, uploadFile, buildBody, parseJSONLoose, currentTextProvider } from './gemini.js';
 import { submitJob, getJob, retryJob, deleteJob, jobText } from './jobs.js';
 import { P } from './prompts.js';
@@ -52,6 +52,7 @@ import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwit
   translationAdvance, quoteEntryLabel, quoteEntryView, analysisRerunIsPrimary, shouldConfirmDiscardEdited,
   matchPointInPreviewItems } from './flow-ui.js';
 import { planOutlineDistribution, applyOutlinePlan, summarizeApplyResult, restoreMissingOwnerMeetings, messageLabel } from './outline-split.js';
+import { configureWorkSync, scheduleWorkPush, flushWorkPushes, syncWorkOnOpen, pushProjectWork } from './collab-work.js';
 import { hasDownstreamWork, PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK, largeAudioRisk, largeAudioWarning, LARGE_AUDIO_TITLE, LARGE_AUDIO_OK } from './prepare-guard.js';
 export { VERSION };
 const main = () => document.getElementById('main');
@@ -74,6 +75,7 @@ async function resolveUnsavedEdit() {
 
 async function route() {
   await flushAllDrafts();
+  try { await flushWorkPushes(); } catch { /* 離線略過 */ }
   const intended = location.hash || '#/';
   if (activeEditor && activeEditor.isEditing() && intended !== lastHash) {
     history.replaceState(null, '', lastHash);
@@ -337,6 +339,15 @@ async function viewProject(tab) {
       const r = await hydrateLinkedProject(p);
       if (r.message) toast(r.message);
     } catch (e) { toast('錄音或照片還沒載入完成：' + e.message, 'err'); }
+    try {
+      const w = await syncWorkOnOpen(p, p._work, {
+        pushWork: proj => pushProjectWork(proj, { api, saveProject: x => projects.save(x) }),
+        saveProject: x => projects.save(x),
+        onConflict: () => toast('伺服器上有較新的綱要或逐字稿，已保留你在這台裝置尚未同步的修改。'),
+      });
+      if (w.action === 'pull') toast('已載入伺服器上的綱要與逐字稿');
+      if (w.action === 'push') toast('已把這台裝置上的綱要與逐字稿補上傳到伺服器');
+    } catch (e) { toast('綱要或逐字稿同步失敗：' + e.message, 'err'); }
   }
   photoCache = p.sample ? [] : await photoBlocks(p).catch(() => []);
   const el = main(); el.replaceChildren();
@@ -2408,7 +2419,7 @@ const HELP = `
 <li>匯出區的「發佈為網頁」會把目前這份稿發佈成獨立閱讀頁，連結可分享。同一場可以再發佈更新，也可以隨時下架。</li>
 <li>上方「公開信息與記錄」不必登入，可依類別與關鍵字閱讀已發佈的聚會信息逐字稿與會議記錄。</li>
 <li>錄音旁可貼 YouTube、PDF、文字檔或網頁網址。YouTube 會先取公開字幕（繁體優先），沒有字幕時才用 Gemini 整理。PDF 會先擷取文字，掃描頁再做 OCR。一份檔案若有多篇信息，會先列出確認清單再依篇數分配或新開聚會（已有綱要的場次會略過）。</li>
-<li>公開協作開啟後，名稱、備註、共同筆記、錄音與照片會存到後端，已登入且已核准的使用者可以一起編輯。打開一場公開協作聚會時，會自動把伺服器上的錄音與照片載入這台裝置（本機已有的不會被覆蓋）。免登入訪客看不到錄音。綱要與逐字稿目前仍先存在原作者的裝置，不會隨公開協作自動同步；要公開閱讀需再按「發佈為網頁」。</li>
+<li>公開協作開啟後，名稱、備註、共同筆記、綱要、逐字稿（含合併與標註結果）、錄音與照片會同步到後端。已登入且已核准的使用者打開時，會載入伺服器上較新的綱要與逐字稿，並自動把伺服器上的錄音與照片載入這台裝置；你在這台裝置尚未同步的修改不會被覆蓋。免登入訪客看不到錄音。要公開閱讀需再按「發佈為網頁」。</li>
 <li>送到 AI 的音訊與文字只交給 Google Gemini 處理（選用 Groq 時，逐字辨識的音訊送到 Groq；選用 Claude 時，書報搜尋送到 Anthropic）。</li>
 <li>換手機或清除瀏覽器資料會讓專案消失，重要的稿件請匯出 Word 保存。</li>
 <li>職事書報的內容版權屬於水流職事站與台灣福音書房，產生的稿件請作為個人或召會內部使用。</li>
@@ -2435,6 +2446,13 @@ function paintNavAccount() {
   a.append(document.createTextNode('設定'));
   if (u.status !== 'approved') a.append(h('span.nav-badge', null, u.status === 'disabled' ? '已停用' : '待核准'));
 }
+
+configureWorkSync({
+  api,
+  saveProject: p => projects.save(p),
+  onError: e => toast('綱要或逐字稿尚未同步到伺服器：' + (e && e.message || e), 'err'),
+});
+onProjectSave(p => scheduleWorkPush(p));
 
 async function restoreOwnerMeetingsIfNeeded() {
   const u = currentUser();

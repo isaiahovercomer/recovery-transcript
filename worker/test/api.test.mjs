@@ -9,6 +9,7 @@ import { acceptBytes, sniffKind, validatePartSizes } from '../src/meetings.js';
 const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
 const migration = readFileSync(new URL('../migrations/0002_meetings.sql', import.meta.url), 'utf8');
 const migration3 = readFileSync(new URL('../migrations/0003_public_pages.sql', import.meta.url), 'utf8');
+const migration7 = readFileSync(new URL('../migrations/0007_meeting_work.sql', import.meta.url), 'utf8');
 const MASTER_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
 
 function d1(db) {
@@ -135,9 +136,11 @@ test('遷移可以重複執行', () => {
   db.exec(migration);
   db.exec(migration3);
   db.exec(migration3);
+  db.exec(migration7);
+  db.exec(migration7);
   db.exec(schema);
   const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'meeting%' OR name = 'public_pages'").all().map(r => r.name).sort();
-  assert.deepEqual(names, ['meeting_files', 'meeting_uploads', 'meetings', 'public_pages']);
+  assert.deepEqual(names, ['meeting_files', 'meeting_uploads', 'meeting_work', 'meetings', 'public_pages']);
 });
 
 test('檔案類型判斷', () => {

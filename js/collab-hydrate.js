@@ -55,9 +55,7 @@ export function summarizeHydrate(result, plan) {
   if (result && result.photos) bits.push(`照片 ${result.photos} 張`);
   if (result && (result.audioPending || result.audio)) bits.push('錄音 1 段');
   if (!bits.length) return '';
-  let s = '已從伺服器載入' + bits.join('與');
-  if (plan && !plan.hasOutlineOnServer) s += '。綱要與逐字稿沒有存在伺服器，仍在原作者的裝置上';
-  return s;
+  return '已從伺服器載入' + bits.join('與');
 }
 
 /**

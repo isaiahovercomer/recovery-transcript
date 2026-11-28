@@ -3,6 +3,7 @@
 // 沒有成員名單。更改「公開協作」與刪除整場聚會，只有建立者或管理者可以。
 import { err, json } from './http.js';
 import { decoratePages } from './pages.js';
+import { loadWork, saveWork, deleteWork } from './work.js';
 
 const ID = /^[a-f0-9]{16,64}$/;
 export const LIMITS = {
@@ -145,7 +146,7 @@ function presentFile(f) {
     uploaderId: f.uploader_id, uploaderName: f.uploader_name || '', createdAt: f.created_at,
   };
 }
-function present(row, user, { files, withContent = true } = {}) {
+function present(row, user, { files, withContent = true, work = null } = {}) {
   const audioCount = row.audio_count != null ? Number(row.audio_count) : (files ? files.filter(f => f.kind === 'audio').length : 0);
   const photoCount = row.photo_count != null ? Number(row.photo_count) : (files ? files.filter(f => f.kind === 'photo').length : 0);
   const out = {
@@ -167,6 +168,7 @@ function present(row, user, { files, withContent = true } = {}) {
   };
   if (withContent) out.content = row.content || '';
   if (files) out.files = files.map(presentFile);
+  if (work) out.work = work;
   return out;
 }
 
@@ -276,6 +278,7 @@ export async function deleteMeetings(env, ids) {
   ]);
   try { await env.DB.prepare(`DELETE FROM public_pages WHERE meeting_id IN (${marks})`).bind(...clean).run(); }
   catch (e) { if (!/no such table/i.test(String(e && e.message || e))) throw e; }
+  await deleteWork(env, clean);
   return { deleted: clean.length };
 }
 
@@ -355,7 +358,22 @@ async function loadDetail(env, user, id) {
   if (!row) return err('找不到這場聚會', 404);
   if (user && !canRead(user, row)) return err('這場聚會沒有公開協作', 403);
   const files = await filesOf(env, id);
-  return json(present(row, user, { files }));
+  const work = await loadWork(env, id);
+  return json(present(row, user, { files, work }));
+}
+
+
+/** 只有公開協作的聚會才同步綱要／逐字稿；權限與共同筆記相同。採 last-write-wins，rev 遞增。 */
+async function saveMeetingWork(env, user, row, input) {
+  if (!canEditContent(user, row)) return { error: err('不能修改這場聚會', 403) };
+  if (!row.is_public) return { error: err('只有公開協作的聚會會同步綱要與逐字稿', 403) };
+  try {
+    const out = await saveWork(env, row.id, input);
+    await env.DB.prepare('UPDATE meetings SET updated_at = ? WHERE id = ?').bind(out.work.updatedAt, row.id).run();
+    return out;
+  } catch (e) {
+    return { error: err(e.message || '無法同步綱要與逐字稿', e.status || 500) };
+  }
 }
 
 export async function handleMeetings(req, env, user) {
@@ -410,13 +428,21 @@ export async function handleMeetings(req, env, user) {
         isPublic = next;
       }
     }
-    await env.DB.prepare(`UPDATE meetings SET title = ?, note = ?, content = ?, meet_type = ?, meet_date = ?, is_public = ?, updated_at = ? WHERE id = ?`).bind(
-      'title' in b ? titleOf(b.title) : row.title,
-      'note' in b ? textOf(b.note, 4000) : (row.note || ''),
-      'content' in b ? textOf(b.content, 20000) : (row.content || ''),
-      'type' in b ? meetType(b.type, row.meet_type) : (row.meet_type || 'message'),
-      date, isPublic, ts(), id,
-    ).run();
+    const metaKeys = ['title', 'note', 'content', 'date', 'type', 'public', 'localId'];
+    const hasMeta = metaKeys.some(k => k in b);
+    if (hasMeta) {
+      await env.DB.prepare(`UPDATE meetings SET title = ?, note = ?, content = ?, meet_type = ?, meet_date = ?, is_public = ?, updated_at = ? WHERE id = ?`).bind(
+        'title' in b ? titleOf(b.title) : row.title,
+        'note' in b ? textOf(b.note, 4000) : (row.note || ''),
+        'content' in b ? textOf(b.content, 20000) : (row.content || ''),
+        'type' in b ? meetType(b.type, row.meet_type) : (row.meet_type || 'message'),
+        date, isPublic, ts(), id,
+      ).run();
+    }
+    if (b.work) {
+      const saved = await saveMeetingWork(env, user, { ...row, is_public: isPublic }, b.work);
+      if (saved.error) return saved.error;
+    }
     return loadDetail(env, user, id);
   }
   if (bits.length === 2 && req.method === 'DELETE') {
@@ -424,6 +450,17 @@ export async function handleMeetings(req, env, user) {
     try { await deleteMeetings(env, [id]); }
     catch (e) { return err(e.message || '刪除失敗', e.status || 500); }
     return json({ ok: true });
+  }
+
+  if (bits.length === 3 && bits[2] === 'work' && req.method === 'GET') {
+    if (!canRead(user, row)) return err('這場聚會沒有公開協作', 403);
+    return json({ work: await loadWork(env, id) });
+  }
+  if (bits.length === 3 && bits[2] === 'work' && req.method === 'PATCH') {
+    const b = await readJson(req);
+    const saved = await saveMeetingWork(env, user, row, b.work || b);
+    if (saved.error) return saved.error;
+    return loadDetail(env, user, id);
   }
 
   if (bits.length === 3 && bits[2] === 'files' && req.method === 'POST') {

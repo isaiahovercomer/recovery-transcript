@@ -53,6 +53,20 @@ CREATE TABLE IF NOT EXISTS meetings (
 CREATE INDEX IF NOT EXISTS idx_meetings_owner ON meetings(owner_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_meetings_public ON meetings(is_public, updated_at);
 
+-- 公開協作的綱要與逐字稿（與 meetings 分開，避免列表查詢把大欄位一併讀出）
+CREATE TABLE IF NOT EXISTS meeting_work (
+  meeting_id TEXT PRIMARY KEY,
+  outline_json TEXT NOT NULL DEFAULT '',
+  stages_json TEXT NOT NULL DEFAULT '',
+  translation_json TEXT NOT NULL DEFAULT '',
+  merge_json TEXT NOT NULL DEFAULT '',
+  analysis_json TEXT NOT NULL DEFAULT '',
+  minutes TEXT NOT NULL DEFAULT '',
+  extras_json TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  rev INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS meeting_files (
   id TEXT PRIMARY KEY,
   meeting_id TEXT NOT NULL,

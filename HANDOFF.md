@@ -1,3 +1,24 @@
+# 交接報告（2026-11-28，前台 0.24.8／後端 1.8.0）
+
+**前台 v0.24.8、後端 Cloudflare Worker 1.8.0**。依 Isaiah 授權，公開協作聚會的綱要與逐字稿改為同步到後端。未改 `js/text.js`。
+
+## 後端
+
+- 新增冪等遷移 `worker/migrations/0007_meeting_work.sql`：只建立 `meeting_work` 表（綱要、逐字稿各階段、譯文、合併／編修、標註、會議記錄與附加資料，以及 `updated_at`／`rev`），**不刪、不改既有 meetings／檔案列**。`schema.sql` 已同步。
+- `GET /meetings/:id` 在詳情中回傳 `work`（列表與公開清單不帶全文，以免變慢）。
+- `PATCH /meetings/:id/work`（也可附在一般 `PATCH /meetings/:id` 的 `work`）寫入。權限與共同筆記相同：已核准者可編輯公開協作場次；未公開的場次拒絕寫入工作稿。採 last-write-wins，每次成功寫入 `rev` 加一並回傳 `updatedAt`。
+- 單欄與合計有大小上限（合計約 80 萬字）。刪除聚會時一併刪 `meeting_work`。
+
+部署順序：先 `npx wrangler d1 execute recovery-transcript --remote --file=migrations/0007_meeting_work.sql`，再 `npx wrangler deploy`。
+
+## 前台
+
+- 公開協作且已連結 `serverId` 的聚會，本機存檔後以既有防抖上傳工作稿；私密本機聚會不上傳。
+- 打開時：本機沒有或伺服器較新且本機沒有未上傳修改 → 拉下；本機有稿而伺服器沒有 → 自動補上傳（舊場原作者用新版打開一次即可）；兩邊都有、伺服器較新但本機尚未同步 → 保留本機並提示。
+- 說明頁改為：協作聚會會同步綱要與逐字稿。新模組 `js/collab-work.js`。
+
+---
+
 # 交接報告（2026-11-28，前台 0.24.7／後端 1.7.0）
 
 **前台 v0.24.7、後端 Cloudflare Worker 1.7.0**。這一版只改前台（未改 `js/text.js` 與 `worker/src`，也未部署 Worker）。修正「打開公開協作聚會後變成自己的空殼、看不到錄音與照片」。
