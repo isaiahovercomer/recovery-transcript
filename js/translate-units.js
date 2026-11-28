@@ -1,6 +1,6 @@
 // 翻譯切段與斷點續翻：把長稿切成可快速完成的單位，逐段存檔，原稿不變就可從中斷處繼續。
 import { friendlyErrorMessage, isRequestTooLarge } from './friendly-error.js';
-import { textSig } from './merge-source.js';
+import { textSig, plainSecondPersonYou } from './merge-source.js';
 
 /** 中文每段約 12,000 字、英文約 24,000 字元，一篇通常 1～3 大段即可翻完。 */
 export const MAX_TRANSLATE_CHARS_ZH = 12000;
@@ -279,7 +279,7 @@ export function beginUnitTranslation(p, dir, sourceText, opts = {}) {
 export function writeTranslationUnit(p, index, text, { total } = {}) {
   if (!p) return 0;
   p.translation = p.translation || { chunks: [] };
-  p.translation.chunks[index] = text;
+  p.translation.chunks[index] = plainSecondPersonYou(text);
   const n = total != null ? total : (p.translation.total != null ? p.translation.total : p.translation.chunks.length);
   p.translation.total = n;
   const done = countFilled(p.translation.chunks, n);

@@ -1,9 +1,27 @@
 // 第 4 步合併要讀「原稿」還是「翻譯稿」：判斷、預設、記住該場聚會的選擇
 import { textLang } from './text.js';
 
+/** 稱主、稱神一律用「你」，不用「祢」「禰」。譯文輸出與帶入合併時都套用。 */
+export function plainSecondPersonYou(text) {
+  return String(text ?? '').replace(/[祢禰]/g, '你');
+}
+
+/** 把已存譯文各段的「祢／禰」改成「你」；有改動回傳 true。 */
+export function sanitizeTranslationYou(p) {
+  if (!p || !p.translation || !Array.isArray(p.translation.chunks)) return false;
+  let changed = false;
+  p.translation.chunks = p.translation.chunks.map(c => {
+    if (c == null || c === '') return c;
+    const n = plainSecondPersonYou(c);
+    if (n !== c) changed = true;
+    return n;
+  });
+  return changed;
+}
+
 /** 已完成的翻譯正文（各段非空者接起來） */
 export function translationText(p) {
-  return ((p && p.translation && p.translation.chunks) || []).filter(c => c && String(c).trim()).join('\n\n').trim();
+  return ((p && p.translation && p.translation.chunks) || []).filter(c => c && String(c).trim()).map(c => plainSecondPersonYou(c)).join('\n\n').trim();
 }
 
 export function hasTranslation(p) {
@@ -121,7 +139,7 @@ export function commitTranslationSource(p, sourceText) {
 /** 把外部譯文寫進聚會：視為已完成，可立刻帶入合併或匯出，不必先走站內翻譯。 */
 export function applyPastedTranslation(p, text, dir, sourceText) {
   if (!p) return false;
-  const t = String(text || '');
+  const t = plainSecondPersonYou(String(text || ''));
   if (!t.trim()) { p.translation = null; return false; }
   const hash = textSig(sourceText || '');
   p.translation = {

@@ -21,7 +21,7 @@ import { stepsOf, stepDone, stepUnlocked, resumeStep } from './steps.js';
 import { stageDoneCount, hasStageText } from './stages-core.js';
 import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText,
   mergeSourceLabel, setMergeSource, overridesForMerge,
-  markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource, applyPastedTranslation } from './merge-source.js';
+  markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource, applyPastedTranslation, sanitizeTranslationYou, plainSecondPersonYou } from './merge-source.js';
 import { hasSavedMerge, savedMergeMatches, savedAlignment, persistMergeResult } from './merge-persist.js';
 import { blocksToMarkup, applyEditedMarkup, persistEditedDoc, editedDocMatches, hasEditedDoc, resolveDocBlocks, transferHighlights, stripHighlights, analysisText, applyAnalysisToEdited, UNSAVED_EDIT_TITLE, UNSAVED_EDIT_BODY } from './doc-edit.js';
 import { inspectTranslation, beginUnitTranslation, translationResumeHint, countFilled, nextTranslateRetryMs, isFatalTranslateError, shouldStopTranslateRetry, translateRetryStatus, waitTranslateGap, TRANSLATE_UNIT_GAP_MS } from './translate-units.js';
@@ -2118,6 +2118,8 @@ function tabAudio(body, mode = 'audio') {
       if (isBtnBusy(btn)) return;
       const act = translationAdvance(p);
       await withBusy(btn, '正在切換…', async () => {
+        if (out) out.value = plainSecondPersonYou(out.value || '');
+        sanitizeTranslationYou(p);
         setMergeSource(p, 'translation');
         await save();
         toast(act.toast);

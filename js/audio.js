@@ -20,6 +20,7 @@ import { uploadRateText, sharedOriginalOf, newCloud, cloudReady, cloudPercent, w
 import { sourceMarksOf, applySourceMarks } from './collab-hydrate.js';
 import { withNetResume, resumeChunkLoop, createXfer, xferMarkDone, xferSetWaiting, xferClear, isTransientNetError } from './net-resume.js';
 import { writeTranslationUnit, splitInHalf, shouldSplitTranslate, translateModelName } from './translate-units.js';
+import { plainSecondPersonYou } from './merge-source.js';
 import { isRequestTooLarge, friendlyErrorMessage, friendlyWithReason, textTimeoutMs, textMaxTimeoutMs } from './friendly-error.js';
 
 export const STAGES = [
@@ -803,7 +804,8 @@ function findLoose(text, frag) {
 /* ---------- 翻譯（經文段落直接換成另一語言的恢復本） ---------- */
 export async function translateUnit(p, unitSrc, dir, index, opts = {}) {
   const { onProvider, signal, total, depth = 0, _skipWrite = false } = opts;
-  const onStream = opts.onText || opts.onChunk;
+  const onStreamRaw = opts.onText || opts.onChunk;
+  const onStream = onStreamRaw ? t => onStreamRaw(plainSecondPersonYou(t)) : null;
   const s = settings.get();
   const src = cleanupVerseArtifacts((unitSrc || '').trim());
   if (!src) throw new Error('這一段沒有可以翻譯的逐字稿');
@@ -861,6 +863,7 @@ export async function translateUnit(p, unitSrc, dir, index, opts = {}) {
   }
   let out = cleanupVerseArtifacts(outBlocks.join('\n\n').trim());
   if (dir === 'en2zh') out = normalizeChinese(out, { wording: s.wording }).trim();
+  out = plainSecondPersonYou(out);
   out = out.replace(/^> (.*)$/gm, (m, t2) => `> ${t2}${dir === 'zh2en' ? ' [published English text to be verified]' : '（已出版中文原文待核對）'}`).trim();
   out = cleanupVerseArtifacts(out);
   if (!out) throw new Error('翻譯結果是空白的，請再試一次');

@@ -6,8 +6,10 @@ import {
   defaultMergeSource, resolvedMergeSource, mergeSourceText, mergeSourceLabel,
   setMergeSource, overridesForMerge,
   textSig, markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource,
-  applyPastedTranslation,
+  applyPastedTranslation, plainSecondPersonYou, sanitizeTranslationYou,
 } from '../../js/merge-source.js';
+import { P } from '../../js/prompts.js';
+import { writeTranslationUnit } from '../../js/translate-units.js';
 
 const EN = 'In a verse like Isaiah 54:5, it says, For your Maker is your Husband.';
 const ZH = '在以賽亞書五十四章五節這樣的經文裏，說：因為造你的，是你的丈夫。';
@@ -111,4 +113,36 @@ test('貼上外部譯文後視為完成，可當作翻譯稿使用', () => {
   assert.equal(applyPastedTranslation(p, '   ', 'en2zh', src), false);
   assert.equal(p.translation, null);
   assert.equal(hasTranslation(p), false);
+});
+
+test('plainSecondPersonYou：祢、禰都改成你，祂不動', () => {
+  assert.equal(plainSecondPersonYou('主阿，禰是神，祢愛我們。'), '主阿，你是神，你愛我們。');
+  assert.equal(plainSecondPersonYou('祂愛你'), '祂愛你');
+  assert.equal(plainSecondPersonYou(''), '');
+});
+
+test('translationText 與 paste／sanitize 都會把禰改成你', () => {
+  const p = proj({ translation: { dir: 'en2zh', chunks: ['主阿，禰與我們同在。', '祢是生命'] } });
+  assert.equal(translationText(p), '主阿，你與我們同在。\n\n你是生命');
+  assert.equal(sanitizeTranslationYou(p), true);
+  assert.equal(p.translation.chunks[0], '主阿，你與我們同在。');
+  assert.equal(sanitizeTranslationYou(p), false);
+  const q = proj();
+  applyPastedTranslation(q, '禰的名是何等甜美', 'en2zh', EN);
+  assert.equal(translationText(q), '你的名是何等甜美');
+  assert.equal(q.translation.chunks[0], '你的名是何等甜美');
+});
+
+test('writeTranslationUnit 寫入時就換成你', () => {
+  const p = { translation: { dir: 'en2zh', chunks: [] } };
+  writeTranslationUnit(p, 0, '禰是道路、真理、生命。');
+  assert.equal(p.translation.chunks[0], '你是道路、真理、生命。');
+});
+
+test('英翻中提示詞要求用「你」而不用「祢」「禰」', () => {
+  const zh = P.translate('en2zh', 'glossary');
+  assert.match(zh, /稱呼主或神一律用「你」/);
+  assert.match(zh, /不要用「祢」或「禰」/);
+  const en = P.translate('zh2en', 'glossary');
+  assert.equal(/不要用「祢」/.test(en), false);
 });
