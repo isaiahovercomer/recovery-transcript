@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { runLab, startLab, handleAdminLab, sweepLab, containment, glossaryHits, clipRange } from '../src/lab.js';
+import { runLab, startLab, handleAdminLab, sweepLab, containment, glossaryHits, clipRange, textStats, labGlossary } from '../src/lab.js';
 import { ensurePipelines } from '../src/pipeline.js';
 import { setSetting } from '../src/secrets.js';
 
@@ -58,6 +58,27 @@ test('比較用的數字', () => {
   assert.deepEqual(clipRange(300), [60, 120]); assert.deepEqual(clipRange(24), [6, 12]);
 });
 
+test('總字數與語言：只數字元的種類，分得出沒有文字、中文、英文、夾雜、其他文字', () => {
+  assert.deepEqual(textStats(''), { total: 0, lang: 'none' });
+  assert.deepEqual(textStats('。，！ 　'), { total: 0, lang: 'none' });
+  assert.deepEqual(textStats(SECRET), { total: 20, lang: 'zh' });
+  assert.deepEqual(textStats('主耶穌是主，Amen！'), { total: 6, lang: 'zh' });
+  assert.deepEqual(textStats('Praise the Lord, hallelujah!'), { total: 4, lang: 'latin' });
+  assert.deepEqual(textStats('我們來讀 John 3:16，God so loved the world'), { total: 12, lang: 'mixed' });
+  assert.deepEqual(textStats('こんにちは、ありがとう'), { total: 10, lang: 'other' });
+});
+
+test('詞彙表：共用 → 這個檔上次流程帶的 → 內建職事詞；什麼都沒有時後端自己也帶得出 150 個', () => {
+  const none = labGlossary('', null);
+  assert.equal(none.words.length, 400);
+  assert.deepEqual(none.from, { shared: 0, pipeline: 0, builtIn: 150 });
+  assert.deepEqual(none.words.slice(0, 3), ['神聖的分賜', '神聖的經綸', '經綸']);
+  const g = labGlossary('召會、神聖的經綸\n阿們', ['基督的身體', '召會', '哈利路亞']);
+  assert.deepEqual(g.words.slice(0, 4), ['召會', '神聖的經綸', '基督的身體', '神聖的分賜'], '重複的不再排一次；阿們、哈利路亞不帶（容易誘發重複幻覺）');
+  assert.deepEqual(g.from, { shared: 2, pipeline: 1, builtIn: 147 });
+  assert.equal(new Set(g.words).size, g.words.length);
+});
+
 test('整個實驗走完：切一小段 → 帶／不帶關鍵詞 → Gemini 內嵌 → 影片型別剪輯；摘要只有數字', async () => {
   const bytes = fx('seg-tail.m4a'), { db, env, kicks } = setup(bytes);
   // 這個檔已經有後端做過的逐字稿（當對照），並帶著當時的詞彙表
@@ -75,16 +96,23 @@ test('整個實驗走完：切一小段 → 帶／不帶關鍵詞 → Gemini 內
     const run = state.runs[0];
     assert.equal(run.status, 'done');
     assert.deepEqual(state.files.map(f => f.id), ['abcdef12']);
-    assert.deepEqual(log, ['openai:3', 'openai:0', 'inline:yes', 'upload-start:video/mp4', 'upload:' + run.result.pick.bytes, 'generate:6s-12s:video/mp4', 'generate:full:video/mp4', 'delete']);
+    assert.deepEqual(log, ['openai:150', 'openai:0', 'inline:yes', 'upload-start:video/mp4', 'upload:' + run.result.pick.bytes, 'generate:6s-12s:video/mp4', 'generate:full:video/mp4', 'delete']);
     const r = run.result, s = run.summary;
-    assert.equal(r.pick.kind, 'mp4'); assert.equal(r.pick.hasRef, true); assert.equal(r.pick.keywords, 3);
-    assert.equal(r.a1.text, SECRET); assert.equal(r.a1.simToRef, 1); assert.ok(r.a2.simToRef < 1); assert.deepEqual(r.a1.glossary, { kinds: 3, n: 3 }); assert.equal(r.a2.glossary.kinds, 2);
+    assert.equal(r.pick.kind, 'mp4'); assert.equal(r.pick.hasRef, true); assert.equal(r.pick.keywords, 150);
+    // 帶的 150 個：共用詞彙 2 個、這個檔上次流程帶的 1 個，其餘是後端內建的職事詞
+    assert.deepEqual(r.pick.keywordsFrom, { shared: 2, pipeline: 1, builtIn: 147 }); assert.deepEqual(s.file.keywordsFrom, r.pick.keywordsFrom);
+    const G = labGlossary('召會\n神聖的經綸', ['基督的身體']).words;
+    assert.equal(r.a1.text, SECRET); assert.equal(r.a1.simToRef, 1); assert.ok(r.a2.simToRef < 1);
+    assert.deepEqual(r.a1.glossary, glossaryHits(SECRET, G)); assert.ok(r.a1.glossary.kinds >= 3); assert.equal(r.a2.glossary.kinds, r.a1.glossary.kinds - 1, '不帶關鍵詞那次把「召會」聽成別的，少命中一種');
     assert.equal(r.a3.promptTokens, 900);
     assert.equal(r.b.clipWorks, true); assert.equal(r.b.clipped.promptTokens, 260); assert.equal(r.b.full.promptTokens, 900); assert.equal(r.b.clipInA1, 1);
     // 摘要：只有數字與狀態，沒有任何逐字稿文字、檔名、聚會名稱
     const flat = JSON.stringify(s);
     for (const secret of ['主耶穌', '召會', '主日信息', 'a.m4a']) assert.equal(flat.includes(secret), false, '摘要不能含 ' + secret);
-    assert.equal(s.B.clipWorks, true); assert.equal(s.A.withKeywords.keywordsUsed, 3); assert.equal(s.A.withKeywords.simToExisting, 1); assert.equal(s.file.kind, 'mp4');
+    assert.equal(s.B.clipWorks, true); assert.equal(s.A.withKeywords.keywordsUsed, 150); assert.equal(s.A.withKeywords.simToExisting, 1); assert.equal(s.file.kind, 'mp4');
+    // 摘要多了總字數與語言（只有數字與代碼）
+    for (const k of ['withKeywords', 'noKeywords', 'geminiInline']) { assert.equal(s.A[k].chars, 20); assert.equal(s.A[k].totalChars, 20); assert.equal(s.A[k].lang, 'zh'); }
+    assert.deepEqual(s.A.withKeywords.apiLanguages, ['zh']); assert.equal(s.A.geminiInline.apiLanguages, undefined);
     // 用量記在管理者名下：OpenAI 兩次（依秒數）、Gemini 三次
     assert.deepEqual(rows.map(x => [x.uid, x.provider, x.kind]), [['u1', 'openai', 'lab'], ['u1', 'openai', 'lab'], ['u1', 'gemini', 'lab'], ['u1', 'gemini', 'lab'], ['u1', 'gemini', 'lab']]);
     assert.equal(rows[0].inTok, 24);
@@ -123,5 +151,33 @@ test('排程撿起 lab:queue；不是管理者的錄音不能用；不是 m4a �
     run = (await handleAdminLab(m4a.env, { method: 'GET' })).runs[0];
     assert.equal(run.summary.B.clipWorks, false); assert.equal(run.summary.B.clipped.status, 400); assert.match(run.summary.B.clipped.error, /not supported/);
     assert.equal(run.summary.file.hasExistingTranscript, false); assert.equal(run.summary.A.withKeywords.simToExisting, null);
+    // 這個檔沒有做過逐字稿：關鍵詞照樣帶滿（共用 2 個＋內建 148 個），不會再是 0 個
+    assert.equal(run.summary.file.keywords, 150); assert.deepEqual(run.summary.file.keywordsFrom, { shared: 2, pipeline: 0, builtIn: 148 }); assert.equal(run.summary.A.withKeywords.keywordsUsed, 150);
+  } finally { globalThis.fetch = orig; }
+});
+
+test('中文字數是 0 的時候，摘要分得出「沒有聲音」和「有人講話但不是中文」；摘要裏仍然沒有任何文字', async () => {
+  const orig = globalThis.fetch;
+  try {
+    const ENGLISH = 'Praise the Lord. Let us pray together, brothers and sisters.';
+    const base = fakeFetch([]);
+    globalThis.fetch = async (url, init = {}) => {
+      url = String(url);
+      // 帶關鍵詞那次：聽到英文；不帶那次：什麼都沒聽到；Gemini：只回一個狀聲標記
+      if (url.includes('/audio/transcriptions')) return new Response(JSON.stringify(init.body.getAll('keywords[]').length ? { text: ENGLISH, languages: ['en', 'zh-TW', '這不是語言代碼 Praise'] } : { text: '' }), { status: 200 });
+      if (url.includes(':streamGenerateContent')) return new Response('data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: '（音樂）' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 900, candidatesTokenCount: 3 } }) + '\n\n', { status: 200 });
+      return base(url, init);
+    };
+    const { env } = setup(fx('seg-tail.m4a'));
+    const id = await startLab(env, {});
+    await drain(env, id);
+    const run = (await handleAdminLab(env, { method: 'GET' })).runs[0], A = run.summary.A;
+    assert.equal(run.status, 'done');
+    assert.equal(A.withKeywords.chars, 0); assert.equal(A.withKeywords.totalChars, 10); assert.equal(A.withKeywords.lang, 'latin'); assert.deepEqual(A.withKeywords.apiLanguages, ['en', 'zh-TW']);
+    assert.equal(A.noKeywords.chars, 0); assert.equal(A.noKeywords.totalChars, 0); assert.equal(A.noKeywords.lang, 'none'); assert.equal(A.noKeywords.apiLanguages, undefined);
+    assert.equal(A.geminiInline.chars, 2); assert.equal(A.geminiInline.totalChars, 2); assert.equal(A.geminiInline.lang, 'zh');
+    const flat = JSON.stringify(run.summary);
+    for (const secret of ['Praise', 'pray', '音樂', '這不是', '主日信息', 'a.m4a']) assert.equal(flat.includes(secret), false, '摘要不能含 ' + secret);
+    assert.equal(run.result.a1.text, ENGLISH, '文字只留在管理後台讀得到的 result');
   } finally { globalThis.fetch = orig; }
 });

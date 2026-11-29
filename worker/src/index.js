@@ -14,7 +14,7 @@ import { runGeminiIngest, sweepGeminiFiles } from './orig-audio.js';
 import { handleAdminLab, runLab, sweepLab } from './lab.js';
 import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.15.0';
+export const VERSION = '1.15.1';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';

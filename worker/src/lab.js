@@ -3,8 +3,12 @@
 //   B. m4a 改以影片型別（video/mp4）交給 Gemini，能不能用 video_metadata 剪輯？看輸入 token 是不是只算剪出來的那一分鐘。
 // 結果存在 D1 的 lab_runs：result 含逐字稿文字（只有管理後台看得到）；summary 只有數字，不含任何內容。
 // 兩種開始方式：管理後台按鈕（POST /admin/lab），或在 D1 的 settings 放一列 k='lab:queue'（每 10 分鐘的排程會撿起來跑，給部署的人用）。
+// 1.15.1：內建職事詞由後端自己帶（不必靠這個檔以前做過的流程），排程自動跑時「帶關鍵詞」也真的有詞；
+//         摘要多了每一次的總字數與語言，看數字就分得出「沒有聲音」和「有人講話但不是中文」。
 import '../../js/opencc-global.js';
-import { normalizeChinese } from '../../js/text.js';
+import { normalizeChinese, MINISTRY_TERMS } from '../../js/text.js';
+import { CORPUS_TERMS } from '../../js/vocab.js';
+import { filterAsrGlossary } from '../../js/transcript-guard.js';
 import { P } from '../../js/prompts.js';
 import { buildBody } from '../../js/stages-core.js';
 import { probeAudio, sliceAudio } from '../../js/audio-slice.js';
@@ -15,6 +19,7 @@ import { r2Source, cleanKeywords, segPrompt, openaiTranscribe, geminiInline, OPE
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const WINDOW_SEC = 300, MIN_SEC = 20;
+const GLOSSARY_MAX = 400, KEYWORDS_SENT = 150;   // 詞彙表最多幾個；gpt-transcribe 一次帶幾個關鍵詞
 /** B 實驗要剪的範圍：夠長就聽第 2 分鐘；短的錄音取四分之一到二分之一處 */
 export const clipRange = dur => (dur >= 150 ? [60, 120] : [Math.floor(dur * 0.25), Math.max(Math.floor(dur * 0.25) + 1, Math.floor(dur * 0.5))]);
 const STEPS = ['pick', 'a1', 'a2', 'a3', 'b'];
@@ -47,6 +52,36 @@ export function glossaryHits(text, words) {
   return { kinds, n };
 }
 const tidy = t => normalizeChinese(String(t || ''), { wording: false }).trim();
+/**
+ * 一份文字有多少字、主要是什麼語言（只數字元的種類，不看內容，所以可以放進摘要）。
+ * total：中文字一個算一個、英文等拉丁字母的詞與數字一個詞算一個、其他文字（日文假名、韓文…）一個字元算一個；標點與空白不算。
+ * lang：none 沒有文字｜zh 中文為主｜latin 英文等拉丁字母為主｜other 其他文字為主｜mixed 夾雜（都不到七成）
+ */
+export function textStats(text) {
+  const t = String(text || ''), zh = han(t).length, rest = t.replace(/[一-鿿]/g, ' ');
+  const words = rest.match(/[A-Za-z0-9']+/g) || [];
+  const latin = words.filter(w => /[A-Za-z]/.test(w)).length;
+  const other = (rest.replace(/[A-Za-z0-9']+/g, ' ').match(/\p{L}/gu) || []).length;
+  const letters = zh + latin + other;
+  const lang = !letters ? 'none' : zh >= letters * 0.7 ? 'zh' : latin >= letters * 0.7 ? 'latin' : other >= letters * 0.7 ? 'other' : 'mixed';
+  return { total: zh + words.length + other, lang };
+}
+const splitWords = s => String(s || '').split(/[\n,，、;；]+/).map(x => x.trim()).filter(Boolean);
+/**
+ * 這次實驗用的詞彙表，順序和前台送出流程時一樣：管理者共用詞彙 → 這個檔上次做逐字稿時帶的（個人、綱要裏的詞）→ 內建職事詞 → 語料庫常用詞。
+ * 後兩種是後端自己帶的：排程自動跑、或這個檔從來沒做過逐字稿時，前兩種都是空的，以前就變成「帶關鍵詞」其實帶了 0 個。
+ * from：實際送給 gpt-transcribe 的那幾個（前 KEYWORDS_SENT 個）各是哪裏來的，只有數量。
+ */
+export function labGlossary(sharedVocab, refGlossary) {
+  const shared = cleanKeywords(filterAsrGlossary(splitWords(sharedVocab)), GLOSSARY_MAX);
+  const ref = cleanKeywords(filterAsrGlossary(refGlossary || []), GLOSSARY_MAX);
+  const words = cleanKeywords(filterAsrGlossary([...shared, ...ref, ...MINISTRY_TERMS, ...CORPUS_TERMS]), GLOSSARY_MAX);
+  const S = new Set(shared), R = new Set(ref), from = { shared: 0, pipeline: 0, builtIn: 0 };
+  for (const w of words.slice(0, KEYWORDS_SENT)) from[S.has(w) ? 'shared' : R.has(w) ? 'pipeline' : 'builtIn']++;
+  return { words, from };
+}
+/** OpenAI 回報聽到的語言（只留短短的語言代碼，不會夾帶內容） */
+const langCodes = list => (Array.isArray(list) ? list : []).map(x => String(x == null ? '' : x)).filter(x => /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(x)).slice(0, 5);
 
 /* ---------- 選檔：指定的，或管理者自己最近一個切得動、夠長的錄音 ---------- */
 async function refPipeline(env, fileId) {
@@ -137,11 +172,11 @@ async function videoClipTest(key, model, piece, type) {
 
 /* ---------- 一步一步做（Durable Object 的 alarm；每步做完就存，斷了可以接著做） ---------- */
 function summarize(res) {
-  const p = res.pick || {}, A = k => { const x = res[k]; if (!x) return null; return x.ok ? { ok: true, ms: x.ms, chars: x.chars, glossary: x.glossary, simToExisting: x.simToRef, ...(x.keywordsUsed != null ? { keywordsUsed: x.keywordsUsed } : {}), ...(x.promptTokens ? { promptTokens: x.promptTokens } : {}) } : { ok: false, error: x.error }; };
+  const p = res.pick || {}, A = k => { const x = res[k]; if (!x) return null; return x.ok ? { ok: true, ms: x.ms, chars: x.chars, ...(x.total != null ? { totalChars: x.total, lang: x.lang } : {}), ...(x.languages && x.languages.length ? { apiLanguages: langCodes(x.languages) } : {}), glossary: x.glossary, simToExisting: x.simToRef, ...(x.keywordsUsed != null ? { keywordsUsed: x.keywordsUsed } : {}), ...(x.promptTokens ? { promptTokens: x.promptTokens } : {}) } : { ok: false, error: x.error }; };
   const b = res.b || null;
   const strip = x => (x ? { ok: x.ok, status: x.status, ...(x.ok ? { promptTokens: x.promptTokens, chars: (x.text || '').length } : { error: x.error }) } : null);
   return {
-    file: p.ok ? { kind: p.kind, minutes: round(p.total / 60, 1), sizeMB: round(p.size / 1048576, 1), startSec: p.start, durSec: round(p.dur, 1), pieceMB: round(p.bytes / 1048576, 2), hasExistingTranscript: !!p.hasRef, keywords: p.keywords } : { ok: false, error: p.error },
+    file: p.ok ? { kind: p.kind, minutes: round(p.total / 60, 1), sizeMB: round(p.size / 1048576, 1), startSec: p.start, durSec: round(p.dur, 1), pieceMB: round(p.bytes / 1048576, 2), hasExistingTranscript: !!p.hasRef, keywords: p.keywords, ...(p.keywordsFrom ? { keywordsFrom: p.keywordsFrom } : {}) } : { ok: false, error: p.error },
     A: { withKeywords: A('a1'), noKeywords: A('a2'), geminiInline: A('a3'), ...(res.a1 && res.a2 && res.a1.ok && res.a2.ok ? { withVsWithout: res.a1.simToA2 } : {}) },
     B: b ? (b.skipped ? { skipped: b.skipped } : { ok: !!b.ok, stage: b.stage, state: b.state, reportedMime: b.reportedMime, clipWorks: !!b.clipWorks, clipped: strip(b.clipped), full: strip(b.full), ...(b.error ? { error: b.error } : {}), ...(b.clipInA1 != null ? { clipTextFoundInA: b.clipInA1 } : {}) }) : null,
   };
@@ -161,24 +196,23 @@ export async function runLab(env, id, deps) {
   catch (e) { res.pick = { ok: false, error: String(e && e.message || e) }; await save('error'); return {}; }
   const { file, info, ref, start, dur } = P0;
   const type = ref && ref.spec.type === 'meeting' ? 'meeting' : 'message';
-  const shared = String(c.sharedVocab || '').split(/[\n,，、;；]+/).map(x => x.trim()).filter(Boolean);
-  const glossary = cleanKeywords([...shared, ...((ref && ref.spec.cfg && ref.spec.cfg.glossary) || [])], 400);
+  const { words: glossary, from: keywordsFrom } = labGlossary(c.sharedVocab, ref && ref.spec.cfg && ref.spec.cfg.glossary);
   const refText = ref ? ref.chunks.filter(x => x.start < start + dur && start < x.start + x.dur).map(x => x.text).join('\n') : '';
   const rec = (provider, model, inTok, outTok) => deps.record(env, { id: file.owner_id }, { ref: `lab:${id}:${step}:${rid(3)}`, provider, model, kind: 'lab', inTok, outTok }).catch(() => {});
   try {
     const piece = await sliceAudio(r2Source(env, file.r2_key, Number(file.size) || 0), info, start, dur);
     if (step === 'pick') {
       res.pick = { ok: true, fileId: file.id, name: file.name, title: file.title, kind: info.kind, total: info.duration, size: Number(file.size) || 0, reqStart: start, start: round(piece.start, 2), dur: round(piece.dur, 2), bytes: piece.bytes.length, ext: piece.ext,
-        hasRef: !!refText, refText, keywords: Math.min(glossary.length, 150), type };
+        hasRef: !!refText, refText, keywords: Math.min(glossary.length, KEYWORDS_SENT), keywordsFrom, type };
     } else if (step === 'a1' || step === 'a2') {
       const key = await deps.getKey(env, 'openai');
       if (!key) res[step] = { ok: false, error: '還沒有設定 OpenAI 金鑰' };
       else {
         const model = c.segOpenaiModel || OPENAI_SEG_MODEL;
-        const o = await openaiTranscribe(key, { bytes: piece.bytes, mime: piece.mime, ext: piece.ext, model, prompt: segPrompt(type, ''), keywords: step === 'a1' ? glossary.slice(0, 150) : [], languages: ['zh-tw'] });
+        const o = await openaiTranscribe(key, { bytes: piece.bytes, mime: piece.mime, ext: piece.ext, model, prompt: segPrompt(type, ''), keywords: step === 'a1' ? glossary.slice(0, KEYWORDS_SENT) : [], languages: ['zh-tw'] });
         await rec('openai', model, Math.round(piece.dur), 0);
         const text = tidy(o.text);
-        res[step] = { ok: true, model, ms: o.ms, text, chars: han(text).length, glossary: glossaryHits(text, glossary), keywordsUsed: o.keywordsUsed, languages: o.languages, simToRef: refText ? containment(text, refText) : null };
+        res[step] = { ok: true, model, ms: o.ms, text, chars: han(text).length, ...textStats(text), glossary: glossaryHits(text, glossary), keywordsUsed: o.keywordsUsed, languages: o.languages, simToRef: refText ? containment(text, refText) : null };
         if (step === 'a2' && res.a1 && res.a1.ok) res.a1.simToA2 = containment(res.a1.text, text);
       }
     } else if (step === 'a3') {
@@ -191,7 +225,7 @@ export async function runLab(env, id, deps) {
         const u = o.usage || {};
         await rec('gemini', tpl.model, u.promptTokenCount || 0, (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0));
         const text = tidy(o.text);
-        res.a3 = { ok: true, model: tpl.model, ms: o.ms, text, chars: han(text).length, glossary: glossaryHits(text, glossary), promptTokens: u.promptTokenCount || 0, simToRef: refText ? containment(text, refText) : null };
+        res.a3 = { ok: true, model: tpl.model, ms: o.ms, text, chars: han(text).length, ...textStats(text), glossary: glossaryHits(text, glossary), promptTokens: u.promptTokenCount || 0, simToRef: refText ? containment(text, refText) : null };
       }
     } else if (step === 'b') {
       const key = await deps.getKey(env, 'gemini');
