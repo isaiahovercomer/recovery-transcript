@@ -436,7 +436,9 @@ details.card > summary { cursor: pointer; }
 .mtgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 14px; }
 .mtgrid .fld.wide { grid-column: 1 / -1; }
 .samplebar { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 18px; padding: 14px; border: 1px dashed var(--edge); border-radius: 14px; background: var(--card); }
-.samplebar > b, .samplebar > small { grid-column: 1 / -1; }
+/* 第一行的說明文字和最後一行的小字各佔一整列，中間兩個範例按鈕並排。說明文字是 span（以前這裏只寫了 b，
+   所以它被當成一格，把「聚會信息範例」擠到右邊、「交通會議範例」掉到下一列） */
+.samplebar > span, .samplebar > b, .samplebar > small { grid-column: 1 / -1; }
 .samplebar > .btn { width: 100%; padding: 10px 8px; white-space: nowrap; }
 .samplebar > small { margin: 0; }
 
