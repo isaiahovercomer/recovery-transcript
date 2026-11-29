@@ -13,8 +13,10 @@ import { planSegments, fillTemplate, storedDuration, looksBroken, clock, SEG_MAX
 import { buildBody, parseJSONLoose, finishRaw, coreClean, coreCorrect, corePara } from '../../js/stages-core.js';
 import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, openaiRequest, openaiText, deepseekRequest, deepseekText, textOnly, DEFAULT_GROQ_TEXT_MODEL, DEFAULT_OPENAI_TEXT_MODEL, DEFAULT_DEEPSEEK_MODEL } from '../../js/ai-chain.js';
 import { maxTriesFor, retryDelayMs } from './retry.js';
-import { MIN_AUTO_SEC, normalizePiece, judgeFinish, notifyText } from './pipeline-notify.js';
+import { MIN_AUTO_SEC, normalizePiece, judgeFinish, notifyText, translateNotifyText } from './pipeline-notify.js';
 import { autoQuoteStep, quoteProgress } from './quote-auto.js';
+import { isTruncatedFinish, truncatedError, classifyAiError, waitFromHeaders } from '../../js/ai-limits.js';
+import { startTranslatePipeline, runTranslateStep, viewTranslate, listTranslatePipelines } from './translate-run.js';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 export const APP_URL = 'https://isaiahovercomer.github.io/recovery-transcript/';
@@ -70,6 +72,7 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
     let b; try { b = JSON.parse(raw); } catch { return err('格式錯誤'); }
     const cfg = b.cfg || {};
     if (b.orig) return startOrigPipeline(env, user, b, cfg, conf);
+    if (b.translate) return startTranslatePipeline(env, user, b, cfg, conf);   // 後端翻譯（新增）：一個單位一列，逐段翻、逐段存
     const chunks = Array.isArray(b.chunks) ? b.chunks : [];
     if (!chunks.length || chunks.length > 60) return err('段落數不正確');
     if (!cfg.models || !/^[\w.\-]{2,80}$/.test(String(cfg.models.light || '')) || !/^[\w.\-]{2,80}$/.test(String(cfg.models.analyze || ''))) return err('模型設定不正確');
@@ -95,6 +98,7 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
     await kick(env, id);
     return json({ id, status: 'running' });
   }
+  if (path === '/pipelines' && req.method === 'GET') return listTranslatePipelines(env, req, user);   // 前台重開時找「這場聚會還有沒有後端翻譯」（新增）
   const m = path.match(/^\/pipelines\/(p[0-9a-f]{24})$/);
   if (!m) return err('找不到', 404);
   const pl = await env.DB.prepare('SELECT * FROM pipelines WHERE id = ?').bind(m[1]).first();
@@ -112,6 +116,7 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
   if (pl.status === 'running' && now() - pl.updated_at > 60 * 1000) { try { await kick(env, pl.id); } catch {} }
   const { results } = await env.DB.prepare('SELECT * FROM pipeline_chunks WHERE pid = ? ORDER BY i').bind(pl.id).all();
   const v = viewPipeline(pl, results);
+  if (String(pl.spec || '').includes('"translate":')) { try { Object.assign(v, viewTranslate(pl, results)); } catch { /* 看不懂就用一般的 */ } }
   try {   // 各段辨識工作若在等 Google 冷卻或排隊領號，把「幾點再送」帶給前台顯示倒數
     const ids = results.filter(r => r.stage === 'raw' && r.raw_job).map(r => r.raw_job);
     if (ids.length) {
@@ -229,9 +234,10 @@ function makeAI(env, deps, pl, tag, conf = {}, notes = []) {
     }
     await rec('gemini', model, u.promptTokenCount || 0, (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0));
     if (streamErr) throw new Error('Gemini：' + streamErr.slice(0, 300));
+    if (opts.failOnTruncate && isTruncatedFinish(finish)) throw truncatedError('Gemini', finish, { provider: 'gemini' });   // 翻譯：輸出被截斷就算失敗，讓呼叫端把這段切小重做
     if (!out && finish) throw new Error('模型停止：' + finish);
     if (!out) throw new Error('模型沒有回應');
-    return { text: out };
+    return { text: out, finish };
   };
   const other = async (prov, parts, opts) => {
     const key = await deps.getKey(env, prov === 'claude' ? 'anthropic' : prov === 'openai' ? 'openai' : prov === 'deepseek' ? 'deepseek' : 'groq');
@@ -246,13 +252,15 @@ function makeAI(env, deps, pl, tag, conf = {}, notes = []) {
     const d = await r.json().catch(() => ({}));
     if (!r.ok) {
       const msg = String((d.error && (d.error.message || d.error)) || ('HTTP ' + r.status));
-      if (isQuotaError(prov, r.status, msg)) throw new QuotaError(prov, msg);
-      throw Object.assign(new Error(`${PROVIDER_ZH[prov]} ${r.status}：${msg.slice(0, 300)}`), { status: r.status });
+      const retryAfterMs = waitFromHeaders(r.headers);   // Retry-After／額度重置時間（新增：給翻譯的等待用，其他流程照舊）
+      if (isQuotaError(prov, r.status, msg)) throw Object.assign(new QuotaError(prov, msg), { status: r.status, retryAfterMs, rawMessage: msg });
+      throw Object.assign(new Error(`${PROVIDER_ZH[prov]} ${r.status}：${msg.slice(0, 300)}`), { status: r.status, retryAfterMs });
     }
     const o = prov === 'claude' ? claudeText(d) : prov === 'openai' ? openaiText(d) : prov === 'deepseek' ? deepseekText(d) : groqText(d);
     await rec(prov, d.model || model, o.inTok, o.outTok);
+    if (opts.failOnTruncate && isTruncatedFinish(o.finish)) throw truncatedError(PROVIDER_ZH[prov], o.finish, { provider: prov });
     if (!o.text) throw new Error(`${PROVIDER_ZH[prov]} 沒有回應` + (o.finish ? `（${o.finish}）` : ''));
-    return { text: o.text };
+    return { text: o.text, finish: o.finish };
   };
   // 文字工作照管理者設定的順序（預設 Claude → OpenAI → DeepSeek → Gemini → Groq）；額度不足就自動換下一家（背景處理沒人可問）
   const generate = async (parts, opts = {}) => {
@@ -260,10 +268,15 @@ function makeAI(env, deps, pl, tag, conf = {}, notes = []) {
     const keys = { claude: !!(await deps.getKey(env, 'anthropic').catch(() => '')), openai: !!(await deps.getKey(env, 'openai').catch(() => '')), deepseek: !!(await deps.getKey(env, 'deepseek').catch(() => '')), gemini: !!(await deps.getKey(env, 'gemini').catch(() => '')), groq: !!(await deps.getKey(env, 'groq').catch(() => '')) };
     const list = textOrder(conf.textOrder).filter(x => keys[x]);
     if (!list.length) return gemini(parts, opts);
-    let lastQuota = null;
+    let lastQuota = null, lastRate = null;
     for (const prov of list) {
       try { return prov === 'gemini' ? await gemini(parts, opts) : await other(prov, parts, opts); }
       catch (e) {
+        if (e && e.truncated) throw e;   // 輸出被截斷（只有 failOnTruncate 的翻譯會到這）：換家沒有用，交給呼叫端切小重做
+        if (opts.rateAware) {   // 翻譯：每分鐘上限不是「額度用完」——先試下一家，全都在等就把「要等多久」交出去，不要停整條流程
+          const cls = classifyAiError(e);
+          if (cls.kind === 'rate') { if (!lastRate || cls.waitMs < lastRate.retryAfterMs) lastRate = Object.assign(new Error(`${String(e.rawMessage || e.message).slice(0, 200)}`), { rate: true, status: 429, retryAfterMs: cls.waitMs, provider: prov }); continue; }
+        }
         // 額度不足、太忙（429）、伺服器錯誤（5xx）或連不上：換下一家；其他錯誤（例如請求格式）照舊丟出去
         const switchable = e.quota || e.status === 429 || e.status >= 500 || (!e.status && /連不上|逾時|timeout/i.test(e.message || ''));
         if (!switchable || e.fatal) throw e;
@@ -271,6 +284,7 @@ function makeAI(env, deps, pl, tag, conf = {}, notes = []) {
         if (!notes.includes(prov)) notes.push(prov);
       }
     }
+    if (lastRate) throw lastRate;   // （只有 rateAware 的翻譯）全都在限速：等重置時間再試
     if (!lastQuota.quota) throw lastQuota;   // 每一家都只是暫時出錯：照一般錯誤處理（會自動重試）
     throw Object.assign(new Error(`${lastQuota.message}；其他 AI 也都額度不足`), { fatal: true });
   };
@@ -342,6 +356,7 @@ async function runPipelineStep(env, id, deps) {
   };
   const c = await deps.getConfig(env);
   if (c.cap > 0 && await deps.monthCost(env) >= c.cap) return stop('本月的總額度已用完，請聯絡管理者。');
+  if (spec.translate) return runTranslateStep(env, pl, spec, { deps, conf: c, makeAI, saveChunk, stop, notify });   // 後端翻譯（新增；舊的辨識流程完全不經過這裡）
 
   let { results: rows } = await env.DB.prepare('SELECT * FROM pipeline_chunks WHERE pid = ? ORDER BY i').bind(id).all();
   let waiting = false;
@@ -495,7 +510,7 @@ async function notify(env, pl, spec, { kind = 'complete', badIdx = [], n = pl.n,
   const claim = await env.DB.prepare("UPDATE pipelines SET notify = ? WHERE id = ? AND notify IS NULL").bind(JSON.stringify({ pending: true, kind, at: now() }), pl.id).run();
   if (claim && claim.meta && claim.meta.changes === 0) return;
   // 只處理了整篇的一部分（例如誤錄的短檔、只重做某一段）：不發「逐字稿完成」，只記錄
-  if (kind === 'partial') {
+  if (kind === 'partial' && !(spec && spec.translate)) {
     await env.DB.prepare('UPDATE pipelines SET notify = ? WHERE id = ?').bind(JSON.stringify({ ok: false, skipped: 'partial', kind, at: now() }), pl.id).run();
     return;
   }
@@ -511,7 +526,10 @@ async function notify(env, pl, spec, { kind = 'complete', badIdx = [], n = pl.n,
     if (!idn) res = { ok: false, error: '沒有用 LINE 登入過，無法用 LINE 通知' };
     else {
       const link = appUrl(env) + (spec.localId ? `#/p/${spec.localId}/transcript` : '');
-      res = await pushLine(env, idn.sub, notifyText({ kind, label: pl.label, spec, n, badIdx, error, switched, link, quote }));
+      const text = spec && spec.translate
+        ? translateNotifyText({ kind, label: pl.label, n, badIdx, error, switched, link, dir: spec.translate.dir })   // 後端翻譯：寫法和逐字稿通知一致
+        : notifyText({ kind, label: pl.label, spec, n, badIdx, error, switched, link, quote });
+      res = await pushLine(env, idn.sub, text);
     }
   } catch (e) { res = { ok: false, error: String(e && e.message || e).slice(0, 180) }; }
   await env.DB.prepare('UPDATE pipelines SET notify = ? WHERE id = ?').bind(JSON.stringify({ ...res, kind, at: now(), ...(quote ? { quote } : {}) }), pl.id).run();

@@ -13,7 +13,7 @@ import { handlePipelines, runPipeline, sweepPipelines } from './pipeline.js';
 import { runGeminiIngest, sweepGeminiFiles } from './orig-audio.js';
 import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.13.5';
+export const VERSION = '1.13.6';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -72,7 +72,7 @@ function cors(env, req) {
     'Access-Control-Allow-Origin': ok ? origin : allow[0] || '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'authorization, content-type, x-file-name, x-file-kind, x-goog-upload-protocol, x-goog-upload-command, x-goog-upload-header-content-length, x-goog-upload-header-content-type, x-goog-upload-offset, anthropic-version, anthropic-beta',
-    'Access-Control-Expose-Headers': 'x-goog-upload-url, x-goog-upload-status, x-goog-upload-size-received, retry-after',
+    'Access-Control-Expose-Headers': 'x-goog-upload-url, x-goog-upload-status, x-goog-upload-size-received, retry-after, x-ratelimit-reset-tokens, x-ratelimit-reset-requests, anthropic-ratelimit-tokens-reset, anthropic-ratelimit-input-tokens-reset, anthropic-ratelimit-output-tokens-reset, anthropic-ratelimit-requests-reset',
     'Access-Control-Max-Age': '86400',
     'Vary': 'Origin',
   };
@@ -253,6 +253,8 @@ function copyHeaders(src, names) {
   for (const n of names) { const v = src.headers.get(n); if (v != null) h.set(n, v); }
   return h;
 }
+// 各家「額度重置時間」標頭：429 時前台依此決定要等多久（Retry-After 之外，OpenAI／Groq／Claude 各有自己的）
+const RATE_HEADERS = ['content-type', 'retry-after', 'x-ratelimit-reset-tokens', 'x-ratelimit-reset-requests', 'anthropic-ratelimit-tokens-reset', 'anthropic-ratelimit-input-tokens-reset', 'anthropic-ratelimit-output-tokens-reset', 'anthropic-ratelimit-requests-reset'];
 const GOOG_HEADERS = ['content-type', 'x-goog-upload-protocol', 'x-goog-upload-command', 'x-goog-upload-header-content-length', 'x-goog-upload-header-content-type', 'x-goog-upload-offset'];
 
 async function proxyGemini(env, req, user, path, url, ctx) {
@@ -309,7 +311,7 @@ async function proxyGroq(env, req, user, path) {
     const c = await getConfig(env);
     await record(env, user, { provider: 'groq', model: c.groqModel, kind: 'transcribe', extra: body ? body.byteLength : 0 });
   }
-  const out = copyHeaders(r, ['content-type', 'retry-after']);
+  const out = copyHeaders(r, RATE_HEADERS);
   if (sub === '/chat/completions') {
     // 文字工作（Claude、Gemini 額度不足時改用）：記錄用量
     const text = await r.text();
@@ -329,7 +331,7 @@ async function proxyOpenai(env, req, user, path) {
   const h = copyHeaders(req, ['content-type']); h.set('Authorization', 'Bearer ' + key);
   const body = req.method === 'GET' ? undefined : await req.arrayBuffer();
   const r = await fetch(OPENAI + sub, { method: req.method, headers: h, body });
-  const out = copyHeaders(r, ['content-type', 'retry-after']);
+  const out = copyHeaders(r, RATE_HEADERS);
   if (r.status === 401) return err('OpenAI 金鑰無效或已被撤銷，請管理者重新設定。', 502, { code: 'openai_key' });
   if (sub === '/audio/transcriptions') {
     const text = await r.text();
@@ -360,7 +362,7 @@ async function proxyXai(env, req, user, path) {
   const h = copyHeaders(req, ['content-type']); h.set('Authorization', 'Bearer ' + key);
   const body = req.method === 'GET' ? undefined : await req.arrayBuffer();
   const r = await fetch(XAI + sub, { method: req.method, headers: h, body });
-  const out = copyHeaders(r, ['content-type', 'retry-after']);
+  const out = copyHeaders(r, RATE_HEADERS);
   if (r.status === 401) return err('Grok（xAI）金鑰無效或已被撤銷，請管理者重新設定。', 502, { code: 'xai_key' });
   if (sub === '/stt') {
     const text = await r.text();
@@ -383,7 +385,7 @@ async function proxyDeepseek(env, req, user, path) {
   const h = copyHeaders(req, ['content-type']); h.set('Authorization', 'Bearer ' + key);
   const body = req.method === 'GET' ? undefined : await req.arrayBuffer();
   const r = await fetch(DEEPSEEK + sub, { method: req.method, headers: h, body });
-  const out = copyHeaders(r, ['content-type', 'retry-after']);
+  const out = copyHeaders(r, RATE_HEADERS);
   if (r.status === 401) return err('DeepSeek 金鑰無效或已被撤銷，請管理者重新設定。', 502, { code: 'deepseek_key' });
   const text = await r.text();
   if (r.ok && sub === '/chat/completions') {
@@ -410,7 +412,7 @@ async function proxyClaude(env, req, user, path) {
         extra: (u.server_tool_use && u.server_tool_use.web_search_requests) || 0 });
     } catch {}
   }
-  return new Response(text, { status: r.status, headers: copyHeaders(r, ['content-type']) });
+  return new Response(text, { status: r.status, headers: copyHeaders(r, RATE_HEADERS) });
 }
 
 /* ---------------- 管理 ---------------- */
