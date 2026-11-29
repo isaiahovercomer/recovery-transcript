@@ -1,3 +1,17 @@
+# 部署紀錄：v0.30.29／後端 1.21.0 不變
+
+日期：2026-11-30 07:5x（Asia/Taipei，UTC+8）。依 webhook 指令（Isaiah 的常設授權）部署；只部署前台 Pages，後端 Worker 沒動。
+
+- 分支：`claude/samplebar-layout-0.30.29`；部署 commit：`407aa1cdd664a47df6cb5e4de82e34a3a2c6feb2`（對 origin/main 8a29f7f 超前 1、落後 0）
+- 內容：首頁「第一次用？先看範例」兩個按鈕排版歪掉，只改 css/app.css 一條規則與版本號
+- 測試：`cd worker && npm ci && npm test` → tests 698、pass 698、fail 0
+- 前台：`npx wrangler pages deploy /tmp/rt-pages-0.30.29 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄含 vendor/；從 worker/ 目錄執行）；deployment：https://c29039cd.recovery-transcript.pages.dev
+- 驗收：version.json＝0.30.29；頁尾 v0.30.29；sw.js VERSION＝0.30.29；線上 css/app.css 有「.samplebar > span, .samplebar > b, .samplebar > small」；/health＝1.21.0
+- 合併：fast-forward 進 main，main＝`407aa1cdd664a47df6cb5e4de82e34a3a2c6feb2`（此紀錄另以文件 commit 推上 main）
+- 未動：後端、D1 settings、「真的切段」「邊錄邊傳」開關、lab:queue、其他分支；未對線上聚會做寫入測試
+
+---
+
 # 部署紀錄：v0.30.28／後端 1.21.0
 
 日期：2026-11-30 07:08（Asia/Taipei，UTC+8）。依 webhook 指令（Isaiah 的常設授權）部署。
