@@ -57,3 +57,35 @@ export function formatPct(v) {
   if (!Number.isFinite(v)) return '';
   return Math.max(0, Math.min(100, Math.round(v * 100))) + '%';
 }
+
+/* ---------- 後端一條龍：預估還要多久 ---------- */
+// 每一段依「走到哪一步」算完成比例（辨識最久，所以辨識完就算走了四成）
+const PIPE_W = { raw: 0, rawwait: 0.4, clean: 0.45, correct: 0.6, para: 0.85, done: 1, error: 1 };
+/** 整條流程的完成比例（0～1） */
+export function pipelineFraction(chunks) {
+  const ch = Array.isArray(chunks) ? chunks : [];
+  if (!ch.length) return 0;
+  return ch.reduce((a, c) => a + (PIPE_W[c && c.stage] ?? 0), 0) / ch.length;
+}
+/**
+ * 預估還要幾秒：用到目前為止的平均速度外推（已用時間 ×（還沒做的／已做的））。
+ * 等冷卻、排隊的時間本來就算在已用時間裏，所以限速時估計會自動拉長。
+ * 開始不到 1 分鐘、或做完不到 8% 時回傳 null（太早估不準，寧可不顯示）。
+ */
+export function pipelineEtaSec(view) {
+  const v = view || {};
+  const f = pipelineFraction(v.chunks);
+  const t0 = Number(v.createdAt) || 0, t1 = Number(v.now) || Date.now();
+  const elapsed = (t1 - t0) / 1000;
+  if (!(t0 > 0) || !(elapsed >= 60) || f < 0.08 || f >= 1) return null;
+  return Math.min(6 * 3600, elapsed * (1 - f) / f);
+}
+/** 「大約還要 12 分鐘」「大約還要 1 小時 20 分」；沒有估計值回空字串 */
+export function etaText(sec) {
+  if (!(sec > 0)) return '';
+  const m = Math.max(1, Math.round(sec / 60));
+  if (m < 60) return `大約還要 ${m} 分鐘`;
+  let hh = Math.floor(m / 60), r = Math.round((m % 60) / 5) * 5;
+  if (r === 60) { hh += 1; r = 0; }
+  return `大約還要 ${hh} 小時${r ? ` ${r} 分` : ''}`;
+}

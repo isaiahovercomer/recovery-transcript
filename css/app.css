@@ -449,6 +449,7 @@ button.drop { font: inherit; color: inherit; }
 .drop.recdrop { border-color: #A3342B; }
 .drop.recdrop b { color: #A3342B; }
 .drop.recdrop:disabled { opacity: .5; cursor: not-allowed; }
+.recacts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 .recinfo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--bg2); font-size: 14px; }
 body:has(.recbar) { padding-bottom: 120px; }
 .recbar { position: fixed; z-index: 50; left: 50%; transform: translateX(-50%); bottom: calc(10px + var(--safe-b)); width: min(640px, calc(100% - 20px));
