@@ -133,7 +133,7 @@ export function viewTools(main) {
 
   main.replaceChildren(
     h('h1.pagetitle', null, '錄音降噪（只處理錄音）'),
-    h('p.lead', null, '只作單純降噪壓檔用；要轉逐字稿請直接回「聚會」第 1 步一次完成，不必重複跑兩次。'),
+    h('p.lead', null, '選用工具：想要一份乾淨、較小的音檔時才用。要轉逐字稿請直接回「聚會」第 1 步上傳原始錄音，不必先在這裏降噪。'),
     h('p.hint', null, '選好檔案就自動處理：先擷取約 60 秒判斷噪音和人聲大小，再決定降噪強度、加強說話頻段、把音量拉平，最後壓成小檔。檔案只在這台裝置處理，不會上傳。'),
     h('div.card', null,
       (() => { const zone = h('label.drop.big', { htmlFor: toolsPickId, 'data-drop': 'tools-audio', 'data-pick': 'tools-audio' }, pick, h('b', null, '🎧 一鍵處理錄音'), h('span', null, '把檔案拖到這裏，或按此選擇錄音或影片檔（mp3、m4a、wav、mp4…）'));

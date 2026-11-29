@@ -16,17 +16,18 @@ function memStore(init = {}) {
   };
 }
 
-test('首頁處理方式預設快速，可一鍵改為高品質並讀回', () => {
+test('首頁處理方式預設直接上傳原檔，可一鍵加上雲端加強辨識並讀回（不再有本機降噪）', () => {
   const s = memStore();
   assert.equal(readAudioQuality(s), 'fast');
   assert.equal(audioQualityHint('fast'), '目前預設：直接上傳原檔');
-  assert.equal(audioQualitySwitchLabel('fast'), '改為本機降噪');
+  assert.equal(audioQualitySwitchLabel('fast'), '現場較吵雜時：加上雲端加強辨識');
   assert.equal(writeAudioQuality('hq', s), 'hq');
   assert.equal(s.data[AUDIO_QUALITY_KEY], 'hq');
   assert.equal(readAudioQuality(s), 'hq');
-  assert.equal(audioQualityLabel('hq'), '本機降噪');
-  assert.equal(audioQualityHint('hq'), '目前預設：本機降噪');
-  assert.equal(audioQualitySwitchLabel('hq'), '改為直接上傳原檔');
+  assert.equal(audioQualityLabel('hq'), '直接上傳原檔＋雲端加強辨識');
+  assert.equal(audioQualityHint('hq'), '目前預設：直接上傳原檔＋雲端加強辨識');
+  assert.equal(audioQualitySwitchLabel('hq'), '取消雲端加強辨識');
+  for (const q of ['fast', 'hq']) assert.doesNotMatch(audioQualityHint(q) + audioQualitySwitchLabel(q), /降噪/);
   assert.equal(writeAudioQuality('nope', s), 'fast');
   assert.equal(readAudioQuality(null), 'fast');
 });

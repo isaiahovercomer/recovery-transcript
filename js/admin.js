@@ -3,8 +3,9 @@ import { h, toast, confirmBox, modal, fmtBytes, withBusy, loadingEl } from './ui
 import { fmtTime } from './text.js';
 import { api, apiRaw, loadMe, currentUser, googleButton, lineLogin, resumeLineLogin, logout } from './auth.js';
 import { VERSION as APP_VERSION } from './version.js';
+import { labTotalText, labLangText, labZeroNote } from './lab-view.js';
 
-const ADMIN_VERSION = '1.6.0';
+const ADMIN_VERSION = '1.6.1';
 const $main = () => document.getElementById('main');
 let S = null; // 後端狀態
 
@@ -144,8 +145,8 @@ function labCard() {
     box);
   const pct = v => (v == null ? '—' : Math.round(v * 100) + '%');
   const sec = ms => (ms ? (ms / 1000).toFixed(1) + ' 秒' : '—');
-  const rowA = (name, x) => h('tr', null, h('td', null, name),
-    ...(x && x.ok ? [h('td', null, sec(x.ms)), h('td', null, String(x.chars)), h('td', null, `${x.glossary.kinds} 種／${x.glossary.n} 次`), h('td', null, pct(x.simToRef))] : [h('td', { colspan: 4 }, x ? '失敗：' + x.error : '還沒做')]));
+  const rowA = (name, x) => h('tr', null, h('td', { style: 'white-space:normal;min-width:6.5em' }, name),
+    ...(x && x.ok ? [h('td', null, sec(x.ms)), h('td', null, String(x.chars)), h('td', null, labTotalText(x)), h('td', null, labLangText(x)), h('td', null, `${x.glossary.kinds} 種／${x.glossary.n} 次`), h('td', null, pct(x.simToRef))] : [h('td', { colspan: 6 }, x ? '失敗：' + x.error : '還沒做')]));
   const textBlock = (title, text) => (text ? h('details', null, h('summary', null, title), h('p', { style: 'white-space:pre-wrap;line-height:1.7' }, text)) : null);
   const draw = d => {
     const run = d.runs[0], r = run && run.result, busy = run && (run.status === 'queued' || run.status === 'running');
@@ -163,10 +164,13 @@ function labCard() {
         + (p.ok ? `・${p.title}｜${p.name}・從 ${fmtTime(p.start)} 起 ${Math.round(p.dur)} 秒（切出 ${fmtBytes(p.bytes)}）・帶 ${p.keywords} 個關鍵詞` : p.error ? '：' + p.error : '')));
       if (p.ok) {
         kids.push(h('h3', null, 'A　同一小段，三種聽法'),
-          h('table.tbl', null, h('tr', null, ['聽法', '花了', '中文字數', '詞彙表命中', '和現有逐字稿相近'].map(t => h('th', null, t))),
-            rowA('gpt-transcribe＋關鍵詞', r.a1), rowA('gpt-transcribe（不帶）', r.a2), rowA('Gemini 聽這一小段', r.a3)),
+          // 七欄在手機上排不下：欄位不折行，整張表可以左右滑（.tablewrap）
+          h('div.tablewrap', null, h('table.tbl', { style: 'white-space:nowrap' }, h('tr', null, ['聽法', '花了', '中文字數', '總字數', '語言', '詞彙表命中', '和現有逐字稿相近'].map(t => h('th', null, t))),
+            rowA('gpt-transcribe＋關鍵詞', r.a1), rowA('gpt-transcribe（不帶）', r.a2), rowA('Gemini 聽這一小段', r.a3))),
+          labZeroNote(r) ? h('div.notice.warn', null, labZeroNote(r)) : null,
+          h('p.hint', null, '「總字數」是中文字一個算一個、英文等一個詞算一個；「語言」只看字元種類（「英文等」是英文等拉丁字母）。中文字數是 0 時看這兩欄：總字數也是 0＝這一段沒有聲音，有字但不是中文＝有人講話但不是中文。手機上表格可以左右滑。'),
           h('p.hint', null, '「和現有逐字稿相近」是和這個檔之前做好的校正稿比（沒有做過就是 —）；那份稿本來就是 Gemini 聽的，所以這一欄對 Gemini 有利，只當參考。最準的判斷是打開下面的文字自己讀一段。'
-            + (r.a1 && r.a1.ok && r.a1.simToA2 != null ? `帶與不帶關鍵詞的兩份有 ${pct(r.a1.simToA2)} 相同。` : '')));
+            + (r.a1 && r.a1.ok && r.a1.simToA2 != null && r.a1.chars > 0 ? `帶與不帶關鍵詞的兩份有 ${pct(r.a1.simToA2)} 相同。` : '')));   // 只比中文字；沒有中文時會是 0%，不顯示免得誤會
         const b = r.b;
         if (b) kids.push(h('h3', null, 'B　m4a 以影片型別交給 Gemini 能不能剪輯'),
           b.skipped ? h('p.hint', null, b.skipped)

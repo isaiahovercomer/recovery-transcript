@@ -5,7 +5,7 @@ import { projects } from './store.js';
 import { fullText } from './audio.js';
 import { transcriptUnits, sig } from './merge.js';
 
-const SAMPLE_REV = 2; // 範例內容改了就加一，舊裝置上的範例會自動更新
+const SAMPLE_REV = 3; // 範例內容改了就加一，舊裝置上的範例會自動更新
 
 const today = () => todayLocal();
 
@@ -126,7 +126,7 @@ export async function openSample(kind) {
   p.sample = kind; p.sampleRev = SAMPLE_REV;
   if (isMsg) {
     p.outline = { text: MSG_OUTLINE, lang: 'zh', withVerses: true };
-    p.audio = { name: '範例錄音.mp3', size: 14 * 1048576, duration: 1500, mode: 'chunks', note: '（範例）背景噪音低，已輕度降噪與加強人聲',
+    p.audio = { name: '範例錄音.mp3', size: 14 * 1048576, duration: 1500, mode: 'chunks', note: '（範例）背景噪音低',
       cutInfo: ['12:31 停頓 1.4 秒處'], chunks: [{ i: 0, start: 0, dur: 751, overlap: 0, blobKey: null, file: null }, { i: 1, start: 751, dur: 749, overlap: 0, blobKey: null, file: null }] };
     p.stages = { raw: MSG_RAW, clean: MSG_CLEAN, correct: MSG_CORRECT, para: MSG_PARA };
     // 第 5 步的示範標註（五種顏色各一處）
