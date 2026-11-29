@@ -4,7 +4,7 @@ import { fmtTime } from './text.js';
 import { api, apiRaw, loadMe, currentUser, googleButton, lineLogin, resumeLineLogin, logout } from './auth.js';
 import { VERSION as APP_VERSION } from './version.js';
 
-const ADMIN_VERSION = '1.4.0';
+const ADMIN_VERSION = '1.5.0';
 const $main = () => document.getElementById('main');
 let S = null; // 後端狀態
 
@@ -48,7 +48,7 @@ function render() {
     h('h1.pagetitle', null, '管理後台'),
     h('p.hint', null, '這裏的金鑰與模型會套用到所有使用者；前台不需要貼金鑰、也不能選模型。金鑰加密存在後端，這頁只顯示末 4 碼。'),
     ...(pending ? [h('div.notice.warn', null, `有 ${pending} 位使用者等待核准。`, h('a', { href: '#settings', onclick: e => { e.preventDefault(); const u = document.getElementById('users'); if (u) { u.scrollIntoView({ behavior: 'smooth', block: 'start' }); u.classList.add('flash'); setTimeout(() => u.classList.remove('flash'), 1600); } } }, '前往 →'))] : []),
-    keysCard(), quotaCard(), modelsCard(), vocabCard(), notifyCard(), usersCard(), pricesCard());
+    keysCard(), quotaCard(), modelsCard(), labCard(), vocabCard(), notifyCard(), usersCard(), pricesCard());
   document.getElementById('ver').textContent = `前台 v${APP_VERSION}・後台 v${ADMIN_VERSION}・伺服器 v${S.version}`;
 }
 
@@ -98,6 +98,8 @@ function modelsCard() {
   const engine = sel(c.engine, [['openai', 'OpenAI 語音辨識（gpt-4o-transcribe）' + (S.keys.openai ? '' : '（要先設定 OpenAI 金鑰）')], ['xai', 'Grok 語音辨識（grok-voice-transcribe-2.0）' + (S.keys.xai ? '' : '（要先設定 Grok 金鑰）')], ['transcribe', 'Gemini 專用語音辨識（' + c.models.transcribe + '）'], ['llm', 'Gemini 聽寫（困難工作的模型）'], ['groq', 'Groq 免費辨識' + (S.keys.groq ? '' : '（要先設定 Groq 金鑰）')], ['openai', 'OpenAI 語音辨識（gpt-4o-transcribe）' + (S.keys.openai ? '' : '（要先設定 OpenAI 金鑰）')]]);
   const groqModel = sel(c.groqModel, [['whisper-large-v3', 'whisper-large-v3（較準，建議）'], ['whisper-large-v3-turbo', 'whisper-large-v3-turbo（較快）']]);
   const openaiModel = sel(c.openaiModel || 'gpt-4o-transcribe', [['gpt-4o-transcribe', 'gpt-4o-transcribe（較準，建議）'], ['gpt-4o-mini-transcribe', 'gpt-4o-mini-transcribe（較便宜）']]);
+  const segMode = sel(c.segMode || 'off', [['off', '關閉（照舊：整個原檔交給 Gemini，用提示詞限定「只聽幾分到幾分」）'],
+    ['openai', '開啟：gpt-transcribe 為主，失敗自動換 Gemini' + (S.keys.openai ? '' : '（要先設定 OpenAI 金鑰）')], ['gemini', '開啟：Gemini 聽小段為主，失敗自動換 gpt-transcribe']]);
   const claudeModel = h('input.inp', { value: c.claudeModel });
   const curOrder = (!c.textOrder || c.textOrder === 'claude,gemini,groq' || c.textOrder === 'claude,openai,gemini,groq') ? 'claude,openai,deepseek,gemini,groq' : c.textOrder;   // 舊預設自動視為新預設
   const textOrderSel = sel(curOrder, [
@@ -112,7 +114,7 @@ function modelsCard() {
   const fld = (label, input, hint) => h('label.fld', null, h('span', null, label), input, hint ? h('small.hint', null, hint) : null);
   const save = btn => post('/admin/config', {
     models: Object.fromEntries(Object.entries(m).map(([k, i]) => [k, i.value.trim()])),
-    engine: engine.value, groqModel: groqModel.value, openaiModel: openaiModel.value, openaiTextModel: openaiTextModel.value, geminiTier: geminiTier.value, claudeModel: claudeModel.value.trim(), quoteEngine: qe.value, quoteDomains: domains.value,
+    engine: engine.value, segMode: segMode.value, groqModel: groqModel.value, openaiModel: openaiModel.value, openaiTextModel: openaiTextModel.value, geminiTier: geminiTier.value, claudeModel: claudeModel.value.trim(), quoteEngine: qe.value, quoteDomains: domains.value,
     textOrder: textOrderSel.value, groqTextModel: groqTextModel.value.trim(),
   }, '模型設定已儲存', btn);
   const preset = k => { const p = PRESETS[k]; for (const key in p.models) m[key].value = p.models[key]; engine.value = k === 'free' && S.keys.groq ? 'groq' : (k === 'best' && S.keys.openai ? 'openai' : p.engine); qe.value = p.quoteEngine; toast('已填入，按「儲存」才會生效'); };
@@ -124,11 +126,67 @@ function modelsCard() {
     fld('綱要 OCR', m.ocr), fld('語音辨識（專用）', m.transcribe, '每次最多 1 小時（會議分辨發言者時 30 分鐘）'),
     fld('簡單工作（去贅字、分段）', m.light), fld('困難工作（校正、引用、翻譯、標註、聽寫）', m.analyze),
     fld('逐字辨識用', engine, '辨識失敗時依序換：OpenAI → Grok → Gemini。交通會議要分辨發言者：選 Grok 用 Grok，其他情況用 Gemini 專用語音辨識（OpenAI 與 Groq 不能分辨發言者）。'),
+    fld('真的切段（雲端原檔的辨識方式）', segMode, '開啟後，後端把雲端上的原檔無損切成 5 分鐘的小段（Gemini 方案選 Tier 1 時是 3.5 分鐘），每一段只送那一小段聲音去辨識，各段同時進行，不必先把整個檔交給 Gemini。gpt-transcribe 依錄音長度計費（每分鐘 0.0045 美元，2 小時約 0.54 美元），並帶上職事詞彙當關鍵詞。目前能切 m4a、mp3、wav；網頁錄的 WebM、影片檔與交通會議以外切不了的情況會自動照舊處理；某一段兩家都失敗也會自動退回舊方式。建議先按下面的「辨識引擎小實驗」看結果再開。'),
     fld('Gemini 方案', geminiTier, 'Tier 1 的限制是每分鐘 10000 輸入 token（音檔約每秒 32 token）。選 Tier 1 時錄音自動切短、段與段錯開時間送出；碰到 Google 冷卻會自動等到時間到再繼續，不用手動重按。升級到 Tier 2 以上後改選 Tier 2。'),
     fld('文字工作先用哪一家 AI', textOrderSel, '去贅字、校正、分段、歸納總結、翻譯等純文字工作照這個順序；某一家額度不足、太忙（429）或出錯時，網頁上會自動換下一家繼續處理，並跳出醒目提醒（不用按確認）；後端自動處理也會自動換，並在 LINE 通知裏說明。查原文用 Claude 時額度不足，會自動改用 Gemini 的 Google 搜尋（Groq 不能上網搜尋）。只有設定了金鑰的才會用。錄音辨識、綱要 OCR 仍用 Gemini。'),
     fld('Groq 模型', groqModel), fld('OpenAI 辨識模型', openaiModel, '用於「逐字辨識用」選 OpenAI 時；每段最多約 23 分鐘、25MB（預設每段 9 分鐘沒問題）。語言固定中文，輸出轉繁體。'), fld('OpenAI 文字模型', openaiTextModel, '文字工作輪到 OpenAI 時用的模型（Claude 之後、Gemini 之前）'), fld('Groq 文字模型（額度不足時備用）', groqTextModel), fld('書報原文搜尋', qe), fld('Claude 模型', claudeModel),
     fld('只搜這些網站（每行一個網域）', domains),
     h('button.btn.primary', { type: 'button', onclick: e => save(e.currentTarget) }, '儲存模型設定'));
+}
+
+/* ---------- 辨識引擎小實驗（第 0.5 階段） ---------- */
+function labCard() {
+  const box = h('div', null, h('p.hint', null, '讀取中…'));
+  const card = h('div.card', { id: 'lab' }, h('h2.sec.m0', null, '辨識引擎小實驗'),
+    h('p.hint', null, '用真的金鑰，從你（管理者）雲端上的一段錄音切出最多 5 分鐘，同一小段各聽一次：gpt-transcribe 帶職事關鍵詞、不帶關鍵詞、Gemini 直接聽這一小段；再試「m4a 以影片型別交給 Gemini，能不能只算剪出來的那一分鐘」。一次約 0.05 美元，2～4 分鐘做完，可以離開這一頁。'),
+    box);
+  const pct = v => (v == null ? '—' : Math.round(v * 100) + '%');
+  const sec = ms => (ms ? (ms / 1000).toFixed(1) + ' 秒' : '—');
+  const rowA = (name, x) => h('tr', null, h('td', null, name),
+    ...(x && x.ok ? [h('td', null, sec(x.ms)), h('td', null, String(x.chars)), h('td', null, `${x.glossary.kinds} 種／${x.glossary.n} 次`), h('td', null, pct(x.simToRef))] : [h('td', { colspan: 4 }, x ? '失敗：' + x.error : '還沒做')]));
+  const textBlock = (title, text) => (text ? h('details', null, h('summary', null, title), h('p', { style: 'white-space:pre-wrap;line-height:1.7' }, text)) : null);
+  const draw = d => {
+    const run = d.runs[0], r = run && run.result, busy = run && (run.status === 'queued' || run.status === 'running');
+    const fileSel = h('select.inp', null, h('option', { value: '' }, '自動挑一個（最近、切得動的）'), d.files.map(f => h('option', { value: f.id }, `${f.title}｜${f.name}（${fmtBytes(f.size)}）`)));
+    const startMin = h('input.inp', { type: 'number', min: 0, step: 1, placeholder: '自動（已有逐字稿的中段）', style: 'max-width:16em' });
+    const go = h('button.btn.primary', { type: 'button', disabled: busy || !d.files.length, onclick: async e => {
+      try { await withBusy(e.currentTarget, '正在開始…', () => api('/admin/lab', { method: 'POST', body: { ...(fileSel.value ? { fileId: fileSel.value } : {}), ...(startMin.value !== '' ? { start: Number(startMin.value) * 60 } : {}) } }), { rethrow: true }); toast('已開始，約 2～4 分鐘'); refresh(); }
+      catch (x) { toast('沒有開始：' + x.message, 'err'); }
+    } }, busy ? '實驗進行中…' : '開始實驗');
+    const kids = [d.files.length ? null : h('div.notice.warn', null, '你的聚會裏還沒有雲端錄音：請先用管理者帳號在前台上傳一段錄音（m4a 或 mp3），再回來按。'),
+      h('label.fld', null, h('span', null, '用哪一段錄音'), fileSel), h('label.fld', null, h('span', null, '從第幾分鐘開始（選填）'), startMin), go];
+    if (run) {
+      const p = (r && r.pick) || {};
+      kids.push(h('p.hint', null, `最近一次：${fmtStamp(run.createdAt)}・${{ queued: '排隊中', running: '進行中', done: '完成', error: '沒有做成' }[run.status] || run.status}`
+        + (p.ok ? `・${p.title}｜${p.name}・從 ${fmtTime(p.start)} 起 ${Math.round(p.dur)} 秒（切出 ${fmtBytes(p.bytes)}）・帶 ${p.keywords} 個關鍵詞` : p.error ? '：' + p.error : '')));
+      if (p.ok) {
+        kids.push(h('h3', null, 'A　同一小段，三種聽法'),
+          h('table.tbl', null, h('tr', null, ['聽法', '花了', '中文字數', '詞彙表命中', '和現有逐字稿相近'].map(t => h('th', null, t))),
+            rowA('gpt-transcribe＋關鍵詞', r.a1), rowA('gpt-transcribe（不帶）', r.a2), rowA('Gemini 聽這一小段', r.a3)),
+          h('p.hint', null, '「和現有逐字稿相近」是和這個檔之前做好的校正稿比（沒有做過就是 —）；那份稿本來就是 Gemini 聽的，所以這一欄對 Gemini 有利，只當參考。最準的判斷是打開下面的文字自己讀一段。'
+            + (r.a1 && r.a1.ok && r.a1.simToA2 != null ? `帶與不帶關鍵詞的兩份有 ${pct(r.a1.simToA2)} 相同。` : '')));
+        const b = r.b;
+        if (b) kids.push(h('h3', null, 'B　m4a 以影片型別交給 Gemini 能不能剪輯'),
+          b.skipped ? h('p.hint', null, b.skipped)
+            : h('div.notice' + (b.clipWorks ? '' : '.warn'), null, b.clipWorks
+              ? `可以。只聽 ${b.clip[0]}～${b.clip[1]} 秒時輸入 ${b.clipped.promptTokens.toLocaleString()} token；整段不剪是 ${b.full.promptTokens.toLocaleString()} token。`
+              : '不行或沒有省到：' + ((b.clipped && !b.clipped.ok && `Gemini 回 ${b.clipped.status}：${b.clipped.error}`) || b.error || (b.clipped && b.full && b.full.ok ? `剪輯後 ${b.clipped.promptTokens.toLocaleString()} token，整段 ${b.full.promptTokens.toLocaleString()} token` : `停在 ${b.stage || '上傳'}`))));
+        kids.push(textBlock('看文字：gpt-transcribe＋關鍵詞', r.a1 && r.a1.text), textBlock('看文字：gpt-transcribe（不帶）', r.a2 && r.a2.text), textBlock('看文字：Gemini 聽這一小段', r.a3 && r.a3.text),
+          textBlock('看文字：現有的校正稿（同一段時間附近）', p.refText), textBlock('看文字：B 剪出來的那一分鐘', b && b.clipped && b.clipped.text));
+      }
+      if (run.summary && !busy) kids.push(h('button.btn.sm', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(JSON.stringify(run.summary)); toast('已複製（只有數字，沒有逐字稿內容）'); } catch { toast('複製失敗，請長按選取', 'err'); } } }, '複製結果摘要（只有數字）'));
+    }
+    box.replaceChildren(...kids.filter(Boolean));
+    return busy;
+  };
+  const refresh = async () => {
+    if (!card.isConnected && card.dataset.shown) return;   // 這張卡片已經被重畫掉了，不再輪詢
+    card.dataset.shown = '1';
+    try { if (draw(await api('/admin/lab'))) setTimeout(refresh, 6000); }
+    catch (e) { box.replaceChildren(h('p.hint', null, S.version < '1.14' ? '這個功能要等後端更新到 v1.14.0 才能使用（目前伺服器 v' + S.version + '）。' : '讀不到實驗結果：' + e.message)); }
+  };
+  setTimeout(refresh, 0);
+  return card;
 }
 
 /* ---------- 共用詞彙 ---------- */

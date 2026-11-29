@@ -1,13 +1,72 @@
-# 交接報告（2026-11-29，前台 0.30.16／後端 1.13.7 不變）
+# 交接報告（2026-11-29，前台 0.30.17／後端 1.14.0 不變）——合併版
 
-## v0.30.16 進度列顯示「大約還要幾分鐘」；同一段網頁錄音只顯示一張卡片
+## v0.30.17 進度列顯示「大約還要幾分鐘」；同一段網頁錄音只顯示一張卡片（疊在 v0.30.16「真的切段」之上）
 
-**只改前台，後端不必重佈（Worker 仍是 1.13.7）。** 未改 `js/text.js`。v0.30.15 已於 2026-11-29 15:15 由 Grok Bot 部署上線（main＝1da6ac7），外部實測語料正常。
+**只改前台，後端不必重佈（Worker 是下面那一節的 1.14.0，這一版沒有動 worker/）。** 未改 `js/text.js`。
+
+**為什麼叫 0.30.17：** 2026-11-29 下午有兩個工作階段同時從 main（1da6ac7＝v0.30.15）分出去、都把版本叫 0.30.16：一個是下面那一節的「真的切段」（分支 `claude/phase1-true-segments`，901fd25），一個是這兩個前台小改善（原本的 ee5f608）。兩邊各自請 Grok 部署會互相覆蓋，所以這裏把兩邊合併（merge，兩邊的 commit 都保留），前台版本改成 0.30.17。**要等 901fd25 那一次部署（後端 1.14.0）完成後，才部署這一版的前台。** 以後同一時間只讓一個工作階段改這個 repo；開工前先 `git ls-remote origin` 看有沒有別的分支正在進行。
 
 - **預估剩餘時間**（`js/eta-progress.js` 的 `pipelineFraction`／`pipelineEtaSec`／`etaText`，`js/app.js` 的 `cloudStatusLine` 與舊流程的 `serverBox`）：照到目前為止的平均速度外推（已用時間 ×（還沒做的／已做的）；每段依走到哪一步計分：辨識完 0.4、去贅字中 0.45、校正中 0.6、分段中 0.85、完成 1）。開始不到 1 分鐘或做完不到 8% 不顯示；上限 6 小時。等冷卻、排隊的時間本來就算在已用時間裏，限速時估計會自動拉長。例：「階段 1/4・逐字辨識 50%・已 12 分・大約還要 15 分鐘」。這是粗估，不是保證。
 - **錄音卡片合併**（`js/app.js` 的 `showInfo`／`recInfo`／`recActions`）：錄音檔就是網頁錄的那一段時（`audioComesFromRecording(p)`），只顯示一張卡片：檔名、大小、長度、上傳狀態，下面一列「⬇ 下載完整錄音／↻ 重新處理錄音／刪除」。右上角的 ✕ 在這種情形不顯示（「刪除」會連同雲端那一檔與逐字稿一起清掉，行為與原本的「刪除」相同）。另外選了別的檔（不是那段網頁錄音）時，兩張卡片照舊都在。
-- 測試：`cd worker && npm test` 588 項全過（新增 `test/eta-0316.test.mjs` 5 項）。Headless Chrome 390：進度列出現預估時間；網頁錄音後只剩一張卡片、一個刪除鈕；pageerror 0。
+- 測試：`cd worker && npm test` 合併後 601 項全過（`test/eta-0316.test.mjs` 5 項＋「真的切段」那一版的 596 項）。Headless Chrome 390：進度列出現預估時間；網頁錄音後只剩一張卡片、一個刪除鈕；pageerror 0。
 - 部署：只部署前台 Pages。部署方式改為：修改推到 GitHub 分支 → 用 Isaiah 的 send-to-grok-bot 送短訊息（約 3,000 字內、不能夾檔案，內文太長會被截斷）請 Grok 核對 commit、跑測試、部署、驗收。
+
+# 交接報告（2026-11-29，前台 0.30.16／後端 1.14.0）——重新規劃第 0.5、1 階段（分支 `claude/phase1-true-segments`，尚未部署）
+
+規劃文件：Isaiah 的 Claude 文件「主恢復逐字稿生成器：全面稽核與重新規劃」。這一版做了第 0.5 階段的兩個小實驗（做成管理後台的按鈕）與第 1 階段的後端部分（真的切段）。**新的辨識方式預設關閉，部署後線上行為不變**，等實驗結果出來再由管理後台打開。
+
+## 新增的東西
+
+1. **無損切段模組 `js/audio-slice.js`（前台與後端共用）。** 不解碼、不重新壓縮：只要一個來源物件 `{ size, read(offset, length) }`（前台用 `blobSource(blob)`，後端用 R2 的範圍讀取），就能從原檔切出任意一段時間、可單獨播放的小檔。
+   - M4A／MP4（一般結構）：讀 moov 的 stts／stsc／stsz／stco，取出那段時間的 AAC 音框，自己寫一個最小的 m4a（ftyp＋moov＋mdat，stsd 原封不動）。2 小時 59MB 的檔：探測只讀 1.2MB 的索引，切 5 分鐘只讀 2.4MB、一次範圍讀取。
+   - MP3：依平均位元率估位置、對齊到音框邊界；開頭的 Xing／Info 資訊框不帶（留著會讓播放器以為小段和整個檔一樣長）。變動位元率的時間是估的（`approx`）。
+   - WAV（16 位元 PCM）：切出後降成 16kHz 單聲道（原始 PCM 5 分鐘就超過 25MB）。
+   - **切不了的**（`probeAudio` 回 `sliceable:false` 與原因，不丟例外）：WebM、Ogg、分段式 MP4（fragmented）、聲音和影像交錯得太碎的影片檔、非 16 位元的 WAV。呼叫端照舊走整檔路線。
+2. **後端「段落檔」辨識入口（`worker/src/seg-audio.js`，工作種類 `seg`）。** 每個工作：從 R2 切出一小段 → 交給一家辨識。
+   - OpenAI `gpt-transcribe`（`POST /v1/audio/transcriptions`，multipart：`model`、`file`、`prompt`、`keywords[]`、`languages[]=zh-tw`；**沒有 `language`、`response_format`**，和舊的 gpt-4o-transcribe 不同）。關鍵詞取流程 `cfg.glossary` 的前 150 個（個人 → 共用 → 綱要 → 內建職事詞的順序）；被 400 拒絕且看起來是關鍵詞／提示詞太長時自動減半再試。依錄音長度計費：每分鐘 0.0045 美元（2 小時約 0.54 美元）。
+   - Gemini 內嵌音訊：把這一小段 base64 直接放進請求（`inline_data`），提示詞沿用前台給的聽寫範本（`__FROM__`＝00:00、`__TO__`＝這段的長度），會經過既有的每分鐘 token 領號（`gate`）。
+   - 前台不能自己交辦 `seg` 工作（`POST /jobs` 會拒絕）：它直接讀雲端原檔，只能由流程在核對過聚會權限之後交辦。
+3. **原檔一條龍的新模式（`worker/src/pipeline.js`，`spec.orig.seg`）。** 管理後台「真的切段」開啟、而且這個檔切得動時：
+   - 每段 5 分鐘（Gemini 方案 Tier 1 時 3.5 分鐘，備援才送得出去），第 2 段起多帶前 2 秒（`overlap: 2`，文字由既有的 `dedupeHead` 去重）；各段錯開 2 秒送出、同時辨識；**不再先把整個原檔交給 Gemini Files**。
+   - 一段失敗或結果異常（幾乎沒字、重複迴圈）→ 自動換另一家重聽一次 → 兩家都失敗（或切段本身失敗）→ 這一段退回原本的整檔路線（這時才開始交給 Gemini Files）。每一步都在那一段的旗標寫明。
+   - 交通會議（要分辨發言者）只用 Gemini 聽小段，不用 gpt-transcribe。
+   - 只重做其中幾段時，上一段不在這次流程裏就不多帶前 2 秒（沒有上一段文字可去重）。
+   - 查詢流程時 `prep` 直接回 `{status:'done', seg:true}`，畫面不會停在「把雲端原檔交給 AI」。
+   - 設定：`segMode`＝`off`（預設）｜`openai`｜`gemini`，`segOpenaiModel`＝`gpt-transcribe`；價格表加 `gpt-transcribe: { in: 75 }`——**用量表裏這個模型的「輸入 tokens」其實是秒數**（75 美元／每百萬秒＝每分鐘 0.0045 美元），這樣不必改用量資料表。
+4. **第 0.5 階段的兩個小實驗（`worker/src/lab.js`，管理後台「辨識引擎小實驗」卡片）。** 從管理者自己聚會的雲端錄音切出最多 5 分鐘：
+   - A：同一小段聽三次——gpt-transcribe 帶關鍵詞、不帶關鍵詞、Gemini 內嵌音訊。記錄花的時間、中文字數、詞彙表命中、和這個檔既有校正稿的相近程度（相鄰二字的重合比例；既有稿本來就是 Gemini 聽的，這個數字對 Gemini 有利，只當參考）。
+   - B：把這一小段 m4a 以 `video/mp4` 上傳到 Gemini Files，用 `video_metadata` 只聽其中一分鐘，並和「同一個檔不剪輯」比輸入 token。`clipWorks`＝被接受而且輸入 token 不到整段的一半。做完會刪掉上傳的檔。
+   - 結果存在 D1 `lab_runs`（第一次用到時自動建表）：`result` 含文字（只有管理後台讀得到），`summary` 只有數字與狀態，沒有任何逐字稿內容、檔名、聚會名稱。
+   - 兩種開始方式：管理後台按「開始實驗」；或在 D1 放一列 `INSERT OR REPLACE INTO settings (k, v) VALUES ('lab:queue', '1')`，每 10 分鐘的排程會撿起來用預設值跑一次（給沒有管理者登入的部署機器用）。結果：`SELECT status, summary FROM lab_runs ORDER BY created_at DESC LIMIT 1`。
+5. 管理後台（`js/admin.js` 1.5.0）：「模型」卡片多一欄「真的切段」；新卡片「辨識引擎小實驗」（選錄音、選起點、結果表、可展開看文字、「複製結果摘要（只有數字）」）。
+
+## 測試
+
+- `cd worker && npm test`：596 項全過。新增 `audio-slice.test.mjs`（5 項，用 ffmpeg 產生後放進 `test/fixtures/seg-*.m4a／mp3／mp4` 的小樣本）、`seg-pipeline.test.mjs`（5 項）、`lab.test.mjs`（3 項）。
+- 本機另外用 ffprobe／ffmpeg 驗證：m4a（索引在檔頭、檔尾）、mp3（固定、變動位元率）、wav 切出的小段都能解碼、長度正確；2 小時 m4a 在 0、1 小時、1.5 小時、結尾各切 5 分鐘都正確。
+- Headless Chrome 390 寬：管理後台接上「真的 Worker 程式＋node:sqlite＋假 R2＋假 OpenAI／Gemini」，按「開始實驗」→ 排隊 → 完成 → 結果表、B 的結論、展開文字都正常，pageerror 0。
+- **沒測到的**：真的 OpenAI（`gpt-transcribe` 的 `keywords[]` 實際能帶幾個、中文職事詞的效果）、真的 Gemini（內嵌 m4a 的 MIME `audio/mp4` 會不會被接受、影片型別剪輯）、iPhone 語音備忘錄實際錄的 m4a（結構應該和 ffmpeg 產生的相同，但沒有實檔）。這些正是小實驗要回答的；真的切段預設關閉也是因為這個。
+
+## 部署
+
+1. 核對分支 `claude/phase1-true-segments` 的 commit，`cd worker && npm test`（596 項）。
+2. 先確認沒有正在跑的流程：`npx wrangler d1 execute recovery-transcript --remote --command "SELECT id, label, updated_at FROM pipelines WHERE status = 'running'"`。
+3. 後端 `cd worker && npx wrangler deploy`；前台 `npx wrangler pages deploy <靜態目錄> --project-name recovery-transcript --branch production --commit-dirty=true`。
+4. 驗收：`/health` 版本 1.14.0；頁尾 v0.30.16；管理後台「模型」卡片有「真的切段」（值是「關閉」）、有「辨識引擎小實驗」卡片。既有流程不受影響（`segMode` 預設 off）。
+5. 跑小實驗（擇一）：Isaiah 在管理後台按「開始實驗」；或 `npx wrangler d1 execute recovery-transcript --remote --command "INSERT OR REPLACE INTO settings (k, v) VALUES ('lab:queue', '1')"`，等 10～15 分鐘後查 `lab_runs` 的 `summary`。
+
+## 看實驗結果怎麼決定
+
+- A 的 `withKeywords` 成功、文字讀起來職事用詞正確 → 管理後台「真的切段」選「gpt-transcribe 為主」。若 gpt-transcribe 明顯比 Gemini 差 → 選「Gemini 聽小段為主」。兩者都比現在的整檔方式省（只算那一小段）、也快（各段同時）。
+- A 的 `geminiInline` 失敗且錯誤是 MIME 不支援 → 把 `seg-audio.js` 的 `geminiAudioMime` 加上 `audio/mp4 → audio/aac` 之類的對應再試。
+- B 的 `clipWorks: true` → 切不了的格式之外，m4a 走舊路線時也可以改用影片型別省 token（改 `orig-audio.js` 的 `geminiMime`）；但有了真的切段，這條只剩備援用途。`false` → 維持現狀，不再花時間在這條路。
+
+## 下一步（第 1 階段剩下的，前台）
+
+- 錄音每 5 分鐘輪替（同一個麥克風串流上兩個 MediaRecorder 交替，重疊 2 秒；每個輪替產物本身就是完整的小檔，不必切）。
+- 小段上傳佇列（IndexedDB 排隊、單一 PUT、斷網自動補傳），後端要加「邊錄邊加段落」的流程入口（現在的流程段落數在開始時就固定）。
+- 已有的 m4a／mp3／wav 改在裝置上用 `js/audio-slice.js` 切好再傳（模組已可直接在瀏覽器用；目前是後端切，不改前台就先受益）。
+- 錄音的輪替一定要在 iPhone 實機測過才上線（錄音不能重來）。
 
 # 交接報告（2026-11-29，前台 0.30.15／後端 1.13.7）——全面稽核後的第一批修正（尚未部署）
 
