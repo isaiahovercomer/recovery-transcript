@@ -9,6 +9,7 @@ import { isRequestTooLarge, friendlyErrorMessage, textTimeoutMs, textMaxTimeoutM
 import { consumeGeminiSse, geminiTimeoutError } from './gemini-sse.js';
 import { waitForNetwork, isTransientNetError } from './net-resume.js';
 import { cooldownText } from './gemini-tier.js';
+import { EDGE_SEC, classifyAiError, isTruncatedFinish, truncatedError, waitFromHeaders } from './ai-limits.js';
 
 const BASE = API + '/gemini';
 
@@ -215,6 +216,12 @@ const shown = new Set();            // 已經提醒過的（同一家同時有�
 export const isSkipped = p => skipped.has(p);
 /** 現在文字工作實際會先交給哪一家（進度列顯示用；已換掉的不算） */
 export function currentTextProvider() { const l = chain(); return l.length ? PROVIDER_ZH[l[0]] : 'Gemini'; }
+/** 現在文字工作會先交給哪一家（程式用的名稱與模型；算每段大小用） */
+export function currentTextProviderInfo() {
+  const l = chain(); const prov = l[0] || 'gemini'; const s = settings.get();
+  const model = prov === 'claude' ? s.claudeModel : prov === 'openai' ? (s.openaiTextModel || DEFAULT_OPENAI_TEXT_MODEL) : prov === 'deepseek' ? DEFAULT_DEEPSEEK_MODEL : prov === 'groq' ? (s.groqTextModel || DEFAULT_GROQ_TEXT_MODEL) : ((s.models && s.models.light) || '');
+  return { prov, model: model || '' };
+}
 export const markSkipped = p => { skipped.add(p); };
 function chain() {
   const s = settings.get();
@@ -257,35 +264,62 @@ async function postJSON(path, body, extraHeaders = {}, { signal, timeoutMs = POS
   let d = {}; try { d = JSON.parse(raw); } catch {}
   if (!r.ok) {
     const msg = (d.error && (d.error.message || d.error)) || (r.status === 524 ? '伺服器等待回應逾時（HTTP 524）' : ('HTTP ' + r.status));
-    return { error: String(msg), status: r.status, timeout: isTimeoutStatus(r.status) };
+    return { error: String(msg), status: r.status, timeout: isTimeoutStatus(r.status), retryAfterMs: waitFromHeaders(r.headers) };
   }
   return { data: d };
 }
+/** 前台 → 後端是「非串流」請求，Cloudflare 約 100 秒就會 524：最多只等 EDGE_SEC 秒，不要白等到 300 秒 */
+const proxyTimeout = opts => { const t = opts.maxTimeoutMs || opts.timeoutMs || POST_TIMEOUT; return Math.min(t, EDGE_SEC * 1000); };
+/** 把「各家回的錯誤」整理成統一的錯誤：429 每分鐘上限（可等）跟額度用完（要換家）分開；保留 Retry-After／重置時間 */
+function providerError(prov, error, status, timeout, retryAfterMs) {
+  const msg = String(error);
+  const cls = classifyAiError({ status, message: msg, retryAfterMs, timeout });
+  if (cls.kind === 'rate') return Object.assign(new Error(`${PROVIDER_ZH[prov]}：${msg.slice(0, 300)}`), { status, rate: true, retryAfterMs: cls.waitMs, provider: prov });
+  if (cls.kind === 'quota' || isQuotaError(prov, status, msg)) return Object.assign(new QuotaError(prov, msg), { status, retryAfterMs, rawMessage: msg });
+  return Object.assign(new Error(`${PROVIDER_ZH[prov]}：${msg.slice(0, 300)}`), { status, timeout, provider: prov, retryAfterMs });
+}
+/** 輸出被截斷（finish_reason=length／stop_reason=max_tokens／MAX_TOKENS）：要求「截斷就算失敗」的工作（翻譯）才丟錯，讓呼叫端把這段切小重做 */
+function checkTruncated(opts, prov, o) { if (opts.failOnTruncate && isTruncatedFinish(o && o.finish)) throw truncatedError(PROVIDER_ZH[prov] || prov, o.finish, { provider: prov }); }
 async function generateWith(prov, parts, opts = {}) {
   const s = settings.get();
-  if (prov === 'gemini') return generateGemini(parts, opts);
+  if (prov === 'gemini') { const r = await generateGemini(parts, opts); checkTruncated(opts, 'gemini', r); return r; }
   if (prov === 'claude') {
-    const { data, error, status, timeout } = await postJSON('/claude/v1/messages', claudeRequest(parts, opts, s.claudeModel), { 'anthropic-version': '2023-06-01' }, { signal: opts.signal, timeoutMs: opts.maxTimeoutMs || opts.timeoutMs });
-    if (error) { if (isQuotaError('claude', status, error)) throw new QuotaError('claude', error); throw Object.assign(new Error('Claude：' + error.slice(0, 300)), { status, timeout, provider: 'claude' }); }
-    const o = claudeText(data); if (!o.text || !o.text.trim()) throw new Error('Claude 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
+    const { data, error, status, timeout, retryAfterMs } = await postJSON('/claude/v1/messages', claudeRequest(parts, opts, s.claudeModel), { 'anthropic-version': '2023-06-01' }, { signal: opts.signal, timeoutMs: proxyTimeout(opts) });
+    if (error) throw providerError('claude', error, status, timeout, retryAfterMs);
+    const o = claudeText(data); checkTruncated(opts, 'claude', o); if (!o.text || !o.text.trim()) throw new Error('Claude 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
     return { text: o.text, sources: [], finish: o.finish };
   }
   if (prov === 'deepseek') {
-    const { data, error, status, timeout } = await postJSON('/deepseek/chat/completions', deepseekRequest(parts, opts, DEFAULT_DEEPSEEK_MODEL), {}, { signal: opts.signal, timeoutMs: opts.maxTimeoutMs || opts.timeoutMs });
-    if (error) { if (isQuotaError('deepseek', status, error)) throw new QuotaError('deepseek', error); throw Object.assign(new Error('DeepSeek：' + error.slice(0, 300)), { status, timeout, provider: 'deepseek' }); }
-    const o = deepseekText(data); if (!o.text || !o.text.trim()) throw new Error('DeepSeek 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
+    const { data, error, status, timeout, retryAfterMs } = await postJSON('/deepseek/chat/completions', deepseekRequest(parts, opts, DEFAULT_DEEPSEEK_MODEL), {}, { signal: opts.signal, timeoutMs: proxyTimeout(opts) });
+    if (error) throw providerError('deepseek', error, status, timeout, retryAfterMs);
+    const o = deepseekText(data); checkTruncated(opts, 'deepseek', o); if (!o.text || !o.text.trim()) throw new Error('DeepSeek 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
     return { text: o.text, sources: [], finish: o.finish };
   }
   if (prov === 'openai') {
-    const { data, error, status, timeout } = await postJSON('/openai/chat/completions', openaiRequest(parts, opts, s.openaiTextModel || DEFAULT_OPENAI_TEXT_MODEL), {}, { signal: opts.signal, timeoutMs: opts.maxTimeoutMs || opts.timeoutMs });
-    if (error) { if (isQuotaError('openai', status, error)) throw new QuotaError('openai', error); throw Object.assign(new Error('OpenAI：' + error.slice(0, 300)), { status, timeout, provider: 'openai' }); }
-    const o = openaiText(data); if (!o.text || !o.text.trim()) throw new Error('OpenAI 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
+    const { data, error, status, timeout, retryAfterMs } = await postJSON('/openai/chat/completions', openaiRequest(parts, opts, s.openaiTextModel || DEFAULT_OPENAI_TEXT_MODEL), {}, { signal: opts.signal, timeoutMs: proxyTimeout(opts) });
+    if (error) throw providerError('openai', error, status, timeout, retryAfterMs);
+    const o = openaiText(data); checkTruncated(opts, 'openai', o); if (!o.text || !o.text.trim()) throw new Error('OpenAI 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
     return { text: o.text, sources: [], finish: o.finish };
   }
-  const { data, error, status, timeout } = await postJSON('/groq/chat/completions', groqRequest(parts, opts, s.groqTextModel || DEFAULT_GROQ_TEXT_MODEL), {}, { signal: opts.signal, timeoutMs: opts.maxTimeoutMs || opts.timeoutMs });
-  if (error) { if (isQuotaError('groq', status, error)) throw new QuotaError('groq', error); throw Object.assign(new Error('Groq：' + error.slice(0, 300)), { status, timeout, provider: 'groq' }); }
-  const o = groqText(data); if (!o.text || !o.text.trim()) throw new Error('Groq 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
+  const { data, error, status, timeout, retryAfterMs } = await postJSON('/groq/chat/completions', groqRequest(parts, opts, s.groqTextModel || DEFAULT_GROQ_TEXT_MODEL), {}, { signal: opts.signal, timeoutMs: proxyTimeout(opts) });
+  if (error) throw providerError('groq', error, status, timeout, retryAfterMs);
+  const o = groqText(data); checkTruncated(opts, 'groq', o); if (!o.text || !o.text.trim()) throw new Error('Groq 沒有回應' + (o.finish ? `（${o.finish}）` : ''));
   return { text: o.text, sources: [], finish: o.finish };
+}
+const RATE_WAIT_INLINE_MS = 90000;   // 每分鐘上限的重置時間在 90 秒內：直接等；更久的有備援就先換家
+/** 可中途取消的倒數等待；每秒回報剩餘秒數 */
+export function waitCountdown(ms, signal, tick) {
+  return new Promise((resolve, reject) => {
+    const end = Date.now() + Math.max(0, ms);
+    const fail = () => reject(Object.assign(new Error('已取消'), { cancelled: true, name: 'AbortError' }));
+    if (signal && signal.aborted) return fail();
+    let iv;
+    const done = () => { clearInterval(iv); if (signal) signal.removeEventListener('abort', onAbort); };
+    const onAbort = () => { done(); fail(); };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    const step = () => { const left = end - Date.now(); if (left <= 0) { done(); resolve(); return; } if (tick) tick(Math.ceil(left / 1000)); };
+    iv = setInterval(step, 1000); step();
+  });
 }
 export async function generate(parts, opts = {}) {
   // 有錄音、圖片、PDF 或要上網搜尋的工作只能用 Gemini
@@ -297,27 +331,38 @@ export async function generate(parts, opts = {}) {
   opts = { ...opts, timeoutMs, maxTimeoutMs };
   const list = chain();
   if (!list.length) return generateGemini(parts, opts);
+  let rateTries = 0;
   for (let k = 0; k < list.length; k++) {
     const prov = list[k];
     if (skipped.has(prov)) continue;
     if (opts.onProvider) { try { opts.onProvider(PROVIDER_ZH[prov], prov); } catch {} }
     try { return await generateWith(prov, parts, opts); }
     catch (e) {
+      const cls = classifyAiError(e);
+      if (cls.kind === 'truncated') throw e;   // 輸出被截斷：換家沒有用（別家上限可能更小），交給呼叫端把這段切小重做
+      const rate = cls.kind === 'rate';
+      // 每分鐘上限（429，不是額度用完）：等 Retry-After／額度重置時間後同一家再試，不要把這家整場畫叉
+      if (rate && opts.waitOnRate !== false && cls.waitMs <= RATE_WAIT_INLINE_MS && rateTries < 4) {
+        rateTries++;
+        await waitCountdown(cls.waitMs, opts.signal, sec => { if (opts.onWait) { try { opts.onWait({ sec, reason: 'rate', provider: prov }); } catch {} } });
+        k--; continue;
+      }
       const tooLarge = isRequestTooLarge(e);
-      const quota = !tooLarge && (e.quota || isQuotaError(prov, e.status, e.message));
-      const timedOut = !quota && !tooLarge && (isSwitchableTimeout(e) || e.status >= 500);
-      if (!quota && !timedOut && !tooLarge) throw e;
-      const reason = quota ? '額度不足' : tooLarge ? '這次請求太大' : '回應逾時或伺服器忙碌';
+      const quota = !tooLarge && !rate && (e.quota || isQuotaError(prov, e.status, e.message));
+      const timedOut = !quota && !tooLarge && !rate && (isSwitchableTimeout(e) || e.status >= 500);
+      if (!quota && !timedOut && !tooLarge && !rate) throw e;
+      const reason = quota ? '額度不足' : rate ? '太忙（每分鐘次數或 token 上限）' : tooLarge ? '這次請求太大' : '回應逾時或伺服器忙碌';
       const next = list.slice(k + 1).find(x => !skipped.has(x));
       if (!next) {
         if (tooLarge) throw Object.assign(new Error('這段文字太長，超過模型單次上限。'), { tooLarge: true, status: e.status, provider: prov });
+        if (rate) throw Object.assign(e, { rate: true, retryAfterMs: cls.waitMs });   // 沒有別家可換：把「要等多久」交給呼叫端（翻譯會等到重置再續）
         const m = quota
           ? `${PROVIDER_ZH[prov]} 額度不足，也沒有其他可以改用的 AI（請聯絡管理者加值或設定其他金鑰）。`
           : `${PROVIDER_ZH[prov]} 回應太久逾時，也沒有其他可以改用的備援 AI。`;
         notifyNoBackup(m, { title: quota ? '額度不足，沒有可以改用的 AI' : '模型回應逾時，沒有可以改用的 AI' });
         throw Object.assign(new Error(m), { quota: !!quota, timeout: !!timedOut, provider: prov });
       }
-      if (!tooLarge) skipped.add(prov); // 單次太長不要把這家整場畫叉，下一段可能就過得了
+      if (!tooLarge && !rate) skipped.add(prov); // 單次太長、每分鐘上限只是暫時的：不要把這家整場畫叉，下一段可能就過得了
       notifyQuotaSwitch(prov, next, e.message, { reason }); // 不 await：提醒歸提醒，下一圈立刻用下一家接著做
     }
   }

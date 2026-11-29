@@ -76,7 +76,16 @@ export function finishRaw(p, i, text) {
 /* ---------- ② 去贅字（便宜模型） ---------- */
 export async function coreClean(p, i, { ai, cfg }) {
   const src = p.stages.raw[i];
-  const { text } = await ai.generate([{ text: src }], { system: P.clean(p.type), model: cfg.models.light, temperature: 0.1 });
+  let res;
+  try { res = await ai.generate([{ text: src }], { system: P.clean(p.type), model: cfg.models.light, temperature: 0.1, failOnTruncate: true }); }
+  catch (e) {
+    // 模型輸出被截斷（超過它一次能輸出的上限）：去贅字只是整理，不能讓逐字稿少掉一截——這一段保留原始逐字稿，並標示
+    if (!(e && e.truncated)) throw e;
+    setStage(p, 'clean', i, String(src || '').trim());
+    p.flags = p.flags || {}; p.flags['clean' + i] = '這一段太長，模型去贅字時輸出被截斷，為了不漏字已保留原始逐字稿（沒有去贅字）';
+    return;
+  }
+  const { text } = res;
   const added = insertedWords(src, text);
   setStage(p, 'clean', i, text.trim());
   p.flags = p.flags || {}; p.flags['clean' + i] = added.length > 8 ? `模型可能加了字：「${added.slice(0, 40)}」請檢查綠色部分` : '';
