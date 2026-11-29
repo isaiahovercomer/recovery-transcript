@@ -6,6 +6,8 @@ import { newState, reserve, cooldown } from './pacer.js';
 import { giveUp, rateKind, retryDelayMs, hintMs, limitFromMsg } from './retry.js';
 import { tierOf, TIERS, estimateTokens, bodyChars } from '../../js/gemini-tier.js';
 
+import { runSegJob } from './seg-audio.js';
+
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const MAX_BODY = 900 * 1024;          // 工作內容上限（檔案要先上傳，這裏只放檔案網址與提示）
 const MAX_TRIES = 3;
@@ -60,6 +62,7 @@ export async function handleJobs(env, req, user, path) {
     const model = String(b.model || '');
     if (!/^[\w.\-]{2,80}$/.test(model)) return err('模型名稱不正確');
     const kind = String(b.kind || 'ocr').slice(0, 20);
+    if (kind === 'seg') return err('不允許的工作種類');   // 段落檔辨識會直接讀雲端原檔，只能由後端流程（核對過權限）交辦
     if (!b.body || (kind === 'transcribe' ? !Array.isArray(b.body.input) : !Array.isArray(b.body.contents))) return err('缺少內容');
     const id = 'j' + rid(12), t = now();
     const est = Math.max(0, Math.min(2e6, Math.round(Number(b.est)) || 0));
@@ -85,12 +88,12 @@ export async function handleJobs(env, req, user, path) {
 }
 
 /** 交辦一個工作（後端自動處理流程也用這個） */
-export async function createJob(env, userId, { kind, model, body, label = '', est = 0 }) {
+export async function createJob(env, userId, { kind, model, body, label = '', est = 0, delay = 0 }) {
   await ensure(env);
   const id = 'j' + rid(12), t = now();
   await env.DB.prepare('INSERT INTO jobs (id, user_id, kind, label, model, body, status, created_at, updated_at, est) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(id, userId, kind, String(label).slice(0, 200), model, typeof body === 'string' ? body : JSON.stringify(body), 'queued', t, t, Math.round(Number(est)) || null).run();
-  await kick(env, id);
+  await kick(env, id, Math.max(0, Number(delay) || 0));   // delay：晚一點才開始（真的切段時各段錯開幾秒送出，不要同一瞬間全部衝出去）
   return id;
 }
 /** 讀工作（含卡住判斷） */
@@ -173,6 +176,7 @@ export async function runJob(env, id, deps) {
   const j = await env.DB.prepare('SELECT * FROM jobs WHERE id = ?').bind(id).first();
   if (!j || j.status === 'done' || j.status === 'error') return {};
   if (j.kind === 'transcribe') return runTranscribe(env, j, deps);
+  if (j.kind === 'seg') return runSegJob(env, j, deps, { gate, failJob });   // 真的切段：從 R2 切出一小段再辨識
   if (j.status === 'running' && j.started_at && now() - j.started_at < STALL_MS) return {}; // 另一次執行還在跑
   const attempts = j.attempts + 1;
   const fail = (msg, retry, o = {}) => failJob(env, j, { msg, retry, attempts, keepExt: true, ...o });
@@ -344,7 +348,8 @@ export function makeJobRunner(deps) {
       // p 開頭的是「後端自動處理流程」（逐字稿一條龍），其他是單一工作
       // g 開頭的是「錄音原檔交給 Gemini」（R2 → Gemini Files）
       const r = id.startsWith('g') && deps.ingest ? await deps.ingest(this.env, id, deps)
-        : id.startsWith('p') && deps.pipeline ? await deps.pipeline(this.env, id, deps) : await runJob(this.env, id, deps);
+        : id.startsWith('p') && deps.pipeline ? await deps.pipeline(this.env, id, deps)
+        : id.startsWith('x') && deps.lab ? await deps.lab(this.env, id, deps) : await runJob(this.env, id, deps);   // x 開頭：管理後台的小實驗
       if (r.retryIn) await this.state.storage.setAlarm(Date.now() + r.retryIn);
     }
   };

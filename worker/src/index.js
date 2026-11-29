@@ -11,9 +11,10 @@ import { handleQuoteSearch } from './quote-search.js';
 import { handleJobs, sweepJobs, makeJobRunner } from './jobs.js';
 import { handlePipelines, runPipeline, sweepPipelines } from './pipeline.js';
 import { runGeminiIngest, sweepGeminiFiles } from './orig-audio.js';
+import { handleAdminLab, runLab, sweepLab } from './lab.js';
 import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.13.7';
+export const VERSION = '1.14.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -28,6 +29,8 @@ const DEFAULT_CONFIG = {
   engine: 'transcribe',            // transcribe | llm | groq | openai | xai
   groqModel: 'whisper-large-v3',
   openaiModel: 'gpt-4o-transcribe',
+  segMode: 'off',                  // 真的切段（後端從雲端原檔無損切出小段再辨識）：off | openai（gpt-transcribe 為主、Gemini 備援）| gemini（Gemini 內嵌音訊為主、OpenAI 備援）
+  segOpenaiModel: 'gpt-transcribe',
   geminiTier: '1',                 // Gemini 方案：'1'（每分鐘 10000 輸入 token：每段最長 3.5 分鐘、錯開送出）| '2'（Tier 2 以上：每段最長 10 分鐘、不事先限速）
   claudeModel: 'claude-sonnet-5-5',
   openaiTextModel: 'gpt-6.2-sol',   // OpenAI 文字工作（校正、翻譯、標註…）用的模型
@@ -51,6 +54,8 @@ const DEFAULT_CONFIG = {
     // OpenAI 語音辨識：美元／每百萬 tokens（音訊 token 計價，估計值）
     'gpt-4o-transcribe': { in: 6, out: 10 },
     'gpt-4o-mini-transcribe': { in: 3, out: 5 },
+    // gpt-transcribe 依錄音長度計費（每分鐘 0.0045 美元）：用量的 in_tokens 記「秒數」，所以這裏是「每百萬秒」＝ 0.0045 ÷ 60 × 1e6
+    'gpt-transcribe': { in: 75, out: 0 },
     'gpt-6.2-astra': { in: 8, out: 40 },   // OpenAI 文字模型（估計值）
     'gpt-6.2-sol': { in: 2, out: 10 },
     'deepseek-chat': { in: 0.3, out: 1.2 },   // DeepSeek 文字備援（估計值）
@@ -513,18 +518,23 @@ export async function handle(req, env, ctx) {
       for (const k of KEY_NAMES) if (k in b) await setSetting(env, 'key:' + k, b[k] ? await encrypt(env, String(b[k]).trim()) : null);
       return json(await adminState(env, url));
     }
+    if (path === '/admin/lab') {   // 辨識引擎小實驗（第 0.5 階段）
+      try { return json(await handleAdminLab(env, req, b)); } catch (e) { return err(e.message || '實驗無法開始', 400); }
+    }
     if (path === '/admin/test') {
       try { await testKey(env, b.name); return json({ ok: true }); } catch (e) { return err(e.message); }
     }
     if (path === '/admin/config') {
       const c = await getConfig(env);
-      const allowed = ['models', 'engine', 'groqModel', 'openaiModel', 'openaiTextModel', 'geminiTier', 'claudeModel', 'textOrder', 'groqTextModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'cap', 'prices'];
+      const allowed = ['models', 'engine', 'groqModel', 'openaiModel', 'segMode', 'segOpenaiModel', 'openaiTextModel', 'geminiTier', 'claudeModel', 'textOrder', 'groqTextModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'cap', 'prices'];
       for (const k of allowed) if (k in b) c[k] = b[k];
       c.cap = Math.max(0, +c.cap || 0);
       if (!/^[A-Za-z0-9._-]{3,60}$/.test(String(c.openaiModel || ''))) c.openaiModel = 'gpt-4o-transcribe';
       if (!/^[A-Za-z0-9._-]{3,60}$/.test(String(c.openaiTextModel || ''))) c.openaiTextModel = 'gpt-6.2-sol';
       if (!['transcribe', 'llm', 'groq', 'openai', 'xai'].includes(c.engine)) c.engine = 'transcribe';
       c.geminiTier = String(c.geminiTier) === '2' ? '2' : '1';
+      if (!['off', 'openai', 'gemini'].includes(c.segMode)) c.segMode = 'off';
+      if (!/^[A-Za-z0-9._-]{3,60}$/.test(String(c.segOpenaiModel || ''))) c.segOpenaiModel = 'gpt-transcribe';
       await setSetting(env, 'config', JSON.stringify(c));
       return json(await adminState(env, url));
     }
@@ -563,7 +573,7 @@ export async function handle(req, env, ctx) {
     if (path === '/pipelines' && req.method === 'POST') {
       if (c.cap > 0 && await monthCost(env) >= c.cap) return err('本月的總額度已用完，請聯絡管理者。', 402, { code: 'quota' });
     }
-    return handlePipelines(env, req, user, path, { geminiTier: c.geminiTier });
+    return handlePipelines(env, req, user, path, { geminiTier: c.geminiTier, segMode: c.segMode, segOpenaiModel: c.segOpenaiModel });
   }
 
   /* API 轉送：只有核准的使用者，且未超過全體月上限 */
@@ -598,6 +608,8 @@ export default {
     catch (x) { console.log(JSON.stringify({ level: 'error', event: 'sweep_gemini_files', error: String(x && x.message || x) })); }
     try { await sweepPipelines(env); }
     catch (x) { console.log(JSON.stringify({ level: 'error', event: 'sweep_pipelines', error: String(x && x.message || x) })); }
+    try { await sweepLab(env); }
+    catch (x) { console.log(JSON.stringify({ level: 'error', event: 'sweep_lab', error: String(x && x.message || x) })); }
     if (e && e.cron && e.cron !== '17 19 * * *') return;
     await env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now()).run();
     try { await cleanupUploads(env); }
@@ -606,4 +618,4 @@ export default {
 };
 
 /** 背景工作的 Durable Object（綱要辨識在這裏跑，不受前台連線影響） */
-export const JobRunner = makeJobRunner({ getKey, record, getConfig, monthCost, pipeline: runPipeline, ingest: runGeminiIngest });
+export const JobRunner = makeJobRunner({ getKey, record, getConfig, monthCost, pipeline: runPipeline, ingest: runGeminiIngest, lab: runLab });

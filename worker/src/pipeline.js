@@ -17,6 +17,8 @@ import { MIN_AUTO_SEC, normalizePiece, judgeFinish, notifyText, translateNotifyT
 import { autoQuoteStep, quoteProgress } from './quote-auto.js';
 import { isTruncatedFinish, truncatedError, classifyAiError, waitFromHeaders } from '../../js/ai-limits.js';
 import { startTranslatePipeline, runTranslateStep, viewTranslate, listTranslatePipelines } from './translate-run.js';
+import { probeAudio } from '../../js/audio-slice.js';
+import { SEG_SEC, SEG_OVERLAP, SEG_STAGGER_MS, r2Source, segJobSpec, altEngine } from './seg-audio.js';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 export const APP_URL = 'https://isaiahovercomer.github.io/recovery-transcript/';
@@ -142,8 +144,9 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
   try {
     const spec = JSON.parse(pl.spec);
     if (spec.orig) {
-      v.orig = { duration: spec.orig.duration, durationSource: spec.orig.durationSource, enhance: !!spec.orig.enhance };
+      v.orig = { duration: spec.orig.duration, durationSource: spec.orig.durationSource, enhance: !!spec.orig.enhance, ...(spec.orig.seg ? { seg: spec.orig.seg.engine } : {}) };
       v.prep = await ingestStatus(env, spec.orig.fileId);
+      if (spec.orig.seg && v.prep.status === 'none') v.prep = { status: 'done', seg: true };   // 真的切段：不必先把整個原檔交給 Gemini
       v.segments = spec.chunks;
     }
   } catch { /* 舊格式 */ }
@@ -161,8 +164,15 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
   if (!meeting || !canEditContent(user, meeting)) return err('不能處理這場聚會的錄音', 403);
   const file = await env.DB.prepare('SELECT * FROM meeting_files WHERE meeting_id = ? AND id = ?').bind(meeting.id, String(o.fileId)).first();
   if (!file || file.kind !== 'audio') return err('找不到雲端原檔', 404);
+  // 真的切段（管理後台開了才用）：這個檔能不能由後端直接無損切成小段？不能（WebM、分段式 MP4、影片…）就照舊走整檔路線
+  let seg = null, probe = null;
+  if (conf.segMode && conf.segMode !== 'off' && env.FILES) {
+    try { probe = await probeAudio(r2Source(env, file.r2_key, Number(file.size) || 0)); } catch { probe = null; }
+    // 交通會議要分辨發言者，專用語音模型做不到，所以一律用 Gemini 聽這一小段
+    if (probe && probe.sliceable) seg = { engine: b.type === 'meeting' || conf.segMode === 'gemini' ? 'gemini' : 'openai', kind: probe.kind };
+  }
   // 長度：後端自己從 R2 讀檔頭；讀不到才用前台量到的
-  const server = env.FILES ? await storedDuration(env, file) : 0;
+  const server = env.FILES ? ((await storedDuration(env, file)) || (seg ? probe.duration : 0)) : 0;
   const client = Number(o.duration) || 0;
   const duration = server > 0 ? server : client;
   if (!(duration > 0)) return err('讀不到錄音的長度，無法切時間區段');
@@ -179,8 +189,11 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
       const raw = typeof c.raw === 'string' && c.raw.trim() ? c.raw : null;
       segs.push({ i: c.i | 0, start, dur, overlap: +c.overlap || 0, ...(raw ? { raw } : {}) });
     }
-  } else segs = planSegments(duration, segSecFor(conf.geminiTier, Math.min(SEG_MAX_SEC, Number(o.segSec) || SEG_MAX_SEC)));   // Tier 1：每段最長 3.5 分鐘（每分鐘 token 上限）
+  } else if (seg) segs = planSegments(duration, segSecFor(conf.geminiTier, SEG_SEC)).map(c => (c.i > 0 ? { ...c, overlap: SEG_OVERLAP } : c));   // 真的切段：每段 5 分鐘（Tier 1 為 3.5 分鐘），多帶前 2 秒
+  else segs = planSegments(duration, segSecFor(conf.geminiTier, Math.min(SEG_MAX_SEC, Number(o.segSec) || SEG_MAX_SEC)));   // Tier 1：每段最長 3.5 分鐘（每分鐘 token 上限）
   if (!segs.length || segs.length > 120) return err('段落數不正確');
+  // 真的切段、只重做其中幾段時：前一段不在這次的流程裏就不多帶前 2 秒（沒有上一段的文字可以去重，多帶反而會重複幾個字）
+  if (seg && Array.isArray(o.chunks) && o.chunks.length) { const have = new Set(segs.map(c => c.i)); for (const c of segs) if (c.overlap && !have.has(c.i - 1)) c.overlap = 0; }
   // 同一段錄音已經有後端在處理、而且時間區段重疊：不再開第二條（避免重複辨識、重複通知）
   {
     const { results: busy } = await env.DB.prepare("SELECT id, json_extract(spec, '$.chunks') AS ch FROM pipelines WHERE user_id = ? AND status = 'running' AND json_extract(spec, '$.orig.fileId') = ?").bind(user.id, file.id).all();
@@ -195,7 +208,7 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
     type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80), ...(b._inLine ? { inLine: true } : {}),
     cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600), ...(cfg.autoQuotes ? { autoQuotes: true } : {}) },
     chunks: segs.map(({ raw, ...c }) => c),
-    orig: { meetingId: meeting.id, fileId: file.id, duration, durationSource: server > 0 ? 'server' : 'client', clientDuration: client, enhance: !!o.enhance, ...(piece ? { piece } : {}),
+    orig: { meetingId: meeting.id, fileId: file.id, duration, durationSource: server > 0 ? 'server' : 'client', clientDuration: client, enhance: !!o.enhance, ...(piece ? { piece } : {}), ...(seg ? { seg } : {}),
       llm: { kind: 'generate', model: String(o.llm.model), body: o.llm.body } },
   };
   if (JSON.stringify(spec).length > MAX_SPEC) return err('內容太大', 413);
@@ -204,7 +217,7 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
   for (const c of segs) stmts.push(env.DB.prepare('INSERT INTO pipeline_chunks (pid, i, stage, raw_spec, data, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
     .bind(id, c.i, c.raw ? 'clean' : 'raw', c.raw ? null : JSON.stringify({ orig: 1 }), JSON.stringify(c.raw ? { raw: c.raw } : {}), t));
   await env.DB.batch(stmts);
-  if (segs.some(c => !c.raw)) { try { await startIngest(env, user, file); } catch { /* 流程裏會再叫一次 */ } }
+  if (!seg && segs.some(c => !c.raw)) { try { await startIngest(env, user, file); } catch { /* 流程裏會再叫一次 */ } }
   await kick(env, id);
   return json({ id, status: 'running', duration, durationSource: spec.orig.durationSource, chunks: spec.chunks });
 }
@@ -379,8 +392,20 @@ async function runPipelineStep(env, id, deps) {
   let { results: rows } = await env.DB.prepare('SELECT * FROM pipeline_chunks WHERE pid = ? ORDER BY i').bind(id).all();
   let waiting = false;
   // 原檔一條龍：先確定雲端原檔已交給 Gemini（後端自己做），拿到檔案網址才開始各段辨識
+  // 真的切段的段落不需要這一步；只有「切不了、兩家都失敗」而退回整檔路線的段落（_noseg）才需要
+  const segOn = !!(spec.orig && spec.orig.seg);
+  const usesOrig = r => { if (!segOn) return true; try { return !!JSON.parse(r.data || '{}')._noseg; } catch { return false; } };
+  // 這一段接下來用哪一家聽：照設定的順序，試過的不再試，沒有金鑰的跳過（交通會議只用 Gemini）
+  const segProvider = async d => {
+    const first = spec.orig.seg.engine;
+    for (const prov of (spec.type === 'meeting' ? ['gemini'] : [first, altEngine(first)])) {
+      if ((d._segTried || []).includes(prov)) continue;
+      if (await deps.getKey(env, prov).catch(() => '')) return prov;
+    }
+    return '';
+  };
   let origFile = null;
-  if (spec.orig && rows.some(r => r.stage === 'raw' && !r.raw_job)) {
+  if (spec.orig && rows.some(r => r.stage === 'raw' && !r.raw_job && usesOrig(r))) {
     let st = await ingestStatus(env, spec.orig.fileId);
     if (st.status === 'none' || (st.status === 'done' && (!st.file || !st.file.uri))) {
       const file = await env.DB.prepare('SELECT * FROM meeting_files WHERE id = ?').bind(spec.orig.fileId).first();
@@ -393,6 +418,7 @@ async function runPipelineStep(env, id, deps) {
   }
 
   // 1. 逐字辨識：還沒交辦的交給後端工作（各段同時辨識），已交辦的查結果
+  let segN = 0;
   for (const r of rows) {
     if (r.stage !== 'raw' && r.stage !== 'rawwait') continue;
     const d = JSON.parse(r.data || '{}');
@@ -400,6 +426,18 @@ async function runPipelineStep(env, id, deps) {
       const rs = JSON.parse(r.raw_spec || '{}');
       if (!r.raw_job) {
         if (rs.orig) {
+          if (segOn && !d._noseg) {
+            const prov = await segProvider(d);
+            if (prov) {
+              const ch = spec.chunks.find(x => x.i === r.i) || {};
+              const jid = await createJob(env, pl.user_id, { ...segJobSpec(spec, ch, prov, c), label: `${pl.label}：${Math.round((ch.start || 0) / 60)} 分起（切段）`, delay: (segN++) * SEG_STAGGER_MS });
+              d._segTried = [...(d._segTried || []), prov];
+              await saveChunk(env, id, r.i, { raw_job: jid, raw_mode: 'seg', data: d });
+              waiting = true; continue;
+            }
+            d._noseg = 1;   // 沒有可用的辨識金鑰：這一段改走整檔路線
+            await saveChunk(env, id, r.i, { data: d });
+          }
           if (!origFile) { waiting = true; continue; }
           const ch = spec.chunks.find(x => x.i === r.i) || {};
           const job = fillTemplate(spec.orig.llm, { uri: origFile.uri, mime: origFile.mime, start: ch.start || 0, dur: ch.dur || 0, clip: !d._noclip });
@@ -427,6 +465,9 @@ async function runPipelineStep(env, id, deps) {
             text = spec.type === 'meeting' && o.segments && o.segments.length ? o.segments.map(sg => `@${sg.speaker}：${sg.text}`).join('\n') : o.text;
           } catch { text = null; }
           if (!text || !text.trim()) { text = null; failMsg = '專用辨識沒有回傳文字'; }
+        } else if (r.raw_mode === 'seg') {
+          try { text = JSON.parse(j.result || '{}').text; } catch { text = null; }
+          if (!text || !String(text).trim()) { text = null; failMsg = '這一段沒有辨識出文字'; }
         } else text = j.result || '';
       } else if (j.status === 'error') failMsg = j.error || '辨識失敗';
       else if (j.status === 'stalled') {
@@ -434,6 +475,22 @@ async function runPipelineStep(env, id, deps) {
         failMsg = '後端辨識卡住了';
       } else { waiting = true; continue; }
 
+      if (r.raw_mode === 'seg') {
+        const ch = spec.chunks.find(x => x.i === r.i) || {};
+        const why = text == null ? failMsg : looksBroken(text, ch.dur);
+        if (why) {
+          // 失敗或結果異常：換另一家再聽一次；兩家都失敗（或這個檔根本切不了）就退回原本的整檔路線
+          const next = text == null && /^切段失敗/.test(failMsg) ? '' : await segProvider(d);
+          if (next || text == null) {
+            if (!next) d._noseg = 1;
+            delete d._kicked;
+            d.flags = { ...(d.flags || {}), ['raw' + r.i]: next ? `這一段第一次辨識${text == null ? '失敗' : '結果異常'}（${String(why).slice(0, 80)}），已自動換另一個辨識引擎重聽` : `這一段切段辨識失敗（${String(why).slice(0, 80)}），已改用整檔方式重聽` };
+            await saveChunk(env, id, r.i, { raw_job: null, raw_mode: null, data: d });
+            waiting = true; continue;
+          }
+          d.flags = { ...(d.flags || {}), ['raw' + r.i]: `這一段換過辨識引擎後仍${why}，請在網頁上聽一下這段` };
+        }
+      }
       if (r.raw_mode === 'orig') {
         const ch = spec.chunks.find(x => x.i === r.i) || {};
         const why = text == null ? failMsg : looksBroken(text, ch.dur);
@@ -460,7 +517,7 @@ async function runPipelineStep(env, id, deps) {
         await saveChunk(env, id, r.i, { stage: 'error', error: '逐字辨識失敗：' + failMsg.slice(0, 300) });
         continue;
       }
-      delete d._kicked; delete d._retried; delete d._noclip;
+      delete d._kicked; delete d._retried; delete d._noclip; delete d._segTried; delete d._noseg;
       d._rawText = text;
       await saveChunk(env, id, r.i, { stage: 'rawwait', data: d });
     }
