@@ -12,7 +12,7 @@ import { segSecFor, estimateTokens, bodyChars } from '../../js/gemini-tier.js';
 import { planSegments, fillTemplate, storedDuration, looksBroken, clock, SEG_MAX_SEC } from './orig-pipeline.js';
 import { buildBody, parseJSONLoose, finishRaw, coreClean, coreCorrect, corePara } from '../../js/stages-core.js';
 import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, openaiRequest, openaiText, deepseekRequest, deepseekText, textOnly, DEFAULT_GROQ_TEXT_MODEL, DEFAULT_OPENAI_TEXT_MODEL, DEFAULT_DEEPSEEK_MODEL } from '../../js/ai-chain.js';
-import { maxTriesFor, retryDelayMs } from './retry.js';
+import { maxTriesFor, retryDelayMs, isRateLimitMsg } from './retry.js';
 import { MIN_AUTO_SEC, normalizePiece, judgeFinish, notifyText, translateNotifyText } from './pipeline-notify.js';
 import { autoQuoteStep, quoteProgress } from './quote-auto.js';
 import { isTruncatedFinish, truncatedError, classifyAiError, waitFromHeaders } from '../../js/ai-limits.js';
@@ -24,6 +24,15 @@ export const APP_URL = 'https://isaiahovercomer.github.io/recovery-transcript/';
 export function appUrl(env) {
   const u = (env && env.APP_URL && String(env.APP_URL).trim()) || APP_URL;
   return u.endsWith('/') ? u : u + '/';
+}
+/**
+ * 完成通知裏的連結。聚會資料存在「當初操作的那個瀏覽器」裏，而 LINE 點連結預設用 LINE 內建瀏覽器開（資料和 Safari／Chrome 分開），
+ * 會找不到這場聚會。所以：不是在 LINE 內建瀏覽器開始的，就加 openExternalBrowser=1 請 LINE 改用手機預設瀏覽器開；在 LINE 裏開始的照舊。
+ */
+export function notifyLink(env, spec) {
+  const base = appUrl(env);
+  if (!spec || !spec.localId) return base;
+  return base + (spec.inLine ? '' : '?openExternalBrowser=1') + `#/p/${spec.localId}/transcript`;
 }
 const MAX_SPEC = 1500 * 1024;
 const MAX_TRIES = 3;
@@ -71,6 +80,8 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
     if (raw.length > MAX_SPEC) return err('內容太大', 413);
     let b; try { b = JSON.parse(raw); } catch { return err('格式錯誤'); }
     const cfg = b.cfg || {};
+    // 是不是在 LINE 內建瀏覽器裏開始的：完成通知的連結要回到「同一個瀏覽器」才找得到這場聚會（各瀏覽器的資料是分開的）
+    b._inLine = /\bLine\//i.test((req.headers && typeof req.headers.get === 'function' && req.headers.get('user-agent')) || '');
     if (b.orig) return startOrigPipeline(env, user, b, cfg, conf);
     if (b.translate) return startTranslatePipeline(env, user, b, cfg, conf);   // 後端翻譯（新增）：一個單位一列，逐段翻、逐段存
     const chunks = Array.isArray(b.chunks) ? b.chunks : [];
@@ -82,7 +93,7 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
     }
     const id = 'p' + rid(12), t = now();
     const spec = {
-      type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80),
+      type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80), ...(b._inLine ? { inLine: true } : {}),
       cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600), ...(cfg.autoQuotes ? { autoQuotes: true } : {}) },
       chunks: chunks.map(c => ({ i: c.i | 0, start: +c.start || 0, dur: +c.dur || 0, overlap: +c.overlap || 0 })),
     };
@@ -181,7 +192,7 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
   const piece = normalizePiece(o.piece);
   const id = 'p' + rid(12), t = now();
   const spec = {
-    type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80),
+    type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80), ...(b._inLine ? { inLine: true } : {}),
     cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600), ...(cfg.autoQuotes ? { autoQuotes: true } : {}) },
     chunks: segs.map(({ raw, ...c }) => c),
     orig: { meetingId: meeting.id, fileId: file.id, duration, durationSource: server > 0 ? 'server' : 'client', clientDuration: client, enhance: !!o.enhance, ...(piece ? { piece } : {}),
@@ -307,7 +318,7 @@ function buildProject(spec, rows) {
 function chunkData(p, i, keep = {}) {
   const pick = st => (p.stages[st] || [])[i];
   const flags = {};
-  for (const k of ['raw' + i, 'clean' + i]) if (p.flags[k]) flags[k] = p.flags[k];
+  for (const k of ['raw' + i, 'clean' + i, 'correct' + i]) if (p.flags[k]) flags[k] = p.flags[k];
   const d = { ...keep, raw: pick('raw'), clean: pick('clean'), correct: pick('correct'), para: pick('para'), flags };
   if (p.corrections[i]) d.correction = p.corrections[i];
   const q = p.quotes.filter(x => x.chunk === i); if (q.length) d.quotes = q;
@@ -321,6 +332,13 @@ async function saveChunk(env, pid, i, fields) {
   await env.DB.prepare(`UPDATE pipeline_chunks SET ${sets.join(', ')} WHERE pid = ? AND i = ?`).bind(...vals, pid, i).run();
 }
 const fatalErr = e => e && (e.fatal || e.status === 401 || e.status === 403 || /金鑰|額度/.test(e.message || ''));
+/** 文字整理（去贅字／校正／分段）一次同時做幾段：預設 3（可用環境變數 TEXT_PARALLEL 調 1～6）；有段落在等每分鐘上限冷卻時只做 1 段 */
+export const TEXT_PARALLEL = 3;
+export function textParallel(env, rows, t) {
+  const want = Math.max(1, Math.min(6, Math.floor(Number(env && env.TEXT_PARALLEL)) || TEXT_PARALLEL));
+  const cooling = (rows || []).some(r => NEXT[r.stage] && r.retry_at > t && isRateLimitMsg(r.error));
+  return cooling ? 1 : want;
+}
 
 /* ---------- 一步一步做（在 Durable Object 的 alarm 裏；每次只做一小步，做完存起來再排下一次） ---------- */
 export async function runPipeline(env, id, deps) {
@@ -463,25 +481,34 @@ async function runPipelineStep(env, id, deps) {
     }
   }
 
-  // 2. 去贅字 → 校正 → 分段：每次做一段的一步（照段落順序）
+  // 2. 去贅字 → 校正 → 分段：各段互不相干，所以一次同時做幾段（每段做它的下一步），不再一段一段排隊。
+  //    每段 4 次 AI 呼叫（去贅字、找經文、校正、分段）。原本全部排成一條，辨識一次回來很多段時（Tier 2、重做多段、
+  //    已有逐字稿只重做整理）文字整理就落後很多；同時做 3 段，這部分約剩三分之一。Tier 1 下瓶頸仍是「每分鐘聽 1 段」。
+  //    有段落正在等「每分鐘上限」冷卻時退回一次一段，避免一起衝又一起被擋。
   ({ results: rows } = await env.DB.prepare('SELECT * FROM pipeline_chunks WHERE pid = ? ORDER BY i').bind(id).all());
-  const todo = rows.find(r => NEXT[r.stage] && r.retry_at <= now());
-  if (todo) {
-    const p = buildProject(spec, rows);
-    const quotaNotes = [];
-    const ai = makeAI(env, deps, pl, `${todo.i}:${todo.stage}`, c, quotaNotes);
-    const fn = { clean: coreClean, correct: coreCorrect, para: corePara }[todo.stage];
-    try {
-      await fn(p, todo.i, { ai, cfg: spec.cfg });
-      const prevNote = JSON.parse(todo.data || '{}').aiNote || [];
-      const aiNote = [...new Set([...prevNote, ...quotaNotes])];
-      await saveChunk(env, id, todo.i, { stage: NEXT[todo.stage], data: { ...chunkData(p, todo.i), ...(aiNote.length ? { aiNote } : {}) }, attempts: 0, error: null, retry_at: 0 });
-    } catch (e) {
-      if (fatalErr(e)) return stop(e.message);
-      const attempts = todo.attempts + 1;
-      if (attempts >= maxTriesFor(e && e.message)) await saveChunk(env, id, todo.i, { stage: 'error', error: `${{ clean: '去贅字', correct: '校正', para: '分段' }[todo.stage]}失敗：${String(e.message || e).slice(0, 300)}`, attempts });
-      else await saveChunk(env, id, todo.i, { attempts, error: String(e.message || e).slice(0, 300), retry_at: now() + retryDelayMs(e && e.message, attempts) });
-    }
+  const ready = rows.filter(r => NEXT[r.stage] && r.retry_at <= now());
+  if (ready.length) {
+    const batch = ready.slice(0, textParallel(env, rows, now()));
+    const runOne = async todo => {
+      const p = buildProject(spec, rows);   // 每段各用一份（校正會改寫 p.quotes，不能共用）
+      const quotaNotes = [];
+      const ai = makeAI(env, deps, pl, `${todo.i}:${todo.stage}`, c, quotaNotes);
+      const fn = { clean: coreClean, correct: coreCorrect, para: corePara }[todo.stage];
+      try {
+        await fn(p, todo.i, { ai, cfg: spec.cfg, attempt: todo.attempts });
+        const prevNote = JSON.parse(todo.data || '{}').aiNote || [];
+        const aiNote = [...new Set([...prevNote, ...quotaNotes])];
+        await saveChunk(env, id, todo.i, { stage: NEXT[todo.stage], data: { ...chunkData(p, todo.i), ...(aiNote.length ? { aiNote } : {}) }, attempts: 0, error: null, retry_at: 0 });
+      } catch (e) {
+        if (fatalErr(e)) return String(e.message || e);
+        const attempts = todo.attempts + 1;
+        if (attempts >= maxTriesFor(e && e.message)) await saveChunk(env, id, todo.i, { stage: 'error', error: `${{ clean: '去贅字', correct: '校正', para: '分段' }[todo.stage]}失敗：${String(e.message || e).slice(0, 300)}`, attempts });
+        else await saveChunk(env, id, todo.i, { attempts, error: String(e.message || e).slice(0, 300), retry_at: now() + retryDelayMs(e && e.message, attempts) });
+      }
+      return '';
+    };
+    const fatal = (await Promise.all(batch.map(runOne))).find(Boolean);
+    if (fatal) return stop(fatal);   // 金鑰錯誤、所有 AI 額度都用完：停整條（已做好的段落都已存檔）
     return { retryIn: 300 };
   }
   if (rows.some(r => NEXT[r.stage])) return { retryIn: 5000 }; // 有段落在等重試
@@ -525,7 +552,7 @@ async function notify(env, pl, spec, { kind = 'complete', badIdx = [], n = pl.n,
     const idn = await env.DB.prepare("SELECT sub FROM identities WHERE user_id = ? AND provider = 'line' LIMIT 1").bind(pl.user_id).first();
     if (!idn) res = { ok: false, error: '沒有用 LINE 登入過，無法用 LINE 通知' };
     else {
-      const link = appUrl(env) + (spec.localId ? `#/p/${spec.localId}/transcript` : '');
+      const link = notifyLink(env, spec);
       const text = spec && spec.translate
         ? translateNotifyText({ kind, label: pl.label, n, badIdx, error, switched, link, dir: spec.translate.dir })   // 後端翻譯：寫法和逐字稿通知一致
         : notifyText({ kind, label: pl.label, spec, n, badIdx, error, switched, link, quote });

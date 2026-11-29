@@ -64,7 +64,7 @@ export async function startTranslatePipeline(env, user, b, cfg) {
   if (total > TRANSLATE_LIMITS.totalChars) return err('要翻譯的文字太長（超過 60 萬字）', 413);
   const id = 'p' + rid(12), tt = now();
   const spec = {
-    type: 'translate', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80),
+    type: 'translate', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80), ...(b._inLine ? { inLine: true } : {}),
     translate: { dir, outline: String(t.outline || '').slice(0, 20000), ...(cleanMeta(t.meta) ? { meta: cleanMeta(t.meta) } : {}) },
     cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: false, glossary: [] },
     chunks: [],

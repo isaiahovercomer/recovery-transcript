@@ -1,3 +1,46 @@
+# 交接報告（2026-11-29，前台 0.30.15／後端 1.13.7）——全面稽核後的第一批修正（尚未部署）
+
+**這一版由 claude.ai 的雲端工作區完成：只有唯讀的 GitHub 權限、沒有 Cloudflare 憑證，所以「已改好、測過，但還沒 commit 到 GitHub、也還沒部署」。** 要上線請照最下面「部署」做。完整的稽核結果與重新規劃在 Isaiah 的 Claude 文件「主恢復逐字稿生成器：全面稽核與重新規劃」。
+
+## 查到的事（都有實測或程式依據）
+
+1. **恢復本經文／詩歌語料從 11/28 起就讀不到（最嚴重）。** `js/text.js` 的語料網址寫死 `https://isaiahovercomer.github.io/hymn-translation/data/`；GitHub Pages 搬家後那裏整站只剩轉址頁，`bible/John.json`、`hymns.json` 都回 404（2026-11-29 14:40 用 curl 與線上網站的無痕瀏覽器實測：`getVerses(約三16)` 回空陣列）。語料本身好好的在 `https://hymn-translation.pages.dev/data/`（66 卷＋詩歌都在、CORS 開放）。
+   - 影響：①後端一條龍的「校正」拿不到任何恢復本經文與詩歌 → 宣讀的經文不會換成恢復本原文、校正沒有經文可對照（後端沒有快取，所以每一次都失敗，而且是悄悄地：`getVerses` 回空就 `continue`）；②「生成綱目附經文」在沒快取過那卷書的裝置上附不出經文；③翻譯收尾的「經文換恢復本」同樣失效。Isaiah 自己的裝置因為 Service Worker 有舊快取，看過的書卷還能用，所以不容易發現。
+   - 為什麼沒被測到：整個測試套件沒有任何一條測到「語料的網路讀取」；而且歷次交接都寫「未改 `js/text.js`」，網址剛好就在那個檔裏。
+2. **後端的去贅字／校正／分段是一段一段排隊做的**（`runPipelineStep` 每次鬧鐘只做「一段的一步」）。每段 4 次 AI 呼叫，Tier 1 每段 3.5 分鐘 → 2 小時錄音 35 段＝140 次呼叫排成一條。誠實的估計：Tier 1 下真正的瓶頸是「每分鐘只送 1 段去聽」（2 小時至少 35 分鐘、3 小時至少 52 分鐘），文字整理只是勉強跟得上；辨識一次回來很多段時（Tier 2、只重做整理、重做多段）排隊才會明顯拖慢。
+3. **LINE 完成通知的連結會開在 LINE 內建瀏覽器**，那裏沒有這場聚會（資料在 Safari／Chrome／主畫面 App 的 IndexedDB），而 `route()` 找不到聚會時直接 `location.hash = '#/'`，使用者只看到空的首頁。
+4. **網頁錄音按「結束並處理」的那一刻才下載 32MB 的 ffmpeg 元件**（unpkg），人在會場、網路不好時就卡在「整理錄音中」（實測第一次使用一定會下載）。
+5. 第 1 步錄完之後，上傳進度與錄音檔排在選檔卡片、網址欄的下面，手機要往下捲兩個畫面才看得到。
+6. 其他只記錄、這版沒動的（見規劃文件）：預設的「原檔直傳」流程其實不會用到後台選的 OpenAI 辨識，而是 Gemini 通用模型依「幾分到幾分」聽整個檔；音檔（非影片）無法剪輯，每一段請求都帶整個檔；Tier 1 的每分鐘 1 段節奏；OpenAI 的 `gpt-4o-transcribe` 系列將在 2027-02-26 停用（官方文件）；3 小時網頁錄音收尾時整檔進記憶體重新封裝；私密聚會的逐字稿只存在單一瀏覽器。
+
+## 改了什麼
+
+- **語料來源**（`js/text.js`，只動來源與讀取，用字規則一個字都沒改）：`CORPUS_BASES`＝新址在前、舊址備援；`corpusJson()` 依序試、記住能用的那一個；回 200 但不是 JSON（轉址頁）也會換下一個；失敗不再被記成「這卷沒有」（原本一失敗整個工作階段都查不到）；`corpusStatus()` 給呼叫端判斷。`findHymn` 走同一套。
+- **Service Worker**：新來源 `hymn-translation.pages.dev/data/` 也進 `corpus-v1` 離線快取；舊規則保留（舊快取離線仍可用）。
+- **校正不再悄悄略過**（`js/stages-core.js`）：模型說有宣讀經文／詩歌、語料卻在這次查詢期間讀取失敗時——後端先丟「語料暫時連不上，稍後自動重試」（15 秒、30 秒後重試），第三次仍不通才照做並在該段標 `flags.correct{i}`（第 2 步看「校正」那一步會顯示）；在網頁上手動做則直接標示。模型給的章節不存在不算故障。
+- **生成綱目附經文**（`js/merge.js`、`js/app.js`）：有出處卻附不出經文、而且語料讀取失敗時，預覽上方出現橘色說明，不再是一份「看起來沒有經節」的綱目。
+- **後端同時做 3 段**（`worker/src/pipeline.js`）：去贅字／校正／分段每次同時推進 3 段（每段各用一份專案資料，互不影響）；有段落正在等每分鐘上限冷卻時退回一次 1 段；`wrangler.toml` 的 `[vars]` 加 `TEXT_PARALLEL = "1"`～`"6"` 可調（不設＝3）。結果與一段一段做逐字相同（有測試比對）。效果：文字整理不再落後於辨識；辨識不限速時這部分約剩三分之一。**Tier 1 的「每分鐘 1 段」沒有動**（盲改有撞到 Google「每 10 分鐘花費上限」的風險，見規劃文件），所以整體等候時間要等「真的切段」才會大幅縮短。
+- **完成通知連結**（`notifyLink`）：開始處理時記下是不是在 LINE 內建瀏覽器（看 User-Agent 的 `Line/`）；不是的話連結加 `?openExternalBrowser=1`，請 LINE 用手機預設瀏覽器開。**這個參數是 LINE 官方的網址參數，但我沒辦法在真的 LINE 裏實測，請 Isaiah 收到下一封通知時點一次確認。**
+- **找不到聚會**（`viewMissingProject`）：不再跳回首頁，改顯示原因（資料在當初的那個瀏覽器）與「複製這場的連結」「用手機的瀏覽器開啟」（在 LINE 裏才出現）。
+- **網頁錄音**：開始錄音 8 秒後在背景先把 ffmpeg 元件抓進快取（`warmFfmpegCache`，不啟動、不佔記憶體），結束時不必再等下載。
+- **第 1 步**：已經有錄音時，錄音檔與上傳狀態排到最上面，選檔／錄音卡片移到「換一段錄音或再錄一次」下面。
+- 頁尾「原文聖經」「詩歌翻譯語料庫」連結改成現在的網址（`interlinear-bible-bcq.pages.dev`、`hymn-translation.pages.dev`）。
+- 版本：前台 0.30.15（`js/version.js`、`sw.js`、`version.json`、`index.html`、`page.html`）；Worker 1.13.7。
+
+## 測試
+
+- `cd worker && npm test`：583 項全過（新增 `test/corpus-0315.test.mjs` 12 項：來源備援、轉址頁、失敗不記死、詩歌、校正三種情形、同時 3 段且結果相同、通知連結）。
+- Headless Chrome 390／1280（本機靜態伺服器＋模擬後端＋**真的語料網路**）：pageerror 0；「生成綱目附經文」附出約十10、西三4、弗三16～17、腓一21；擋掉語料網域 → 出現橘色說明；放行後重勾 → 經文補上；`#/p/不存在/transcript` 顯示新的說明頁、複製連結成功；網頁錄音 15 秒走到上傳（開始後第 8 秒就預抓 ffmpeg）；真的 Service Worker：`corpus-v1` 有新來源的檔、離線可讀，`models-dfn3-v1` 有 ffmpeg 兩個檔。
+- **沒測到的**：真的 AI（Claude／OpenAI／Gemini）、真的 LINE、真的登入、iPhone 實機。
+
+## 部署（在有 wrangler 登入的那台機器）
+
+1. 套用修改：`git apply fable-0.30.15.patch`（或依規劃文件附的方式），`cd worker && npm test`。
+2. **先確認沒有正在跑的流程**（部署 Worker 會重啟 Durable Object）：`npx wrangler d1 execute recovery-transcript --remote --command "SELECT id, label, updated_at FROM pipelines WHERE status = 'running'"`。
+3. 後端：`cd worker && npx wrangler deploy`；前台：`npx wrangler pages deploy <靜態目錄> --project-name recovery-transcript --branch production --commit-dirty=true`。
+4. 驗收：無痕視窗開 `https://recovery-transcript.pages.dev/#/tools/outline`，貼一行「壹　神愛世人—約三16。」，應該附出經文；`/health` 版本 1.13.7。
+5. **已經做完的逐字稿不會自動補上經文**：語料壞掉期間（11/28 起）由後端做的場次，請到第 2 步的步驟清單，按「校正」那一列右邊的「重做」（之後的「分段」也要再重做一次；這條路是在網頁上跑，要留在畫面）。重做前先把手動改過的地方另存一份。
+
 # 交接報告（2026-11-29，前台 0.30.14／後端 1.13.6）
 
 ## v0.30.14 第 3 步翻譯改到後端逐段自動走完；各家模型限制設定表；429／截斷／逾時自動處理

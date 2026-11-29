@@ -3,7 +3,7 @@
 // ai：{ generate(parts, opts) → { text }, generateJSON(parts, opts) → { data } }
 // cfg：{ models: { light, analyze }, wording, glossary: [詞彙] }
 import { P } from './prompts.js';
-import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, formatVerseLine, textLang, isCitationSpoken, cleanupVerseArtifacts, findHymn, splitSentences, insertedWords, bookFromAny } from './text.js';
+import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, formatVerseLine, textLang, isCitationSpoken, cleanupVerseArtifacts, findHymn, splitSentences, insertedWords, bookFromAny, corpusStatus } from './text.js';
 import { dedupeHead } from './dsp.js';
 import { markTranslationStale } from './merge-source.js';
 import { sanitizeTranscript } from './transcript-guard.js';
@@ -92,13 +92,14 @@ export async function coreClean(p, i, { ai, cfg }) {
 }
 
 /* ---------- ③ 用字與語料校正（AI 只提出替換清單，程式套用） ---------- */
-export async function coreCorrect(p, i, { ai, cfg }) {
+export async function coreCorrect(p, i, { ai, cfg, attempt = null }) {
   const s = cfg;
   let src = p.stages.clean ? p.stages.clean[i] : p.stages.raw[i];
   src = normalizeChinese(src, { wording: s.wording });
   // a. 偵測經文、詩歌、書報。語言以講者正文為準（略過已有的經文行），英文信息只用英文恢復本。
   const lang = textLang(src);
   const { data: det } = await ai.generateJSON([{ text: src }], { system: P.detect, model: s.models.analyze, thinking: 'low' });
+  const corpusFails0 = corpusStatus().fails;
   const verses = [];
   for (const v of (det.verses || []).slice(0, 40)) {
     const b = bookFromAny(v.osis); if (!b) continue;
@@ -110,6 +111,14 @@ export async function coreCorrect(p, i, { ai, cfg }) {
   for (const hm of (det.hymns || []).slice(0, 6)) {
     const hy = await findHymn(hm.kind === 'ts' ? 'ts' : 'ch', hm.num); if (hy) hymns.push(hy);
   }
+  // 語料（恢復本經文、詩歌）連不上：不能悄悄當成「沒有經文」。後端背景處理先丟錯讓它稍後自動重試（attempt 是已失敗次數）；
+  // 試過兩次還是連不上，或是在網頁上手動做，就照樣校正但把原因標在這一段，之後可按「重做」補上經文。
+  p.flags = p.flags || {};
+  const wantCorpus = (det.verses || []).some(v => bookFromAny(v.osis)) || (det.hymns || []).length > 0;
+  if (wantCorpus && !verses.length && !hymns.length && corpusStatus().fails > corpusFails0) {
+    if (attempt != null && attempt < 2) throw new Error('恢復本經文語料暫時連不上，稍後自動重試');
+    p.flags['correct' + i] = '恢復本經文語料連不上：這一段宣讀的經文沒有換成恢復本原文，校正也沒有經文可對照。之後重做這一段的「校正」就會補上。';
+  } else delete p.flags['correct' + i];
   let ctx = '';
   if (verses.length) {
     ctx += '\n【恢復本經文】\n' + verses.map(v => lang === 'en'

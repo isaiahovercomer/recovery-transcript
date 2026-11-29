@@ -1,7 +1,29 @@
 // 文字工具：簡轉繁、職事用字、經節出處解析與格式、恢復本經文查詢、斷句、相似度、差異顯示
 import { BOOKS, BY_OSIS, BY_ABBR, BY_ZH } from './books.js';
 
-const CORPUS_BASE = 'https://isaiahovercomer.github.io/hymn-translation/data/';
+// 語料來源（恢復本中英經文、詩歌）。GitHub Pages 原址在 2026-11 搬家後整站回 404（只剩轉址頁），
+// 所以改以 Cloudflare Pages 為主、原址備援；哪一個通就記住用哪一個。只改來源網址，沒有動任何用字規則。
+export const CORPUS_BASES = ['https://hymn-translation.pages.dev/data/', 'https://isaiahovercomer.github.io/hymn-translation/data/'];
+let _corpusAt = 0;          // 上次成功的來源
+let _corpusFail = 0;        // 連續「每個來源都拿不到」的次數（給畫面與後端判斷語料是不是連不上）
+let _corpusFailTotal = 0;   // 累計失敗次數（只增不減；呼叫端比對前後就知道「這次查詢期間」有沒有失敗）
+/** 語料讀取狀態：failed > 0 表示最近一次查詢每個來源都失敗（經文、詩歌會查不到）；fails 是累計失敗次數 */
+export const corpusStatus = () => ({ base: CORPUS_BASES[_corpusAt], failed: _corpusFail, fails: _corpusFailTotal });
+/** 依序向各來源要一個語料檔（JSON）；全部失敗回 null（不丟例外，呼叫端照舊處理「查不到」） */
+export async function corpusJson(path) {
+  for (let k = 0; k < CORPUS_BASES.length; k++) {
+    const at = (_corpusAt + k) % CORPUS_BASES.length;
+    try {
+      const r = await fetch(CORPUS_BASES[at] + path);
+      if (!r.ok) continue;
+      const d = await r.json();
+      _corpusAt = at; _corpusFail = 0;
+      return d;
+    } catch { /* 這個來源連不上或不是 JSON：試下一個 */ }
+  }
+  _corpusFail++; _corpusFailTotal++;
+  return null;
+}
 
 /* ---------- 簡轉繁（OpenCC s2t，不做臺灣詞彙在地化） ---------- */
 let _s2t = null, _t2s = null;
@@ -252,8 +274,10 @@ function fixVersification(osis, book) {
 }
 async function loadBook(osis) {
   if (!_bookCache.has(osis)) {
-    _bookCache.set(osis, fetch(`${CORPUS_BASE}bible/${osis}.json`).then(r => r.ok ? r.json() : null)
-      .then(b => fixVersification(osis, b)).catch(() => null));
+    const pr = corpusJson(`bible/${osis}.json`).then(b => fixVersification(osis, b)).catch(() => null);
+    _bookCache.set(osis, pr);
+    // 沒拿到就不要記住「這卷沒有」：下次查會再試（原本一失敗就整個工作階段都查不到）
+    pr.then(b => { if (!b && _bookCache.get(osis) === pr) _bookCache.delete(osis); });
   }
   return _bookCache.get(osis);
 }
@@ -272,13 +296,13 @@ export async function verseText(ref, lang = 'zh') {
 /* ---------- 詩歌（hymn-translation 語料：大本 ch／補充本 ts） ---------- */
 let _hymns = null;
 export async function findHymn(kind, num) {
-  if (!_hymns) _hymns = fetch(`${CORPUS_BASE}hymns.json`).then(r => r.json()).catch(() => null);
-  const d = await _hymns; if (!d) return null;
+  if (!_hymns) _hymns = corpusJson('hymns.json');
+  const d = await _hymns; if (!d) { _hymns = null; return null; }   // 沒拿到：下次再試
   const F = Object.fromEntries(d.fields.map((f, i) => [f, i]));
   const id = `${kind}/${num}`;
   const row = d.rows.find(r => r[F.zh_id] === id || r[F.en_id] === id);
   if (!row) return null;
-  const full = await fetch(`${CORPUS_BASE}hymn/${row[F.key]}.json`).then(r => r.json()).catch(() => null);
+  const full = await corpusJson(`hymn/${row[F.key]}.json`);
   return { key: row[F.key], zhTitle: row[F.zh_title], enTitle: row[F.en_title], stanzas: full ? full.stanzas : [] };
 }
 

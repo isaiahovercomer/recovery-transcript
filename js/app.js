@@ -142,7 +142,7 @@ async function route() {
     if (a === 'c' && b) return await viewCollab(decodeURIComponent(b), main());
     if (a === 'p' && b) {
       if (!current || current.id !== b) current = await projects.get(b);
-      if (!current) { location.hash = '#/'; return; }
+      if (!current) return viewMissingProject(b, c);   // 不再悄悄跳回首頁：說清楚為什麼找不到、要去哪裏開
       return await viewProject(c || resumeStep(current));
     }
     return await viewHome();
@@ -162,6 +162,35 @@ async function route() {
 }
 addEventListener('hashchange', route);
 const save = () => current && projects.save(current);
+
+/**
+ * 這個瀏覽器裏沒有這場聚會。最常見的情形：LINE 完成通知的連結被 LINE 內建瀏覽器打開，
+ * 而聚會資料存在當初操作的 Safari／Chrome／主畫面 App 裏（各自分開）。原本會直接跳回空的首頁，讓人以為逐字稿不見了。
+ */
+function viewMissingProject(id, tab) {
+  const el = main(); el.replaceChildren();
+  const step = /^(audio|transcript|outline|merge|analyze|minutes)$/.test(tab || '') ? tab : 'transcript';
+  const hash = `#/p/${encodeURIComponent(id)}/${step}`;
+  const here = location.origin + location.pathname;
+  const inLine = /\bLine\//i.test(navigator.userAgent || '');
+  const link = h('input.inp', { readOnly: true, value: here + hash, hidden: true, onfocus: ev => ev.target.select() });
+  el.append(h('div.card', null,
+    h('h1.pagetitle', null, '這個瀏覽器裏找不到這場聚會'),
+    h('p', null, '逐字稿沒有不見。聚會的錄音、綱要和逐字稿，存在「當初上傳或錄音時用的那個瀏覽器」裏；LINE 內建的瀏覽器、Safari／Chrome、主畫面上的 App，各有各的資料，從另一個地方點連結進來就會找不到。'),
+    h('p', null, inLine
+      ? '你現在是在 LINE 裏面打開的。請按「用手機的瀏覽器開啟」，回到原本的瀏覽器。'
+      : '請回到當初用的那個瀏覽器（或主畫面上的 App），在「我的聚會」打開這一場；也可以複製連結，貼到那個瀏覽器的網址列。'),
+    h('p.hint', null, '這場若有開「公開協作」，登入後在首頁的「公開協作」清單也打得開。'),
+    h('div.row.wrap', null,
+      inLine ? h('a.btn.primary', { href: here + '?openExternalBrowser=1' + hash }, '用手機的瀏覽器開啟') : null,
+      h('button.btn', { type: 'button', onclick: async ev => {
+        const b = ev.currentTarget;
+        try { await navigator.clipboard.writeText(link.value); b.textContent = '已複製連結'; }
+        catch { link.hidden = false; link.focus(); toast('請長按下面的網址複製'); }
+      } }, '複製這場的連結'),
+      h('a.btn', { href: '#/' }, '回到我的聚會')),
+    link));
+}
 
 /* ================= 網頁錄音 ================= */
 /** 開始錄到某場聚會；錄完自動進入降噪處理 */
@@ -840,7 +869,8 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
   const withV = h('input', { type: 'checkbox', checked: !!o.withVerses });
   let t, cachedOutline = [];
   const upd = async () => { cachedOutline = await outlineBlocks(ta.value, { withVerses: withV.checked }); };
-  const refresh = async () => { await upd(); await paintBlocks(preview, cachedOutline, '<p class="hint">（預覽）</p>'); };
+  const corpusWarn = h('div.notice.warn', { hidden: true }, '恢復本經文語料暫時連不上，所以經文沒有附上。請確認網路後，把「生成綱目附經文」取消再勾一次（或稍後再開這一頁）。');
+  const refresh = async () => { await upd(); corpusWarn.hidden = !(withV.checked && cachedOutline.corpusFailed); await paintBlocks(preview, cachedOutline, '<p class="hint">（預覽）</p>'); };
   const syncOutlineStep = () => { if (!standalone) refreshStepbar(host, 'outline'); };
   const commitOutline = async () => { o.text = ta.value; await doSave(); await refresh(); syncOutlineStep(); };
   ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(commitOutline, 400); });
@@ -863,6 +893,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     h('div.col.outline-text', null, h('div.colhead', null, h('b', null, '可編輯文字'), clearOutline), ta),
     h('div.row.wrap', null, h('label.tog', null, withV, ' 生成綱目附經文')),
     h('p.hint', null, '勾選後，綱目每一點（和讀經）引用的經節，會自動查恢復本，逐節列在該點下面（一節一行；一個出處超過 40 節寫「從畧」）。'),
+    corpusWarn,
     h('div.col.outline-preview', null, h('div.colhead', null, h('b', null, '排版預覽')), preview),
     h('div.xlabel', null, '匯出綱要'), exportBar(() => cachedOutline, name, { compact: true }),
     helpBox('說明：綱要的格式與注意事項',
@@ -1515,9 +1546,12 @@ function tabAudio(body, mode = 'audio') {
     if (window.__pendingAudio) { const f = window.__pendingAudio; window.__pendingAudio = null; setTimeout(() => pickSafe(f, '從首頁帶入'), 50); }
     const rec = recording();
     const recHere = rec && rec.pid === p.id;
+    const hasAudioNow = !!(p.audio || p.recording);
     body.append(
       recHere ? stepCard('🎙 錄音中', '畫面下方的錄音列會一直顯示。可以換頁、切到別的 App；按「結束並處理」後，照選好的處理方式處理。', qBox)
       : stepCard('錄音', '直接在網頁錄音，或選擇已有的錄音檔。選一次就好：原始錄音直接上傳到雲端（一條進度），上傳中可以切換網頁或別的 App，斷線會自動續傳；上傳完成後會自動開始轉逐字稿（後端處理），做完用 LINE 通知你。現場很吵時可勾選「雲端加強辨識」。',
+        // 已經有錄音時，先顯示「現在的狀態」（上傳進度、錄音檔、下一步），選檔與錄音按鈕排在後面：手機上不用往下捲兩個畫面才看得到進度
+        ...(hasAudioNow ? [recInfo(), prog, info, h('div.xlabel', null, '換一段錄音或再錄一次')] : []),
         qBox,
         h('div.recpick', null,
           recSupported() ? h('button.drop.big.recdrop', { type: 'button', disabled: !!rec, onclick: async () => {
@@ -1540,7 +1574,7 @@ function tabAudio(body, mode = 'audio') {
           } catch (e) { pr.fail(e.message); }
           finally { busyEnd(); }
         } }),
-        recInfo(), prog, info),
+        ...(hasAudioNow ? [] : [recInfo(), prog, info])),
       // 黑板照片、分享設定只放在第 1 步（聚會進行中最常用），其他步驟不重複出現
       p.sample ? null : photoSection(p),
       p.sample ? null : collabSection(p),

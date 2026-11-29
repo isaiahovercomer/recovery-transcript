@@ -1,7 +1,7 @@
 // 綱要＋逐字稿合併；重點標註。
 // 最高原則：逐字稿完整、順序不變；對齊只是依序把綱要點插入切分處，不得刪減或重排逐字內容。
 import { parseOutline, HL } from './doc.js';
-import { getVerses, verseLabel } from './text.js';
+import { getVerses, verseLabel, corpusStatus } from './text.js';
 import { extractRefs, linesForOutlineRefs } from './zh-refs.js';
 import { settings } from './store.js';
 import { generateJSON, currentTextProvider } from './gemini.js';
@@ -21,6 +21,7 @@ export async function outlineBlocks(outlineText, { withVerses = false } = {}) {
   const blocks = parseOutline(outlineText);
   if (!withVerses) return blocks;
   const out = []; let lastBook = null;
+  const fails0 = corpusStatus().fails; let missed = 0;
   for (const b of blocks) {
     out.push(b);
     if (b.k !== 'point' && b.k !== 'reading') continue;
@@ -30,7 +31,10 @@ export async function outlineBlocks(outlineText, { withVerses = false } = {}) {
     if (!refs.length) continue;
     const lines = await linesForOutlineRefs(refs, getVerses, verseLabel);
     if (lines.length) out.push({ k: 'verses', level: b.k === 'reading' ? 0 : b.level, runs: [{ t: lines.join('\n'), color: settings.get().colors.verse }] });
+    else missed++;
   }
+  // 有出處卻一節都沒附上，而且這期間語料讀取失敗：讓畫面說清楚（不是「這份綱目沒有經節」）
+  out.corpusFailed = missed > 0 && corpusStatus().fails > fails0;
   return out;
 }
 

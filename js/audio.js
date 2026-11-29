@@ -105,13 +105,33 @@ export function errText(e) {
   if (!e.message && e.errno != null) return friendlyErrorMessage('找不到轉出的檔案，請再試一次。');
   return friendlyWithReason(e);
 }
+const FF_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
+let _ffWarm = null;
+/**
+ * 先把音訊處理元件（約 32MB）抓進瀏覽器快取，但不啟動它（不佔記憶體）。
+ * 網頁錄音一開始就在背景抓：原本是按「結束並處理」的那一刻才開始下載，人在會場、網路不好時就卡在那裏。
+ * 讀到的內容直接丟掉，快取由 Service Worker／瀏覽器負責；失敗不影響錄音，結束時照舊會再試。
+ */
+export function warmFfmpegCache() {
+  if (_ff) return Promise.resolve(true);
+  if (_ffWarm) return _ffWarm;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve(false);
+  const drain = async u => {
+    const r = await fetch(u);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (r.body && typeof r.body.getReader === 'function') { const rd = r.body.getReader(); for (;;) { const { done } = await rd.read(); if (done) break; } }
+    else await r.arrayBuffer();
+  };
+  _ffWarm = Promise.all([drain(`${FF_BASE}/ffmpeg-core.wasm`), drain(`${FF_BASE}/ffmpeg-core.js`)]).then(() => true).catch(() => { _ffWarm = null; return false; });
+  return _ffWarm;
+}
 export async function ffmpeg(onLog) {
   if (_ff) return _ff;
   const { FFmpeg } = await import('../vendor/ffmpeg/index.js');
   const { toBlobURL } = await import('../vendor/ffmpeg-util/index.js');
   const ff = new FFmpeg();
   ff.on('log', ({ message }) => { if (message && !/^\s*(size=|frame=)/.test(message)) { ffLog.push(message.trim()); if (ffLog.length > 30) ffLog.shift(); } });
-  const base = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
+  const base = FF_BASE;
   onLog && onLog('第一次使用：下載音訊處理元件（約 32MB，之後會快取）…');
   // 大的 wasm 自己下載，右下角顯示進度圈（已快取時很快，不會出現）
   const wasm = await fetchBlobWithProgress('下載音訊處理元件（第一次使用，之後會快取）', async () => {

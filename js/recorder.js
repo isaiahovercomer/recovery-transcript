@@ -3,7 +3,7 @@
 // 切到別的 App 時盡量繼續錄；被系統中斷就記下缺口，回到畫面時自動接續。
 import { h, toast, modal, spinner } from './ui.js';
 import { blobs } from './store.js';
-import { ffmpeg, audioDuration } from './audio.js';
+import { ffmpeg, audioDuration, warmFfmpegCache } from './audio.js';
 import { fmtTime } from './text.js';
 import { finiteDuration, isWebm, patchWebmDuration, readWebmDuration, joinSlices } from './rec-file.js';
 import { exportBasename, withExt } from './filenames.js';
@@ -60,6 +60,8 @@ export async function startRecording({ pid, name, type, date, onStop }) {
   document.addEventListener('visibilitychange', onWakeVis);
   showBar(); notify();
   syncWake();
+  // 錄音開始約 8 秒後，在背景先把「結束時要用的音訊處理元件」抓進快取，結束時就不必在會場等下載
+  setTimeout(() => { if (st && !st.stopping) warmFfmpegCache(); }, 8000);
   return true;
 }
 
