@@ -51,3 +51,21 @@ export function resumeStep(p) {
   if (p && p.type !== 'meeting' && stepDone(p, 'analyze')) return 'analyze';
   return firstOpenStep(p);
 }
+
+/**
+ * 把公開協作列表的雲端步驟進度轉成 stepDone／stepsOf 能用的輕量物件（不含稿件正文）。
+ */
+export function projectFromWorkSteps(m) {
+  const steps = (m && m.workSteps) || {};
+  const audio = (m && (m.audioCount || 0) > 0) ? { chunks: [{}] } : null;
+  const n = audio ? 1 : 0;
+  return {
+    type: (m && m.type) === 'meeting' ? 'meeting' : 'message',
+    audio,
+    outline: steps.outline ? { text: '1' } : null,
+    stages: steps.transcript && n ? { para: ['1'] } : null,
+    merge: steps.merge ? { result: { alignment: [] } } : null,
+    analysis: steps.analyze ? { tags: { 0: 'x' } } : null,
+    minutes: steps.minutes ? '1' : '',
+  };
+}

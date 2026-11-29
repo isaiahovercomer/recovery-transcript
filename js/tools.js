@@ -6,6 +6,7 @@ import { dfnRun, dfnSupported } from './dfn.js';
 import { projects } from './store.js';
 import { fmtTime } from './text.js';
 import { bindDropZone } from './drop-zone.js';
+import { AUDIO_FILE_ACCEPT } from './media-accept.js';
 
 const DENOISE = {
   auto: { name: '自動判斷（建議）', f: null },
@@ -61,7 +62,7 @@ async function autoFilters(ff, file, duration) {
 /* ---------- 畫面 ---------- */
 export function viewTools(main) {
   let file = null, result = null, duration = 0, running = false;
-  const pick = h('input', { type: 'file', accept: 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr', hidden: true, onchange: () => { setFile(pick.files[0]); pick.value = ''; } });
+  const pick = h('input', { type: 'file', accept: AUDIO_FILE_ACCEPT, hidden: true, onchange: () => { setFile(pick.files[0]); pick.value = ''; } });
   const info = h('div.ainfo');
   const den = h('select.inp', null, Object.entries(DENOISE).map(([k, v]) => h('option', { value: k, selected: k === 'auto' }, v.name)));
   const voice = h('input', { type: 'checkbox', checked: true });
@@ -135,7 +136,7 @@ export function viewTools(main) {
     h('p.hint', null, '選好檔案就自動處理：先擷取約 60 秒判斷噪音和人聲大小，再決定降噪強度、加強說話頻段、把音量拉平，最後壓成小檔。檔案只在這台裝置處理，不會上傳。'),
     h('div.card', null,
       (() => { const zone = h('div.drop.big', { 'data-drop': 'tools-audio', onclick: () => pick.click() }, h('b', null, '🎧 一鍵處理錄音'), h('span', null, '把檔案拖到這裏，或按此選擇錄音或影片檔（mp3、m4a、wav、mp4…）'), pick);
-        bindDropZone(zone, { accept: 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr', onFiles: (fs, ev, sk) => { if (fs[0]) setFile(fs[0]); else if (sk && sk.length) toast(`「${sk[0].name}」不是錄音或影片檔，沒有處理。`, 'err'); } });
+        bindDropZone(zone, { accept: AUDIO_FILE_ACCEPT, onFiles: (fs, ev, sk) => { if (fs[0]) setFile(fs[0]); else if (sk && sk.length) toast(`「${sk[0].name}」不是錄音或影片檔，沒有處理。`, 'err'); } });
         return zone; })(),
       info, judge, prog,
       h('details.adv', null, h('summary', null, '進階（想自己調再打開）'),

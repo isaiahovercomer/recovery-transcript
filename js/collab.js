@@ -5,6 +5,7 @@ import { addPhoto } from './photos.js';
 import { audioDuration } from './audio.js';
 import { fmtTime } from './text.js';
 import { bindDropZone, fileMatches, yieldPaint } from './drop-zone.js';
+import { AUDIO_FILE_ACCEPT } from './media-accept.js';
 import { api, apiRaw, currentUser, API, authHeader } from './auth.js';
 import { isOwnerOrAdmin } from './publish-access.js';
 import { linkOrCreateLocal, planCollabHydrate, applyCollabHydrate, summarizeHydrate, attachSourceMarks, findCachedMedia, isMediaCached, rememberCachedMedia, forgetCachedMedia, shareBlobKey } from './collab-hydrate.js';
@@ -14,9 +15,10 @@ import {
   shouldPromptCloudSync, publishConfirmText, privateConfirmText,
   skipCloudPrompt, setCloudPromptOpen, setCloudSyncError,
   reminderText, conflictText, syncToCloud, syncResultText,
-  hasLocalAudio,
+  hasLocalAudio, isWorkUnsynced,
 } from './cloud-sync.js';
 import { hasLocalWork } from './collab-work.js';
+import { stepsOf, stepDone, firstOpenStep, projectFromWorkSteps } from './steps.js';
 import { isTransientNetError } from './net-resume.js';
 import { enqueueSync, getMemoryQueue, pendingCategoryCount, flushSyncQueue } from './offline-sync.js';
 import { uploadQuery, verifyUploadReceipt, receiptMismatchMessage, maybeSha256 } from './audio-share.js';
@@ -28,7 +30,7 @@ const PART = 8 * 1024 * 1024;
 const SINGLE = 24 * 1024 * 1024;
 const PHOTO_MAX = 20 * 1024 * 1024;
 const AUDIO_MAX = 512 * 1024 * 1024;
-const AUDIO_ACCEPT = 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr,.mp4,.webm';
+const AUDIO_ACCEPT = AUDIO_FILE_ACCEPT;
 const PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif';
 const urls = [];
 const blobUrl = blob => { const u = URL.createObjectURL(blob); urls.push(u); return u; };
@@ -597,6 +599,33 @@ export function projectCollabCard(p) {
     p.serverId ? files : null);
 }
 
+function publicMeetingAhead(local, cloudP) {
+  if (!local) return false;
+  if (isWorkUnsynced(local)) return true;
+  return stepsOf(local).some(([id]) => stepDone(local, id) && !stepDone(cloudP, id));
+}
+
+export function publicMeetingCard(m, locals = []) {
+  const local = (locals || []).find(p => p && p.serverId === m.id);
+  const cloudP = projectFromWorkSteps(m);
+  const steps = stepsOf(cloudP);
+  const nextId = firstOpenStep(cloudP);
+  const next = steps.find(st => st[0] === nextId) || steps[steps.length - 1];
+  const ahead = publicMeetingAhead(local, cloudP);
+  const photos = Number(m.photoCount) || 0;
+  return h('a.pcard', { href: '#/c/' + encodeURIComponent(m.id) },
+    h('div.pc-top', null, h('b', null, m.title || '未命名聚會'), h('span.muted', null, `${m.date || '未填日期'}・${m.type === 'meeting' ? '交通會議' : '聚會信息'}`)),
+    h('div.chips', null,
+      h('span.chip.ok', null, '公開協作'),
+      m.mine ? h('span.chip', null, '我建立的') : h('span.chip', null, m.ownerName || '其他使用者'),
+      steps.map(([id, t], k) => h('span.chip' + (stepDone(cloudP, id) ? '.ok' : ''), null, (stepDone(cloudP, id) ? '✓ ' : (k + 1) + ' ') + t)),
+      photos ? h('span.chip', null, `照片 ${photos}`) : null,
+      ahead ? h('span.chip.warn', null, '本機有未上傳') : null),
+    h('div.pc-next', null, ahead
+      ? '本機還有內容沒傳到雲端，打開後按「立即上傳本機變更」 ›'
+      : ('接著做：' + next[1] + ' ›')));
+}
+
 export async function publicSection() {
   const head = h('h2.sec', null, '公開協作');
   const u = currentUser();
@@ -606,16 +635,13 @@ export async function publicSection() {
   let meetings = [];
   try { meetings = (await api('/meetings/public')).meetings || []; }
   catch (e) { return h('section', null, head, h('p.hint', null, '公開協作清單暫時讀不到：' + e.message)); }
-  const cards = meetings.length ? h('div.plist', null, meetings.map(m => h('a.pcard', { href: '#/c/' + encodeURIComponent(m.id) },
-    h('div.pc-top', null, h('b', null, m.title || '未命名聚會'), h('span.muted', null, `${m.date || '未填日期'}・${m.type === 'meeting' ? '交通會議' : '聚會信息'}`)),
-    h('div.chips', null,
-      h('span.chip.ok', null, '公開協作'),
-      m.mine ? h('span.chip', null, '我建立的') : h('span.chip', null, m.ownerName || '其他使用者'),
-      h('span.chip', null, `錄音 ${m.audioCount || 0}`),
-      h('span.chip', null, `照片 ${m.photoCount || 0}`)),
-    h('div.pc-next', null, '打開並一起協作 ›')))) : h('p.hint', null, '目前沒有公開協作的聚會。');
+  let locals = [];
+  try { locals = await projects.list(); } catch { locals = []; }
+  const cards = meetings.length
+    ? h('div.plist', null, meetings.map(m => publicMeetingCard(m, locals)))
+    : h('p.hint', null, '目前沒有公開協作的聚會。');
   return h('section', null, head,
-    h('p.hint', null, '已開放公開協作的聚會。打開後跟自己的聚會一樣，一步步上傳綱要、錄音、照片並整理；已登入且已核准的使用者都可以一起編輯。'),
+    h('p.hint', null, '已開放公開協作的聚會，卡片顯示雲端上的步驟進度（錄音、逐字稿、綱要、合併、標註匯出），與「我的聚會」同一套。打開後可一起編輯；若本機還有未上傳的內容，請在場次裏按「立即上傳本機變更」。'),
     cards);
 }
 

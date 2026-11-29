@@ -4,7 +4,7 @@
 import { verifyStoredFile, startIngest, ingestStatus } from './orig-audio.js';
 import { err, json } from './http.js';
 import { decoratePages } from './pages.js';
-import { loadWork, saveWork, deleteWork } from './work.js';
+import { loadWork, saveWork, deleteWork, loadWorkProgressMap } from './work.js';
 
 const ID = /^[a-f0-9]{16,64}$/;
 export const LIMITS = {
@@ -207,6 +207,16 @@ function present(row, user, { files, withContent = true, work = null } = {}) {
   if (files) out.files = files.map(presentFile);
   if (work) out.work = work;
   return out;
+}
+
+async function withWorkSteps(env, user, rows, presentOpts) {
+  const list = rows || [];
+  const map = await loadWorkProgressMap(env, list.map(r => r.id));
+  return list.map(r => {
+    const out = present(r, user, presentOpts);
+    out.workSteps = map.get(r.id) || { outline: false, transcript: false, merge: false, analyze: false, minutes: false, rev: 0, updatedAt: 0 };
+    return out;
+  });
 }
 
 async function all(env, sql, ...args) {
@@ -424,12 +434,12 @@ export async function handleMeetings(req, env, user) {
   if (bits.length === 1 && req.method === 'GET') {
     const rows = await all(env, `${LIST_SQL} WHERE m.owner_id = ? ORDER BY m.updated_at DESC LIMIT 200`, user.id);
     await decoratePages(env, rows);
-    return json({ meetings: rows.map(r => present(r, user, { withContent: false })) });
+    return json({ meetings: await withWorkSteps(env, user, rows, { withContent: false }) });
   }
   if (bits.length === 2 && bits[1] === 'public' && req.method === 'GET') {
     const rows = await all(env, `${LIST_SQL} WHERE m.is_public = 1 ORDER BY m.updated_at DESC LIMIT 200`);
     await decoratePages(env, rows);
-    return json({ meetings: rows.map(r => present(r, user, { withContent: false })) });
+    return json({ meetings: await withWorkSteps(env, user, rows, { withContent: false }) });
   }
   if (bits.length === 1 && req.method === 'POST') {
     const b = await readJson(req);

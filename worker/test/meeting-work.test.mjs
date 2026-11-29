@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { handle } from '../src/index.js';
-import { sanitizeWork, WORK_LIMITS } from '../src/work.js';
+import { sanitizeWork, WORK_LIMITS, summarizeWorkFlags } from '../src/work.js';
 
 const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
 const MASTER_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -122,7 +122,11 @@ test('公開協作可寫入綱要與逐字稿，GET 看得到，後寫覆蓋先�
   assert.equal(got.data.work.outline.text, '同伴改的綱要');
 
   const list = await read(await handle(req('/meetings/public', { token: 'peer-token' }), env));
-  assert.equal(list.data.meetings[0].work, undefined);
+  assert.equal(list.data.meetings[0].work, undefined, '列表不可下發完整工作稿');
+  assert.equal(list.data.meetings[0].workSteps.outline, true);
+  assert.equal(list.data.meetings[0].workSteps.transcript, true);
+  assert.equal(list.data.meetings[0].workSteps.merge, false);
+  assert.ok(!JSON.stringify(list.data.meetings[0]).includes('同伴改的綱要'), '列表不可含綱要正文');
 
   const closed = await read(await handle(req('/meetings/' + id, {
     method: 'PATCH', token: 'owner-token', body: { public: false },
@@ -170,4 +174,52 @@ test('前台改用 POST 寫入工作稿與聚會，避免 PATCH 被 CORS 預檢�
   assert.equal(/\/work', \{ method: 'PATCH'/.test(work), false);
   assert.equal((collab.match(/method: 'POST', body/g) || []).length >= 3, true);
   assert.equal(/method: 'PATCH', body/.test(collab), false);
+});
+
+test('summarizeWorkFlags 只依內容判斷步驟，空稿全是 false', () => {
+  assert.deepEqual(summarizeWorkFlags(null), {
+    outline: false, transcript: false, merge: false, analyze: false, minutes: false, rev: 0, updatedAt: 0,
+  });
+  const flags = summarizeWorkFlags({
+    outline: { text: '  綱要  ' },
+    stages: { raw: [''], para: ['第一句。'] },
+    merge: { result: { alignment: [1] } },
+    analysis: { tags: { 0: 'key' } },
+    minutes: '',
+    rev: 3,
+    updatedAt: 99,
+  });
+  assert.equal(flags.outline, true);
+  assert.equal(flags.transcript, true);
+  assert.equal(flags.merge, true);
+  assert.equal(flags.analyze, true);
+  assert.equal(flags.minutes, false);
+  assert.equal(flags.rev, 3);
+});
+
+test('公開協作列表附帶步驟進度，沒有工作稿時全是未完成', async () => {
+  const db = fresh();
+  const env = envOf(db);
+  user(db, { id: 'ownerownerownerowner', name: '建立者', status: 'approved', role: 'user', token: 'owner-token' });
+  const created = await read(await handle(req('/meetings', {
+    method: 'POST', token: 'owner-token',
+    body: { title: '第五篇', date: '2026-11-27', public: true },
+  }), env));
+  const id = created.data.id;
+  const empty = await read(await handle(req('/meetings/public', { token: 'owner-token' }), env));
+  const row = empty.data.meetings.find(m => m.id === id);
+  assert.ok(row);
+  assert.equal(row.work, undefined);
+  assert.deepEqual(row.workSteps, { outline: false, transcript: false, merge: false, analyze: false, minutes: false, rev: 0, updatedAt: 0 });
+  const saved = await read(await handle(req('/meetings/' + id + '/work', {
+    method: 'POST', token: 'owner-token',
+    body: { work: { outline: { text: '第五篇綱要正文不應出現在列表', lang: 'zh' } } },
+  }), env));
+  assert.equal(saved.status, 200);
+  const listed = await read(await handle(req('/meetings/public', { token: 'owner-token' }), env));
+  const after = listed.data.meetings.find(m => m.id === id);
+  assert.equal(after.workSteps.outline, true);
+  assert.equal(after.workSteps.transcript, false);
+  assert.equal(after.work, undefined);
+  assert.ok(!JSON.stringify(after).includes('第五篇綱要正文不應出現在列表'));
 });

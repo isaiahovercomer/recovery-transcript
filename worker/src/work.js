@@ -1,4 +1,4 @@
-// 公開協作的綱要、逐字稿與合併／標註結果。存在 meeting_work，不進列表查詢。
+// 公開協作的綱要、逐字稿與合併／標註結果。完整稿存在 meeting_work；列表只附帶精簡步驟進度，不下發全文。
 import { err, json } from './http.js';
 
 export const WORK_LIMITS = {
@@ -307,4 +307,81 @@ export function workError(message, status = 413) {
 
 export function workJson(data, status = 200) {
   return json(data, status);
+}
+
+
+/** 精簡步驟進度（不下發稿件全文），給公開協作／我的聚會列表卡片用。 */
+export function summarizeWorkFlags(work) {
+  const outline = !!(work && work.outline && String(work.outline.text || '').trim());
+  const stages = !!(work && work.stages && Object.values(work.stages).some(a => Array.isArray(a) && a.some(x => String(x || '').trim())));
+  const translation = !!(work && work.translation && Array.isArray(work.translation.chunks) && work.translation.chunks.some(x => String(x || '').trim()));
+  const merge = !!(work && work.merge && (work.merge.result || work.merge.edited));
+  const analyze = !!(work && work.analysis && work.analysis.tags && Object.keys(work.analysis.tags).length);
+  const minutes = !!String((work && work.minutes) || '').trim();
+  return {
+    outline,
+    transcript: !!(stages || translation),
+    merge: !!(merge || analyze),
+    analyze,
+    minutes,
+    rev: Number(work && work.rev) || 0,
+    updatedAt: Number((work && (work.updatedAt || work.updated_at)) || 0),
+  };
+}
+
+const emptySteps = () => ({ outline: false, transcript: false, merge: false, analyze: false, minutes: false, rev: 0, updatedAt: 0 });
+
+function flagsFromSqlRow(r) {
+  const outline = !!Number(r.has_outline);
+  const transcript = !!(Number(r.has_stages) || Number(r.has_translation));
+  const analyze = !!Number(r.has_analysis);
+  return {
+    outline,
+    transcript,
+    merge: !!(Number(r.has_merge) || analyze),
+    analyze,
+    minutes: !!Number(r.has_minutes),
+    rev: Number(r.rev) || 0,
+    updatedAt: Number(r.updatedAt || r.updated_at) || 0,
+  };
+}
+
+/**
+ * 一次查出多場聚會的步驟進度，只取旗標、不讀稿件正文。
+ * meeting_work 不存在或 JSON 函式不可用時回空進度，不讓列表失敗。
+ */
+export async function loadWorkProgressMap(env, ids) {
+  const map = new Map();
+  const clean = [...new Set((ids || []).filter(Boolean))];
+  if (!clean.length) return map;
+  try {
+    await ensureWorkTable(env);
+    const marks = clean.map(() => '?').join(',');
+    const sql = `SELECT meeting_id, rev, updated_at AS updatedAt,
+      CASE WHEN outline_json != '' AND TRIM(COALESCE(json_extract(outline_json, '$.text'), '')) != '' THEN 1 ELSE 0 END AS has_outline,
+      CASE WHEN stages_json != '' AND (
+        json_array_length(COALESCE(json_extract(stages_json, '$.para'), '[]')) > 0
+        OR json_array_length(COALESCE(json_extract(stages_json, '$.final'), '[]')) > 0
+        OR json_array_length(COALESCE(json_extract(stages_json, '$.correct'), '[]')) > 0
+        OR json_array_length(COALESCE(json_extract(stages_json, '$.clean'), '[]')) > 0
+        OR json_array_length(COALESCE(json_extract(stages_json, '$.raw'), '[]')) > 0
+        OR json_array_length(COALESCE(json_extract(stages_json, '$.quote'), '[]')) > 0
+      ) THEN 1 ELSE 0 END AS has_stages,
+      CASE WHEN translation_json != '' AND json_array_length(COALESCE(json_extract(translation_json, '$.chunks'), '[]')) > 0 THEN 1 ELSE 0 END AS has_translation,
+      CASE WHEN merge_json != '' AND (
+        json_extract(merge_json, '$.result') IS NOT NULL
+        OR json_extract(merge_json, '$.edited') IS NOT NULL
+      ) THEN 1 ELSE 0 END AS has_merge,
+      CASE WHEN analysis_json != '' AND json_extract(analysis_json, '$.tags') IS NOT NULL
+        AND CAST(json_extract(analysis_json, '$.tags') AS TEXT) NOT IN ('{}', 'null', '') THEN 1 ELSE 0 END AS has_analysis,
+      CASE WHEN TRIM(COALESCE(minutes, '')) != '' THEN 1 ELSE 0 END AS has_minutes
+      FROM meeting_work WHERE meeting_id IN (${marks})`;
+    const { results } = await env.DB.prepare(sql).bind(...clean).all();
+    for (const r of results || []) map.set(r.meeting_id, flagsFromSqlRow(r));
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    if (!/no such table|json_extract|json_array_length|no such function/i.test(msg)) throw e;
+  }
+  for (const id of clean) if (!map.has(id)) map.set(id, emptySteps());
+  return map;
 }

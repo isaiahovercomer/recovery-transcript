@@ -51,6 +51,7 @@ import { VERSION } from './version.js';
 import { friendlyErrorMessage, isNetworkError } from './friendly-error.js';
 import { setupUpdateBanner, forceUpdate } from './update-banner.js';
 import { bindDropZone, installDocumentDropGuard, yieldPaint } from './drop-zone.js';
+import { AUDIO_FILE_ACCEPT, openFilePicker } from './media-accept.js';
 import { estimateStorage, storageUsageText } from './storage-space.js';
 import { bindAutosave, flushAllDrafts, setAutosaveErrorHandler } from './autosave.js';
 import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwitchLabel,
@@ -256,7 +257,7 @@ async function viewHome() {
         h('label.fld', null, h('span', null, '日期'), date),
         h('label.fld', null, h('span', null, '類型'), type)),
       h('div.row.wrap', null,
-        h('button.btn.primary.big', { type: 'button', onclick: async () => { if (!await requireApprovedUser()) return; file.click(); } }, '🎧 選擇錄音檔'), file,
+        h('button.btn.primary.big', { type: 'button', onclick: ev => { ev.preventDefault(); openFilePicker(file, { canOpen: isApprovedUser, requestOpen: requireApprovedUser }); } }, '🎧 選擇錄音檔'), file,
         recSupported() ? h('button.btn.big.recbtn', { type: 'button', onclick: startRec }, '🎙 直接錄音') : null),
       homeAudioQualityHint(),
       h('details.other-ways', null,
@@ -321,7 +322,7 @@ function homeAudioQualityHint() {
   paint();
   return line;
 }
-const AUDIO_ACCEPT = 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.wma,.amr';
+const AUDIO_ACCEPT = AUDIO_FILE_ACCEPT;
 const flowCard = (n, t, d) => h('div.fcard', null, h('div.fnum', null, n), h('h3', null, t), h('p', null, d));
 function storageHintEl() {
   const el = h('p.hint.storage-hint', null, '');
@@ -631,6 +632,10 @@ function pubStatusLabel(p) {
 }
 
 /** 選檔、錄音或使用 AI 前先確認已登入且核准（「先看範例」不必登入） */
+function isApprovedUser() {
+  const u = currentUser();
+  return !!(u && u.status === 'approved' && !(u.quota && u.quota.paused));
+}
 async function requireApprovedUser() {
   const u = currentUser();
   if (!u) {
@@ -1293,6 +1298,7 @@ function tabAudio(body, mode = 'audio') {
     if (!await canRun()) return;
     if (hasDownstreamWork(p) && !await confirmBox(PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK)) return;
     else if (p.audio && Object.keys(p.stages || {}).length && !await confirmBox('換一個音檔？', '換音檔會清除這場聚會目前的逐字稿結果。', '換')) return;
+    await yieldPaint();
     let dur = finiteDuration(file._duration);
     try { dur = dur || finiteDuration(await audioDuration(file)); } catch {}
     // 預設直接傳原檔（手機切到別的 App 也不會中斷）；高品質降噪、檔案太大或格式不支援時才在本機處理
@@ -1429,7 +1435,7 @@ function tabAudio(body, mode = 'audio') {
             if (p.audio && Object.keys(p.stages).length && !await confirmBox('重新錄音？', '錄完會取代目前的錄音，並清除這場聚會目前的逐字稿結果。', '錄音')) return;
             if (await canRun() && await recordInto(p)) route();
           } }, h('b', null, '🎙 直接錄音'), h('span', null, rec ? '另一場聚會正在錄音' : '用這台裝置的麥克風錄；錄完照上面的處理方式')) : null,
-          (() => { const zone = h('div.drop.big', { 'data-drop': 'audio', onclick: async () => { if (!await canRun()) return; input.click(); } }, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, '把檔案拖到這裏，或按此選擇。mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'), input);
+          (() => { const zone = h('div.drop.big', { 'data-drop': 'audio', onclick: ev => { ev.preventDefault(); openFilePicker(input, { canOpen: () => isApprovedUser() && !(current && current.sample), requestOpen: canRun }); } }, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, '把檔案拖到這裏，或按此選擇。mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'), input);
             bindDropZone(zone, { accept: AUDIO_ACCEPT, onFiles: (fs, ev, sk) => { if (!skippedFiles(fs, ev, sk)) pickSafe(fs[0], '拖放'); } });
             return zone; })()),
         p.serverId && p.collab ? h('p.hint', null, '這場聚會是公開協作：選好的錄音會直接上傳原檔到雲端，一起配搭的人可以在檔案清單看到，上傳完成會核對大小。') : null,
@@ -1902,11 +1908,18 @@ function tabAudio(body, mode = 'audio') {
     const text = (p.stages[stage] || [])[chunkIndex] ?? '';
     const prevMap = { clean: 'raw', correct: 'clean', para: 'correct', quote: 'para' };
     const prevText = prevMap[stage] && (p.stages[prevMap[stage]] || [])[chunkIndex];
-    const player = h('audio.player', { controls: true, preload: 'none' });
     const c = p.audio.chunks[chunkIndex];
-    if (c.blobKey) blobs.get(c.blobKey).then(b => { if (b) player.src = URL.createObjectURL(b); });
-    else if (p._wholeFile) { player.src = URL.createObjectURL(p._wholeFile); player.addEventListener('loadedmetadata', () => { player.currentTime = c.start; }, { once: true }); }
-    else if (p.audio.cloud || p.audio.origKey) getOriginalFile(p).then(f => { if (!f) return; player.src = URL.createObjectURL(f); player.addEventListener('loadedmetadata', () => { player.currentTime = c.start; }, { once: true }); }).catch(() => {});
+    const player = h('div.player-lazy');
+    const playBtn = h('button.btn.sm', { type: 'button' }, '▶ 播放錄音');
+    const mountPlayer = () => {
+      const el = h('audio.player', { controls: true, preload: 'metadata', autoplay: true });
+      player.replaceChildren(el);
+      if (c.blobKey) blobs.get(c.blobKey).then(b => { if (b) el.src = URL.createObjectURL(b); });
+      else if (p._wholeFile) { el.src = URL.createObjectURL(p._wholeFile); el.addEventListener('loadedmetadata', () => { el.currentTime = c.start; }, { once: true }); }
+      else if (p.audio.cloud || p.audio.origKey) getOriginalFile(p).then(f => { if (!f) return; el.src = URL.createObjectURL(f); el.addEventListener('loadedmetadata', () => { el.currentTime = c.start; }, { once: true }); }).catch(() => {});
+    };
+    playBtn.onclick = ev => { ev.preventDefault(); mountPlayer(); };
+    player.append(playBtn);
     const ta = h('textarea.editor.tall', { value: text, spellcheck: false });
     const clearTa = textFieldTools({
       getValue: () => ta.value,
