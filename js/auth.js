@@ -108,6 +108,17 @@ export async function logout() {
 }
 export async function unlink(provider) { setMe(await api('/me/unlink', { method: 'POST', body: { provider } })); }
 
+/** 第三方登入程式（Google／LINE）載入或連線失敗：多半是瀏覽器的追蹤保護（Firefox 嚴格模式）或擋廣告外掛擋住了 */
+const NET_RE = /NetworkError|Failed to fetch|Load failed|載入失敗|ERR_|network/i;
+function blockedErr(who, cause) {
+  const m = String((cause && cause.message) || cause || '');
+  if (!NET_RE.test(m)) return cause instanceof Error ? cause : new Error(m);
+  const host = who === 'Google' ? 'accounts.google.com' : 'api.line.me、static.line-scdn.net';
+  const e = new Error(`連不上 ${who} 登入服務（${host}）。可能被瀏覽器的追蹤保護或擋廣告外掛擋住：請對這個網站關閉「加強型追蹤保護」或外掛後重新整理，或改用另一種登入方式／其他瀏覽器`);
+  e.network = true; e.blocked = who; e.cause = cause;
+  return e;
+}
+
 /* ---------- Google（Google Identity Services） ---------- */
 let _gis = null;
 function loadScript(src) {
@@ -117,7 +128,7 @@ function loadScript(src) {
 export async function googleButton(el, { link = false, text = 'signin_with', onStart, onDone, onError } = {}) {
   const { googleClientId } = await publicConfig();
   if (!googleClientId) { el.textContent = '（Google 登入尚未設定）'; return; }
-  _gis = _gis || loadScript('https://accounts.google.com/gsi/client');
+  _gis = _gis || loadScript('https://accounts.google.com/gsi/client').catch(e => { _gis = null; throw blockedErr('Google', e); });
   await _gis;
   google.accounts.id.initialize({
     client_id: googleClientId, ux_mode: 'popup', auto_select: false,
@@ -132,7 +143,9 @@ let _liff = null;
 async function liffReady() {
   const { liffId } = await publicConfig();
   if (!liffId) throw new Error('LINE 登入尚未設定');
-  _liff = _liff || loadScript('https://static.line-scdn.net/liff/edge/2/sdk.js').then(() => liff.init({ liffId }));
+  // LIFF 初始化會連 static.line-scdn.net 和 api.line.me；被擋時 Firefox 只丟出英文的 NetworkError，這裏換成看得懂的說明，且失敗不記住
+  _liff = _liff || loadScript('https://static.line-scdn.net/liff/edge/2/sdk.js').then(() => liff.init({ liffId }))
+    .catch(e => { _liff = null; throw blockedErr('LINE', e); });
   await _liff;
   return liff;
 }

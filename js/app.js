@@ -3257,7 +3257,8 @@ function loginButtons({ link = false } = {}) {
   const gBox = h('div.gbtn');
   const done = me => { toast(link ? '已綁定' : `歡迎，${me.name}`); route(); };
   const fail = e => toast((link ? '綁定' : '登入') + '失敗：' + e.message, 'err');
-  googleButton(gBox, { link, text: link ? 'continue_with' : 'signin_with', onDone: done, onError: fail }).catch(fail);
+  googleButton(gBox, { link, text: link ? 'continue_with' : 'signin_with', onDone: done, onError: fail })
+    .catch(e => { if (!gBox.firstChild) gBox.append(h('p.hint', null, e.blocked ? 'Google 登入按鈕載入不了（可能被瀏覽器的追蹤保護或擋廣告外掛擋住）' : 'Google 登入按鈕載入失敗：' + e.message)); fail(e); });
   const lineBtn = h('button.btn.line', { type: 'button', onclick: async () => { try { const me = await lineLogin({ link }); if (me) { done(me); setTimeout(() => promptLineFriend(), 1200); } } catch (e) { fail(e); } } }, link ? '綁定 LINE 帳號' : '用 LINE 登入');
   return h('div.loginrow', null, gBox, lineBtn);
 }
