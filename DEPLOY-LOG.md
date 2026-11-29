@@ -1,266 +1,57 @@
-# 部署紀錄：後端 1.15.1／前台 0.30.18 不變
+# 小實驗重跑（後端 1.15.1）
 
-部署時間：2026-11-29（Asia/Taipei，UTC+8）  
-分支：`claude/lab-keywords-1.15.1`，commit `08009eeb246a845fa77a1c9db68f483347182737`（比 `origin/main` `5aaf6cb` 超前 1、落後 0）
+日期：2026-11-29（Asia/Taipei，UTC+8）。依 Isaiah 常設授權執行；未部署任何東西。
 
-只部署後端 Worker。未部署 Pages，未改 settings，未放 lab:queue，無資料庫遷移。
+- 開始前：/health 為 1.15.1；lab_runs 只有 1 列 done，沒有 queued／running。
+- 方式：遠端 D1 settings 以 upsert 寫 `lab:queue`，等排程撿起；每次一跑完才排下一次。
+- 只讀 lab_runs 的 id、status、spec、created_at、updated_at、summary，未讀 result。
 
-## 測試
-`worker/` 執行 `npm ci && npm test`：625 項，pass 625、fail 0。
+## 第 1 次
 
-## 部署
-- 部署前查遠端 D1：沒有 status='running' 的流程。
-- Worker Version ID：`0bd4325a-8178-4ea6-a337-ce905f08cae2`
-
-## 驗收
-- 後端 /health：version 1.15.1 ✔
-- https://recovery-transcript.pages.dev/version.json：0.30.18 ✔
-
-main commit：`08009eeb246a845fa77a1c9db68f483347182737`（fast-forward）
-
----
-
-# 部署紀錄：v0.30.18／後端 1.15.0 不變
-
-部署時間：2026-11-29（Asia/Taipei，UTC+8）  
-分支：`claude/merge-0.30.18`  
-部署 commit：`64f4e0dac6c9124a45b0b032dcca53bb45d997fd`（比當時的 `origin/main` `6fc5c16a421297175e9fded9b472e29db9dcb60d` 超前 4 個 commit、落後 0）  
-帳號：`npx wrangler whoami` 為 isaiah.overcomer@gmail.com（Isaiah.overcomer@gmail.com's Account）
-
-只部署前台。未部署 Worker（後端維持 1.15.0）。未改 settings，未對 D1 做寫入，也未改動其他分支。
-
-## 測試
-
-在 `worker/` 執行 `npm ci && npm test`：
-
-- tests 622
-- pass 622
-- fail 0
-- cancelled 0
-- skipped 0
-- todo 0
-
-## 前台
-
-- 靜態目錄與 v0.30.17 相同（排除 `worker/`、`.git`、docs、`HANDOFF.md`、`README.md`、`.nojekyll`、`DEPLOY-LOG.md`），部署目錄：`/tmp/recovery-transcript-pages-0.30.18`
-- 指令：`npx wrangler pages deploy /tmp/recovery-transcript-pages-0.30.18 --project-name recovery-transcript --branch production --commit-dirty=true`
-- Pages 部署網址：`https://aee229d6.recovery-transcript.pages.dev`
-- 正式站：`https://recovery-transcript.pages.dev/`
-
-驗收：
-
-- `https://recovery-transcript.pages.dev/version.json`：`{ "version": "0.30.18", "date": "2026-11-29" }`
-- 正式站首頁頁尾：`<span class="ver">版本 <b id="ver">v0.30.18</b></span>`
-- 正式站 `page.html`（308 轉到 `/page`）頁尾：`<span class="ver">版本 <b id="ver">v0.30.18</b></span>`
-- 已上線的 `sw.js`：`const VERSION = '0.30.18'`
-- 已上線的 `js/version.js`：`export const VERSION = '0.30.18'`
-- 已上線的 `sw.js` `FILES` 清單含 `js/eta-progress.js`
-- `https://recovery-transcript.pages.dev/js/eta-progress.js` HTTP 200（4217 bytes）
-
-## 後端（未部署，維持不變）
-
-- 驗收：`https://recovery-transcript-api.isaiah-overcomer.workers.dev/health`  
-  `{"ok":true,"service":"recovery-transcript-api","version":"1.15.0"}`
-
-## 合併與推送
-
-驗收全部通過後：
-
-```
-git checkout main
-git merge --ff-only 64f4e0dac6c9124a45b0b032dcca53bb45d997fd
-```
-
-快轉合併後 main 為 `64f4e0dac6c9124a45b0b032dcca53bb45d997fd`。本紀錄另一次 commit 後再 `git push origin main`。
-
-## 摘要
-
-| 項目 | 值 |
-| --- | --- |
-| 測試 | 622 項全部通過 |
-| 後端版本 | 1.15.0（未部署，維持不變） |
-| 前台版本 | 0.30.18 |
-| main commit | `64f4e0dac6c9124a45b0b032dcca53bb45d997fd` |
-| Pages 部署網址 | https://aee229d6.recovery-transcript.pages.dev |
-
-# 部署紀錄：v0.30.17／後端 1.15.0
-
-部署時間：2026-11-29（Asia/Taipei，UTC+8）  
-分支：`claude/phase1-frontend-segments`  
-部署 commit：`354c95c47bea9fb578bebfd6e42d72935cc2196f`（比當時的 `origin/main` `d0037228fd2e6e3fa207dcb51b37d5aa7cd7a4f9` 超前 1 個 commit、落後 0）  
-帳號：`npx wrangler whoami` 為 isaiah.overcomer@gmail.com（Isaiah.overcomer@gmail.com's Account）
-
-未合併 `fable-0.30.16`。未改 settings（`liveMode`、`segMode` 維持缺席／關閉），未做資料庫遷移，也未對 D1 做其他寫入。
-
-## 測試
-
-在 `worker/` 執行 `npm ci && npm test`：
-
-- tests 617
-- pass 617
-- fail 0
-- cancelled 0
-- skipped 0
-- todo 0
-
-## 部署前檢查
-
-遠端 D1 `recovery-transcript` 查詢 `pipelines WHERE status='running'`：0 筆，直接部署。
-
-## 後端
-
-- 指令：`cd worker && npx wrangler deploy`
-- Worker 名稱：`recovery-transcript-api`
-- Current Version ID：`1a06b50e-91bc-45a3-8c8f-409644362e5f`
-- 驗收：`https://recovery-transcript-api.isaiah-overcomer.workers.dev/health`  
-  `{"ok":true,"service":"recovery-transcript-api","version":"1.15.0"}`
-
-## 前台
-
-- 靜態目錄與 v0.30.16 相同（排除 `worker/`、`.git`、docs、`HANDOFF.md`、`README.md`、`.nojekyll`），部署目錄：`/tmp/recovery-transcript-pages-0.30.17`
-- 指令：`npx wrangler pages deploy /tmp/recovery-transcript-pages-0.30.17 --project-name recovery-transcript --branch production --commit-dirty=true`
-- Pages 部署網址：`https://fb934a84.recovery-transcript.pages.dev`
-- 正式站：`https://recovery-transcript.pages.dev/`
-
-驗收：
-
-- `https://recovery-transcript.pages.dev/version.json`：`{ "version": "0.30.17", "date": "2026-11-29" }`
-- 正式站 HTML 頁尾：`<span class="ver">版本 <b id="ver">v0.30.17</b></span>`
-- 已上線的 `sw.js`：`const VERSION = '0.30.17'`
-- 已上線的 `js/version.js`：`export const VERSION = '0.30.17'`
-- 已上線的 `sw.js` `FILES` 清單含 `js/rec-rotate.js`、`js/seg-queue.js`、`js/live-seg.js`、`js/audio-slice.js`
-- 正式站這四個檔皆回 HTTP 200：
-  - `https://recovery-transcript.pages.dev/js/rec-rotate.js` HTTP 200（8087 bytes）
-  - `https://recovery-transcript.pages.dev/js/seg-queue.js` HTTP 200（13853 bytes）
-  - `https://recovery-transcript.pages.dev/js/live-seg.js` HTTP 200（15374 bytes）
-  - `https://recovery-transcript.pages.dev/js/audio-slice.js` HTTP 200（20524 bytes）
-
-## 合併與推送
-
-驗收全部通過後：
-
-```
-git checkout main
-git merge --ff-only 354c95c47bea9fb578bebfd6e42d72935cc2196f
-```
-
-快轉合併後 main 為 `354c95c47bea9fb578bebfd6e42d72935cc2196f`。本紀錄另一次 commit 後再 `git push origin main`。
-
-## 摘要
-
-| 項目 | 值 |
-| --- | --- |
-| 測試 | 617 項全部通過 |
-| 後端版本 | 1.15.0 |
-| 前台版本 | 0.30.17 |
-| main commit | `354c95c47bea9fb578bebfd6e42d72935cc2196f` |
-| Worker Version ID | `1a06b50e-91bc-45a3-8c8f-409644362e5f` |
-| Pages 部署網址 | https://fb934a84.recovery-transcript.pages.dev |
-
-# 部署紀錄：v0.30.16／後端 1.14.0
-
-部署時間：2026-11-29（Asia/Taipei，UTC+8）  
-分支：`claude/phase1-true-segments`  
-部署 commit：`901fd25b3f2109405dd54122db8dd063ce3084ef`（比當時的 `origin/main` `1da6ac7fbc74243f8f5645bf3488c0a45f56df83` 超前 1 個 commit、落後 0）  
-帳號：`npx wrangler whoami` 為 isaiah.overcomer@gmail.com（Isaiah.overcomer@gmail.com's Account）
-
-未採用衝突指令中的分支 `fable-0.30.16`（`ee5f608`）。
-
-## 測試
-
-在 `worker/` 執行 `npm ci && npm test`：
-
-- tests 596
-- pass 596
-- fail 0
-- cancelled 0
-- skipped 0
-- todo 0
-
-## 部署前檢查
-
-遠端 D1 `recovery-transcript` 查詢 `pipelines WHERE status='running'`：0 筆，直接部署。
-
-## 後端
-
-- 指令：`cd worker && npx wrangler deploy`
-- Worker 名稱：`recovery-transcript-api`
-- Current Version ID：`54ae13ab-dfd4-4775-a4b9-8906800178b5`
-- 驗收：`https://recovery-transcript-api.isaiah-overcomer.workers.dev/health`  
-  `{"ok":true,"service":"recovery-transcript-api","version":"1.14.0"}`
-
-## 前台
-
-- 靜態目錄與 v0.30.15 相同（排除 `worker/`、`.git`、docs、`HANDOFF.md`、`README.md`、`.nojekyll`），部署目錄：`/tmp/recovery-transcript-pages-0.30.16`
-- 指令：`npx wrangler pages deploy /tmp/recovery-transcript-pages-0.30.16 --project-name recovery-transcript --branch production --commit-dirty=true`
-- Pages 部署網址：`https://76271ad2.recovery-transcript.pages.dev`
-- 正式站：`https://recovery-transcript.pages.dev/`
-
-驗收：
-
-- `https://recovery-transcript.pages.dev/version.json`：`{ "version": "0.30.16", "date": "2026-11-29" }`
-- 正式站 HTML 頁尾：`<span class="ver">版本 <b id="ver">v0.30.16</b></span>`
-- 已上線的 `sw.js`：`const VERSION = '0.30.16'`
-- 已上線的 `js/version.js`：`export const VERSION = '0.30.16'`
-
-## 綱目附經文驗收
-
-在 `#/tools/outline` 貼上「壹　神愛世人—約三16。」是否仍會附上經文。
-
-作法：先比對正式站已送出的 `js/merge.js`、`js/text.js`、`js/zh-refs.js`、`js/books.js` 與此次部署內容，位元組完全相同。再以 Node 直接呼叫該頁使用的同一條路徑：`extractRefs` → `linesForOutlineRefs(refs, getVerses, verseLabel)`（即 `outlineBlocks(..., { withVerses: true })` 為每一點附經文的邏輯）。語料來源為 `https://hymn-translation.pages.dev/data/`，`corpusStatus().failed === 0`。
-
-結果：
-
-- 出處解析為 `{ "osis": "John", "ch": 3, "from": 16, "to": 16 }`
-- 附上 1 行：`約3:16　神愛世[人]，甚至將祂的獨生子賜給他們，叫一切信入祂的，不至滅亡，反得永遠的生命。`
-
-## 合併與推送
-
-驗收全部通過後：
-
-```
-git checkout main
-git merge --ff-only 901fd25b3f2109405dd54122db8dd063ce3084ef
-git push origin main
-```
-
-`origin/main` 現為 `901fd25b3f2109405dd54122db8dd063ce3084ef`。
-
-## 小實驗（lab:queue）
-
-寫入前確認管理後台「真的切段」對應設定 `config.segMode`：儲存的 `config` JSON 沒有 `segMode` 欄位，因此沿用預設值 `off`。
-
-遠端 D1 使用 schema 的 upsert：
-
-```sql
-INSERT INTO settings (k, v) VALUES ('lab:queue', '1') ON CONFLICT(k) DO UPDATE SET v = excluded.v
-```
-
-寫入後比對所有 settings 列：只新增 `lab:queue` = `1`；其餘列（含 `config`）的長度與內容雜湊均未改變。`config.segMode` 仍為缺席（預設 `off`）。
-
-排程於 2026-11-29 16:00:56（Asia/Taipei，UTC+8）撿起任務並清除 `lab:queue`。等待 15 分鐘後查詢（16:11:20，Asia/Taipei，UTC+8）：`lab:queue` 已不存在；最新（也是唯一）`lab_runs` 列已完成，不必再等。
-
-- id：`x2409d610de9df3fc6a85d763`
+- id：`x8629aeba227c4b99d2ff5bad`
+- spec：`{"start":600}`
 - status：`done`
-- spec：`{}`
-- created_at：2026-11-29 16:00:56（Asia/Taipei，UTC+8）
-- updated_at：2026-11-29 16:01:41（Asia/Taipei，UTC+8）
+- created_at：2026-11-29 18:40:56（Asia/Taipei，UTC+8）
+- updated_at：2026-11-29 18:41:36（Asia/Taipei，UTC+8）
 - summary：
 
 ```json
-{"file":{"kind":"mp4","minutes":86.8,"sizeMB":42.5,"startSec":1736,"durSec":300,"pieceMB":2.38,"hasExistingTranscript":false,"keywords":0},"A":{"withKeywords":{"ok":true,"ms":5495,"chars":0,"glossary":{"kinds":0,"n":0},"simToExisting":null,"keywordsUsed":0},"noKeywords":{"ok":true,"ms":5363,"chars":0,"glossary":{"kinds":0,"n":0},"simToExisting":null,"keywordsUsed":0},"geminiInline":{"ok":true,"ms":18906,"chars":0,"glossary":{"kinds":0,"n":0},"simToExisting":null,"promptTokens":9810},"withVsWithout":0},"B":{"ok":false,"stage":"processing","state":"FAILED","reportedMime":"video/mp4","clipWorks":false,"clipped":null,"full":null,"error":"Gemini 沒有把這個檔處理成可用的影片（狀態 FAILED）"}}
+{"file":{"kind":"mp4","minutes":86.8,"sizeMB":42.5,"startSec":600,"durSec":300,"pieceMB":2.38,"hasExistingTranscript":false,"keywords":150,"keywordsFrom":{"shared":0,"pipeline":0,"builtIn":150}},"A":{"withKeywords":{"ok":true,"ms":7294,"chars":0,"totalChars":505,"lang":"latin","apiLanguages":[],"glossary":{"kinds":0,"n":0},"simToExisting":null,"keywordsUsed":150},"noKeywords":{"ok":true,"ms":5630,"chars":0,"totalChars":505,"lang":"latin","apiLanguages":[],"glossary":{"kinds":0,"n":0},"simToExisting":null,"keywordsUsed":0},"geminiInline":{"ok":true,"ms":14366,"chars":0,"totalChars":501,"lang":"latin","glossary":{"kinds":0,"n":0},"simToExisting":null,"promptTokens":10742},"withVsWithout":0},"B":{"ok":false,"stage":"processing","state":"FAILED","reportedMime":"video/mp4","clipWorks":false,"clipped":null,"full":null,"error":"Gemini 沒有把這個檔處理成可用的影片（狀態 FAILED）"}}
 ```
 
-寫入後再次確認：`config` 未改，`segMode` 仍為缺席（預設 `off`），管理後台「真的切段」維持關閉。
+## 第 2 次
 
-## 摘要
+- id：`x2e4ed8c86536a9b3f5880180`
+- spec：`{"start":2604}`
+- status：`done`
+- created_at：2026-11-29 18:50:55（Asia/Taipei，UTC+8）
+- updated_at：2026-11-29 18:51:42（Asia/Taipei，UTC+8）
+- summary：
 
-| 項目 | 值 |
-| --- | --- |
-| 測試 | 596 項全部通過 |
-| 後端版本 | 1.14.0 |
-| 前台版本 | 0.30.16 |
-| main commit | `901fd25b3f2109405dd54122db8dd063ce3084ef` |
-| Worker Version ID | `54ae13ab-dfd4-4775-a4b9-8906800178b5` |
-| Pages 部署網址 | https://76271ad2.recovery-transcript.pages.dev |
-| lab_runs | `x2409d610de9df3fc6a85d763`，status=`done`（摘要見上） |
+```json
+{"file":{"kind":"mp4","minutes":86.8,"sizeMB":42.5,"startSec":2603.99,"durSec":300,"pieceMB":2.37,"hasExistingTranscript":false,"keywords":150,"keywordsFrom":{"shared":0,"pipeline":0,"builtIn":150}},"A":{"withKeywords":{"ok":true,"ms":7019,"chars":0,"totalChars":512,"lang":"latin","apiLanguages":[],"glossary":{"kinds":0,"n":0},"simToExisting":null,"keywordsUsed":150},"noKeywords":{"ok":true,"ms":5011,"chars":0,"totalChars":505,"lang":"latin","apiLanguages":[],"glossary":{"kinds":0,"n":0},"simToExisting":null,"keywordsUsed":0},"geminiInline":{"ok":true,"ms":19001,"chars":0,"totalChars":509,"lang":"latin","glossary":{"kinds":0,"n":0},"simToExisting":null,"promptTokens":10742},"withVsWithout":0},"B":{"ok":false,"stage":"processing","state":"FAILED","reportedMime":"video/mp4","clipWorks":false,"clipped":null,"full":null,"error":"Gemini 沒有把這個檔處理成可用的影片（狀態 FAILED）"}}
+```
+
+## 第 3 次
+
+- id：`x7b468d89d72c744e95c20117`
+- spec：`{"start":4166}`
+- status：`done`
+- created_at：2026-11-29 19:00:56（Asia/Taipei，UTC+8）
+- updated_at：2026-11-29 19:01:49（Asia/Taipei，UTC+8）
+- summary：
+
+```json
+{"file":{"kind":"mp4","minutes":86.8,"sizeMB":42.5,"startSec":4165.99,"durSec":300,"pieceMB":2.38,"hasExistingTranscript":false,"keywords":150,"keywordsFrom":{"shared":0,"pipeline":0,"builtIn":150}},"A":{"withKeywords":{"ok":true,"ms":6161,"chars":0,"totalChars":627,"lang":"latin","apiLanguages":[],"glossary":{"kinds":0,"n":0},"simToExisting":null,"keywordsUsed":150},"noKeywords":{"ok":true,"ms":8569,"chars":0,"totalChars":622,"lang":"latin","apiLanguages":[],"glossary":{"kinds":0,"n":0},"simToExisting":null,"keywordsUsed":0},"geminiInline":{"ok":true,"ms":21607,"chars":0,"totalChars":634,"lang":"latin","glossary":{"kinds":0,"n":0},"simToExisting":null,"promptTokens":10742},"withVsWithout":0},"B":{"ok":false,"stage":"processing","state":"FAILED","reportedMime":"video/mp4","clipWorks":false,"clipped":null,"full":null,"error":"Gemini 沒有把這個檔處理成可用的影片（狀態 FAILED）"}}
+```
+
+## 結論
+
+三次的 A.withKeywords.chars、A.noKeywords.chars、A.geminiInline.chars 全為 0（< 200），依規則跑滿 3 次（start=600、2604、4166）後停止。
+
+- `lab:queue` 已不存在 ✔
+- `config`（含 liveMode、segMode）前後 SHA-256 相同，未改 ✔
+- 未部署 Worker／Pages，未動其他分支。
+
+---
+
