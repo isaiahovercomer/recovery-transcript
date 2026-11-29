@@ -1,3 +1,16 @@
+# 部署紀錄：v0.30.20／後端 1.15.1 不變
+
+日期：2026-11-29 22:25（Asia/Taipei，UTC+8）。依 Isaiah 常設授權執行；只部署前台 Pages，未部署 Worker。
+
+- 分支：`claude/home-fast-0.30.20`；部署 commit：`5dd89a3ed3a3dbc537ff52641e96ba8a94ad37f2`（origin/main 原為 2d74cda，超前 1、落後 0）
+- 測試：`cd worker && npm ci && npm test` → tests 634、pass 634、fail 0
+- 指令：`npx wrangler pages deploy /tmp/recovery-transcript-pages-0.30.20 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，含 vendor/opencc.js）；deployment：https://950148f4.recovery-transcript.pages.dev
+- 驗收：version.json＝0.30.20；index.html／page.html 無 `<script src="vendor/opencc.js`；vendor/opencc.js 200；js/text.js 有 loadOpenCC；sw.js 有 js/flow-ui.js 與 /vendor/opencc.js；後端 /health＝1.15.1
+- 合併：fast-forward 進 main，main＝5dd89a3（此紀錄另以文件 commit 推上 main）
+- 未動：settings、「真的切段」「邊錄邊傳」開關、lab:queue、其他分支
+
+---
+
 # 部署紀錄：v0.30.19／後端 1.15.1 不變
 
 日期：2026-11-29 20:05（Asia/Taipei，UTC+8）。依 Isaiah 常設授權執行；只部署前台 Pages，未部署 Worker。
