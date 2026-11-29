@@ -1,8 +1,8 @@
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
 import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, progressDock, fmtElapsed, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn, textFieldTools, setNetBanner, clearStaleOfflineBanner, errorSetsOfflineBanner, autosizeTextarea } from './ui.js';
 import { settings, projects, blobs, onProjectSave, syncQueue } from './store.js';
-import { generateJSON, uploadFile, buildBody, parseJSONLoose, currentTextProvider } from './gemini.js';
-import { submitJob, getJob, retryJob, deleteJob, jobText, waitText } from './jobs.js';
+import { generateJSON, uploadFile, buildBody, parseJSONLoose, currentTextProvider, currentTextProviderInfo } from './gemini.js';
+import { submitJob, getJob, retryJob, deleteJob, jobText, waitText, pipelineApi } from './jobs.js';
 import { P } from './prompts.js';
 import { outlineToMarkup, mergeOutlineParts, blocksToHtml, paintBlocks, parseTranscript, minutesBlocks, HL } from './doc.js';
 import { exportBar } from './export.js';
@@ -21,10 +21,10 @@ import { stepsOf, stepDone, stepUnlocked, resumeStep } from './steps.js';
 import { stageDoneCount, hasStageText } from './stages-core.js';
 import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText,
   mergeSourceLabel, setMergeSource, overridesForMerge,
-  markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource, applyPastedTranslation, sanitizeTranslationYou, plainSecondPersonYou } from './merge-source.js';
+  markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource, applyPastedTranslation, sanitizeTranslationYou, plainSecondPersonYou, reflowOverSplitParas } from './merge-source.js';
 import { hasSavedMerge, savedMergeMatches, savedAlignment, persistMergeResult } from './merge-persist.js';
 import { blocksToMarkup, applyEditedMarkup, persistEditedDoc, editedDocMatches, hasEditedDoc, resolveDocBlocks, transferHighlights, stripHighlights, analysisText, applyAnalysisToEdited, UNSAVED_EDIT_TITLE, UNSAVED_EDIT_BODY } from './doc-edit.js';
-import { inspectTranslation, beginUnitTranslation, translationResumeHint, countFilled, nextTranslateRetryMs, isFatalTranslateError, shouldStopTranslateRetry, translateRetryStatus, waitTranslateGap, TRANSLATE_UNIT_GAP_MS } from './translate-units.js';
+import { inspectTranslation, beginUnitTranslation, writeTranslationUnit, applyRealign, applyEditToPartial, translationResumeHint, countFilled, nextTranslateRetryMs, isFatalTranslateError, shouldStopTranslateRetry, translateRetryStatus, waitTranslateGap, TRANSLATE_UNIT_GAP_MS, translateRetryDecision, translateUnitLimit, translateGlossary } from './translate-units.js';
 import { diffHtml, fmtTime, normalizeChinese } from './text.js';
 import { setupInstall, installButton } from './install.js';
 import { viewTools } from './tools.js';
@@ -34,7 +34,11 @@ import { pdfPageCount } from './pdftext.js';
 const PAGE_SPLIT = 3;
 import { addPhoto, removePhoto, movePhoto, photoBlocks } from './photos.js';
 import { openSample } from './samples.js';
-import { quoteEngine, revertBadQuoteChunks } from './audio.js';
+import { quoteEngine, revertBadQuoteChunks, finishRemoteUnit, prepTranslateSrc } from './audio.js';
+import { buildRemoteRequest, newRemoteDone, remoteState, remoteStatusText, remoteFinalText, pickRemoteToAdopt, REMOTE_POLL_MS } from './translate-remote.js';
+import { textSig } from './merge-source.js';
+import { splitTranslateUnits } from './translate-units.js';
+import { planTranslate, estTokens } from './ai-limits.js';
 import { quoteAutoLine, restoreAllAuto, needsAutoQuote } from './quote-auto.js';
 import { autoCheckAll } from './quote-auto-run.js';
 import { searchQuoteSites, applyCandidate, slimCandidates, sourceLine, searchAllQuotes, bulkDefaultChoice } from './quote-sites.js';
@@ -50,7 +54,7 @@ import { chooseAudioRoute, cloudStatusText, cloudPercent, cloudPending, cloudRea
 import { startCloudUpload, getOriginalFile, abandonCloudUpload } from './orig-upload-net.js';
 import { trace, readTrace, clearTrace } from './trace.js';
 import { VERSION } from './version.js';
-import { friendlyErrorMessage, isNetworkError } from './friendly-error.js';
+import { friendlyErrorMessage, friendlyWithReason, isNetworkError } from './friendly-error.js';
 import { setupUpdateBanner, forceUpdate } from './update-banner.js';
 import { bindDropZone, installDocumentDropGuard, yieldPaint } from './drop-zone.js';
 import { AUDIO_FILE_ACCEPT, nextFileInputId } from './media-accept.js';
@@ -2290,7 +2294,9 @@ function tabAudio(body, mode = 'audio') {
   /* ---- 翻譯 ---- */
   function translateCard() {
     const tr0 = p.translation;
-    const dirVal = p.transDirManual || (tr0 && tr0.dir) || detectTransDir(fullText(p));
+    // 已經有（沒翻完的）譯文時，方向以那份譯文的為準，避免選單跟譯文方向不同而被當成「要整份重來」
+    const hasStored = !!(tr0 && tr0.chunks && tr0.chunks.some(c => c && String(c).trim()));
+    const dirVal = (hasStored && tr0.dir) || p.transDirManual || (tr0 && tr0.dir) || detectTransDir(fullText(p));
     const dir = h('select.inp.sm', { title: p.transDirManual ? '已依你的選擇' : '已依逐字稿自動判斷，可再改' },
       h('option', { value: 'zh2en', selected: dirVal === 'zh2en' }, '中文 → 英文'),
       h('option', { value: 'en2zh', selected: dirVal === 'en2zh' }, '英文 → 中文'));
@@ -2301,7 +2307,18 @@ function tabAudio(body, mode = 'audio') {
       placeholder: '翻譯結果會出現在這裏，也可以直接修改。若站內模型暫時無法使用，可按「複製」把原文譯文拿到其他模型翻譯，再按「貼上」回來。',
     });
     const getText = () => (out.value || translationText(p) || '').trim() ? (out.value || translationText(p)) : '';
-    const applyManual = async text => {
+    const applyManual = async (text, { replace = false } = {}) => {
+      // 還沒翻完時，textarea 的修改不可以把整份壓成「貼上的完整譯文」（那會讓程式以為翻完了、也不再提供「接著翻完」）
+      const tr = p.translation;
+      const partial = !replace && String(text || '').trim() && tr && !tr.pasted && Array.isArray(tr.chunks) && tr.chunks.some(c => c && String(c).trim()) && transInfo().mode === 'resume';
+      if (partial) {
+        if (String(text).trim() === translationText(p).trim()) return;
+        if (applyEditToPartial(p, text, c => reflowOverSplitParas(plainSecondPersonYou(c)), translationText(p))) { await save(); syncChrome(); return; }
+        out.value = translationText(p);
+        toast('還沒翻完時，這個修改橫跨了好幾段或對不上位置，已還原。請先按「接著翻完」，翻完再修改；在同一段裡改字、增減段落都可以。', 'err');
+        syncChrome();
+        return;
+      }
       applyPastedTranslation(p, text, dir.value, fullText(p));
       out.value = translationText(p);
       await save();
@@ -2346,7 +2363,11 @@ function tabAudio(body, mode = 'audio') {
     const freshBtn = h('button.btn.sm', { type: 'button', hidden: true }, '重新翻譯');
     const tools = textFieldTools({
       getValue: () => out.value,
-      setValue: async v => { await applyManual(v); },
+      setValue: async v => {
+        const filled = p.translation && p.translation.chunks ? countFilled(p.translation.chunks) : 0;
+        if (String(v || '').trim() && filled && transInfo().mode === 'resume' && !await confirmBox('用貼上的內容取代？', `目前有 ${filled} 段已翻好、還沒翻完。貼上會把它們換成你貼的內容（視為已翻完），原本的譯文會被取代。`, '取代')) return;
+        await applyManual(v, { replace: true });
+      },
       focus: () => out.focus(),
       copyLabel: '複製全文',
       copiedLabel: '已複製全文',
@@ -2358,20 +2379,25 @@ function tabAudio(body, mode = 'audio') {
       const has = !!translationText(p).trim();
       const stale = translationIsStale(p, fullText(p));
       const info = transInfo();
-      freshBtn.hidden = info.mode !== 'resume';
-      staleBox.classList.remove('warn', 'info');
+      const filled = p.translation && p.translation.chunks ? countFilled(p.translation.chunks) : 0;
+      freshBtn.hidden = !(has && p.translation && !p.translation.pasted) || isBtnBusy(transBtn);   // 有譯文就能「重新翻譯」（一律先確認）
+      staleBox.classList.remove('warn', 'info', 'err');
       if (info.mode === 'resume') {
-        transBtn.textContent = `繼續翻譯（從第 ${info.start + 1}/${info.total} 段）`;
-        staleBox.hidden = false;
-        staleBox.classList.add('notice', 'info', 'trans-stale');
-        staleBox.textContent = translationResumeHint(info);
-      } else if (stale && has) {
-        transBtn.textContent = '重新翻譯';
+        const left = info.total - info.done;
+        if (!isBtnBusy(transBtn)) transBtn.textContent = `接著翻完（剩 ${left} 段）`;
+        transBtn.classList.add('primary', 'trans-resume');
         staleBox.hidden = false;
         staleBox.classList.add('notice', 'warn', 'trans-stale');
-        staleBox.textContent = '原文已更新，這份譯文可能是舊的。請按「重新翻譯」，會先清空再依目前的逐字稿重新產生。';
+        staleBox.textContent = translationResumeHint(info) + (stale && p.translation && p.translation.sourceSig ? '（原稿在翻譯之後有改過；沒改到的段落仍然保留。）' : '');
+      } else if (stale && has) {
+        if (!isBtnBusy(transBtn)) transBtn.textContent = '重新翻譯';
+        transBtn.classList.remove('trans-resume');
+        staleBox.hidden = false;
+        staleBox.classList.add('notice', 'warn', 'trans-stale');
+        staleBox.textContent = `原文已更新，這份譯文可能是舊的。按「重新翻譯」會先確認，再清掉目前 ${filled || 1} 段譯文、依目前的逐字稿重新翻。`;
       } else {
-        transBtn.textContent = has ? '重新翻譯' : '開始翻譯';
+        if (!isBtnBusy(transBtn)) transBtn.textContent = has ? '重新翻譯' : '開始翻譯';
+        transBtn.classList.remove('trans-resume');
         staleBox.hidden = true;
         staleBox.textContent = '';
         staleBox.classList.add('notice', 'warn', 'trans-stale');
@@ -2387,6 +2413,78 @@ function tabAudio(body, mode = 'audio') {
     bindAutosave(out, { write: () => {}, save: () => applyManual(out.value), delay: 700 });
     const isCancelErr = e => !!(e && (e.cancelled || e.stopped || e.name === 'AbortError' || /已取消|已停止|已暫停/.test(e.message || '')));
     const pauseBtn = h('button.btn.sm', { type: 'button', hidden: true }, '暫停');
+    /* ---- 交給後端翻譯：離開網頁、關螢幕都會繼續；回來自動取回，已翻好的段落不重送、不重翻 ---- */
+    const remoteOn = () => settings.get().remoteTranslate !== false && !!session.get();
+    const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+    const clearRemote = async () => { if (p.translation && p.translation.remote) { delete p.translation.remote; await save(); } };
+    const remoteFollow = async ({ id, units, n, src, btn }) => {
+      card.querySelectorAll(':scope > .prog-wrap, :scope > .prog').forEach(el => el.remove());
+      let paused = false;
+      const stopRemote = () => { paused = true; pipelineApi.stop(id).catch(() => {}); };
+      const pr = progress(card, { text: '後端翻譯中…', onCancel: stopRemote });
+      pauseBtn.hidden = false; pauseBtn.onclick = stopRemote;
+      const have = () => new Set(units.map((_, i) => i).filter(i => String(((p.translation && p.translation.chunks) || [])[i] || '').trim()));
+      const doneNow = () => countFilled(p.translation && p.translation.chunks, n);
+      await withBusy(btn, '後端翻譯中…', async () => {
+        let view = null, bad = 0;
+        try {
+          while (true) {
+            if (!card.isConnected) return;   // 離開了這一頁：後端會繼續，回來會自動接上
+            try { view = await pipelineApi.get(id); bad = 0; }
+            catch (e) {
+              if (e.status === 404) { await clearRemote(); pr.fail(`後端那份翻譯已經不在了（超過 7 天或被清除）。已暫存 ${doneNow()}/${n} 段，按「接著翻完」會從沒翻的段落接著做。`); return; }
+              if (e.status === 401) { pr.fail('登入已過期，請重新登入後按「接著翻完」（後端還在翻，已翻好的會保留）。'); return; }
+              bad++; pr.set(doneNow() / n, `連線不穩，後端仍在翻譯，稍後自動再取回（已完成 ${doneNow()}/${n} 段）…`);
+              await sleepMs(Math.min(30000, 3000 * bad)); continue;
+            }
+            const fresh = newRemoteDone(view, have());
+            for (const c of fresh) {
+              const text = await finishRemoteUnit(units[c.i], c.out, dir.value);
+              if (text && text.trim()) { p.translation = p.translation || { dir: dir.value, chunks: [] }; writeTranslationUnit(p, c.i, text, { total: n }); }
+            }
+            if (fresh.length) { commitTranslationSource(p, src); await save(); draw(); }
+            pr.set(doneNow() / n, remoteStatusText(view, n, doneNow()));
+            if (remoteState(view).finished) break;
+            await sleepMs(REMOTE_POLL_MS);
+          }
+          const done = doneNow();
+          await clearRemote();
+          if (view.status === 'done' && done >= n) {
+            commitTranslationSource(p, src);
+            if (p.translation) p.translation.status = 'done';
+            await save(); draw();
+            pr.done(remoteFinalText(view, n, done));
+            toast('翻譯完成，可用前進按鈕繼續');
+          } else {
+            pr.fail(remoteFinalText(view, n, done));
+            if (done) toast(`翻譯暫停：已暫存 ${done}/${n} 段，可從中斷處繼續`);
+          }
+          pipelineApi.stop(id).catch(() => {});   // 結果已取回，刪掉後端那份
+        } finally { pr.stopEta(); pauseBtn.hidden = true; pauseBtn.onclick = null; syncChrome(); }
+      }, { err: '翻譯失敗：', lock: card });
+      syncChrome();   // 按鈕文字在忙碌時不動，結束後依最新進度更新（接著翻完／重新翻譯）
+    };
+    /** 交辦給後端；成功回傳 true（之後由 remoteFollow 取回）。後端不能用就回傳 false，由前台自己翻 */
+    const remoteStart = async ({ btn, units, n, src }) => {
+      const cleaned = units.map(prepTranslateSrc);
+      const haveIdx = units.map((_, i) => i).filter(i => String(((p.translation && p.translation.chunks) || [])[i] || '').trim());
+      if (haveIdx.length >= n) return false;
+      const s0 = settings.get();
+      let r;
+      try {
+        r = await pipelineApi.start(buildRemoteRequest({ name: p.name, type: p.type, localId: p.id, dir: dir.value, units: cleaned, haveIdx, models: s0.models, outline: (p.outline && p.outline.text) || '',
+          meta: { sourceHash: textSig(src), unitSigs: units.map(u => textSig(u)), maxChars: (p.translation && p.translation.maxChars) || 0 } }));
+      } catch (e) {
+        if (e && e.status === 401) return false;
+        toast('後端翻譯暫時用不了，改在這個頁面翻譯（離開頁面就會中斷）');
+        return false;
+      }
+      p.translation = p.translation || { dir: dir.value, chunks: [] };
+      p.translation.remote = { id: r.id, dir: dir.value, n, at: Date.now() };
+      await save();
+      await remoteFollow({ id: r.id, units: cleaned, n, src, btn });
+      return true;
+    };
     const go = async (ev, { forceFresh = false } = {}) => {
       const btn = (ev && ev.currentTarget) || transBtn;
       if (isBtnBusy(transBtn) || isBtnBusy(freshBtn)) return;
@@ -2394,8 +2492,19 @@ function tabAudio(body, mode = 'audio') {
       const src = fullText(p).trim();
       if (!src) return toast('還沒有可以翻譯的逐字稿', 'err');
       let info = transInfo();
+      // 已經有譯文時，只要不是「接著翻」就是清空重來：一律先確認、說清楚會清掉幾段（不會默默清掉）
+      if (!forceFresh && info.mode !== 'resume') {
+        const have = p.translation && p.translation.chunks ? countFilled(p.translation.chunks) : 0;
+        if (have && !await confirmBox('重新翻譯？', `目前已有 ${have} 段譯文，重新翻譯會全部清掉、從第 1 段重來（會再花一次額度）。確定要重新翻譯嗎？`, '清掉重翻')) return;
+      }
+      if (info.mode === 'resume' && info.realign) { applyRealign(p, info); await save(); info = transInfo(); }   // 切法與已翻段落對不上時，先把已完成的段落認領到現在的切法，再只補缺的
       if (forceFresh || info.mode !== 'resume') {
-        info = beginUnitTranslation(p, dir.value, src);
+        // 每個翻譯單位的大小依「現在會先用的那一家模型」的限制算（輸出上限、輸出速度、每分鐘額度），不再固定 24,000 字
+        const cur = currentTextProviderInfo();
+        const sys = P.translate(dir.value, translateGlossary(dir.value), (p && p.outline && p.outline.text) || '');
+        const plan = planTranslate(cur.prov, cur.model, dir.value, { sysTokens: estTokens(sys), capChars: translateUnitLimit(src), tier: settings.get().geminiTier });
+        if (p.translation && p.translation.remote && p.translation.remote.id) pipelineApi.stop(p.translation.remote.id).catch(() => {});   // 重新翻譯：後端舊的那份不要再跑
+        info = beginUnitTranslation(p, dir.value, src, { maxChars: plan.maxChars });
         out.value = '';
         await save();
         draw();
@@ -2404,6 +2513,16 @@ function tabAudio(body, mode = 'audio') {
       const n = units.length;
       if (!n) return toast('還沒有可以翻譯的逐字稿', 'err');
       card.open = true;
+      // 能交給後端就交給後端翻（離開網頁也會繼續）；後端不能用（舊版後端、沒登入、連不上）才在這個頁面翻
+      // 後端那份還在跑（例如別的分頁／裝置按過、或剛才網頁斷線）：直接接上它，不另外再開一條重複花額度
+      const rmOld = info.mode === 'resume' && p.translation && p.translation.remote;
+      if (rmOld && rmOld.id && remoteOn() && !forceFresh) {
+        let alive = false;
+        try { const v = await pipelineApi.get(rmOld.id); alive = !!(v && v.status === 'running'); } catch { alive = false; }
+        if (alive) { await remoteFollow({ id: rmOld.id, units: units.map(prepTranslateSrc), n, src, btn }); return; }
+        await clearRemote();
+      }
+      if (remoteOn() && await remoteStart({ btn, units, n, src })) return;
       card.querySelectorAll(':scope > .prog-wrap, :scope > .prog').forEach(el => el.remove());
       const ctlNet = createResumeCtl();
       let paused = false;
@@ -2439,7 +2558,8 @@ function tabAudio(body, mode = 'audio') {
           for (let i = info.start; i < n; i++) {
             if (p.translation && p.translation.chunks && String(p.translation.chunks[i] || '').trim()) continue;
             let who = currentTextProvider();
-            const label = () => `正在用 ${who} 翻譯第 ${i + 1}/${n} 段…`;
+            let waitNote = '';
+            const label = () => waitNote || `正在用 ${who} 翻譯第 ${i + 1}/${n} 段…`;
             const runOne = async () => {
               ctl.label(`正在翻譯第 ${i + 1}/${n} 段…`);
               pr.hideResume();
@@ -2456,8 +2576,9 @@ function tabAudio(body, mode = 'audio') {
               const piece = await translateUnit(p, units[i], dir.value, i, {
                 total: n,
                 signal: ctlNet.signal,
-                onProvider: w => { who = w || who; ctl.label(`正在用 ${who} 翻譯第 ${i + 1}/${n} 段…`); },
-                onText: preview,
+                onProvider: w => { who = w || who; waitNote = ''; ctl.label(`正在用 ${who} 翻譯第 ${i + 1}/${n} 段…`); },
+                onWait: w => { waitNote = w && w.sec > 0 ? `第 ${i + 1}/${n} 段：${who} ${w.reason === 'rate' ? '每分鐘上限，等額度重置' : '暫時中斷（逾時、忙碌或截斷）'}，${w.sec} 秒後自動續翻…` : ''; },
+                onText: t => { waitNote = ''; preview(t); },
               });
               pr.stopEta();
               if (!piece || !String(piece).trim()) throw new Error('翻譯結果是空白的，請再試一次');
@@ -2499,16 +2620,17 @@ function tabAudio(body, mode = 'audio') {
                   return;
                 }
                 attempts += 1;
-                if (shouldStopTranslateRetry(e, attempts) || isFatalTranslateError(e)) {
-                  const why = friendlyErrorMessage(e);
-                  const hint = done ? `已暫存 ${done}/${n} 段，可從第 ${Math.min(done + 1, n)} 段按「繼續翻譯」。` : '請稍後再按「繼續翻譯」，或聯絡管理者檢查模型設定。';
+                const dec = translateRetryDecision(e, attempts - 1);   // 429 等重置時間、暫時性錯誤指數退避、真的無法完成才停
+                if (dec.stop || isFatalTranslateError(e)) {
+                  const why = `${dec.reason ? dec.reason + '：' : ''}${friendlyWithReason(e)}`;
+                  const hint = done ? `已暫存 ${done}/${n} 段，可從第 ${Math.min(done + 1, n)} 段按「接著翻完」。` : '請稍後再按「繼續翻譯」，或聯絡管理者檢查模型設定。';
                   pr.fail(why + ' ' + hint);
                   if (done) toast(`翻譯暫停：${why} 已暫存 ${done}/${n} 段`);
                   return;
                 }
-                const ms = nextTranslateRetryMs(attempts);
+                const ms = dec.waitMs;
                 const sec = Math.max(1, Math.round(ms / 1000));
-                pr.set(done / Math.max(n, 1), translateRetryStatus(i + 1, n, sec, e));
+                pr.set(done / Math.max(n, 1), translateRetryStatus(i + 1, n, sec, e, { withReason: true }));
                 pr.showResume({ onRetry: () => ctlNet.retryNow(), onCancel: () => { paused = true; ctlNet.cancel('已暫停'); } });
                 try {
                   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
@@ -2544,7 +2666,8 @@ function tabAudio(body, mode = 'audio') {
     };
     transBtn.onclick = ev => go(ev, { forceFresh: false });
     freshBtn.onclick = async ev => {
-      if (!await confirmBox('重新翻譯？', '會清空已暫存的譯文，從第 1 段重新翻譯。已完成的段落不會保留。', '重新翻譯')) return;
+      const have = p.translation && p.translation.chunks ? countFilled(p.translation.chunks) : 0;
+      if (!await confirmBox('重新翻譯？', `會清掉目前已翻好的 ${have || 1} 段譯文，從第 1 段全部重來（會再花一次額度）。${transInfo().mode === 'resume' ? '如果只是想把沒翻完的補完，請按「接著翻完」，已翻好的不會動。' : ''}`, '清掉重翻')) return;
       go(ev, { forceFresh: true });
     };
     const card = h('details.card', { open: !!translationText(p) || translationIsStale(p, fullText(p)) || transInfo().mode === 'resume' },
@@ -2556,6 +2679,36 @@ function tabAudio(body, mode = 'audio') {
       h('div.merge-jump-foot', null, jumpBottom),
       exportBar(() => { const t = translationText(p); const b = t ? parseTranscript(t) : []; return b && b.length ? b : (t ? [{ k: 'p', runs: [{ t }] }] : []); }, () => exportBasename(p, 'translation'), { compact: true }));
     draw();
+    // 回到這一頁時，後端若還在翻（或已翻完）就自動接上取回，不用再按
+    const rm = p.translation && p.translation.remote;
+    if (rm && rm.id && session.get()) setTimeout(async () => {
+      if (!card.isConnected) return;
+      const info = transInfo();
+      if (info.mode === 'done' || (info.mode === 'fresh' && info.reason)) { await clearRemote(); return; }
+      remoteFollow({ id: rm.id, units: info.units.map(prepTranslateSrc), n: info.total, src: fullText(p).trim(), btn: transBtn });
+    }, 400);
+    // 本機沒有後端翻譯的紀錄（換裝置、清過資料、別的分頁開始的）：問後端這場聚會有沒有還在翻或剛翻完的，有就接上顯示進度、取回譯文，不重翻
+    else if (session.get() && remoteOn() && !(p.sample) && fullText(p).trim()) setTimeout(async () => {
+      if (!card.isConnected || isBtnBusy(transBtn)) return;
+      try {
+        const { pipelines } = await pipelineApi.list(p.id);
+        const src = fullText(p).trim();
+        const tr = p.translation;
+        const have = tr ? countFilled(tr.chunks, tr.total || (tr.chunks || []).length) : 0;
+        const hit = pickRemoteToAdopt(pipelines, { localSig: textSig(src), dir: dir.value, haveDone: have, total: tr && tr.total });
+        if (!hit || !card.isConnected || isBtnBusy(transBtn)) return;
+        const maxChars = hit.meta.maxChars || translateUnitLimit(src);
+        const units = splitTranslateUnits(src, maxChars);
+        if (units.length !== hit.meta.total) return;   // 切法對不上就不硬接（不會重翻，使用者仍可按「開始翻譯」）
+        if (tr && countFilled(tr.chunks) && (tr.dir !== dir.value || (tr.sourceHash || tr.sourceSig) !== textSig(src))) return;   // 本機已有別份譯文：不覆蓋
+        if (!tr || tr.dir !== dir.value || (tr.sourceHash || tr.sourceSig) !== textSig(src)) {
+          p.translation = { dir: dir.value, chunks: [], stale: false, sourceSig: textSig(src), sourceHash: textSig(src), unitSigs: units.map(u => textSig(u)), total: units.length, maxChars, status: 'partial' };
+        }
+        p.translation.remote = { id: hit.id, dir: dir.value, n: units.length, at: Date.now() };
+        await save();
+        remoteFollow({ id: hit.id, units: units.map(prepTranslateSrc), n: units.length, src, btn: transBtn });
+      } catch { /* 後端暫時問不到：不影響使用，之後再開就會接上 */ }
+    }, 600);
     return card;
   }
 }

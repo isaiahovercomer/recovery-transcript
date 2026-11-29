@@ -75,6 +75,7 @@ small.hint { display: block; margin-top: 2px; }
 .btn.quiet:hover, .btn.clear-field:hover { background: transparent; border-color: var(--line); color: var(--fg); }
 .btn.clear-field[hidden] { display: none !important; }
 .trans-stale { margin: 8px 0; }
+.btn.trans-resume { font-weight: 700; box-shadow: 0 0 0 3px rgba(217, 119, 6, .35); }
 
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }

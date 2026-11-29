@@ -55,4 +55,5 @@ export const pipelineApi = {
   start: b => call('/pipelines', { method: 'POST', body: b }),
   get: id => call('/pipelines/' + id),
   stop: id => call('/pipelines/' + id, { method: 'DELETE' }),
+  list: localId => call('/pipelines?localId=' + encodeURIComponent(localId)),   // 這場聚會的後端翻譯流程（前台重開時接上）
 };

@@ -120,7 +120,9 @@ export function busyOn(btn, label) {
 export function busyLabel(btn, label) {
   if (!btn) return;
   const el = SAVED.has(btn) && btn.querySelector(':scope > .busy-label');
-  if (el) el.textContent = label; else busyOn(btn, label);
+  if (el) el.textContent = label;
+  else if (SAVED.has(btn)) btn.replaceChildren(spinner(), h('span.busy-label', null, label));   // 內容被別處改掉時就地重建，不再互相遞迴
+  else busyOn(btn, label);
 }
 /** 還原按鈕（沒在執行中就什麼都不做） */
 export function busyOff(btn) {
