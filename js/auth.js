@@ -86,7 +86,14 @@ export async function loadMe(force = false) {
 }
 
 let _pub = null;
-export const publicConfig = () => (_pub = _pub || fetch(API + '/public-config').then(r => r.json()));
+// 失敗不要記住（否則一次網路不穩，Google 按鈕和 LINE 登入要整頁重新整理才會好）；連線錯誤統一顯示中文
+export const publicConfig = () => (_pub = _pub || (async () => {
+  let r;
+  try { r = await fetch(API + '/public-config'); }
+  catch (e) { await new Promise(ok => setTimeout(ok, 1500)); try { r = await fetch(API + '/public-config'); } catch (e2) { throw netErr(e2); } }
+  if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
+  return r.json();
+})().catch(e => { _pub = null; throw e; }));
 
 async function exchange(provider, token, link) {
   const d = await api('/auth/login', { method: 'POST', body: { provider, token, link: !!link } });
