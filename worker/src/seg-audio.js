@@ -6,6 +6,7 @@
 import { probeAudio, sliceAudio } from '../../js/audio-slice.js';
 import { estimateTokens, bodyChars } from '../../js/gemini-tier.js';
 import { fillTemplate } from './orig-pipeline.js';
+import { geminiMime } from './orig-audio.js';
 
 export const SEG_SEC = 300;                 // 每段 5 分鐘（Gemini Tier 1 會再縮成 3.5 分鐘，備援才送得出去）
 export const SEG_OVERLAP = 2;               // 每段多帶前 2 秒：接縫不漏字，重複的字由 dedupeHead 去掉
@@ -139,6 +140,17 @@ export async function cutSegment(env, fileId, start, dur) {
   catch (e) { throw E('切段失敗：' + (e && e.message || e), { retry: /讀取不完整/.test(String(e && e.message)) }); }
 }
 
+const EXT_OF = { 'audio/mp4': 'm4a', 'video/mp4': 'mp4', 'audio/webm': 'webm', 'video/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/aac': 'aac' };
+/** 邊錄邊傳的小段：本身就是完整的小檔，整個讀出來（不必切） */
+export async function wholeSegment(env, b) {
+  if (!env.FILES) throw E('切段失敗：後端還沒有設定檔案儲存空間');
+  const obj = await env.FILES.get(String(b.key || ''));
+  if (!obj) throw E('切段失敗：這一小段錄音不在雲端了（可能已被清除）');
+  const bytes = new Uint8Array(await obj.arrayBuffer());
+  const mime = String(b.mime || 'audio/mp4').toLowerCase().split(';')[0];
+  return { bytes, mime, ext: EXT_OF[mime] || 'm4a', start: 0, dur: Number(b.dur) || 0 };
+}
+
 /** 執行一個段落檔工作（在 Durable Object 的 alarm 裏）。h：jobs.js 的 gate／failJob（避免互相匯入） */
 export async function runSegJob(env, j, deps, h) {
   const { getKey, record, getConfig, monthCost } = deps;
@@ -156,7 +168,7 @@ export async function runSegJob(env, j, deps, h) {
   if (prov === 'gemini') { const w = await h.gate(env, j, deps); if (w > 0) return { retryIn: w }; }
   await env.DB.prepare("UPDATE jobs SET status = 'running', attempts = ?, started_at = ?, updated_at = ?, error = NULL WHERE id = ?").bind(attempts, now(), now(), j.id).run();
   let piece;
-  try { piece = await cutSegment(env, b.fileId, Number(b.start) || 0, Number(b.dur) || 0); }
+  try { piece = b.whole ? await wholeSegment(env, b) : await cutSegment(env, b.fileId, Number(b.start) || 0, Number(b.dur) || 0); }
   catch (e) { return fail(String(e && e.message || e), !!(e && e.retry)); }
   try {
     let out;
@@ -165,7 +177,7 @@ export async function runSegJob(env, j, deps, h) {
       // gpt-transcribe 依錄音長度計費：in_tokens 記「秒數」，價格表用「每百萬秒」換算（見 index.js 的 prices）
       try { await record(env, { id: j.user_id }, { ref: 'seg:' + j.id + ':' + attempts, provider: 'openai', model: j.model, kind: 'seg', inTok: Math.round(piece.dur), outTok: 0, extra: piece.bytes.length }); } catch { /* 記帳失敗不影響結果 */ }
     } else {
-      out = await geminiInline(key, { bytes: piece.bytes, mime: piece.mime, model: j.model, tpl: b.tpl, dur: piece.dur });
+      out = await geminiInline(key, { bytes: piece.bytes, mime: b.whole ? geminiMime(piece.mime) : piece.mime, model: j.model, tpl: b.tpl, dur: piece.dur });
       const u = out.usage || {};
       try { await record(env, { id: j.user_id }, { ref: 'seg:' + j.id + ':' + attempts, provider: 'gemini', model: j.model, kind: 'seg', inTok: u.promptTokenCount || 0, outTok: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) }); } catch { /* 同上 */ }
     }

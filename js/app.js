@@ -52,6 +52,7 @@ import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, ensur
 
 import { chooseAudioRoute, cloudStatusText, cloudPercent, cloudPending, cloudReady, needsResume, onUploadState, isUploading, stopOriginalUpload, adoptUploadState } from './orig-upload.js';
 import { startCloudUpload, getOriginalFile, abandonCloudUpload } from './orig-upload-net.js';
+import { setLiveHost, bootLive, liveEnabled, liveSinkFor, liveChunksOf, liveSession, liveText, liveBusy, whenLiveIdle, startFileLive, dropLive, relinkLive, onLiveChange, liveQueue } from './live-seg.js';
 import { trace, readTrace, clearTrace } from './trace.js';
 import { VERSION } from './version.js';
 import { friendlyErrorMessage, friendlyWithReason, isNetworkError } from './friendly-error.js';
@@ -194,8 +195,12 @@ function viewMissingProject(id, tab) {
 
 /* ================= 網頁錄音 ================= */
 /** 開始錄到某場聚會；錄完自動進入降噪處理 */
-function recordInto(p) {
-  return startRecording({ pid: p.id, name: p.name, type: p.type, date: p.date, onStop: (f, m) => finishRecording(f, m) });
+async function recordInto(p) {
+  // 邊錄邊傳（管理後台開放時）：主錄音照舊，另外每 5 分鐘交出一小段，錄好就傳、傳到就辨識
+  let live = null;
+  try { live = await liveSinkFor(p); } catch { live = null; }
+  if (live) trace(`邊錄邊傳：每 ${live.segSec} 秒一小段`);
+  return startRecording({ pid: p.id, name: p.name, type: p.type, date: p.date, onStop: (f, m) => finishRecording(f, m), live });
 }
 function namedRecordingFile(file, project, duration) {
   const ext = (file && file.name && file.name.split('.').pop()) || 'webm';
@@ -210,6 +215,7 @@ async function finishRecording(file, m) {
   const q = p || await projects.create({ name: m.name, date: m.date || todayLocal(), type: m.type || 'message' });
   const dur = finiteDuration(file._duration) || finiteDuration(m.acc);
   file = namedRecordingFile(file, q, dur);
+  if (liveChunksOf(q.id, 'rec')) file._liveFresh = true;   // 這段錄音邊錄邊傳過：附上整個原檔時沿用小段的時間，不清掉已經做好的逐字稿、不重複辨識
   q.recording = { key: file._recKey, name: file.name, size: file.size, duration: dur, gaps: (m.gaps || []).filter(g => g < (dur || m.acc) - 2) }; // 最後一刻的「中斷」是關掉頁面，不算缺口
   await projects.save(q);
   if (current && current.id === q.id) current.recording = q.recording;
@@ -304,8 +310,8 @@ async function viewHome() {
     ...[accountNotice()].filter(Boolean),
     left ? h('section.card.notice', null, h('b', null, `上次的錄音「${left.name}」沒有正常結束（約 ${fmtTime(left.acc)}）。`), ' 錄到的部分都還在這台裝置上。',
       h('div.row.wrap', null,
-        h('button.btn.primary', { type: 'button', onclick: async e => { e.target.disabled = true; try { await finishRecording(await assemble(left, t => toast(t)), left); } catch (err) { toast('整理失敗：' + err.message, 'err'); e.target.disabled = false; } } }, '整理這段錄音'),
-        h('button.btn', { type: 'button', onclick: async () => { if (await confirmBox('捨棄錄音？', '這段錄音會從這台裝置刪除，無法復原。', '捨棄')) { await discardRecording(left); route(); } } }, '捨棄'))) : null,
+        h('button.btn.primary', { type: 'button', onclick: async e => { e.target.disabled = true; try { await dropLive(left.pid, '上次的錄音沒有正常結束'); await finishRecording(await assemble(left, t => toast(t)), left); } catch (err) { toast('整理失敗：' + err.message, 'err'); e.target.disabled = false; } } }, '整理這段錄音'),
+        h('button.btn', { type: 'button', onclick: async () => { if (await confirmBox('捨棄錄音？', '這段錄音會從這台裝置刪除，無法復原。', '捨棄')) { await dropLive(left.pid); await discardRecording(left); route(); } } }, '捨棄'))) : null,
     (() => {
     const startCard = h('section.card.startcard.drop-host', { 'data-drop': 'home-audio' },
       h('div.startlogo', { 'aria-hidden': 'true' }),
@@ -750,6 +756,7 @@ async function deleteProject(p) {
     : h('p', null, '確定刪除「', p.name, '」？綱要、逐字稿與存在這台裝置的音訊片段都會刪除。');
   if (!await modal('刪除聚會', msg, [['取消', false], ['刪除', true, 'danger']])) return;
   if (remote) { try { await deleteBackend(p.serverId); } catch (e) { toast('後端刪除失敗：' + e.message, 'err'); return; } }
+  try { await dropLive(p.id, '（使用者）刪除聚會'); } catch { /* 略過 */ }
   try { await projects.remove(p.id); }
   catch (e) { toast(e.message || '刪除失敗', 'err'); return; }
   if (current && current.id === p.id) { current = null; location.hash = '#/'; }
@@ -1146,7 +1153,9 @@ function resumeCloud(pj, { manual = false } = {}) {
 }
 /** 上傳完成就自動開始轉逐字稿（後端處理）；已經有逐字稿或後端已在處理就不動 */
 async function autoTranscribe(pj) {
+  if (pj && relinkLive(pj)) { try { await projects.save(pj); } catch { /* 略過 */ } }
   if (!pj || pj.pipeline || !cloudSourceOf(pj)) return;
+  if (liveBusy(pj.id) || liveChunksOf(pj.id, 'rec') || liveChunksOf(pj.id, 'file')) return;   // 這段錄音已經用小段交給後端了，不要整檔再辨識一次
   if (['raw', 'clean', 'correct', 'para'].some(st => (pj.stages && pj.stages[st] || []).some(hasStageText))) return;
   const sec = Number(pj.audio && pj.audio.duration) || 0;
   if (sec > 0 && sec < MIN_AUTO_SEC) {
@@ -1388,6 +1397,7 @@ function tabAudio(body, mode = 'audio') {
       });
       if (result.cancelled) return;
       if (!result.ok) { toast(result.reason || '沒有可刪的網頁錄音', 'err'); return; }
+      try { await dropLive(p.id); } catch { /* 略過 */ }
       const failed = result.cloud && result.cloud.failed || [];
       const skipped = result.cloud && result.cloud.skipped || [];
       if (failed.length || skipped.length) toast('已從這台裝置刪除這段網頁錄音，但雲端那一檔沒有刪掉：' + (failed[0] && failed[0].message || '沒有權限或暫時連不上。可請管理者到檔案清單刪除。'), 'err');
@@ -1410,13 +1420,33 @@ function tabAudio(body, mode = 'audio') {
         }) }, p.audio ? '↻ 重新處理錄音' : '▶ 處理這段錄音'),
         h('button.btn.sm.danger', { type: 'button', title: '刪除這段網頁錄音', onclick: ev => removeWebRecording(ev) }, '刪除')));
   };
+  /** 邊錄邊傳的狀態：幾段傳了、幾段還存在這台裝置等網路（自動更新；沒有邊錄邊傳就不顯示） */
+  const liveInfo = () => {
+    const box = h('div.recinfo.liveinfo', { hidden: true });
+    const paint = () => {
+      const s = liveSession(p.id);
+      const t = s ? liveText(p.id) : '';
+      box.hidden = !t;
+      if (!t) return;
+      const left = s.segs.filter(x => x.st === 'local').length;
+      box.replaceChildren(h('span', null, '📡 ', t),
+        left && (s.waiting || !navigator.onLine) ? h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在重試…', async () => { await liveQueue.kick(); paint(); }) }, '現在重試') : null);
+    };
+    const off = onLiveChange(pid => { if (pid !== p.id) return; if (!box.isConnected) { off(); return; } paint(); });
+    const onNet = () => { if (!box.isConnected) { removeEventListener('online', onNet); removeEventListener('offline', onNet); return; } paint(); };
+    addEventListener('online', onNet); addEventListener('offline', onNet);
+    paint();
+    return box;
+  };
+  if (relinkLive(p)) save();
   showInfo();
-  if (p.audio && p.audio.cloud && needsResume(p)) setTimeout(resumeCurrentCloud, 150);
+  if (p.audio && p.audio.cloud && needsResume(p) && !liveBusy(p.id)) setTimeout(resumeCurrentCloud, 150);
   async function pick(file) {
     if (!file) return;
     if (window.__picking) { toast('這段錄音正在處理中，請稍候'); return; }
     if (!await canRun()) return;
-    if (hasDownstreamWork(p) && !await confirmBox(PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK)) return;
+    if (file._liveFresh) { /* 剛錄完、邊錄邊傳過：只是把整個原檔附上去，不會清掉逐字稿，不必問 */ }
+    else if (hasDownstreamWork(p) && !await confirmBox(PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK)) return;
     else if (p.audio && Object.keys(p.stages || {}).length && !await confirmBox('換一個音檔？', '換音檔會清除這場聚會目前的逐字稿結果。', '換')) return;
     await yieldPaint();
     let dur = finiteDuration(file._duration);
@@ -1457,6 +1487,7 @@ function tabAudio(body, mode = 'audio') {
     try { prog.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch { /* 舊瀏覽器 */ }
     try {
       await abandonCloudUpload(p);
+      await dropLive(p.id);
       window.__pendingCleaned = false;
       try {
         await prepareAudio(p, file, { compress: compress.checked, enhance: false, onProgress: (v, t) => pr.set(v, t), signal: ac.signal });
@@ -1515,14 +1546,25 @@ function tabAudio(body, mode = 'audio') {
       await abandonCloudUpload(p);
       const marks = sourceMarksOf(file);
       const linked = marks.serverFileId && p.serverId ? { fileId: marks.serverFileId, size: marks.serverSize, sha256: marks.serverSha256 } : null;
-      const { kept } = await attachOriginalAudio(p, file, { duration: dur, linked });
+      const liveRec = file._liveFresh && !linked ? liveChunksOf(p.id, 'rec') : null;
+      if (!liveRec) await dropLive(p.id);   // 換了別的錄音：先前邊錄邊傳的那一條作廢
+      const { kept } = await attachOriginalAudio(p, file, { duration: dur, linked, live: liveRec });
+      relinkLive(p);
       if (window.__pendingAudioNote) { p.audio.note = window.__pendingAudioNote; window.__pendingAudioNote = ''; await save(); }
       if (!kept) toast('這台裝置空間不足，沒辦法保存原檔來續傳；這次上傳完成前請不要關閉本頁', 'err');
       pr.remove();
       showInfo();
       refreshStepbar(p, 'audio');
       p.audio.enhance = !!enhance.checked; await save();
-      if (!linked) resumeCloud(p, { manual: true });
+      // 已有的錄音檔（m4a／mp3／wav）：先在這台裝置上無損切成小段、邊切邊傳邊辨識；整個原檔排在小段後面傳（重做、播放用）
+      let fileLive = null;
+      if (!linked && !liveRec && liveEnabled()) { try { fileLive = await startFileLive(p, file, dur); } catch { fileLive = null; } }
+      if (fileLive && fileLive.ok) {
+        trace(`裝置上切段：${fileLive.n} 段`);
+        toast(`已在這台裝置上切成 ${fileLive.n} 小段，邊傳邊辨識；整個原檔會排在後面上傳。`);
+        const id = p.id;
+        whenLiveIdle(id).then(async () => { const pj = (current && current.id === id) ? current : await projects.get(id); if (pj && pj.audio && pj.audio.cloud && pj.audio.cloud.state !== 'done') resumeCloud(pj, { manual: true }); });
+      } else if (!linked) resumeCloud(p, { manual: true });
       else {
         // 雲端已有這個檔：直接當成來源，後端取用雲端原檔做逐字稿，不需要再上傳或在本機處理
         window.__pendingGoNext = false;
@@ -1548,9 +1590,10 @@ function tabAudio(body, mode = 'audio') {
     const recHere = rec && rec.pid === p.id;
     const hasAudioNow = !!(p.audio || p.recording);
     body.append(
-      recHere ? stepCard('🎙 錄音中', '畫面下方的錄音列會一直顯示。可以換頁、切到別的 App；按「結束並處理」後，照選好的處理方式處理。', qBox)
+      recHere ? stepCard('🎙 錄音中', '畫面下方的錄音列會一直顯示。可以換頁、切到別的 App；按「結束並處理」後，照選好的處理方式處理。', liveInfo(), qBox)
       : stepCard('錄音', '直接在網頁錄音，或選擇已有的錄音檔。選一次就好：原始錄音直接上傳到雲端（一條進度），上傳中可以切換網頁或別的 App，斷線會自動續傳；上傳完成後會自動開始轉逐字稿（後端處理），做完用 LINE 通知你。現場很吵時可勾選「雲端加強辨識」。',
         // 已經有錄音時，先顯示「現在的狀態」（上傳進度、錄音檔、下一步），選檔與錄音按鈕排在後面：手機上不用往下捲兩個畫面才看得到進度
+        recHere ? null : liveInfo(),
         ...(hasAudioNow ? [recInfo(), prog, info, h('div.xlabel', null, '換一段錄音或再錄一次')] : []),
         qBox,
         h('div.recpick', null,
@@ -3523,6 +3566,9 @@ async function restoreOwnerMeetingsIfNeeded() {
     else toast((isNetworkError(e) || isTransientNetError(e) ? '暫時連不上伺服器：' : '連不上伺服器：') + (e.message || e), 'err'); }
   paintNavAccount();
   try { await restoreOwnerMeetingsIfNeeded(); } catch { /* 離線或未核准就略過 */ }
+  // 邊錄邊傳：上次沒傳完的小段接著傳；失敗時交回整檔流程（整個原檔已在雲端就直接開始辨識）
+  setLiveHost({ getProject: pid => (current && current.id === pid ? current : null), trace, onFailed: async pj => { if (cloudReady(pj)) await autoTranscribe(pj); } });
+  bootLive();
   route();
 })();
 setupUpdateBanner();

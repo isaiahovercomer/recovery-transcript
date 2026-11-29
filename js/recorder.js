@@ -8,6 +8,7 @@ import { fmtTime } from './text.js';
 import { finiteDuration, isWebm, patchWebmDuration, readWebmDuration, joinSlices } from './rec-file.js';
 import { exportBasename, withExt } from './filenames.js';
 import { createWakeLock } from './wake-lock.js';
+import { createRotator } from './rec-rotate.js';
 
 const META = 'rt-rec';
 const SLICE = 5000;
@@ -39,16 +40,22 @@ function pickMime() {
 const extOf = m => (m || '').includes('mp4') ? 'm4a' : (m || '').includes('ogg') ? 'ogg' : 'webm';
 const elapsed = () => (st ? st.acc + (st.paused || !st.t0 ? 0 : (Date.now() - st.t0) / 1000) : 0);
 
-/** 開始錄音；onStop(file, meta) 在錄完、接好檔案後呼叫 */
-export async function startRecording({ pid, name, type, date, onStop }) {
+/**
+ * 開始錄音；onStop(file, meta) 在錄完、接好檔案後呼叫。
+ * live（選用，邊錄邊傳）：{ segSec, overlap, onSegment(seg), onFail(why), stop(duration), cancel(), text() }。
+ * 有給的話，在主錄音之外另外開「輪替的小段錄音」（rec-rotate.js）；它出任何狀況都只會停用邊錄邊傳，主錄音照常。
+ */
+export async function startRecording({ pid, name, type, date, onStop, live = null }) {
   if (st) { toast('已經在錄音中'); return false; }
   if (!supported()) { await modal('這個瀏覽器不能錄音', '請改用 Chrome（Android、電腦）或 Safari（iPhone）開本網站。'); return false; }
-  st = { m: { pid, name, type, date, parts: [], acc: 0, gaps: [], startedAt: Date.now() }, acc: 0, t0: 0, paused: false, onStop, chain: Promise.resolve() };
+  st = { m: { pid, name, type, date, parts: [], acc: 0, gaps: [], startedAt: Date.now() }, acc: 0, t0: 0, paused: false, onStop, chain: Promise.resolve(), live, rot: null };
+  if (live) st.rot = makeRotator(live);
   // 瀏覽器正在跳出「允許使用麥克風」的詢問時，畫面上要有說明（不然像沒按到）
   const askT = setTimeout(() => toast('正在開啟麥克風…若瀏覽器跳出詢問，請按「允許」'), 900);
   try { await openPart(); clearTimeout(askT); }
   catch (e) {
     clearTimeout(askT);
+    try { live && live.cancel && live.cancel(); } catch { /* 略過 */ }
     st = null;
     await modal('無法使用麥克風', e && e.name === 'NotAllowedError'
       ? '麥克風權限被拒絕。請在瀏覽器網址列左邊的「網站設定」把麥克風改成允許，再按一次錄音。'
@@ -65,6 +72,20 @@ export async function startRecording({ pid, name, type, date, onStop }) {
   return true;
 }
 
+/** 邊錄邊傳用的輪替錄音：和主錄音同一個麥克風串流、同一條時間軸；第 2 次以後重開時改用複製的音軌（有些瀏覽器同一條音軌不能開兩個錄音機） */
+function makeRotator(live) {
+  return createRotator({
+    clock: elapsed, segSec: live.segSec, overlap: live.overlap,
+    makeRecorder: (stream, attempt) => {
+      const mime = pickMime();
+      let src = stream;
+      if (attempt > 1) { const tr = stream.getAudioTracks()[0].clone(); src = new MediaStream([tr]); (st.clones = st.clones || []).push(tr); }
+      return new MediaRecorder(src, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 64000 });
+    },
+    onSegment: seg => { try { live.onSegment && live.onSegment(seg); } catch (e) { console.warn('小段交接失敗', e); } },
+    onFail: why => { console.warn('錄音輪替停用：' + why); if (st) st.rot = null; try { live.onFail && live.onFail(why); } catch { /* 略過 */ } if (st) { st.live = null; if (!st.stopping) renderBar(); } },
+  });
+}
 async function openPart() {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
@@ -77,6 +98,7 @@ async function openPart() {
     if (!e.data || !e.data.size) return;
     const k = part.n++;
     const m = st ? st.m : null;
+    if (st && st.rot) st.rot.tick();   // 資料事件也當時鐘用：分頁在背景時計時器會被放慢，錄音資料還是照來
     if (st) st.chain = st.chain.then(() => blobs.put(chunkKey(m.pid, pi, k), e.data)).then(() => { if (m) { m.acc = elapsed() || m.acc; saveMeta(m); } })
       .catch(err => { console.error(err); toast('錄音存檔失敗：' + err.message, 'err'); });
   };
@@ -90,6 +112,7 @@ async function openPart() {
   st.t0 = Date.now(); st.paused = false;
   saveMeta(st.m);
   meter(stream);
+  if (st.rot) { try { st.rot.attach(stream); } catch (e) { console.warn('錄音輪替沒有啟動', e); } }
 }
 
 /** 系統把麥克風收走（例如 iPhone 主畫面 App 切到背景） */
@@ -97,6 +120,7 @@ function interrupted() {
   if (!st || st.stopping || st.broken) return;
   st.acc = elapsed(); st.t0 = 0; st.broken = true;
   st.m.gaps.push(Math.round(st.acc)); st.m.acc = st.acc; saveMeta(st.m);
+  if (st.rot) { try { st.rot.detach(); } catch { /* 略過 */ } }
   try { if (st.rec.state !== 'inactive') st.rec.stop(); } catch {}
   closeMeter();
   renderBar();
@@ -117,8 +141,8 @@ async function resume() {
 
 export function togglePause() {
   if (!st || st.broken) return;
-  if (st.paused) { st.rec.resume(); st.t0 = Date.now(); st.paused = false; }
-  else { st.acc = elapsed(); st.t0 = 0; st.paused = true; st.rec.pause(); }
+  if (st.paused) { st.rec.resume(); st.t0 = Date.now(); st.paused = false; if (st.rot) st.rot.resume(); }
+  else { st.acc = elapsed(); st.t0 = 0; st.paused = true; st.rec.pause(); if (st.rot) st.rot.pause(); }
   syncWake();
   renderBar();
 }
@@ -130,6 +154,8 @@ export async function stopRecording() {
   syncWake();
   const dur = elapsed();
   renderBar('整理錄音中…');
+  // 邊錄邊傳：先把最後一小段收好、交給上傳佇列（之後的整檔封裝再久，也不擋它傳出去）
+  if (st.rot) { try { await st.rot.stop(); } catch { /* 略過 */ } try { st.live && st.live.stop && await st.live.stop(finiteDuration(dur)); } catch { /* 略過 */ } }
   try { if (st.rec && st.rec.state !== 'inactive') st.rec.stop(); } catch {}
   await st.stopped; await st.chain;
   const s = st;
@@ -152,7 +178,7 @@ export async function stopRecording() {
 
 /** 放棄這段錄音（錄音中或上次沒結束的都可以） */
 export async function discardRecording(m = st ? st.m : loadMeta()) {
-  if (st) { st.stopping = true; try { if (st.rec.state !== 'inactive') st.rec.stop(); } catch {} await st.stopped; await st.chain; cleanup(); }
+  if (st) { st.stopping = true; if (st.rot) { try { st.rot.cancel(); } catch { /* 略過 */ } } try { st.live && st.live.cancel && st.live.cancel(); } catch { /* 略過 */ } try { if (st.rec.state !== 'inactive') st.rec.stop(); } catch {} await st.stopped; await st.chain; cleanup(); }
   if (m) for (let pi = 0; pi < m.parts.length; pi++) for (let k = 0; k < m.parts[pi].n; k++) await blobs.remove(chunkKey(m.pid, pi, k));
   saveMeta(null); notify();
 }
@@ -160,6 +186,7 @@ export async function discardRecording(m = st ? st.m : loadMeta()) {
 function cleanup() {
   if (!st) return;
   try { st.stream.getTracks().forEach(t => t.stop()); } catch {}
+  try { (st.clones || []).forEach(t => t.stop()); } catch {}
   closeMeter();
   clearInterval(st.tick);
   removeEventListener('beforeunload', warnUnload);
@@ -287,7 +314,7 @@ function showBar() {
   st.bar = h('div.recbar', { role: 'status' });
   document.body.append(st.bar);
   renderBar();
-  st.tick = setInterval(() => { if (st && !st.stopping) updateBar(); }, 250);
+  st.tick = setInterval(() => { if (st && !st.stopping) { updateBar(); if (st.rot) st.rot.tick(); } }, 250);
 }
 function renderBar(msg) {
   if (!st || !st.bar) return;
@@ -305,9 +332,12 @@ function renderBar(msg) {
       h('button.btn.sm.primary', { type: 'button', onclick: stopRecording }, '■ 結束並處理')),
     msg ? null : h('small.rec-tip', null, isIOS() && standalone()
       ? 'iPhone 從主畫面打開時，切到別的 App 會停錄；要邊錄邊用手機，請改用 Safari 開本網站。'
-      : '可以換頁或切到別的 App；錄音每 5 秒存在這台裝置，萬一被中斷會自動接續。'));
+      : '可以換頁或切到別的 App；錄音每 5 秒存在這台裝置，萬一被中斷會自動接續。'),
+    msg || !st.live ? null : (st.liveEl = h('small.rec-tip.rec-live', null, liveLine())));
 }
+const liveLine = () => { try { return (st && st.live && st.live.text && st.live.text()) || ''; } catch { return ''; } };
 function updateBar() {
   if (st.timeEl) st.timeEl.textContent = fmtTime(elapsed());
+  if (st.liveEl) { const t = liveLine(); if (st.liveEl.textContent !== t) st.liveEl.textContent = t; }
   if (st.lvlEl) st.lvlEl.style.width = Math.round(level() * 100) + '%';
 }

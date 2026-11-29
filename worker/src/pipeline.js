@@ -19,6 +19,7 @@ import { isTruncatedFinish, truncatedError, classifyAiError, waitFromHeaders } f
 import { startTranslatePipeline, runTranslateStep, viewTranslate, listTranslatePipelines } from './translate-run.js';
 import { probeAudio } from '../../js/audio-slice.js';
 import { SEG_SEC, SEG_OVERLAP, SEG_STAGGER_MS, r2Source, segJobSpec, altEngine } from './seg-audio.js';
+import { startLivePipeline, handleLive, liveJobSpec, removeLiveObjects } from './live.js';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 export const APP_URL = 'https://isaiahovercomer.github.io/recovery-transcript/';
@@ -84,6 +85,7 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
     const cfg = b.cfg || {};
     // 是不是在 LINE 內建瀏覽器裏開始的：完成通知的連結要回到「同一個瀏覽器」才找得到這場聚會（各瀏覽器的資料是分開的）
     b._inLine = /\bLine\//i.test((req.headers && typeof req.headers.get === 'function' && req.headers.get('user-agent')) || '');
+    if (b.live) return startLivePipeline(env, user, b, cfg, conf);   // 邊錄邊傳（新增）：段落一段一段加進來，不是一開始就固定
     if (b.orig) return startOrigPipeline(env, user, b, cfg, conf);
     if (b.translate) return startTranslatePipeline(env, user, b, cfg, conf);   // 後端翻譯（新增）：一個單位一列，逐段翻、逐段存
     const chunks = Array.isArray(b.chunks) ? b.chunks : [];
@@ -112,6 +114,12 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
     return json({ id, status: 'running' });
   }
   if (path === '/pipelines' && req.method === 'GET') return listTranslatePipelines(env, req, user);   // 前台重開時找「這場聚會還有沒有後端翻譯」（新增）
+  const lm = path.match(/^\/pipelines\/(p[0-9a-f]{24})\/(segments(?:\/\d{1,3})?|finish)$/);
+  if (lm) {   // 邊錄邊傳：加一段、對帳、結束
+    const lp = await env.DB.prepare('SELECT * FROM pipelines WHERE id = ?').bind(lm[1]).first();
+    if (!lp || (lp.user_id !== user.id && user.role !== 'admin')) return err('找不到這個處理流程（可能已超過 7 天被清除）', 404);
+    return handleLive(env, req, lp, lm[2], new URL(req.url));
+  }
   const m = path.match(/^\/pipelines\/(p[0-9a-f]{24})$/);
   if (!m) return err('找不到', 404);
   const pl = await env.DB.prepare('SELECT * FROM pipelines WHERE id = ?').bind(m[1]).first();
@@ -121,6 +129,7 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
     if (pl.status === 'running') {
       await env.DB.prepare("UPDATE pipelines SET status = 'stopped', updated_at = ?, finished_at = ? WHERE id = ?").bind(now(), now(), pl.id).run();
     } else {
+      if (String(pl.spec || '').includes('"live":')) await removeLiveObjects(env, pl.id, pl.n);   // 邊錄邊傳的小段跟著流程一起刪
       await env.DB.batch([env.DB.prepare('DELETE FROM pipeline_chunks WHERE pid = ?').bind(pl.id), env.DB.prepare('DELETE FROM pipelines WHERE id = ?').bind(pl.id)]);
     }
     return json({ ok: true });
@@ -143,6 +152,7 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
   } catch { /* 沒有冷卻資訊就算了 */ }
   try {
     const spec = JSON.parse(pl.spec);
+    if (spec.live) { v.live = { open: !!spec.live.open, engine: spec.live.engine, source: spec.live.source || 'rec' }; v.segments = spec.chunks; }
     if (spec.orig) {
       v.orig = { duration: spec.orig.duration, durationSource: spec.orig.durationSource, enhance: !!spec.orig.enhance, ...(spec.orig.seg ? { seg: spec.orig.seg.engine } : {}) };
       v.prep = await ingestStatus(env, spec.orig.fileId);
@@ -397,7 +407,7 @@ async function runPipelineStep(env, id, deps) {
   const usesOrig = r => { if (!segOn) return true; try { return !!JSON.parse(r.data || '{}')._noseg; } catch { return false; } };
   // 這一段接下來用哪一家聽：照設定的順序，試過的不再試，沒有金鑰的跳過（交通會議只用 Gemini）
   const segProvider = async d => {
-    const first = spec.orig.seg.engine;
+    const first = (spec.live || spec.orig.seg).engine;
     for (const prov of (spec.type === 'meeting' ? ['gemini'] : [first, altEngine(first)])) {
       if ((d._segTried || []).includes(prov)) continue;
       if (await deps.getKey(env, prov).catch(() => '')) return prov;
@@ -425,6 +435,20 @@ async function runPipelineStep(env, id, deps) {
     if (r.stage === 'raw') {
       const rs = JSON.parse(r.raw_spec || '{}');
       if (!r.raw_job) {
+        if (rs.live) {
+          // 邊錄邊傳的小段：這一段本身就是完整的小檔，整段送去辨識；兩家都失敗就標成失敗（整個原檔傳完後可以在網頁上重做）
+          const prov = d._noseg ? '' : await segProvider(d);
+          if (!prov) {
+            const why = (d.flags && d.flags['raw' + r.i]) || '';
+            await saveChunk(env, id, r.i, { stage: 'error', error: '逐字辨識失敗：' + (d._segTried && d._segTried.length ? `這一小段兩個辨識引擎都沒有成功${why ? '（' + String(why).slice(0, 120) + '）' : ''}。` : '管理者還沒有設定語音辨識的金鑰。') + '等整個錄音檔上傳完，可以在網頁上重做這一段。' });
+            continue;
+          }
+          const ch = spec.chunks.find(x => x.i === r.i) || {};
+          const jid = await createJob(env, pl.user_id, { ...liveJobSpec(spec, ch, rs, prov, c), label: `${pl.label}：${Math.round((ch.start || 0) / 60)} 分起（小段）` });
+          d._segTried = [...(d._segTried || []), prov];
+          await saveChunk(env, id, r.i, { raw_job: jid, raw_mode: 'seg', data: d });
+          waiting = true; continue;
+        }
         if (rs.orig) {
           if (segOn && !d._noseg) {
             const prov = await segProvider(d);
@@ -484,7 +508,7 @@ async function runPipelineStep(env, id, deps) {
           if (next || text == null) {
             if (!next) d._noseg = 1;
             delete d._kicked;
-            d.flags = { ...(d.flags || {}), ['raw' + r.i]: next ? `這一段第一次辨識${text == null ? '失敗' : '結果異常'}（${String(why).slice(0, 80)}），已自動換另一個辨識引擎重聽` : `這一段切段辨識失敗（${String(why).slice(0, 80)}），已改用整檔方式重聽` };
+            d.flags = { ...(d.flags || {}), ['raw' + r.i]: next ? `這一段第一次辨識${text == null ? '失敗' : '結果異常'}（${String(why).slice(0, 80)}），已自動換另一個辨識引擎重聽` : rs.live ? `這一小段辨識失敗（${String(why).slice(0, 80)}）` : `這一段切段辨識失敗（${String(why).slice(0, 80)}），已改用整檔方式重聽` };
             await saveChunk(env, id, r.i, { raw_job: null, raw_mode: null, data: d });
             waiting = true; continue;
           }
@@ -570,6 +594,8 @@ async function runPipelineStep(env, id, deps) {
   }
   if (rows.some(r => NEXT[r.stage])) return { retryIn: 5000 }; // 有段落在等重試
 
+  // 邊錄邊傳、還在錄：目前收到的都做完了就先睡，下一段傳到（或按結束）時會再被叫醒；不收尾、不通知
+  if (spec.live && spec.live.open && rows.every(r => r.stage === 'done' || r.stage === 'error')) return {};
   // 3. 全部做完（或失敗）：收尾、通知。「真的有文字」才算做完；只處理了整篇的一部分時不發「完成」
   if (rows.every(r => r.stage === 'done' || r.stage === 'error')) {
     const fin = judgeFinish(spec, rows);
@@ -623,6 +649,10 @@ async function notify(env, pl, spec, { kind = 'complete', badIdx = [], n = pl.n,
 export async function sweepPipelines(env) {
   await ensurePipelines(env);
   const old = now() - KEEP_MS;
+  try {   // 邊錄邊傳的小段放在 R2，跟著過期的流程一起清
+    const { results: lv } = await env.DB.prepare("SELECT id, n FROM pipelines WHERE created_at < ? AND spec LIKE '%\"live\":%' LIMIT 50").bind(old).all();
+    for (const r of lv || []) await removeLiveObjects(env, r.id, r.n);
+  } catch { /* 下次排程再清 */ }
   await env.DB.batch([
     env.DB.prepare('DELETE FROM pipeline_chunks WHERE pid IN (SELECT id FROM pipelines WHERE created_at < ?)').bind(old),
     env.DB.prepare('DELETE FROM pipelines WHERE created_at < ?').bind(old),

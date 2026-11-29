@@ -14,7 +14,7 @@ import { runGeminiIngest, sweepGeminiFiles } from './orig-audio.js';
 import { handleAdminLab, runLab, sweepLab } from './lab.js';
 import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
 
-export const VERSION = '1.14.0';
+export const VERSION = '1.15.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -31,6 +31,7 @@ const DEFAULT_CONFIG = {
   openaiModel: 'gpt-4o-transcribe',
   segMode: 'off',                  // 真的切段（後端從雲端原檔無損切出小段再辨識）：off | openai（gpt-transcribe 為主、Gemini 備援）| gemini（Gemini 內嵌音訊為主、OpenAI 備援）
   segOpenaiModel: 'gpt-transcribe',
+  liveMode: 'off',                 // 邊錄邊傳（錄音每 5 分鐘一小段，錄好就傳、傳到就辨識）：off | admin（只有管理者，實機測試用）| all
   geminiTier: '1',                 // Gemini 方案：'1'（每分鐘 10000 輸入 token：每段最長 3.5 分鐘、錯開送出）| '2'（Tier 2 以上：每段最長 10 分鐘、不事先限速）
   claudeModel: 'claude-sonnet-5-5',
   openaiTextModel: 'gpt-6.2-sol',   // OpenAI 文字工作（校正、翻譯、標註…）用的模型
@@ -225,7 +226,7 @@ async function meOf(env, uid) {
     const have = {};
     for (const k of KEY_NAMES) have[k] = !!(await getSetting(env, 'key:' + k));
     const spent = await monthCost(env);
-    out.config = { models: c.models, engine: c.engine, groqModel: c.groqModel, openaiModel: c.openaiModel, openaiTextModel: c.openaiTextModel, geminiTier: c.geminiTier, claudeModel: c.claudeModel, textOrder: c.textOrder, groqTextModel: c.groqTextModel, quoteEngine: c.quoteEngine, quoteDomains: c.quoteDomains, sharedVocab: c.sharedVocab, have };
+    out.config = { models: c.models, engine: c.engine, groqModel: c.groqModel, openaiModel: c.openaiModel, openaiTextModel: c.openaiTextModel, geminiTier: c.geminiTier, claudeModel: c.claudeModel, textOrder: c.textOrder, groqTextModel: c.groqTextModel, quoteEngine: c.quoteEngine, quoteDomains: c.quoteDomains, sharedVocab: c.sharedVocab, live: c.liveMode === 'all' || (c.liveMode === 'admin' && u.role === 'admin'), have };
     out.quota = { paused: c.cap > 0 && spent >= c.cap, percent: c.cap > 0 ? Math.min(100, Math.round(spent / c.cap * 100)) : 0 };
   }
   return out;
@@ -526,7 +527,7 @@ export async function handle(req, env, ctx) {
     }
     if (path === '/admin/config') {
       const c = await getConfig(env);
-      const allowed = ['models', 'engine', 'groqModel', 'openaiModel', 'segMode', 'segOpenaiModel', 'openaiTextModel', 'geminiTier', 'claudeModel', 'textOrder', 'groqTextModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'cap', 'prices'];
+      const allowed = ['models', 'engine', 'groqModel', 'openaiModel', 'segMode', 'segOpenaiModel', 'liveMode', 'openaiTextModel', 'geminiTier', 'claudeModel', 'textOrder', 'groqTextModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'cap', 'prices'];
       for (const k of allowed) if (k in b) c[k] = b[k];
       c.cap = Math.max(0, +c.cap || 0);
       if (!/^[A-Za-z0-9._-]{3,60}$/.test(String(c.openaiModel || ''))) c.openaiModel = 'gpt-4o-transcribe';
@@ -534,6 +535,7 @@ export async function handle(req, env, ctx) {
       if (!['transcribe', 'llm', 'groq', 'openai', 'xai'].includes(c.engine)) c.engine = 'transcribe';
       c.geminiTier = String(c.geminiTier) === '2' ? '2' : '1';
       if (!['off', 'openai', 'gemini'].includes(c.segMode)) c.segMode = 'off';
+      if (!['off', 'admin', 'all'].includes(c.liveMode)) c.liveMode = 'off';
       if (!/^[A-Za-z0-9._-]{3,60}$/.test(String(c.segOpenaiModel || ''))) c.segOpenaiModel = 'gpt-transcribe';
       await setSetting(env, 'config', JSON.stringify(c));
       return json(await adminState(env, url));
@@ -573,7 +575,7 @@ export async function handle(req, env, ctx) {
     if (path === '/pipelines' && req.method === 'POST') {
       if (c.cap > 0 && await monthCost(env) >= c.cap) return err('本月的總額度已用完，請聯絡管理者。', 402, { code: 'quota' });
     }
-    return handlePipelines(env, req, user, path, { geminiTier: c.geminiTier, segMode: c.segMode, segOpenaiModel: c.segOpenaiModel });
+    return handlePipelines(env, req, user, path, { geminiTier: c.geminiTier, segMode: c.segMode, segOpenaiModel: c.segOpenaiModel, liveMode: c.liveMode });
   }
 
   /* API 轉送：只有核准的使用者，且未超過全體月上限 */

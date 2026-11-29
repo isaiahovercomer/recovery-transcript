@@ -47,7 +47,7 @@ function merge(a, b) {
 }
 
 // 金鑰與模型由管理者在後台設定；登入後從後端取得，蓋過本機設定（不存進 localStorage）
-const SERVER_KEYS = ['models', 'engine', 'groqModel', 'openaiModel', 'openaiTextModel', 'geminiTier', 'claudeModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'textOrder', 'groqTextModel'];
+const SERVER_KEYS = ['models', 'engine', 'groqModel', 'openaiModel', 'openaiTextModel', 'geminiTier', 'claudeModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'textOrder', 'groqTextModel', 'live'];
 export const settings = {
   _c: null, _srv: null,
   _local() {

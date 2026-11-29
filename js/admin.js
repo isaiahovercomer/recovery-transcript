@@ -4,7 +4,7 @@ import { fmtTime } from './text.js';
 import { api, apiRaw, loadMe, currentUser, googleButton, lineLogin, resumeLineLogin, logout } from './auth.js';
 import { VERSION as APP_VERSION } from './version.js';
 
-const ADMIN_VERSION = '1.5.0';
+const ADMIN_VERSION = '1.6.0';
 const $main = () => document.getElementById('main');
 let S = null; // 後端狀態
 
@@ -100,6 +100,7 @@ function modelsCard() {
   const openaiModel = sel(c.openaiModel || 'gpt-4o-transcribe', [['gpt-4o-transcribe', 'gpt-4o-transcribe（較準，建議）'], ['gpt-4o-mini-transcribe', 'gpt-4o-mini-transcribe（較便宜）']]);
   const segMode = sel(c.segMode || 'off', [['off', '關閉（照舊：整個原檔交給 Gemini，用提示詞限定「只聽幾分到幾分」）'],
     ['openai', '開啟：gpt-transcribe 為主，失敗自動換 Gemini' + (S.keys.openai ? '' : '（要先設定 OpenAI 金鑰）')], ['gemini', '開啟：Gemini 聽小段為主，失敗自動換 gpt-transcribe']]);
+  const liveMode = sel(c.liveMode || 'off', [['off', '關閉（照舊：錄完整個檔上傳，再開始辨識）'], ['admin', '只有管理者（實機測試用，其他人不受影響）'], ['all', '全部使用者']]);
   const claudeModel = h('input.inp', { value: c.claudeModel });
   const curOrder = (!c.textOrder || c.textOrder === 'claude,gemini,groq' || c.textOrder === 'claude,openai,gemini,groq') ? 'claude,openai,deepseek,gemini,groq' : c.textOrder;   // 舊預設自動視為新預設
   const textOrderSel = sel(curOrder, [
@@ -114,7 +115,7 @@ function modelsCard() {
   const fld = (label, input, hint) => h('label.fld', null, h('span', null, label), input, hint ? h('small.hint', null, hint) : null);
   const save = btn => post('/admin/config', {
     models: Object.fromEntries(Object.entries(m).map(([k, i]) => [k, i.value.trim()])),
-    engine: engine.value, segMode: segMode.value, groqModel: groqModel.value, openaiModel: openaiModel.value, openaiTextModel: openaiTextModel.value, geminiTier: geminiTier.value, claudeModel: claudeModel.value.trim(), quoteEngine: qe.value, quoteDomains: domains.value,
+    engine: engine.value, segMode: segMode.value, liveMode: liveMode.value, groqModel: groqModel.value, openaiModel: openaiModel.value, openaiTextModel: openaiTextModel.value, geminiTier: geminiTier.value, claudeModel: claudeModel.value.trim(), quoteEngine: qe.value, quoteDomains: domains.value,
     textOrder: textOrderSel.value, groqTextModel: groqTextModel.value.trim(),
   }, '模型設定已儲存', btn);
   const preset = k => { const p = PRESETS[k]; for (const key in p.models) m[key].value = p.models[key]; engine.value = k === 'free' && S.keys.groq ? 'groq' : (k === 'best' && S.keys.openai ? 'openai' : p.engine); qe.value = p.quoteEngine; toast('已填入，按「儲存」才會生效'); };
@@ -127,6 +128,7 @@ function modelsCard() {
     fld('簡單工作（去贅字、分段）', m.light), fld('困難工作（校正、引用、翻譯、標註、聽寫）', m.analyze),
     fld('逐字辨識用', engine, '辨識失敗時依序換：OpenAI → Grok → Gemini。交通會議要分辨發言者：選 Grok 用 Grok，其他情況用 Gemini 專用語音辨識（OpenAI 與 Groq 不能分辨發言者）。'),
     fld('真的切段（雲端原檔的辨識方式）', segMode, '開啟後，後端把雲端上的原檔無損切成 5 分鐘的小段（Gemini 方案選 Tier 1 時是 3.5 分鐘），每一段只送那一小段聲音去辨識，各段同時進行，不必先把整個檔交給 Gemini。gpt-transcribe 依錄音長度計費（每分鐘 0.0045 美元，2 小時約 0.54 美元），並帶上職事詞彙當關鍵詞。目前能切 m4a、mp3、wav；網頁錄的 WebM、影片檔與交通會議以外切不了的情況會自動照舊處理；某一段兩家都失敗也會自動退回舊方式。建議先按下面的「辨識引擎小實驗」看結果再開。'),
+    fld('邊錄邊傳（網頁錄音與已有的錄音檔）', liveMode, '開啟後：網頁錄音每 5 分鐘（Gemini 方案選 Tier 1 時是 3.5 分鐘）自動交出一小段，錄好就上傳、傳到就開始辨識，散會時逐字稿已大致完成；已有的 m4a／mp3／wav 也先在裝置上無損切成小段再傳。沒有網路時小段先存在裝置上，恢復後自動補傳。原本的整檔錄音與上傳照常進行（當作保底，重做與播放也用它），所以這個開關出任何狀況都不會影響錄音本身。小段的辨識引擎跟「真的切段」同一個設定；「真的切段」關閉時以 gpt-transcribe 為主、Gemini 備援，交通會議一律用 Gemini。請先選「只有管理者」，用 iPhone 實際錄一次確認沒問題，再開放給全部使用者。'),
     fld('Gemini 方案', geminiTier, 'Tier 1 的限制是每分鐘 10000 輸入 token（音檔約每秒 32 token）。選 Tier 1 時錄音自動切短、段與段錯開時間送出；碰到 Google 冷卻會自動等到時間到再繼續，不用手動重按。升級到 Tier 2 以上後改選 Tier 2。'),
     fld('文字工作先用哪一家 AI', textOrderSel, '去贅字、校正、分段、歸納總結、翻譯等純文字工作照這個順序；某一家額度不足、太忙（429）或出錯時，網頁上會自動換下一家繼續處理，並跳出醒目提醒（不用按確認）；後端自動處理也會自動換，並在 LINE 通知裏說明。查原文用 Claude 時額度不足，會自動改用 Gemini 的 Google 搜尋（Groq 不能上網搜尋）。只有設定了金鑰的才會用。錄音辨識、綱要 OCR 仍用 Gemini。'),
     fld('Groq 模型', groqModel), fld('OpenAI 辨識模型', openaiModel, '用於「逐字辨識用」選 OpenAI 時；每段最多約 23 分鐘、25MB（預設每段 9 分鐘沒問題）。語言固定中文，輸出轉繁體。'), fld('OpenAI 文字模型', openaiTextModel, '文字工作輪到 OpenAI 時用的模型（Claude 之後、Gemini 之前）'), fld('Groq 文字模型（額度不足時備用）', groqTextModel), fld('書報原文搜尋', qe), fld('Claude 模型', claudeModel),

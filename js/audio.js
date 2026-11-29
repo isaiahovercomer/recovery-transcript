@@ -321,16 +321,18 @@ export async function ensureCloudGemini(p, onProgress, signal) {
  * 原檔直傳：不壓縮、不切檔。把原始檔存在這台裝置（斷線、重新整理後可續傳），錄音資料立刻就緒；
  * 實際上傳由 orig-upload 負責。辨識時用「整檔＋時間區段」（Gemini 聽寫）。
  */
-export async function attachOriginalAudio(p, file, { duration, linked = null } = {}) {
+export async function attachOriginalAudio(p, file, { duration, linked = null, live = null } = {}) {
   const s = settings.get();
   const dur = finiteDuration(duration) || finiteDuration(file._duration) || 0;
   if (!dur) throw new Error('讀不到錄音的實際長度，請再按一次「處理這段錄音」。');
   const chunkSec = chunkSecFor(p, s, true);
   const keepSource = sourceMarksOf(file).serverFileId ? sourceMarksOf(file) : sourceMarksOf(p.audio);
-  p.stages = {}; p.corrections = []; p.quotes = []; p.translation = null; p.analysis = null;
+  // live：這段錄音已經邊錄邊傳、用小段交給後端了——時間區段沿用那些小段，已經取回的逐字稿不清掉
+  const keepWork = Array.isArray(live) && live.length > 0;
+  if (!keepWork) { p.stages = {}; p.corrections = []; p.quotes = []; p.translation = null; p.analysis = null; }
   for (const k of p.blobKeys || []) await blobs.remove(k);
   p.blobKeys = [];
-  p.audio = { name: file.name, size: file.size, duration: dur, mode: 'whole', whole: null, chunks: wholeChunks(dur, chunkSec), cloud: newCloud(file) };
+  p.audio = { name: file.name, size: file.size, duration: dur, mode: 'whole', whole: null, chunks: keepWork ? live.map(c => ({ i: c.i, start: c.start, dur: c.dur, overlap: c.overlap || 0 })) : wholeChunks(dur, chunkSec), cloud: newCloud(file) };
   if (linked && linked.fileId && p.serverId) { // 從雲端共享區拿來的錄音：雲端已經有這個檔，不必再傳
     Object.assign(p.audio.cloud, { state: 'done', meetingId: p.serverId, uploadId: linked.fileId, fileId: linked.fileId, sent: file.size, serverSize: linked.size || file.size, sha256: linked.sha256 || '' });
   }
@@ -740,10 +742,17 @@ export async function pullServerPipeline(p) {
   let v;
   try { v = await pipelineApi.get(p.pipeline.id); }
   catch (e) {
-    if (e.status === 404) { delete p.pipeline; await projects.save(p); return { status: 'gone' }; }
+    if (e.status === 404) { const gone = p.pipeline.id; delete p.pipeline; await projects.save(p); pipelineEnded(p, gone); return { status: 'gone' }; }
     throw e;
   }
   let changed = false, quotesChanged = false;
+  // 邊錄邊傳：段落是一段一段加進來的，時間區段以後端收到的為準
+  if (v.live && Array.isArray(v.segments) && p.audio && p.audio.mode !== 'text') {
+    const next = v.segments.map(c => ({ i: c.i, start: c.start, dur: c.dur, overlap: c.overlap || 0 }));
+    const key = l => JSON.stringify((l || []).map(c => [c.i, c.start, c.dur, c.overlap || 0]));
+    if (next.length >= (p.audio.chunks || []).length && key(next) !== key(p.audio.chunks) && !(next.length === 0)) { p.audio.chunks = next; p.audio.mode = 'whole'; changed = true; }
+    if (p.pipeline.n !== v.n) { p.pipeline.n = v.n; }
+  }
   for (const c of v.chunks) {
     const d = c.data || {}; const i = c.i;
     for (const st of ['raw', 'clean', 'correct', 'para']) {
@@ -771,11 +780,16 @@ export async function pullServerPipeline(p) {
       failed: v.chunks.filter(c => c.stage === 'error').map(c => ({ i: c.i, error: c.error })), ...(v.quoteAuto ? { quote: v.quoteAuto } : {}) };
     delete p.pipeline;
     pipelineApi.stop(v.id).catch(() => {}); // 結果已取回，刪掉後端那份
+    pipelineEnded(p, v.id);
   }
   if (changed || finished) await projects.save(p);
   return { ...v, changed };
 }
 export const stopServerPipeline = async p => { if (p.pipeline) await pipelineApi.stop(p.pipeline.id); };
+/** 後端流程結束（結果已取回、或已經不在）時通知有興趣的模組（邊錄邊傳的佇列用來收掉自己的紀錄） */
+const pipelineEndHooks = [];
+export function onPipelineEnd(fn) { if (typeof fn === 'function') pipelineEndHooks.push(fn); }
+function pipelineEnded(p, id) { for (const fn of pipelineEndHooks) { try { fn(p, id); } catch { /* 不影響取回結果 */ } } }
 
 /** 目前在後端辨識中的段落 */
 export function pendingRaw(p) {
