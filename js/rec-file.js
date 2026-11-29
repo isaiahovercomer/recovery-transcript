@@ -1,3 +1,4 @@
+import { fmtTime } from './text.js';
 // 網頁錄音檔案工具：讀／寫 WebM 長度、判斷有效秒數、把錄音切片合成可播放的單一 blob（不含 ffmpeg）
 export function finiteDuration(sec) {
   if (typeof sec !== 'number') return 0;
@@ -209,4 +210,108 @@ export function joinSlices(blobs, type) {
   const list = (blobs || []).filter(b => b && b.size);
   if (!list.length) return null;
   return new Blob(list, { type: (type || list[0].type || 'audio/webm').split(';')[0] });
+}
+
+
+/** 處理後的 p.audio 是否就是這段網頁錄音（不要誤刪這場其他錄音）。 */
+export function audioComesFromRecording(p) {
+  const a = p && p.audio, r = p && p.recording;
+  if (!a || !r || !r.key) return false;
+  return a.origKey === r.key || a.procKey === r.key;
+}
+
+/** 只列出這段網頁錄音對應的雲端檔 id，不含照片或其他錄音。 */
+export function recordingLinkedCloudIds(p) {
+  const ids = [];
+  const r = p && p.recording;
+  const a = p && p.audio;
+  if (r && r.serverFileId) ids.push(r.serverFileId);
+  if (audioComesFromRecording(p) && a) {
+    if (a.serverFileId) ids.push(a.serverFileId);
+    if (a.origServerFileId) ids.push(a.origServerFileId);
+    if (a.cloud && a.cloud.fileId) ids.push(a.cloud.fileId);
+  }
+  return [...new Set(ids.filter(Boolean))];
+}
+
+/** 雲端檔只有上傳者本人或管理者可刪（比公開協作一般檔案卡片更嚴）。 */
+export function canDeleteRecordingCloudFile(user, file) {
+  if (!user || user.status !== 'approved') return false;
+  if (user.role === 'admin') return true;
+  const uid = file && (file.uploaderId || file.uploader_id);
+  return !!(uid && uid === user.id);
+}
+
+export function deleteRecordingConfirmText(rec, { hasCloud = false } = {}) {
+  const dur = Number(rec && rec.duration) || 0;
+  const long = dur >= 60;
+  const len = dur > 0 ? fmtTime(dur) : '';
+  const title = '刪除這段網頁錄音？';
+  let body;
+  if (long) body = `這段錄音長度是 ${len}。刪除後會從這台裝置移除，無法復原。`;
+  else if (len) body = `這段錄音約 ${len}，會從這台裝置移除。`;
+  else body = '這段錄音會從這台裝置移除。';
+  if (hasCloud) body += '若雲端已有這一檔，也會一併刪除，不會影響這場其他檔案。';
+  else body += '不會影響這場其他檔案。';
+  return { title, body, ok: '刪除' };
+}
+
+/**
+ * 刪除本機網頁錄音（IndexedDB blob 與 p.recording）。
+ * 若已上傳且呼叫者有權限，只刪這一段對應的 meeting_files。
+ * 測試請注入 api／blobs／confirm，不要打真實線上聚會。
+ */
+export async function deleteWebRecording(p, {
+  blobs, saveProject, api, user, files, confirm, stopUpload,
+} = {}) {
+  if (!p || !p.recording) return { ok: false, reason: '沒有網頁錄音' };
+  const rec = p.recording;
+  const cloudIds = recordingLinkedCloudIds(p);
+  const hasCloud = cloudIds.length > 0 && !!(p.collab && p.serverId);
+  const text = deleteRecordingConfirmText(rec, { hasCloud });
+  if (confirm) {
+    const ok = await confirm(text);
+    if (!ok) return { ok: false, cancelled: true };
+  }
+  const key = rec.key;
+  const comes = audioComesFromRecording(p);
+  if (comes && typeof stopUpload === 'function') {
+    try { await stopUpload(p); } catch { /* 本機刪除仍繼續 */ }
+  }
+  if (key && blobs && typeof blobs.remove === 'function') {
+    try { await blobs.remove(key); } catch { /* 已不在本機 */ }
+  }
+  if (comes) {
+    for (const k of p.blobKeys || []) {
+      if (!k || k === key) continue;
+      try { if (blobs && blobs.remove) await blobs.remove(k); } catch { /* 略過 */ }
+    }
+    p.blobKeys = [];
+    p.audio = null;
+    p.stages = {};
+    p.corrections = [];
+    p.quotes = [];
+    p.translation = null;
+    p.analysis = null;
+  }
+  p.recording = null;
+  const cloud = { deleted: [], failed: [], skipped: [] };
+  if (hasCloud && api && p.serverId) {
+    for (const id of cloudIds) {
+      const file = (files || []).find(f => f && f.id === id);
+      if (file && user && !canDeleteRecordingCloudFile(user, file)) {
+        cloud.skipped.push(id);
+        continue;
+      }
+      try {
+        await api('/meetings/' + encodeURIComponent(p.serverId) + '/files/' + encodeURIComponent(id), { method: 'DELETE' });
+        cloud.deleted.push(id);
+      } catch (e) {
+        if (e && e.status === 404) cloud.deleted.push(id);
+        else cloud.failed.push({ id, message: String((e && e.message) || e) });
+      }
+    }
+  }
+  if (typeof saveProject === 'function') await saveProject(p);
+  return { ok: true, cloud };
 }

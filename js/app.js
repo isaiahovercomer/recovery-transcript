@@ -39,7 +39,7 @@ import { searchQuoteSites, applyCandidate, slimCandidates, sourceLine, searchAll
 import { startRecording, recording, unfinished, discardRecording, assemble, supported as recSupported, isIOS } from './recorder.js';
 import { dfnClearCheckpoints } from './dfn.js';
 import { exportBasename, withExt, extractMessageNo } from './filenames.js';
-import { finiteDuration } from './rec-file.js';
+import { finiteDuration, deleteWebRecording } from './rec-file.js';
 import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint, waitForNetwork, isTransientNetError, cancelledError } from './net-resume.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, lineFriendship, logout, unlink, api } from './auth.js';
 import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, ensureMeeting, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject, projectCloudBar, refreshMountedCloudBars, maybePromptCloudSync, enqueueLocalMedia, startBackgroundWorkSync } from './collab.js';
@@ -51,7 +51,7 @@ import { VERSION } from './version.js';
 import { friendlyErrorMessage, isNetworkError } from './friendly-error.js';
 import { setupUpdateBanner, forceUpdate } from './update-banner.js';
 import { bindDropZone, installDocumentDropGuard, yieldPaint } from './drop-zone.js';
-import { AUDIO_FILE_ACCEPT, openFilePicker } from './media-accept.js';
+import { AUDIO_FILE_ACCEPT, nextFileInputId } from './media-accept.js';
 import { estimateStorage, storageUsageText } from './storage-space.js';
 import { bindAutosave, flushAllDrafts, setAutosaveErrorHandler } from './autosave.js';
 import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwitchLabel,
@@ -233,9 +233,18 @@ async function viewHome() {
   const name = h('input.inp', { placeholder: '例：2026 感恩節特會 第一篇' });
   const date = h('input.inp', { type: 'date', value: todayLocal() });
   const type = h('select.inp', null, h('option', { value: 'message' }, '聚會信息（一位講者）'), h('option', { value: 'meeting' }, '交通會議（多人發言）'));
-  const file = h('input', { type: 'file', accept: AUDIO_ACCEPT, hidden: true, onchange: () => { if (file.files[0]) trace(`首頁選檔：${file.files[0].name} ${file.files[0].size}B`); start(file.files[0]); } });
+  const homeFileId = nextFileInputId('home-audio');
+  const file = h('input.file-inv', { type: 'file', accept: AUDIO_ACCEPT, id: homeFileId, onchange: () => {
+    const f = file.files[0];
+    file.value = '';
+    if (f) { trace(`首頁選檔：${f.name} ${f.size}B`); start(f); }
+  } });
   async function start(f) {
-    if (!await requireApprovedUser()) return;
+    if (f) window.__pendingAudio = f;
+    if (!await requireApprovedUser()) {
+      if (f) toast('已選好錄音檔。請先登入並等管理者核准，核准後再從首頁選一次或把檔案拖進來。');
+      return;
+    }
     const p = await projects.create({ name: name.value.trim() || (f ? f.name.replace(/\.[^.]+$/, '') : '未命名聚會'), date: date.value, type: type.value });
     await projects.save(p);
     if (f) window.__pendingAudio = f;
@@ -271,7 +280,7 @@ async function viewHome() {
         h('label.fld', null, h('span', null, '日期'), date),
         h('label.fld', null, h('span', null, '類型'), type)),
       h('div.row.wrap', null,
-        h('button.btn.primary.big', { type: 'button', onclick: ev => { ev.preventDefault(); openFilePicker(file, { canOpen: isApprovedUser, requestOpen: requireApprovedUser }); } }, '🎧 選擇錄音檔'), file,
+        h('label.btn.primary.big', { htmlFor: homeFileId, 'data-pick': 'home-audio' }, file, '🎧 選擇錄音檔'),
         recSupported() ? h('button.btn.big.recbtn', { type: 'button', onclick: startRec }, '🎙 直接錄音') : null),
       homeAudioQualityHint(),
       h('details.other-ways', null,
@@ -295,7 +304,7 @@ async function viewHome() {
         } }),
         h('button.btn', { type: 'button', onclick: () => start(null) }, '先建立，稍後再上傳')),
       h('p.hint', null, '已有錄音檔請按「選擇錄音檔」；在現場可按「直接錄音」。錄音時可換頁（iPhone 請用 Safari 開本網站）。誰可以看見這場聚會，到第 1 步或最後匯出、發佈時再選。'),
-      currentUser() ? null : h('p.hint', null, '請先登入後再選擇錄音檔或開始錄音（點上面的按鈕也會帶到登入）。先看範例不必登入。'));
+      currentUser() ? null : h('p.hint', null, '還沒登入也可以先選錄音檔；選好後會請你登入（第一次要等管理者核准）。先看範例不必登入。'));
     bindDropZone(startCard, { accept: AUDIO_ACCEPT, onFiles: (fs, ev, sk) => {
       if (fs && fs[0]) { trace(`首頁拖放：${fs[0].name} ${fs[0].size}B`); start(fs[0]); return; }
       if (sk && sk.length) { trace('略過不支援的檔案：' + sk.map(x => x.name).join('、')); toast(`「${sk[0].name}」不是錄音或影片檔，沒有上傳。`, 'err'); }
@@ -1204,7 +1213,21 @@ function tabAudio(body, mode = 'audio') {
     if (!f) return;
     trace(`${via}：${f.name} ${f.size}B type=${f.type || '?'}`);
     toast(`已收到「${f.name}」（${fmtBytes(f.size)}），正在準備…`);
-    try { await pick(f); }
+    try {
+      if (current && current.sample) {
+        await modal('這是範例', '範例的每一步都已經做好，可以直接看結果、匯出。要處理自己的錄音，請回首頁按「選擇錄音檔」。');
+        return;
+      }
+      if (!isApprovedUser()) {
+        window.__pendingAudio = f;
+        const ok = await requireApprovedUser();
+        if (!ok) {
+          toast('已選好錄音檔。請先登入並等管理者核准，核准後再回到這裏或把檔案拖進來。');
+          return;
+        }
+      }
+      await pick(f);
+    }
     catch (e) { console.error(e); trace('選檔失敗：' + ((e && e.message) || e)); toast('處理錄音失敗：' + errText(e), 'err'); }
     finally { window.__pendingGoNext = false; }
   };
@@ -1213,7 +1236,8 @@ function tabAudio(body, mode = 'audio') {
     if (skipped && skipped.length) { trace('略過不支援的檔案：' + skipped.map(x => x.name).join('、')); toast(`「${skipped[0].name}」不是錄音或影片檔，沒有上傳。支援 mp3、m4a、wav、aac、ogg、flac、mp4、webm…`, 'err'); }
     return true;
   };
-  const input = h('input', { type: 'file', accept: AUDIO_ACCEPT, hidden: true, onchange: () => pickSafe(input.files[0], '選檔') });
+  const audioPickId = nextFileInputId('step-audio');
+  const input = h('input.file-inv', { type: 'file', accept: AUDIO_ACCEPT, id: audioPickId, onchange: () => { const f = input.files[0]; input.value = ''; pickSafe(f, '選檔'); } });
   const compress = { checked: true }; // 本機壓縮只剩「高品質降噪」與無法直傳時使用
   // 雲端加強辨識（選用）：錄音一律直接上傳原檔；現場吵雜時勾選，後端交給 AI 時會請它專心聽講者、忽略背景，並多想一下。不改音檔本身
   let quality = readAudioQuality(typeof localStorage !== 'undefined' ? localStorage : null);
@@ -1291,7 +1315,31 @@ function tabAudio(body, mode = 'audio') {
       a.cutInfo && a.cutInfo.length ? h('div.muted', null, '✂ 切點：', a.cutInfo.join('；')) : null,
       a.cloud ? cloudCard(p) : localCloudLine());
   };
-  // 網頁錄的原始錄音：可下載、可重新處理
+  // 網頁錄的原始錄音：可下載、可重新處理，也可刪除（含已上傳到公開協作的這一檔）
+  async function removeWebRecording(ev) {
+    const btn = ev && ev.currentTarget;
+    if (btn) btn.disabled = true;
+    try {
+      const result = await deleteWebRecording(p, {
+        blobs,
+        saveProject: () => save(),
+        api,
+        user: currentUser(),
+        files: p._files || [],
+        stopUpload: abandonCloudUpload,
+        confirm: async ({ title, body, ok }) => confirmBox(title, body, ok),
+      });
+      if (result.cancelled) return;
+      if (!result.ok) { toast(result.reason || '沒有可刪的網頁錄音', 'err'); return; }
+      const failed = result.cloud && result.cloud.failed || [];
+      const skipped = result.cloud && result.cloud.skipped || [];
+      if (failed.length || skipped.length) toast('已從這台裝置刪除這段網頁錄音，但雲端那一檔沒有刪掉：' + (failed[0] && failed[0].message || '沒有權限或暫時連不上。可請管理者到檔案清單刪除。'), 'err');
+      else toast('已刪除這段網頁錄音');
+      route();
+    } catch (e) {
+      toast('刪除失敗：' + errText(e), 'err');
+    } finally { if (btn) btn.disabled = false; }
+  }
   const recInfo = () => {
     const r = p.recording; if (!r) return null;
     return h('div.recinfo', null,
@@ -1302,7 +1350,8 @@ function tabAudio(body, mode = 'audio') {
         h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在準備錄音…', async () => {
           const b = await blobs.get(r.key); if (!b) return toast('原始錄音已不在這台裝置', 'err');
           const f = new File([b], r.name, { type: b.type || 'audio/webm' }); f._duration = r.duration; f._recKey = r.key; await pick(f);
-        }) }, p.audio ? '↻ 重新處理錄音' : '▶ 處理這段錄音')));
+        }) }, p.audio ? '↻ 重新處理錄音' : '▶ 處理這段錄音'),
+        h('button.btn.sm.danger', { type: 'button', title: '刪除這段網頁錄音', onclick: ev => removeWebRecording(ev) }, '刪除')));
   };
   showInfo();
   if (p.audio && p.audio.cloud && needsResume(p)) setTimeout(resumeCurrentCloud, 150);
@@ -1449,7 +1498,7 @@ function tabAudio(body, mode = 'audio') {
             if (p.audio && Object.keys(p.stages).length && !await confirmBox('重新錄音？', '錄完會取代目前的錄音，並清除這場聚會目前的逐字稿結果。', '錄音')) return;
             if (await canRun() && await recordInto(p)) route();
           } }, h('b', null, '🎙 直接錄音'), h('span', null, rec ? '另一場聚會正在錄音' : '用這台裝置的麥克風錄；錄完照上面的處理方式')) : null,
-          (() => { const zone = h('div.drop.big', { 'data-drop': 'audio', onclick: ev => { ev.preventDefault(); openFilePicker(input, { canOpen: () => isApprovedUser() && !(current && current.sample), requestOpen: canRun }); } }, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, '把檔案拖到這裏，或按此選擇。mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'), input);
+          (() => { const zone = h('label.drop.big', { htmlFor: audioPickId, 'data-drop': 'audio', 'data-pick': 'step-audio' }, input, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, '把檔案拖到這裏，或按此選擇。mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'));
             bindDropZone(zone, { accept: AUDIO_ACCEPT, onFiles: (fs, ev, sk) => { if (!skippedFiles(fs, ev, sk)) pickSafe(fs[0], '拖放'); } });
             return zone; })()),
         p.serverId && p.collab ? h('p.hint', null, '這場聚會是公開協作：選好的錄音會直接上傳原檔到雲端，一起配搭的人可以在檔案清單看到，上傳完成會核對大小。') : null,
@@ -1484,11 +1533,26 @@ function tabAudio(body, mode = 'audio') {
   if (!p.audio && p.recording) {
     // 有網頁錄音但還沒處理成功（例如手機壓縮失敗）：直接在這裏處理
     body.append(stepCard('有一段網頁錄音還沒處理', `「${p.recording.name}」（${fmtTime(p.recording.duration || 0)}）還在這台裝置上，但還沒處理完成，所以還不能轉逐字稿。按下面的按鈕處理；處理完會自動上傳、交給 AI 辨識。`,
-      h('button.btn.primary.big', { type: 'button', onclick: async () => {
-        const b = await blobs.get(p.recording.key); if (!b) return toast('原始錄音已不在這台裝置', 'err');
-        const f = new File([b], p.recording.name, { type: b.type }); f._duration = p.recording.duration; f._recKey = p.recording.key;
-        window.__pendingAudio = f; location.hash = `#/p/${p.id}/audio`;
-      } }, '▶ 處理這段錄音')));
+      h('div.row.wrap', null,
+        h('button.btn.primary.big', { type: 'button', onclick: async () => {
+          const b = await blobs.get(p.recording.key); if (!b) return toast('原始錄音已不在這台裝置', 'err');
+          const f = new File([b], p.recording.name, { type: b.type }); f._duration = p.recording.duration; f._recKey = p.recording.key;
+          window.__pendingAudio = f; location.hash = `#/p/${p.id}/audio`;
+        } }, '▶ 處理這段錄音'),
+        h('button.btn.big', { type: 'button', onclick: async ev => {
+          ev.currentTarget.disabled = true;
+          try {
+            const result = await deleteWebRecording(p, {
+              blobs, saveProject: () => projects.save(p), api, user: currentUser(), files: p._files || [],
+              confirm: async ({ title, body, ok }) => confirmBox(title, body, ok),
+            });
+            if (result.cancelled) return;
+            if (!result.ok) { toast(result.reason || '沒有可刪的網頁錄音', 'err'); return; }
+            toast('已刪除這段網頁錄音');
+            route();
+          } catch (e) { toast('刪除失敗：' + errText(e), 'err'); }
+          finally { ev.currentTarget.disabled = false; }
+        } }, '刪除'))));
     return;
   }
   if (!p.audio) { body.append(needStep('還沒有錄音。請先完成第 1 步。', 'audio')); return; }

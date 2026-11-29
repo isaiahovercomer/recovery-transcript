@@ -24,3 +24,21 @@ export function openFilePicker(input, { canOpen, requestOpen } = {}) {
     Promise.resolve(requestOpen()).then(ok => { if (ok) input.click(); }).catch(() => {});
   }
 }
+
+let fileInputSeq = 0;
+
+/** 產生唯一的 input id，給 <label for> 對應。 */
+export function nextFileInputId(prefix = 'rt-file') {
+  fileInputSeq += 1;
+  return prefix + '-' + fileInputSeq;
+}
+
+/** 視覺隱藏用的 class：不能用 hidden／display:none，否則 Firefox 點 label 或程式 click 都打不開選檔視窗。 */
+export const FILE_INPUT_CLASS = 'file-inv';
+
+export function isVisuallyHiddenFileInput(el) {
+  if (!el) return false;
+  if (el.hidden || el.hasAttribute && el.hasAttribute('hidden')) return false;
+  const cls = el.className || '';
+  return /(?:^|\s)file-inv(?:\s|$)/.test(cls);
+}

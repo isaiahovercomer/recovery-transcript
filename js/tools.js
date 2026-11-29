@@ -6,7 +6,7 @@ import { dfnRun, dfnSupported } from './dfn.js';
 import { projects } from './store.js';
 import { fmtTime } from './text.js';
 import { bindDropZone } from './drop-zone.js';
-import { AUDIO_FILE_ACCEPT } from './media-accept.js';
+import { AUDIO_FILE_ACCEPT, nextFileInputId } from './media-accept.js';
 
 const DENOISE = {
   auto: { name: '自動判斷（建議）', f: null },
@@ -62,7 +62,8 @@ async function autoFilters(ff, file, duration) {
 /* ---------- 畫面 ---------- */
 export function viewTools(main) {
   let file = null, result = null, duration = 0, running = false;
-  const pick = h('input', { type: 'file', accept: AUDIO_FILE_ACCEPT, hidden: true, onchange: () => { setFile(pick.files[0]); pick.value = ''; } });
+  const toolsPickId = nextFileInputId('tools-audio');
+  const pick = h('input.file-inv', { type: 'file', accept: AUDIO_FILE_ACCEPT, id: toolsPickId, onchange: () => { setFile(pick.files[0]); pick.value = ''; } });
   const info = h('div.ainfo');
   const den = h('select.inp', null, Object.entries(DENOISE).map(([k, v]) => h('option', { value: k, selected: k === 'auto' }, v.name)));
   const voice = h('input', { type: 'checkbox', checked: true });
@@ -77,7 +78,7 @@ export function viewTools(main) {
     run();
   }
   async function run() {
-    if (!file) return pick.click();
+    if (!file) { toast('請先把錄音檔拖到上面，或按上面的框選擇。'); return; }
     if (running) { toast('正在處理中，請稍候'); return; }
     running = true;
     const pr = progress(prog, { text: '準備處理錄音…' }); await busyStart();
@@ -135,7 +136,7 @@ export function viewTools(main) {
     h('p.lead', null, '只作單純降噪壓檔用；要轉逐字稿請直接回「聚會」第 1 步一次完成，不必重複跑兩次。'),
     h('p.hint', null, '選好檔案就自動處理：先擷取約 60 秒判斷噪音和人聲大小，再決定降噪強度、加強說話頻段、把音量拉平，最後壓成小檔。檔案只在這台裝置處理，不會上傳。'),
     h('div.card', null,
-      (() => { const zone = h('div.drop.big', { 'data-drop': 'tools-audio', onclick: () => pick.click() }, h('b', null, '🎧 一鍵處理錄音'), h('span', null, '把檔案拖到這裏，或按此選擇錄音或影片檔（mp3、m4a、wav、mp4…）'), pick);
+      (() => { const zone = h('label.drop.big', { htmlFor: toolsPickId, 'data-drop': 'tools-audio', 'data-pick': 'tools-audio' }, pick, h('b', null, '🎧 一鍵處理錄音'), h('span', null, '把檔案拖到這裏，或按此選擇錄音或影片檔（mp3、m4a、wav、mp4…）'));
         bindDropZone(zone, { accept: AUDIO_FILE_ACCEPT, onFiles: (fs, ev, sk) => { if (fs[0]) setFile(fs[0]); else if (sk && sk.length) toast(`「${sk[0].name}」不是錄音或影片檔，沒有處理。`, 'err'); } });
         return zone; })(),
       info, judge, prog,

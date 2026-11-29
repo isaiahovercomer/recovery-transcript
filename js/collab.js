@@ -5,7 +5,7 @@ import { addPhoto } from './photos.js';
 import { audioDuration } from './audio.js';
 import { fmtTime } from './text.js';
 import { bindDropZone, fileMatches, yieldPaint } from './drop-zone.js';
-import { AUDIO_FILE_ACCEPT } from './media-accept.js';
+import { AUDIO_FILE_ACCEPT, nextFileInputId } from './media-accept.js';
 import { api, apiRaw, currentUser, API, authHeader } from './auth.js';
 import { isOwnerOrAdmin } from './publish-access.js';
 import { linkOrCreateLocal, planCollabHydrate, applyCollabHydrate, summarizeHydrate, attachSourceMarks, findCachedMedia, isMediaCached, rememberCachedMedia, forgetCachedMedia, shareBlobKey } from './collab-hydrate.js';
@@ -399,13 +399,14 @@ function fileLists(m, { onChange, upload = true, onAttach = null, project = null
   const canUpload = upload && canUploadSharedFiles(user, m);
   const canDelete = canDeleteSharedFile(user, m);
   const status = h('div');
-  const audioInput = h('input', { type: 'file', accept: AUDIO_ACCEPT, multiple: true, hidden: true });
-  const photoInput = h('input', { type: 'file', accept: PHOTO_ACCEPT, multiple: true, hidden: true });
+  const shareAudioId = nextFileInputId('share-audio');
+  const sharePhotoId = nextFileInputId('share-photo');
+  const audioInput = h('input.file-inv', { type: 'file', accept: AUDIO_ACCEPT, multiple: true, id: shareAudioId });
+  const photoInput = h('input.file-inv', { type: 'file', accept: PHOTO_ACCEPT, multiple: true, id: sharePhotoId });
   const upBtns = [];
-  const openPicker = kind => { (kind === 'photo' ? photoInput : audioInput).click(); };
   async function send(list, kind) {
     if (!list.length) return;
-    upBtns.forEach(b => { b.disabled = true; });
+    upBtns.forEach(b => { b.style.pointerEvents = 'none'; }); audioInput.disabled = true; photoInput.disabled = true;
     const st = liveStatus(status, `正在準備上傳${kindLabel(kind)}…`, { hint: '上傳中請不要關掉這一頁' });
     await yieldPaint();
     try {
@@ -418,7 +419,7 @@ function fileLists(m, { onChange, upload = true, onAttach = null, project = null
       toast(`已上傳 ${list.length} 個${kindLabel(kind)}`);
       onChange && onChange({ reuploadKind: '' });
     } catch (e) { st.remove(); toast('上傳失敗：' + e.message, 'err'); }
-    finally { upBtns.forEach(b => { b.disabled = false; }); }
+    finally { upBtns.forEach(b => { b.style.pointerEvents = ''; }); audioInput.disabled = false; photoInput.disabled = false; }
   }
   audioInput.onchange = () => { const fs = [...audioInput.files]; audioInput.value = ''; send(fs, 'audio'); };
   photoInput.onchange = () => { const fs = [...photoInput.files]; photoInput.value = ''; send(fs, 'photo'); };
@@ -469,11 +470,11 @@ function fileLists(m, { onChange, upload = true, onAttach = null, project = null
       btn.replaceChildren(img);
     }).catch(() => { const btn = fig.querySelector('.thumbbtn'); if (btn) btn.textContent = '無法預覽，請下載'; });
   });
-  const addAudioBtn = () => { const b = h('button.btn.sm.primary', { type: 'button', onclick: () => openPicker('audio') }, audioUploadLabel(audios.length)); upBtns.push(b); return b; };
-  const addPhotoBtn = () => { const b = h('button.btn.sm', { type: 'button', onclick: () => openPicker('photo') }, photoUploadLabel(photos.length)); upBtns.push(b); return b; };
+  const addAudioBtn = () => { const b = h('label.btn.sm.primary', { htmlFor: shareAudioId, 'data-pick': 'share-audio' }, audioUploadLabel(audios.length)); upBtns.push(b); return b; };
+  const addPhotoBtn = () => { const b = h('label.btn.sm', { htmlFor: sharePhotoId, 'data-pick': 'share-photo' }, photoUploadLabel(photos.length)); upBtns.push(b); return b; };
   const reupload = reuploadKind ? h('div.reupload-slot', null,
     h('span', null, '已刪除，可以立刻' + reuploadLabel(reuploadKind) + '。'),
-    (() => { const b = h('button.btn.sm.primary', { type: 'button', onclick: () => openPicker(reuploadKind) }, reuploadLabel(reuploadKind)); upBtns.push(b); return b; })()) : null;
+    (() => { const id = reuploadKind === 'photo' ? sharePhotoId : shareAudioId; const b = h('label.btn.sm.primary', { htmlFor: id, 'data-pick': 'share-reupload' }, reuploadLabel(reuploadKind)); upBtns.push(b); return b; })()) : null;
   const SHARE_ACCEPT = AUDIO_ACCEPT + ',' + PHOTO_ACCEPT;
   const root = h('div' + (canUpload ? '.drop-host' : ''), canUpload ? { 'data-drop': 'share' } : null,
     canUpload ? h('p.hint.share-files-intro', null, shareFilesIntro()) : null,
