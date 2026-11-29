@@ -1,3 +1,25 @@
+# 部署紀錄：後端 1.15.1／前台 0.30.18 不變
+
+部署時間：2026-11-29（Asia/Taipei，UTC+8）  
+分支：`claude/lab-keywords-1.15.1`，commit `08009eeb246a845fa77a1c9db68f483347182737`（比 `origin/main` `5aaf6cb` 超前 1、落後 0）
+
+只部署後端 Worker。未部署 Pages，未改 settings，未放 lab:queue，無資料庫遷移。
+
+## 測試
+`worker/` 執行 `npm ci && npm test`：625 項，pass 625、fail 0。
+
+## 部署
+- 部署前查遠端 D1：沒有 status='running' 的流程。
+- Worker Version ID：`0bd4325a-8178-4ea6-a337-ce905f08cae2`
+
+## 驗收
+- 後端 /health：version 1.15.1 ✔
+- https://recovery-transcript.pages.dev/version.json：0.30.18 ✔
+
+main commit：`08009eeb246a845fa77a1c9db68f483347182737`（fast-forward）
+
+---
+
 # 部署紀錄：v0.30.18／後端 1.15.0 不變
 
 部署時間：2026-11-29（Asia/Taipei，UTC+8）  
