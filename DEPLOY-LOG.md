@@ -1,3 +1,17 @@
+# 部署紀錄：後端 1.17.0／前台 0.30.22
+
+日期：2026-11-29 22:55（Asia/Taipei，UTC+8）。依 Isaiah 常設授權執行；先部署後端 Worker、再部署前台 Pages。
+
+- 分支：`claude/openai-stt-migrate-1.17.0`；部署 commit：`00d777e87481853500f30bb25906cd9108d8a27f`（origin/main 原為 775933c，超前 1、落後 0）
+- 測試：`cd worker && npm ci && npm test` → tests 659、pass 659、fail 0
+- 後端：確認無 running pipelines（查詢結果為空）後 `npx wrangler deploy`；Worker recovery-transcript-api，Version ID `f79b16e6-8ad7-4626-a8ac-c1037eb9c02a`；無 migration、無新密鑰
+- 前台：`npx wrangler pages deploy /tmp/rt-pages-0.30.22 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄作法同 0.30.21，含 vendor/）；deployment：https://2df67313.recovery-transcript.pages.dev
+- 驗收：後端 /health＝1.17.0；version.json＝0.30.22；js/openai.js 有 fd.append('model', 'gpt-transcribe') 且沒有 response_format；js/admin.js 有 ADMIN_VERSION = '1.7.1'
+- 合併：fast-forward 進 main，main＝00d777e（此紀錄另以文件 commit 推上 main）
+- 未動：settings、「真的切段」「邊錄邊傳」開關、lab:queue、其他分支
+
+---
+
 # 部署紀錄：後端 1.16.0／前台 0.30.21
 
 日期：2026-11-29 22:36（Asia/Taipei，UTC+8）。依 Isaiah 常設授權執行；先部署後端 Worker、再部署前台 Pages。
