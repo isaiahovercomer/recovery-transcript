@@ -6,6 +6,7 @@
 // - 只看「通不通、對不對」：金鑰只檢查是否有效，不檢查額度；不會花 AI 的錢（各家都是列出模型的免費端點）。
 import { getSetting, setSetting } from './secrets.js';
 import { CORPUS_BASES } from '../../js/text.js';
+import { STT_DEPRECATED, STT_SHUTDOWN_MS } from './openai-stt.js';
 
 export const LAST_KEY = 'selfcheck:last';    // 最近一次檢查的結果（JSON）
 export const ALERT_KEY = 'selfcheck:alert';  // 已經通知過、還沒恢復的異常（JSON）；恢復後刪掉
@@ -99,6 +100,16 @@ export async function runSelfCheck(env, deps, nowMs = Date.now()) {
     else if (oa && oa.error) add('line', 'LINE 官方帳號', /401|403/.test(oa.error) ? 'bad' : 'warn', (/401|403/.test(oa.error) ? 'Channel Access Token 被拒絕：' : '這次沒連上：') + oa.error);
     else add('line', 'LINE 官方帳號', 'skip', '沒有設定 Channel Access Token，完成時不會有 LINE 通知');
   } catch (e) { add('line', 'LINE 官方帳號', 'warn', '這次沒連上：' + short(e)); }
+
+  // 5. OpenAI 舊辨識模型（2027-02-26 關閉）：過去 24 小時有沒有哪一段是「gpt-transcribe 不收、退回舊模型」才做出來的。
+  //    有才列出來；離關閉日 60 天內算壞了（要通知），更早只標要留意。
+  try {
+    const marks = STT_DEPRECATED.map(() => '?').join(', ');
+    const mk = t => new Date(t + 8 * 3600e3).toISOString().slice(0, 7);   // 和 index.js 的 monthKey 同一個算法；先用 month 縮小範圍（有索引）
+    const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM usage WHERE month IN (?, ?) AND provider = 'openai' AND kind = 'transcribe' AND ts > ? AND model IN (${marks})`).bind(mk(nowMs), mk(nowMs - 86400e3), nowMs - 86400e3, ...STT_DEPRECATED).first();
+    const n = (row && row.n) || 0;
+    if (n) add('stt-legacy', 'OpenAI 舊辨識模型', STT_SHUTDOWN_MS - nowMs < 60 * 86400e3 ? 'bad' : 'warn', `過去 24 小時有 ${n} 段是 gpt-transcribe 不收、退回舊模型才聽出來的；舊模型 2027-02-26 關閉，之後這些段落會失敗`);
+  } catch { /* 用量表讀不到就不列這一項 */ }
 
   return { at: nowMs, items, bad: items.filter(x => x.level === 'bad').length, warn: items.filter(x => x.level === 'warn').length };
 }

@@ -1,10 +1,12 @@
-// OpenAI 語音辨識（gpt-4o-transcribe／gpt-4o-mini-transcribe）：中文很穩；不分辨發言者，交通會議仍用 Gemini
+// OpenAI 語音辨識（gpt-transcribe）：中文很穩；不分辨發言者，交通會議仍用 Gemini
+// 舊的 gpt-4o-transcribe 系列與 whisper-1 在 2027-02-26 關閉。真正送給 OpenAI 的請求由後端組（worker/src/openai-stt.js）：
+// 一律先用 gpt-transcribe，不收才退回舊模型；這裏送的欄位就算直接轉給 OpenAI 也是 gpt-transcribe 看得懂的寫法。
 import { settings } from './store.js';
 import { API, session } from './auth.js';
 
 const BASE = API + '/openai'; // 經後端轉送，金鑰在後端
 export const OPENAI_MAX_BYTES = 25 * 1024 * 1024; // 每個檔案上限 25MB
-export const OPENAI_MAX_SEC = 1380;               // gpt-4o-transcribe 一次最多約 1400 秒（23 分鐘）
+export const OPENAI_MAX_SEC = 1380;               // 舊模型一次最多約 1400 秒（23 分鐘）；gpt-transcribe 文件只寫 25MB，退回舊模型時仍受這個限制，所以保留
 
 function key() {
   if (!settings.get().openaiKey) throw new Error('管理者還沒有設定 OpenAI 金鑰。');
@@ -46,19 +48,16 @@ export function openaiErrorInfo(status, d, retryAfter) {
 export async function openaiTranscribe(blob, { name = 'audio.ogg', prompt = '', language = 'zh', durSec = 0, signal } = {}) {
   if (blob.size > OPENAI_MAX_BYTES) throw new Error(`這一段 ${(blob.size / 1048576).toFixed(1)}MB，超過 OpenAI 的 25MB 上限：請在設定把「每段長度」調短。`);
   if (durSec > OPENAI_MAX_SEC) throw new Error(`這一段 ${Math.round(durSec / 60)} 分鐘，超過 OpenAI 一次最多約 23 分鐘：請在設定把「每段長度」調短。`);
-  const s = settings.get();
-  const model = s.openaiModel || 'gpt-4o-transcribe';
   let last;
   for (let i = 0; i < 4; i++) {
     const fd = new FormData();
+    fd.append('model', 'gpt-transcribe');          // 後端會自己決定模型，這個欄位只是讓請求本身完整
+    if (prompt) fd.append('prompt', prompt);       // 「…專有名詞：A、B。」後端會把詞拆出來改用 keywords[] 帶
+    if (language) fd.append('languages[]', language === 'zh' ? 'zh-tw' : language);
     fd.append('file', blob, name);
-    fd.append('model', model);
-    fd.append('response_format', 'json');
-    fd.append('temperature', '0');
-    if (language) fd.append('language', language);
-    if (prompt) fd.append('prompt', prompt);
     let r;
-    try { r = await fetch(`${BASE}/audio/transcriptions`, { method: 'POST', headers: { Authorization: 'Bearer ' + key() }, body: fd, signal }); }
+    // ?sec=：這一段幾秒。gpt-transcribe 依錄音長度計費，後端記用量要用
+    try { r = await fetch(`${BASE}/audio/transcriptions?sec=${Math.round(durSec) || 0}`, { method: 'POST', headers: { Authorization: 'Bearer ' + key() }, body: fd, signal }); }
     catch (e) { last = e; await sleep(2000 * (i + 1)); continue; }
     if (r.ok) { const d = await r.json(); return openaiCleanText(d.text, prompt); }
     const d = await r.json().catch(() => ({}));

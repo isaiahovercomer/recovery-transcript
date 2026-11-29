@@ -1,3 +1,50 @@
+# 交接報告（2026-11-29，前台 0.30.22／後端 1.17.0）——OpenAI 舊辨識模型（2027-02-26 關閉）改用 gpt-transcribe（分支 `claude/openai-stt-migrate-1.17.0`；有沒有上線以 `DEPLOY-LOG.md` 為準）
+
+接續下面的 1.16.0。Isaiah 交代的六項裏的第 3 項。**前後端都有改，先部署 Worker 再部署 Pages。** 沒有改資料表；兩個開關沒有碰。
+
+## 為什麼不能只換名字
+
+OpenAI 文件（developers.openai.com 的 speech-to-text 指南，2026-11-29 查）：`whisper-1`、`gpt-4o-transcribe`、`gpt-4o-mini-transcribe` 都在 **2027-02-26** 關閉，接手的是 `gpt-transcribe`。兩者欄位不同：`gpt-transcribe` 用 `languages[]`（取代 `language`）、可帶 `keywords[]`、沒有 `response_format`／`temperature`；檔案上限一樣 25MB，文件沒有寫時間長度上限。
+
+「真的切段」那條路（`worker/src/seg-audio.js`）本來就用 `gpt-transcribe`，不受影響。還在用舊模型的只有**舊路線**：超過 512MB 或格式不支援、在裝置上切成小段，而且「逐字辨識用」選 OpenAI（或 OpenAI 當備援）時，前台 `js/openai.js` 經 `POST /openai/audio/transcriptions` 把每一段送去，後端原樣轉給 OpenAI。
+
+## 做了什麼
+
+1. **`worker/src/openai-stt.js`（新檔）**：這個端點不再原樣轉送，請求由後端自己組。
+   - 不管前台送什麼模型、什麼欄位（包括還沒更新的舊前台），**一律先用 `gpt-transcribe`**，用的是 `seg-audio.js` 那支已經在線上跑過的 `openaiTranscribe()`。
+   - 舊提示句「繁體中文。召會聚會逐字稿。專有名詞：A、B、C。」拆成短提示＋ `keywords[]`（被前台裁到 300 字切斷的最後一個詞丟掉）。
+   - `gpt-transcribe` 不收（400／404／415／422）→ 先不帶提示再試一次 → 還是不收才**退回舊模型、舊欄位**，而且只到 2027-02-26 為止。401／429／5xx 不退回（換模型也沒用），狀態碼照舊，前台原本的重試與「額度不足」提示不用改。
+   - 回給前台的仍是 `{ text }`。看不懂的請求（不是 multipart）照舊原樣轉送。
+2. **用量**：`gpt-transcribe` 依錄音長度計費，`usage.in_tokens` 記秒數（價格表本來就有「每百萬秒」那一列）。新前台用網址上的 `?sec=` 告訴後端這一段幾秒；舊前台沒給就照每秒約 2.5KB 估。
+3. **設定**：`openaiModel` 的預設改成 `gpt-transcribe`；後台存的舊名稱（線上現在存的就是 `gpt-4o-transcribe`）在後端一律當成 `gpt-transcribe`，只在退回時才用它。管理後台 1.7.1 的「OpenAI 辨識模型」不再給選舊模型，下面寫明關閉日與退回規則。
+4. **前台**（`js/openai.js`）：送 `model=gpt-transcribe`、`languages[]`、`prompt`、`file`，不再送 `response_format`／`temperature`／`language`（就算直接轉給 OpenAI 也是 `gpt-transcribe` 看得懂的寫法）。說明頁、金鑰卡片、引擎選單的文字一起改。
+5. **每日自我檢查多一項**（`selfcheck.js`）：過去 24 小時只要有段落是「退回舊模型才聽出來」的（`usage` 裏還出現舊模型名稱），就列出「OpenAI 舊辨識模型」一項——離關閉日超過 60 天標「要留意」，60 天內算「壞了」會通知。沒有就不列。**這是唯一能知道 `gpt-transcribe` 在這條路上到底收不收的地方。**
+6. 版本：後端 1.17.0、前台 0.30.22（五處）、管理後台 1.7.1。
+
+## 測試
+
+- `cd worker && npm test`：659 項全過。新增 `openai-stt.test.mjs` 9 項（新舊前台的欄位都轉成新寫法；提示句拆關鍵詞；不帶提示重試；退回舊模型與停用日之後不退；401／429／5xx 不退回；看不懂的請求；前台與設定裏不再有舊模型當預設或選項）、`api.test.mjs` 1 項（真的 multipart 走完整個請求處理，用量記 540 秒＝0.0405 美元）、`selfcheck.test.mjs` 1 項。
+- `npx wrangler deploy --dry-run` 打包成功；無頭 Chrome 開管理後台，文字與版本正確、沒有頁面錯誤。
+- **沒測到的**：真的 OpenAI 在這條路上收不收（這條路送的是裝置上切好的 `.ogg` 小段、每段 8～10 分鐘；小實驗跑過的是後端切的 m4a 5 分鐘）。收不到就會退回舊模型，辨識不會壞，自我檢查會標出來。要主動確認的話：管理後台「逐字辨識用」選 OpenAI，丟一個 `.wma` 或超過 512MB 的檔走舊路線，看用量表那幾筆的模型是 `gpt-transcribe` 還是 `gpt-4o-transcribe`。
+
+## 部署（先後端、再前台）
+
+1. 核對分支，`cd worker && npm ci && npm test`（659 項）。
+2. 後端：確認沒有正在跑的流程，`cd worker && npx wrangler deploy`。
+3. 前台：Pages（同 0.30.21 的作法）。
+4. 驗收：`/health` 是 1.17.0；`version.json` 是 0.30.22；`/js/openai.js` 裏有 `fd.append('model', 'gpt-transcribe')`、沒有 `response_format`。
+5. 快轉合併進 main；`DEPLOY-LOG.md` 在最上面加一節。
+
+## 六項的進度
+
+1. ✅ 首頁變快（0.30.20，已上線）。
+2. ✅ 每日自我檢查（1.16.0／0.30.21，已上線；2026-11-29 22:40 線上第一次自動檢查：壞的 0 項、要留意 1 項＝備援語料 404）。
+3. ✅ OpenAI 舊辨識模型——就是這一版。
+4. 翻譯的經文在後端換成恢復本。
+5. 第 2 階段「資料上雲」（要先給 Isaiah 看設計）。
+6. 少按幾次鈕；最後拆大函式。
+
+
 # 交接報告（2026-11-29，前台 0.30.21／後端 1.16.0）——每日自我檢查，壞了通知管理者（分支 `claude/selfcheck-1.16.0`；有沒有上線以 `DEPLOY-LOG.md` 為準）
 
 接續下面的 0.30.20。Isaiah 交代的六項裏的第 2 項。**前後端都有改，要先部署 Worker 再部署 Pages。** 沒有改資料表、沒有新的排程、沒有新的密鑰；兩個開關沒有碰。

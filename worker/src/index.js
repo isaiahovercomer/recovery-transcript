@@ -14,8 +14,9 @@ import { runGeminiIngest, sweepGeminiFiles } from './orig-audio.js';
 import { handleAdminLab, runLab, sweepLab } from './lab.js';
 import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice, sendAdminNotice, pushLine, adminUrl } from './notify.js';
 import { sweepSelfCheck, handleAdminSelfCheck, lastSelfCheck } from './selfcheck.js';
+import { proxyTranscribe, STT_NEW } from './openai-stt.js';
 
-export const VERSION = '1.16.0';
+export const VERSION = '1.17.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -29,7 +30,7 @@ const DEFAULT_CONFIG = {
   models: { ocr: 'gemini-4-neon', transcribe: 'gemini-3.5-transcribe', light: 'gemini-4-hydrogen', analyze: 'gemini-4-neon' },
   engine: 'transcribe',            // transcribe | llm | groq | openai | xai
   groqModel: 'whisper-large-v3',
-  openaiModel: 'gpt-4o-transcribe',
+  openaiModel: 'gpt-transcribe',   // 舊路線（裝置上切好的小段）用的 OpenAI 辨識模型；停用中的舊名稱（gpt-4o-transcribe 等）在 openai-stt.js 一律當成 gpt-transcribe
   segMode: 'off',                  // 真的切段（後端從雲端原檔無損切出小段再辨識）：off | openai（gpt-transcribe 為主、Gemini 備援）| gemini（Gemini 內嵌音訊為主、OpenAI 備援）
   segOpenaiModel: 'gpt-transcribe',
   liveMode: 'off',                 // 邊錄邊傳（錄音每 5 分鐘一小段，錄好就傳、傳到就辨識）：off | admin（只有管理者，實機測試用）| all
@@ -328,28 +329,31 @@ async function proxyGroq(env, req, user, path) {
   return new Response(r.body, { status: r.status, headers: out });
 }
 
-/* OpenAI 語音辨識（gpt-4o-transcribe）：金鑰只在這裏，前台只拿到「有沒有設定」 */
+/* OpenAI 語音辨識（gpt-transcribe；舊的 gpt-4o-transcribe 系列 2027-02-26 關閉，見 openai-stt.js）：金鑰只在這裏，前台只拿到「有沒有設定」 */
 async function proxyOpenai(env, req, user, path) {
   const key = await getKey(env, 'openai');
   if (!key) return err('管理者還沒有設定 OpenAI 金鑰。', 503);
   const sub = path.replace(/^\/openai/, '');
   if (!/^\/(audio\/transcriptions|models|chat\/completions)$/.test(sub)) return err('不允許的網址', 400);
   if ((sub === '/models') !== (req.method === 'GET')) return err('不允許的方法', 405);
+  if (sub === '/audio/transcriptions') {
+    // 語音辨識不再原樣轉送：後端自己用 gpt-transcribe 組請求，不收才退回舊模型（openai-stt.js）
+    const c = await getConfig(env);
+    const body = await req.arrayBuffer();
+    const r = await proxyTranscribe({ key, contentType: req.headers.get('content-type') || '', body, seconds: Number(new URL(req.url).searchParams.get('sec')) || 0, configModel: c.openaiModel });
+    if (r.status === 401) return err('OpenAI 金鑰無效或已被撤銷，請管理者重新設定。', 502, { code: 'openai_key' });
+    if (r.used) {
+      const u = r.used.usage || {};
+      const byTokens = !!(u.input_tokens || u.output_tokens);   // 舊模型依 tokens 計費；gpt-transcribe 依秒數（價格表是「每百萬秒」）
+      await record(env, user, { provider: 'openai', model: r.used.model, kind: 'transcribe', inTok: byTokens ? (u.input_tokens || 0) : (r.used.model === STT_NEW ? r.used.seconds || 0 : 0), outTok: byTokens ? (u.output_tokens || 0) : 0, extra: body.byteLength });
+    }
+    return new Response(r.body, { status: r.status, headers: { 'content-type': 'application/json' } });
+  }
   const h = copyHeaders(req, ['content-type']); h.set('Authorization', 'Bearer ' + key);
   const body = req.method === 'GET' ? undefined : await req.arrayBuffer();
   const r = await fetch(OPENAI + sub, { method: req.method, headers: h, body });
   const out = copyHeaders(r, RATE_HEADERS);
   if (r.status === 401) return err('OpenAI 金鑰無效或已被撤銷，請管理者重新設定。', 502, { code: 'openai_key' });
-  if (sub === '/audio/transcriptions') {
-    const text = await r.text();
-    if (r.ok) {
-      const c = await getConfig(env);
-      let u = {}, model = c.openaiModel || 'gpt-4o-transcribe';
-      try { const d = JSON.parse(text); u = d.usage || {}; } catch {}
-      await record(env, user, { provider: 'openai', model, kind: 'transcribe', inTok: u.input_tokens || 0, outTok: u.output_tokens || 0, extra: body ? body.byteLength : 0 });
-    }
-    return new Response(text, { status: r.status, headers: out });
-  }
   if (sub === '/chat/completions') {
     // 文字工作（Claude 之後、Gemini 之前）：記錄用量
     const text = await r.text();
@@ -537,7 +541,7 @@ export async function handle(req, env, ctx) {
       const allowed = ['models', 'engine', 'groqModel', 'openaiModel', 'segMode', 'segOpenaiModel', 'liveMode', 'openaiTextModel', 'geminiTier', 'claudeModel', 'textOrder', 'groqTextModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'cap', 'prices'];
       for (const k of allowed) if (k in b) c[k] = b[k];
       c.cap = Math.max(0, +c.cap || 0);
-      if (!/^[A-Za-z0-9._-]{3,60}$/.test(String(c.openaiModel || ''))) c.openaiModel = 'gpt-4o-transcribe';
+      if (!/^[A-Za-z0-9._-]{3,60}$/.test(String(c.openaiModel || ''))) c.openaiModel = 'gpt-transcribe';
       if (!/^[A-Za-z0-9._-]{3,60}$/.test(String(c.openaiTextModel || ''))) c.openaiTextModel = 'gpt-6.2-sol';
       if (!['transcribe', 'llm', 'groq', 'openai', 'xai'].includes(c.engine)) c.engine = 'transcribe';
       c.geminiTier = String(c.geminiTier) === '2' ? '2' : '1';

@@ -197,6 +197,21 @@ test('「審核通知設定」沒有設 LINE 時，推給有綁 LINE 的管理�
   assert.deepEqual(res.notify, [{ channel: 'Email', ok: true }, { channel: 'LINE（管理者本人）', ok: true }]);
 });
 
+test('OpenAI 舊辨識模型：過去 24 小時有段落退回舊模型才列出來；離 2027-02-26 不到 60 天就算壞了', async () => {
+  const { db, env, deps } = setup();
+  const T = Date.UTC(2026, 10, 30, 0, 5);
+  const ins = (ts, model) => db.prepare("INSERT INTO usage (user_id, month, ts, provider, model, kind, in_tokens, out_tokens, extra, cost) VALUES ('u', ?, ?, 'openai', ?, 'transcribe', 1, 1, 0, 0)").run(new Date(ts + 8 * 3600e3).toISOString().slice(0, 7), ts, model);
+  assert.equal(by(await runSelfCheck(env, deps, T), 'stt-legacy'), undefined, '沒有就不列');
+  ins(T - 3600e3, 'gpt-transcribe'); ins(T - 3 * 86400e3, 'gpt-4o-transcribe');
+  assert.equal(by(await runSelfCheck(env, deps, T), 'stt-legacy'), undefined, '新模型的用量、超過一天的舊用量都不算');
+  ins(T - 3600e3, 'gpt-4o-transcribe'); ins(T - 7200e3, 'gpt-4o-mini-transcribe');
+  const far = by(await runSelfCheck(env, deps, T), 'stt-legacy');
+  assert.equal(far.level, 'warn'); assert.match(far.detail, /有 2 段是 gpt-transcribe 不收、退回舊模型/);
+  const near = Date.UTC(2027, 0, 15);
+  ins(near - 3600e3, 'gpt-4o-transcribe');
+  assert.equal(by(await runSelfCheck(env, deps, near), 'stt-legacy').level, 'bad');
+});
+
 test('通知文字與台北時間', () => {
   assert.deepEqual(taipeiDay(Date.UTC(2026, 10, 29, 23, 59)), { day: '2026-11-30', hour: 7 });
   assert.deepEqual(taipeiDay(Date.UTC(2026, 10, 30, 0, 0)), { day: '2026-11-30', hour: 8 });

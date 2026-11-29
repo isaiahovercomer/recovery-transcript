@@ -602,6 +602,33 @@ test('OpenAI 語音辨識轉送：沒設金鑰回清楚錯誤；有金鑰才轉�
   } finally { globalThis.fetch = real; }
 });
 
+test('OpenAI 語音辨識（1.17.0）：真的 multipart 進來，後端改用 gpt-transcribe 組請求，用量記「秒數」；後台存的舊模型名稱不影響', async () => {
+  const db = fresh(); const env = envOf(db);
+  user(db, { id: 'uo', name: 'O', status: 'approved', role: 'user', token: 'tok-o' });
+  user(db, { id: 'ua', name: 'A', status: 'approved', role: 'admin', token: 'tok-a' });
+  const { setSetting, encrypt } = await import('../src/secrets.js');
+  await setSetting(env, 'key:openai', await encrypt(env, 'sk-TEST'));
+  await handle(req('/admin/config', { method: 'POST', token: 'tok-a', body: { engine: 'openai', openaiModel: 'gpt-4o-transcribe' } }), env);   // 線上原本存的就是這個
+  // 0.30.21 以前的前台送的欄位
+  const fd = new FormData();
+  fd.append('file', new Blob([new Uint8Array(1350000)], { type: 'audio/ogg' }), '主日-1.ogg');
+  fd.append('model', 'gpt-4o-transcribe'); fd.append('response_format', 'json'); fd.append('temperature', '0'); fd.append('language', 'zh');
+  fd.append('prompt', '繁體中文。召會聚會逐字稿。專有名詞：召會、七會所。');
+  const pack = new Response(fd); const ct = pack.headers.get('content-type'); const raw = await pack.arrayBuffer();
+  const real = globalThis.fetch;
+  try {
+    let got;
+    globalThis.fetch = async (u, init) => { const f = init.body; got = { u: String(u), model: f.get('model'), kw: f.getAll('keywords[]'), langs: f.getAll('languages[]'), language: f.get('language'), fmt: f.get('response_format'), prompt: f.get('prompt') };
+      return new Response(JSON.stringify({ text: '主耶穌', languages: [{ code: 'zh' }] }), { status: 200, headers: { 'content-type': 'application/json' } }); };
+    const res = await handle(req('/openai/audio/transcriptions?sec=540', { method: 'POST', token: 'tok-o', raw, headers: { 'content-type': ct } }), env);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).text, '主耶穌');
+    assert.deepEqual(got, { u: 'https://api.openai.com/v1/audio/transcriptions', model: 'gpt-transcribe', kw: ['召會', '七會所'], langs: ['zh-tw'], language: null, fmt: null, prompt: '繁體中文。召會聚會逐字稿。' });
+    const row = db.prepare("SELECT provider, model, kind, in_tokens, out_tokens, cost FROM usage WHERE user_id = 'uo'").get();
+    assert.deepEqual({ ...row, cost: Math.round(row.cost * 1e6) / 1e6 }, { provider: 'openai', model: 'gpt-transcribe', kind: 'transcribe', in_tokens: 540, out_tokens: 0, cost: 0.0405 });   // 9 分鐘 × 每分鐘 0.0045 美元
+  } finally { globalThis.fetch = real; }
+});
+
 test('管理後台：OpenAI 金鑰與辨識引擎設定；金鑰不會出現在一般使用者的設定裏', async () => {
   const db = fresh(); const env = envOf(db);
   user(db, { id: 'ua', name: 'A', status: 'approved', role: 'admin', token: 'tok-a' });
@@ -616,7 +643,7 @@ test('管理後台：OpenAI 金鑰與辨識引擎設定；金鑰不會出現在�
   // 不合法的模型名稱、引擎會被改回預設
   res = await handle(req('/admin/config', { method: 'POST', token: 'tok-a', body: { engine: 'nope', openaiModel: 'bad model!' } }), env);
   const st3 = await res.json();
-  assert.equal(st3.config.engine, 'transcribe'); assert.equal(st3.config.openaiModel, 'gpt-4o-transcribe');
+  assert.equal(st3.config.engine, 'transcribe'); assert.equal(st3.config.openaiModel, 'gpt-transcribe');
   // 測試金鑰
   const real = globalThis.fetch;
   try {

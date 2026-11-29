@@ -8,8 +8,8 @@ const DEFAULTS = {
   anthropicKey: '',
   groqKey: '',                     // 選填：Groq 免費語音辨識（Whisper）
   groqModel: 'whisper-large-v3',
-  openaiKey: '',                   // 選填：OpenAI 語音辨識（gpt-4o-transcribe）；真正的金鑰只在後端
-  openaiModel: 'gpt-4o-transcribe',
+  openaiKey: '',                   // 選填：OpenAI 語音辨識（gpt-transcribe）；真正的金鑰只在後端
+  openaiModel: 'gpt-transcribe',   // 只是顯示用：實際用哪個模型由後端決定（舊的 gpt-4o-transcribe 系列 2027-02-26 關閉）
   openaiTextModel: 'gpt-6.2-sol',   // OpenAI 文字工作用的模型（後台設定）
   deepseekKey: '',                 // 選填：DeepSeek 文字備援；真正的金鑰只在後端
   xaiKey: '',                      // 選填：Grok（xAI）語音辨識；真正的金鑰只在後端
