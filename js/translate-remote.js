@@ -4,22 +4,22 @@
 export const REMOTE_POLL_MS = 3000;
 
 /** 交辦內容：只送還沒翻好的單位（已翻好的不重送、不重翻） */
-export function buildRemoteRequest({ name, type, localId, dir, units, haveIdx, models, outline = '', meta = null }) {
+export function buildRemoteRequest({ name, type, localId, dir, units, haveIdx, models, outline = '', meta = null, wording = true }) {
   const have = haveIdx instanceof Set ? haveIdx : new Set(haveIdx || []);
   const pending = [];
   units.forEach((text, i) => { if (!have.has(i) && String(text || '').trim()) pending.push({ i, text: String(text).trim() }); });
   return {
     label: name || '翻譯', name: name || '', type: type === 'meeting' ? 'meeting' : 'message', localId: localId || '',
     cfg: { models: { light: String(models.light || models.analyze), analyze: String(models.analyze || models.light) }, wording: false, glossary: [] },
-    translate: { dir, units: pending, outline: String(outline || '').slice(0, 20000), ...(meta ? { meta } : {}) },
+    translate: { dir, units: pending, outline: String(outline || '').slice(0, 20000), ...(wording === false ? { wording: false } : {}), ...(meta ? { meta } : {}) },   // wording：關掉「職事用字」才帶；後端收尾時用
   };
 }
-/** 取回新完成的段落：後端 stage=done 且還沒寫進本機的（不重複、不漏） */
+/** 取回新完成的段落：後端 stage=done 且還沒寫進本機的（不重複、不漏）。fin＝後端已經收尾好的譯文（1.18.0 起；沒有就要前台自己收尾） */
 export function newRemoteDone(view, haveIdx) {
   const have = haveIdx instanceof Set ? haveIdx : new Set(haveIdx || []);
   const out = [];
   for (const c of (view && view.chunks) || []) {
-    if (c.stage === 'done' && c.data && typeof c.data.out === 'string' && c.data.out.trim() && !have.has(c.i)) out.push({ i: c.i, out: c.data.out });
+    if (c.stage === 'done' && c.data && typeof c.data.out === 'string' && c.data.out.trim() && !have.has(c.i)) out.push({ i: c.i, out: c.data.out, ...(typeof c.data.fin === 'string' && c.data.fin.trim() ? { fin: c.data.fin } : {}) });
   }
   return out;
 }

@@ -26,6 +26,7 @@ import { writeTranslationUnit, splitInHalf, shouldSplitTranslate, translateModel
 import { planTranslate, estTokens } from './ai-limits.js';
 import { translateRawPiece as engineRawPiece } from './translate-engine.js';
 import { plainSecondPersonYou } from './merge-source.js';
+import { finishTranslationText, prepTranslateSrc } from './translate-finish.js';
 import { isRequestTooLarge, friendlyErrorMessage, friendlyWithReason, textTimeoutMs, textMaxTimeoutMs } from './friendly-error.js';
 
 export const STAGES = [
@@ -927,34 +928,9 @@ export function revertBadQuoteChunks(p, bad) {
  */
 export async function finishTranslation(src, rawText, dir) {
   await loadOpenCC();   // 這裏面會做簡繁轉換
-  const s = settings.get();
-  // 經文段：用原文段的出處，換成另一語言恢復本
-  const srcBlocks = src.split(/\n\s*\n/), outBlocks = rawText.split(/\n\s*\n/);
-  const srcVerses = srcBlocks.filter(b => b.startsWith('~ '));
-  let vi = 0;
-  for (let k = 0; k < outBlocks.length; k++) {
-    if (!outBlocks[k].startsWith('~ ')) continue;
-    const sv = srcVerses[vi++]; if (!sv) continue;
-    const refs = parseRefs((sv.match(/[（(]([^（）()]+)[）)]\s*$/) || [])[1] || '');
-    if (!refs.length) continue;
-    const parts = [];
-    for (const r of refs) {
-      const vs = await getVerses(r);
-      if (!vs || !vs.length) continue;
-      parts.push(vs.map(v => dir === 'zh2en' ? v.en : v.zh).join(dir === 'zh2en' ? ' ' : '') + (dir === 'zh2en' ? ` (${formatRefEn(r)})` : `（${formatRefZh(r)}）`));
-    }
-    if (parts.length) outBlocks[k] = '~ ' + parts.join(dir === 'zh2en' ? ' ' : '');
-  }
-  let out = cleanupVerseArtifacts(outBlocks.join('\n\n').trim());
-  if (dir === 'en2zh') out = normalizeChinese(out, { wording: s.wording }).trim();
-  out = plainSecondPersonYou(out);
-  out = out.replace(/^> (.*)$/gm, (m, t2) => `> ${t2}${dir === 'zh2en' ? ' [published English text to be verified]' : '（已出版中文原文待核對）'}`).trim();
-  out = cleanupVerseArtifacts(out);
-  if (!out) throw new Error('翻譯結果是空白的，請再試一次');
-  return out;
+  return finishTranslationText(src, rawText, dir, { wording: settings.get().wording });   // 本體在 js/translate-finish.js（後端也用同一支）
 }
-/** 送去翻之前的原文整理（前台自己翻與交給後端翻都用同一個，收回來才對得上） */
-export const prepTranslateSrc = unit => cleanupVerseArtifacts(String(unit || '').trim());
+export { prepTranslateSrc };   // 送去翻之前的原文整理（本體在 js/translate-finish.js）
 /** 後端翻好取回的一個單位：套上同樣的收尾（經文換恢復本、用字統一）；收尾出錯也不要丟掉譯文，退而用整理過的原始譯文 */
 export async function finishRemoteUnit(unitSrc, rawText, dir) {
   const src = prepTranslateSrc(unitSrc);

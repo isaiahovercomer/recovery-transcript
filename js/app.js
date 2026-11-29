@@ -2534,7 +2534,8 @@ function tabAudio(body, mode = 'audio') {
             }
             const fresh = newRemoteDone(view, have());
             for (const c of fresh) {
-              const text = await finishRemoteUnit(units[c.i], c.out, dir.value);
+              // 後端已經收尾好（經文換成恢復本）就直接用；舊的流程或後端當時讀不到語料才在這裏收尾
+              const text = c.fin ? plainSecondPersonYou(c.fin) : await finishRemoteUnit(units[c.i], c.out, dir.value);
               if (text && text.trim()) { p.translation = p.translation || { dir: dir.value, chunks: [] }; writeTranslationUnit(p, c.i, text, { total: n }); }
             }
             if (fresh.length) { commitTranslationSource(p, src); await save(); draw(); }
@@ -2567,7 +2568,7 @@ function tabAudio(body, mode = 'audio') {
       const s0 = settings.get();
       let r;
       try {
-        r = await pipelineApi.start(buildRemoteRequest({ name: p.name, type: p.type, localId: p.id, dir: dir.value, units: cleaned, haveIdx, models: s0.models, outline: (p.outline && p.outline.text) || '',
+        r = await pipelineApi.start(buildRemoteRequest({ name: p.name, type: p.type, localId: p.id, dir: dir.value, units: cleaned, haveIdx, models: s0.models, wording: s0.wording !== false, outline: (p.outline && p.outline.text) || '',
           meta: { sourceHash: textSig(src), unitSigs: units.map(u => textSig(u)), maxChars: (p.translation && p.translation.maxChars) || 0 } }));
       } catch (e) {
         if (e && e.status === 401) return false;

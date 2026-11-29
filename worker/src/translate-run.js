@@ -10,6 +10,8 @@ import { P } from '../../js/prompts.js';
 import { textOrder, DEFAULT_GROQ_TEXT_MODEL, DEFAULT_OPENAI_TEXT_MODEL, DEFAULT_DEEPSEEK_MODEL } from '../../js/ai-chain.js';
 import { splitTranslateUnits, splitInHalf, translateGlossary, translateUnitLimit, shouldShrinkPiece } from '../../js/translate-units.js';
 import { planTranslate, estTokens, checkTranslated, truncatedError, classifyAiError, backoffMs, MIN_SPLIT_CHARS, MAX_WAIT_MS } from '../../js/ai-limits.js';
+import { finishTranslationText, prepTranslateSrc } from '../../js/translate-finish.js';
+import { corpusStatus } from '../../js/text.js';
 
 const now = () => Date.now();
 const rid = (n = 12) => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -65,7 +67,7 @@ export async function startTranslatePipeline(env, user, b, cfg) {
   const id = 'p' + rid(12), tt = now();
   const spec = {
     type: 'translate', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80), ...(b._inLine ? { inLine: true } : {}),
-    translate: { dir, outline: String(t.outline || '').slice(0, 20000), ...(cleanMeta(t.meta) ? { meta: cleanMeta(t.meta) } : {}) },
+    translate: { dir, outline: String(t.outline || '').slice(0, 20000), ...(t.wording === false ? { wording: false } : {}), ...(cleanMeta(t.meta) ? { meta: cleanMeta(t.meta) } : {}) },   // wording：使用者關掉「職事用字」時前台會帶 false（收尾時用）
     cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: false, glossary: [] },
     chunks: [],
   };
@@ -76,6 +78,18 @@ export async function startTranslatePipeline(env, user, b, cfg) {
   await env.DB.batch(stmts);
   await kick(env, id);
   return json({ id, status: 'running', n: units.length });
+}
+
+/**
+ * 後端自己收尾（1.18.0）：經文段換成另一語言的恢復本、用字統一，和前台用同一支（js/translate-finish.js）。
+ * 收尾期間語料有任何一次讀不到，或收尾本身出錯 → 回 ''（不存 fin），前台取回時照舊自己收尾，不會拿到「經文沒換到」的半成品。
+ */
+export async function finishOnBackend(src, out, dir, wording = true) {
+  const before = corpusStatus().fails;
+  try {
+    const fin = await finishTranslationText(prepTranslateSrc(src), String(out || '').trim(), dir, { wording });
+    return corpusStatus().fails === before ? fin : '';
+  } catch { return ''; }
 }
 
 /** GET 的翻譯專屬欄位：每個單位的進度（不把原文回傳，只回譯文與進度） */
@@ -91,6 +105,7 @@ export function viewTranslate(pl, rows) {
         ...(r.retry_at > t ? { retryAt: r.retry_at } : {}),
         data: {
           ...(d.out != null ? { out: d.out } : {}),
+          ...(d.fin ? { fin: d.fin } : {}),   // 後端已經收尾好的譯文（經文換成恢復本）；沒有就由前台收尾
           ...(d.note ? { note: d.note } : {}),
           pieces: { done: (d.done || []).length, left: (d.todo || []).length, splits: d.splits || 0 },
           ...(d.provider ? { provider: d.provider } : {}),
@@ -151,7 +166,8 @@ export async function runTranslateStep(env, pl, spec, { deps, conf, makeAI, save
     if (notes.length) { d.provider = notes[notes.length - 1]; d.aiNote = [...new Set([...(d.aiNote || []), ...notes])]; }
     if (!d.todo.length) {
       const out = d.done.join('\n\n');
-      await saveChunk(env, id, todo.i, { stage: 'done', data: { out, ...(d.aiNote ? { aiNote: d.aiNote } : {}), ...(d.provider ? { provider: d.provider } : {}) }, error: null, attempts: 0, retry_at: 0 });
+      const fin = await finishOnBackend(d.src, out, dir, spec.translate.wording !== false);
+      await saveChunk(env, id, todo.i, { stage: 'done', data: { out, ...(fin ? { fin } : {}), ...(d.aiNote ? { aiNote: d.aiNote } : {}), ...(d.provider ? { provider: d.provider } : {}) }, error: null, attempts: 0, retry_at: 0 });
       return { retryIn: plan.gapMs };
     }
     await saveChunk(env, id, todo.i, { data: d, error: null, attempts: 0, retry_at: 0 });

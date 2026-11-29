@@ -1,3 +1,46 @@
+# 交接報告（2026-11-29，前台 0.30.23／後端 1.18.0）——翻譯的經文在後端就換成恢復本；英翻中的經文其實一直沒換到，一併修好（分支 `claude/translate-finish-backend-1.18.0`；有沒有上線以 `DEPLOY-LOG.md` 為準）
+
+接續下面的 1.17.0。Isaiah 交代的六項裏的第 4 項。**前後端都有改，先部署 Worker 再部署 Pages。** 沒有改資料表；兩個開關沒有碰。
+
+## 原本的情況
+
+後端翻譯（0.30.14 起）只存模型回的原始譯文（`pipeline_chunks.data.out`）。「經文段換成另一語言的恢復本、簡轉繁、祢→你、書報引文加註記」這一段收尾（`finishTranslation`）寫在前台 `js/audio.js`，要等使用者開著網頁、前台把譯文取回來時才做。所以後端手上從來沒有「最後的譯文」——第 2 階段要讓後端把結果直接寫進聚會，這一步得先搬過去。
+
+## 做了什麼
+
+1. **收尾搬到共用模組 `js/translate-finish.js`**（新檔，不依賴畫面）：`finishTranslationText(src, raw, dir, { wording })`、`prepTranslateSrc()`。`js/audio.js` 的 `finishTranslation` 現在只是呼叫它，所以前後端一定是同一支、結果一字不差（有測試）。
+2. **後端翻完一個單位就自己收尾**（`worker/src/translate-run.js` 的 `finishOnBackend`），結果存成 `data.fin`，原始譯文 `data.out` 照舊保留。`GET /pipelines/:id` 的每個單位多回 `fin`。
+   - **收尾期間語料只要有一次讀不到（`corpusStatus().fails` 有增加）或收尾出錯，就不存 `fin`**，前台取回時照舊自己收尾。不會出現「經文沒換到的半成品被當成最後版本」。
+   - 使用者關掉「職事用字」時，前台交辦會帶 `translate.wording: false`，後端收尾照這個設定。
+3. **前台**（`js/app.js`、`js/translate-remote.js`）：取回時有 `fin` 就直接用，沒有才自己收尾（舊的流程、後端當時讀不到語料）。
+4. **順手修好一個一直存在的洞：英翻中的經文段從來沒有換成恢復本。** 收尾是用「原文那一段最後括號裏的出處」去查經文，但 `parseRefs()` 只認中文寫法（「弗三16～17」）；英文稿的出處是「Eph. 3:16-17」，讀不出來就整段跳過，留下的是模型自己翻的經文。新增 `parseRefsEn()`（`js/text.js`，`formatRefEn` 的反向；66 卷書名、多個出處、省略書名的「; 4:4-6」、只有一章的書都認），中文寫法讀不出來時改用它。**所以這一版起，英翻中的經文段會真的換成中文恢復本**（前台自己翻、後端翻都一樣，因為是同一支）。中翻英本來就正常。
+5. 版本：後端 1.18.0、前台 0.30.23（五處）。`sw.js` 預先快取加 `js/translate-finish.js`。
+
+## 測試
+
+- `cd worker && npm test`：667 項全過。新增 `translate-finish.test.mjs` 8 項：英翻中、中翻英的收尾；`parseRefsEn` 66 卷來回一致；後端收尾在語料讀不到時回空；整條後端流程翻完有 `fin` 而且和前台自己收尾一字不差；語料讀不到時沒有 `fin`；`wording`；前台有 `fin` 就用。
+- 用**線上真的語料**跑過兩個方向：「(John 3:16)」「(Eph. 3:16-17)」的英文經文段換成中文恢復本正文（含語料裏標補字的方括號，例如「神愛世[人]」，和中文逐字稿附經文時一樣，由 `js/doc.js` 顯示）；中翻英換成英文恢復本。
+- `npx wrangler deploy --dry-run` 打包成功；無頭 Chrome 開首頁、範例聚會的逐字稿那一步，沒有頁面錯誤，瀏覽器裏的 `finishTranslation` 結果正確。
+- **沒測到的**：線上真的跑一次後端翻譯（要花 AI 的錢）。下一次有人翻譯時，`pipeline_chunks.data` 裏應該同時有 `out` 和 `fin`。
+
+## 部署（先後端、再前台）
+
+1. 核對分支，`cd worker && npm ci && npm test`（667 項）。
+2. 後端：確認沒有正在跑的流程，`cd worker && npx wrangler deploy`。
+3. 前台：Pages（同 0.30.22 的作法）。
+4. 驗收：`/health` 是 1.18.0；`version.json` 是 0.30.23；`/js/translate-finish.js` 回 200；`/js/text.js` 裏有 `parseRefsEn`。
+5. 快轉合併進 main；`DEPLOY-LOG.md` 在最上面加一節。
+
+## 六項的進度
+
+1. ✅ 首頁變快（0.30.20）。
+2. ✅ 每日自我檢查（1.16.0／0.30.21）。
+3. ✅ OpenAI 舊辨識模型改用 gpt-transcribe（1.17.0／0.30.22）。
+4. ✅ 翻譯的經文在後端換成恢復本——就是這一版。
+5. 第 2 階段「資料上雲」：**還沒開始寫程式。要先把設計給 Isaiah 看過**（會動到所有人的私密聚會）。
+6. 少按幾次鈕；最後拆大函式。排在第 5 項後面（自動流程要靠資料在後端）。
+
+
 # 交接報告（2026-11-29，前台 0.30.22／後端 1.17.0）——OpenAI 舊辨識模型（2027-02-26 關閉）改用 gpt-transcribe（分支 `claude/openai-stt-migrate-1.17.0`；有沒有上線以 `DEPLOY-LOG.md` 為準）
 
 接續下面的 1.16.0。Isaiah 交代的六項裏的第 3 項。**前後端都有改，先部署 Worker 再部署 Pages。** 沒有改資料表；兩個開關沒有碰。

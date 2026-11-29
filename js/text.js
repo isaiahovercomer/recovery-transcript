@@ -155,6 +155,27 @@ export function parseRefs(str, defaultBook = null) {
   return out;
 }
 
+/* 英文出處（formatRefEn 的反向）。書名照 books.js 的英文縮寫，句點可有可無、空白寬鬆（「1 Cor.」「1Cor」「S. S.」都認）。 */
+const EN_KEY = s => String(s).replace(/[.\s]/g, '').toLowerCase();
+const BY_EN = Object.fromEntries(BOOKS.map(b => [EN_KEY(b.en), b]));
+const EN_NAMES = BOOKS.map(b => b.en.trim()).sort((a, b) => b.length - a.length)
+  .map(n => n.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\.$/, '') + '\\.?').join('\\s*'));
+/** 解析「Eph. 3:16-19; 4:4-6」「1 Cor. 12:12, 13」「Jude 24」→ [{osis, ch, from, to}]；只有章沒有節（「John 3」）不算 */
+export function parseRefsEn(str) {
+  const out = [];
+  const re = new RegExp(`(?:(${EN_NAMES.join('|')})\\s*)?(?:(\\d+)\\s*:\\s*)?(\\d+)(?:\\s*[-–—~]\\s*(\\d+))?`, 'gi');
+  let book = null, ch = null, m;
+  while ((m = re.exec(String(str || '')))) {
+    if (m[0] === '') { re.lastIndex++; continue; }
+    if (m[1]) { book = BY_EN[EN_KEY(m[1])] || null; ch = null; }
+    if (!book) continue;
+    if (m[2]) ch = +m[2];
+    if (ch == null) { if (book.ch === 1) ch = 1; else continue; }
+    out.push({ osis: book.osis, ch, from: +m[3], to: m[4] ? +m[4] : +m[3] });
+  }
+  return out;
+}
+
 /** {osis,ch,from,to} → 「約三16～18」 */
 export function formatRefZh({ osis, ch, from, to }) {
   const b = BY_OSIS[osis]; if (!b) return '';
