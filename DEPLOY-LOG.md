@@ -1,3 +1,18 @@
+# 部署紀錄：v0.30.27／後端 1.20.0
+
+日期：2026-11-30 00:35（Asia/Taipei，UTC+8）。依 webhook 指令（Isaiah 的常設授權）部署。
+
+- 分支：`claude/pipeline-into-meeting-1.20.0`；部署 commit：`7aabb89e34dc32ab521451d0ad46147d496af136`（對 origin/main cd9d14b 超前 1、落後 0）
+- 內容：後端流程做完的逐字稿直接寫進聚會（第 2 階段 2b），並修掉兩個會弄丟資料的舊問題（細節見 HANDOFF.md 最上面一節）
+- 測試：`cd worker && npm ci && npm test` → tests 692、pass 692、fail 0
+- 後端：在 worker/ 跑 `npx wrangler deploy`；Worker version id `f4984cfa-5423-48ec-b363-0a36d0c37571`；/health＝1.20.0（無 migration、無新 secret）
+- 前台：`npx wrangler pages deploy /tmp/rt-pages-0.30.27 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄含 vendor/ 與新檔 js/work-merge.js；從 worker/ 目錄執行）；deployment：https://08434cd1.recovery-transcript.pages.dev
+- 驗收：version.json＝0.30.27；頁尾 v0.30.27；sw.js VERSION＝0.30.27 且清單有 js/work-merge.js；js/work-merge.js 200 且有 mergeWork3；js/collab-work.js 有 tryMergeRemote 與 ensureTextOnlyAudio；js/autosave.js 有「從上次存檔後沒有動過」說明；js/app.js 有 detachAllDrafts 與 localForServerMeeting；線上 js/auth.js 與 repo 逐位元相同，仍有 0.30.26 的登入程式被擋中文說明；/health＝1.20.0
+- 合併：fast-forward 進 main，main＝`7aabb89e34dc32ab521451d0ad46147d496af136`（此紀錄另以文件 commit 推上 main）
+- 未動：D1 settings、「真的切段」「邊錄邊傳」開關、lab:queue、其他分支；未對線上聚會做寫入測試
+
+---
+
 # 部署紀錄：v0.30.26／後端 1.19.0 不變
 
 日期：2026-11-30 00:18（Asia/Taipei，UTC+8）。Isaiah 於 00:13 在對話中同意部署這個修正；只部署前台 Pages，後端 Worker 沒動。
