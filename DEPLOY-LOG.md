@@ -1,3 +1,16 @@
+# 部署紀錄：v0.30.19／後端 1.15.1 不變
+
+日期：2026-11-29 20:05（Asia/Taipei，UTC+8）。依 Isaiah 常設授權執行；只部署前台 Pages，未部署 Worker。
+
+- 分支：`claude/lab-cols-denoise-text-0.30.19`；部署 commit：`0337d8bb4a1be059734b38f1006244c1e3a60354`（origin/main 原為 c0ce134，超前 1、落後 0）
+- 測試：`cd worker && npm ci && npm test` → tests 630、pass 630、fail 0
+- 指令：`npx wrangler pages deploy /tmp/recovery-transcript-pages-0.30.19 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md）；deployment：https://b514ec40.recovery-transcript.pages.dev
+- 驗收：version.json＝0.30.19；js/lab-view.js 200；js/flow-ui.js 無「本機降噪」；js/admin.js 有 ADMIN_VERSION = '1.6.1'；後端 /health＝1.15.1
+- 合併：fast-forward 進 main，main＝0337d8b（此紀錄另以文件 commit 推上 main）
+- 未動：settings、「真的切段」「邊錄邊傳」開關、lab:queue、其他分支
+
+---
+
 # 小實驗重跑（後端 1.15.1）
 
 日期：2026-11-29（Asia/Taipei，UTC+8）。依 Isaiah 常設授權執行；未部署任何東西。
