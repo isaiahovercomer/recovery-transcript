@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import {
   hasLocalAudio, workPartLabels, normalizeCloudName, shareAudioName,
   audioSyncToken, matchServerAudio, matchServerPhoto, isAudioSynced, isPhotoSynced,
-  isWorkUnsynced, listLocalShareables, unsyncedItems, formatItemList, cloudStatus,
+  isWorkUnsynced, localWorkUploadIssue, listLocalShareables, unsyncedItems, formatItemList, cloudStatus,
   shouldPromptCloudSync, publishConfirmText, privateConfirmText, shouldDeleteCloudOnPrivate,
   describeAudioSource, markAudioSynced, markPhotoSynced, reminderText, conflictText,
   skipCloudPrompt, wasCloudPromptSkipped, resetCloudPromptSkip, setCloudPromptOpen,
@@ -334,4 +334,21 @@ test('離線時狀態顯示「離線，有 N 項待同步」', () => {
   assert.equal(st.text, '離線，有 3 項待同步');
   const none = cloudStatus(base(), [], { online: false, pendingCount: 0 });
   assert.equal(none.text, '離線中');
+});
+
+
+test('localWorkUploadIssue：只在離線、失敗或衝突時有值', () => {
+  const unsynced = base({ outline: { text: '本機新稿', lang: 'zh' } });
+  assert.equal(localWorkUploadIssue(unsynced, { online: true }), null);
+  assert.equal(localWorkUploadIssue(unsynced, { online: false }).key, 'offline');
+  const held = base({ outline: { text: '衝突稿', lang: 'zh' }, workHoldSig: 'x' });
+  assert.equal(localWorkUploadIssue(held, { online: true }).key, 'conflict');
+  const failed = base({ outline: { text: '本機新稿', lang: 'zh' } });
+  setCloudSyncError(failed.id, '沒有權限上傳這場聚會的工作稿');
+  assert.equal(localWorkUploadIssue(failed, { online: true }).key, 'failed');
+  assert.match(localWorkUploadIssue(failed, { online: true }).text, /沒有權限/);
+  setCloudSyncError(failed.id, '');
+  const synced = base({ outline: { text: '已上雲', lang: 'zh' } });
+  markWorkSynced(synced, { rev: 1, updatedAt: 1 });
+  assert.equal(localWorkUploadIssue(synced, { online: true }), null);
 });

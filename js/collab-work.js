@@ -4,6 +4,9 @@ import { isTransientNetError } from './net-resume.js';
 
 const STAGE_KEYS = ['raw', 'clean', 'correct', 'para', 'quote', 'final'];
 
+/** 本機存檔後再自動上傳的等待時間（毫秒） */
+export const WORK_PUSH_DEBOUNCE_MS = 2500;
+
 export function packWork(p) {
   if (!p) return null;
   const outline = p.outline
@@ -30,6 +33,65 @@ export function packWork(p) {
 
 export function workSig(work) {
   return JSON.stringify(work || null);
+}
+
+/** 把伺服器回傳的工作稿收成與 packWork 相同的形狀，方便比對內容。 */
+export function packRemoteWork(work) {
+  if (!work) return null;
+  return packWork({
+    outline: work.outline,
+    stages: work.stages,
+    translation: work.translation,
+    merge: work.merge,
+    analysis: work.analysis,
+    minutes: work.minutes,
+    speakers: work.speakers,
+    corrections: work.corrections,
+    quotes: work.quotes,
+  });
+}
+
+function emptyMerge(m) {
+  return !m || (!m.result && !m.edited && (!m.overrides || !Object.keys(m.overrides).length));
+}
+
+function canonicalizePacked(w) {
+  if (!w) return null;
+  return {
+    outline: w.outline || null,
+    stages: w.stages && Object.keys(w.stages).length ? w.stages : null,
+    translation: w.translation || null,
+    merge: emptyMerge(w.merge) ? null : w.merge,
+    analysis: w.analysis || null,
+    minutes: w.minutes || '',
+    speakers: w.speakers || {},
+    corrections: w.corrections || [],
+    quotes: w.quotes || [],
+  };
+}
+
+export function sameWorkContent(p, work) {
+  if (!p || !work) return false;
+  return workSig(canonicalizePacked(packWork(p))) === workSig(canonicalizePacked(packRemoteWork(work)));
+}
+
+/** 未登入或沒有權限時的說明；空字串表示可以自動上傳。額度用完仍可上傳已有工作稿。 */
+export function autoSyncAuthReason(user) {
+  if (!user) return '尚未登入，無法自動把工作稿同步到雲端。請先登入。';
+  if (user.status === 'pending') return '帳號尚未核准，無法自動把工作稿同步到雲端。';
+  if (user.status === 'disabled') return '帳號已停用，無法自動把工作稿同步到雲端。';
+  return '';
+}
+
+export function workFlagsHaveContent(steps) {
+  if (!steps) return false;
+  return !!(steps.outline || steps.transcript || steps.merge || steps.analyze || steps.minutes
+    || (Number(steps.rev) || 0) > 0 || (Number(steps.updatedAt) || 0) > 0);
+}
+
+function holdConflict(p, work, onConflict) {
+  p.workHoldSig = workSig(packWork(p));
+  if (onConflict) onConflict(p, work);
 }
 
 function textish(v) { return String(v || '').trim(); }
@@ -149,11 +211,12 @@ export async function syncWorkOnOpen(p, work, { pushWork, saveProject, onConflic
   return { action: 'none' };
 }
 
-export async function pushProjectWork(p, { api, saveProject } = {}) {
+export async function pushProjectWork(p, { api, saveProject, mode } = {}) {
   if (!canSyncWork(p) || !api) return null;
   if (!isWorkDirty(p) && p.workRev) return null;
   if (!hasLocalWork(p) && !p.workRev) return null;
   const body = { work: packWork(p), workRev: Number(p.workRev) || 0 };
+  if (mode === 'auto') body.mode = 'auto';
   // 用 POST：瀏覽器對 PATCH 會先做 CORS 預檢，舊後端 Allow-Methods 沒有 PATCH，預檢結果還會被快取最多一天。POST 本來就在允許清單裏。
   const data = await api('/meetings/' + encodeURIComponent(p.serverId) + '/work', { method: 'POST', body });
   const work = data && data.work;
@@ -168,20 +231,79 @@ export async function pushProjectWork(p, { api, saveProject } = {}) {
 }
 
 const pushers = new Map();
-let hooks = { api: null, saveProject: null, onError: null, enqueueWork: null };
+let hooks = { api: null, saveProject: null, onError: null, enqueueWork: null, onConflict: null, getUser: null };
 
-export function configureWorkSync({ api, saveProject, onError, enqueueWork } = {}) {
-  hooks = { api, saveProject, onError, enqueueWork };
+export function configureWorkSync({ api, saveProject, onError, enqueueWork, onConflict, getUser } = {}) {
+  hooks = { api, saveProject, onError, enqueueWork, onConflict, getUser };
+}
+
+function permissionReason(e) {
+  const msg = String((e && e.message) || e || '');
+  if ((e && e.status === 403) || /不能修改|沒有公開協作|只有公開協作/.test(msg)) {
+    return '沒有權限上傳這場聚會的工作稿' + (msg ? '：' + msg : '');
+  }
+  return '';
+}
+
+async function loadRemoteWork(p, api) {
+  const data = await api('/meetings/' + encodeURIComponent(p.serverId) + '/work');
+  const work = data && data.work;
+  if (work) p._work = work;
+  return work || { rev: 0, updatedAt: 0 };
+}
+
+/** 自動上傳前先看雲端：只在雲端沒有或較舊時才傳；內容相同就記成已同步；衝突則打住。 */
+export async function reconcileAndMaybePush(p, {
+  api, saveProject, onConflict, pushWork, mode = 'auto', remote, skipPull = true,
+} = {}) {
+  if (!canSyncWork(p)) return { action: 'skip' };
+  if (shouldHoldWorkPush(p)) return { action: 'conflict' };
+  let work = remote;
+  if (work == null && api) work = await loadRemoteWork(p, api);
+  work = work || { rev: 0, updatedAt: 0 };
+  if (hasLocalWork(p) && workHasContent(work) && sameWorkContent(p, work)) {
+    markWorkSynced(p, work);
+    if (saveProject) await saveProject(p);
+    return { action: 'same', work };
+  }
+  const action = decideWorkSync(p, work);
+  if (action === 'conflict') {
+    holdConflict(p, work, onConflict);
+    if (saveProject) await saveProject(p);
+    return { action, work };
+  }
+  if (action === 'push') {
+    const fn = pushWork || (api ? (proj => pushProjectWork(proj, { api, saveProject, mode })) : null);
+    const saved = fn ? await fn(p) : null;
+    return { action, work: saved };
+  }
+  if (action === 'pull' && !skipPull && work) {
+    applyWorkToProject(p, work);
+    if (saveProject) await saveProject(p);
+    return { action, work };
+  }
+  return { action: action === 'pull' ? 'none' : (action || 'none'), work };
 }
 
 async function runPush(p) {
   // 打開時若已判定衝突並打住，即使稍早因存檔排了上傳，到點時也不可送出
   if (shouldHoldWorkPush(p)) return;
+  const auth = autoSyncAuthReason(hooks.getUser && hooks.getUser());
+  if (auth) { if (hooks.onError) try { hooks.onError(Object.assign(new Error(auth), { code: 'auth' })); } catch {} return; }
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
   if (offline && hooks.enqueueWork) { await hooks.enqueueWork(p); return; }
   try {
-    await pushProjectWork(p, hooks);
+    await reconcileAndMaybePush(p, {
+      api: hooks.api, saveProject: hooks.saveProject, onConflict: hooks.onConflict, mode: 'auto', skipPull: true,
+    });
   } catch (e) {
+    const denied = permissionReason(e);
+    if (denied) { if (hooks.onError) try { hooks.onError(Object.assign(new Error(denied), { status: 403, project: p })); } catch {} return; }
+    if (e && e.status === 409) {
+      holdConflict(p, p._work, hooks.onConflict);
+      if (hooks.saveProject) try { await hooks.saveProject(p); } catch {}
+      return;
+    }
     if (hooks.enqueueWork && isTransientNetError(e)) {
       try { await hooks.enqueueWork(p); return; } catch { /* 佇列失敗再交給 onError */ }
     }
@@ -202,7 +324,7 @@ export function scheduleWorkPush(p) {
   const id = p.id;
   let d = pushers.get(id);
   if (!d) {
-    d = debounce(() => { const cur = d.project; if (cur) runPush(cur); }, 1200);
+    d = debounce(() => { const cur = d.project; if (cur) runPush(cur); }, WORK_PUSH_DEBOUNCE_MS);
     pushers.set(id, d);
   }
   d.project = p;
@@ -215,4 +337,95 @@ export function flushWorkPushes() {
     if (d.flush && d.project) jobs.push(Promise.resolve(d.flush()).catch(() => {}));
   }
   return Promise.all(jobs);
+}
+
+function emptyWork() { return { rev: 0, updatedAt: 0 }; }
+
+async function remoteForAuto(p, { api, workStepsByMeetingId }) {
+  const steps = workStepsByMeetingId && workStepsByMeetingId[p.serverId];
+  if (steps && !workFlagsHaveContent(steps)) return emptyWork();
+  if (!api) {
+    if (!steps) return emptyWork();
+    // 沒有 api 時只知道旗標：有內容就當成「雲端已有稿」（正文未知，不當成相同內容）
+    return { rev: Number(steps.rev) || 1, updatedAt: Number(steps.updatedAt) || 1, outline: steps.outline ? { text: '' } : null };
+  }
+  return loadRemoteWork(p, api);
+}
+
+/**
+ * 掃描已連結公開協作的本機場次，把雲端沒有或較舊的工作稿自動上傳。
+ * 衝突不覆蓋。測試請注入 api／pushWork／list，不可對真實線上聚會呼叫。
+ */
+export async function autoSyncLinkedWork({
+  projects: list, listProjects, api, saveProject, getUser, isOnline,
+  workStepsByMeetingId, loadMeetingSteps, pushWork, onConflict, onAuth, onItem,
+} = {}) {
+  const reason = autoSyncAuthReason(typeof getUser === 'function' ? getUser() : getUser);
+  if (reason) {
+    if (onAuth) onAuth(reason);
+    return { skipped: 'auth', reason, results: [], pushed: 0, conflicts: 0, errors: 0 };
+  }
+  const online = typeof isOnline === 'function' ? isOnline() : isOnline;
+  if (online === false) {
+    const msg = '目前離線，無法自動把工作稿同步到雲端。恢復連線後會再傳。';
+    return { skipped: 'offline', reason: msg, results: [], pushed: 0, conflicts: 0, errors: 0 };
+  }
+  const projects = list || (listProjects ? await listProjects() : []);
+  let stepsMap = workStepsByMeetingId || {};
+  if (loadMeetingSteps && !workStepsByMeetingId) {
+    try {
+      const meetings = await loadMeetingSteps();
+      stepsMap = { ...stepsMap };
+      for (const m of meetings || []) {
+        if (m && m.id) stepsMap[m.id] = m.workSteps || emptyWork();
+      }
+    } catch { /* 列表讀不到時改對單一場次取工作稿 */ }
+  }
+  const results = [];
+  for (const p of projects || []) {
+    if (!canSyncWork(p)) continue;
+    let item;
+    try {
+      if (shouldHoldWorkPush(p)) {
+        item = { id: p.id, serverId: p.serverId, action: 'conflict' };
+        results.push(item);
+        if (onItem) onItem(item, p);
+        continue;
+      }
+      if (!hasLocalWork(p) && !isWorkDirty(p)) continue;
+      if (!isWorkDirty(p) && p.workRev) {
+        const steps = stepsMap[p.serverId];
+        if (steps && (Number(steps.rev) || 0) <= (Number(p.workRev) || 0)) continue;
+      }
+      const remote = await remoteForAuto(p, { api, workStepsByMeetingId: stepsMap });
+      const out = await reconcileAndMaybePush(p, {
+        api, saveProject, onConflict, pushWork, mode: 'auto', remote, skipPull: true,
+      });
+      item = { id: p.id, serverId: p.serverId, action: out.action };
+    } catch (e) {
+      const denied = permissionReason(e);
+      item = { id: p.id, serverId: p.serverId, action: 'error', reason: denied || String((e && e.message) || e), status: e && e.status };
+    }
+    results.push(item);
+    if (onItem) onItem(item, p);
+  }
+  return {
+    skipped: '',
+    reason: '',
+    results,
+    pushed: results.filter(r => r.action === 'push').length,
+    conflicts: results.filter(r => r.action === 'conflict').length,
+    errors: results.filter(r => r.action === 'error').length,
+  };
+}
+
+let autoSyncRunning = null;
+
+/** 同一時間只跑一輪背景補傳。 */
+export function kickAutoSyncLinkedWork(opts) {
+  if (autoSyncRunning) return autoSyncRunning;
+  autoSyncRunning = Promise.resolve()
+    .then(() => autoSyncLinkedWork(opts))
+    .finally(() => { autoSyncRunning = null; });
+  return autoSyncRunning;
 }

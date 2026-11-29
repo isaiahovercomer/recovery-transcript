@@ -9,13 +9,13 @@ import { AUDIO_FILE_ACCEPT } from './media-accept.js';
 import { api, apiRaw, currentUser, API, authHeader } from './auth.js';
 import { isOwnerOrAdmin } from './publish-access.js';
 import { linkOrCreateLocal, planCollabHydrate, applyCollabHydrate, summarizeHydrate, attachSourceMarks, findCachedMedia, isMediaCached, rememberCachedMedia, forgetCachedMedia, shareBlobKey } from './collab-hydrate.js';
-import { pushProjectWork } from './collab-work.js';
+import { pushProjectWork, autoSyncAuthReason, kickAutoSyncLinkedWork } from './collab-work.js';
 import {
   unsyncedItems, listLocalShareables, formatItemList, cloudStatus,
   shouldPromptCloudSync, publishConfirmText, privateConfirmText,
   skipCloudPrompt, setCloudPromptOpen, setCloudSyncError,
   reminderText, conflictText, syncToCloud, syncResultText,
-  hasLocalAudio, isWorkUnsynced,
+  hasLocalAudio, localWorkUploadIssue,
 } from './cloud-sync.js';
 import { hasLocalWork } from './collab-work.js';
 import { stepsOf, stepDone, firstOpenStep, projectFromWorkSteps } from './steps.js';
@@ -599,10 +599,11 @@ export function projectCollabCard(p) {
     p.serverId ? files : null);
 }
 
-function publicMeetingAhead(local, cloudP) {
-  if (!local) return false;
-  if (isWorkUnsynced(local)) return true;
-  return stepsOf(local).some(([id]) => stepDone(local, id) && !stepDone(cloudP, id));
+function publicMeetingIssueLine(issue) {
+  if (!issue) return '';
+  if (issue.key === 'conflict') return '本機與雲端有衝突，打開後選擇用本機覆蓋或用雲端取代 ›';
+  if (issue.key === 'offline') return '目前離線，工作稿尚未上傳。恢復連線後會自動再傳 ›';
+  return '自動上傳失敗：' + issue.text + '。可打開後按「立即上傳本機變更」重試 ›';
 }
 
 export function publicMeetingCard(m, locals = []) {
@@ -611,7 +612,7 @@ export function publicMeetingCard(m, locals = []) {
   const steps = stepsOf(cloudP);
   const nextId = firstOpenStep(cloudP);
   const next = steps.find(st => st[0] === nextId) || steps[steps.length - 1];
-  const ahead = publicMeetingAhead(local, cloudP);
+  const issue = localWorkUploadIssue(local);
   const photos = Number(m.photoCount) || 0;
   return h('a.pcard', { href: '#/c/' + encodeURIComponent(m.id) },
     h('div.pc-top', null, h('b', null, m.title || '未命名聚會'), h('span.muted', null, `${m.date || '未填日期'}・${m.type === 'meeting' ? '交通會議' : '聚會信息'}`)),
@@ -620,29 +621,72 @@ export function publicMeetingCard(m, locals = []) {
       m.mine ? h('span.chip', null, '我建立的') : h('span.chip', null, m.ownerName || '其他使用者'),
       steps.map(([id, t], k) => h('span.chip' + (stepDone(cloudP, id) ? '.ok' : ''), null, (stepDone(cloudP, id) ? '✓ ' : (k + 1) + ' ') + t)),
       photos ? h('span.chip', null, `照片 ${photos}`) : null,
-      ahead ? h('span.chip.warn', null, '本機有未上傳') : null),
-    h('div.pc-next', null, ahead
-      ? '本機還有內容沒傳到雲端，打開後按「立即上傳本機變更」 ›'
+      issue ? h('span.chip.warn', null, '本機有未上傳') : null),
+    h('div.pc-next', null, issue
+      ? publicMeetingIssueLine(issue)
       : ('接著做：' + next[1] + ' ›')));
 }
 
 export async function publicSection() {
   const head = h('h2.sec', null, '公開協作');
   const u = currentUser();
+  const authReason = autoSyncAuthReason(u);
   if (!u || u.status !== 'approved') {
-    return h('section', null, head, h('p.hint', null, '登入並經管理者核准後，可以看見公開協作的聚會。這份清單與只存在這台裝置的私人聚會分開。'));
+    return h('section', { 'data-public-collab': '1' }, head, h('p.hint', null, '登入並經管理者核准後，可以看見公開協作的聚會。這份清單與只存在這台裝置的私人聚會分開。' + (authReason ? ' ' + authReason : '')));
   }
   let meetings = [];
   try { meetings = (await api('/meetings/public')).meetings || []; }
-  catch (e) { return h('section', null, head, h('p.hint', null, '公開協作清單暫時讀不到：' + e.message)); }
+  catch (e) { return h('section', { 'data-public-collab': '1' }, head, h('p.hint', null, '公開協作清單暫時讀不到：' + e.message)); }
   let locals = [];
   try { locals = await projects.list(); } catch { locals = []; }
   const cards = meetings.length
     ? h('div.plist', null, meetings.map(m => publicMeetingCard(m, locals)))
     : h('p.hint', null, '目前沒有公開協作的聚會。');
-  return h('section', null, head,
-    h('p.hint', null, '已開放公開協作的聚會，卡片顯示雲端上的步驟進度（錄音、逐字稿、綱要、合併、標註匯出），與「我的聚會」同一套。打開後可一起編輯；若本機還有未上傳的內容，請在場次裏按「立即上傳本機變更」。'),
+  return h('section', { 'data-public-collab': '1' }, head,
+    h('p.hint', null, '已開放公開協作的聚會，卡片顯示雲端上的步驟進度（錄音、逐字稿、綱要、合併、標註匯出），與「我的聚會」同一套。已連結的場次會在打開 App 或回到首頁時，以及本機存檔後，自動把較新的工作稿傳到雲端；「立即上傳本機變更」仍可手動補傳。只有離線、失敗或與雲端衝突時，卡片才會顯示「本機有未上傳」。'),
     cards);
+}
+
+function isOnHome() {
+  const hash = (typeof location !== 'undefined' && (location.hash || '#/')) || '#/';
+  return hash === '#/' || hash === '#' || hash === '';
+}
+
+/**
+ * 已連結公開協作的場次：在背景把本機較新的工作稿補傳到雲端（含從未成功上傳的舊場）。
+ * 只用呼叫端注入的 api（一般是使用者瀏覽器裡的登入態）。測試請注入 mock，不要打真實聚會。
+ */
+export function startBackgroundWorkSync({ refreshHome, toastConflict } = {}) {
+  return kickAutoSyncLinkedWork({
+    listProjects: () => projects.list(),
+    getUser: currentUser,
+    isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
+    api,
+    saveProject: p => projects.save(p),
+    loadMeetingSteps: async () => {
+      const data = await api('/meetings/public');
+      return (data && data.meetings) || [];
+    },
+    onConflict: () => {},
+    onItem: (item, p) => {
+      if (!p) return;
+      if (item.action === 'error') setCloudSyncError(p.id, item.reason || '自動上傳失敗');
+      else if (item.action === 'push' || item.action === 'same') setCloudSyncError(p.id, '');
+    },
+    onAuth: () => {},
+  }).then(async report => {
+    if (!report) return report;
+    if (toastConflict && report.conflicts) {
+      const n = report.conflicts;
+      toastConflict(n === 1
+        ? '有一場聚會的工作稿與雲端有衝突，已保留本機。請打開後選擇用本機覆蓋或用雲端取代。'
+        : `有 ${n} 場聚會的工作稿與雲端有衝突，已保留本機。請打開後選擇如何同步。`);
+    }
+    if (refreshHome && (report.pushed || report.conflicts || report.errors) && isOnHome()) {
+      await refreshHome(report);
+    }
+    return report;
+  }).catch(() => null);
 }
 
 /**

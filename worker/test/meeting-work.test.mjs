@@ -223,3 +223,49 @@ test('公開協作列表附帶步驟進度，沒有工作稿時全是未完成',
   assert.equal(after.work, undefined);
   assert.ok(!JSON.stringify(after).includes('第五篇綱要正文不應出現在列表'));
 });
+
+
+test('POST /work mode=auto：雲端較新時 409 不覆蓋；未帶 mode 仍 last-write-wins', async () => {
+  const db = fresh();
+  const env = envOf(db);
+  user(db, { id: 'ownerownerownerowner', name: '建立者', status: 'approved', role: 'user', token: 'owner-token' });
+  const created = await read(await handle(req('/meetings', {
+    method: 'POST', token: 'owner-token',
+    body: { title: '自動同步衝突', date: '2026-11-29', public: true },
+  }), env));
+  const id = created.data.id;
+  const first = await read(await handle(req('/meetings/' + id + '/work', {
+    method: 'POST', token: 'owner-token',
+    body: { work: { outline: { text: '雲端已有的綱要', lang: 'zh' } } },
+  }), env));
+  assert.equal(first.status, 200);
+  assert.equal(first.data.work.rev, 1);
+
+  const blocked = await read(await handle(req('/meetings/' + id + '/work', {
+    method: 'POST', token: 'owner-token',
+    body: { mode: 'auto', workRev: 0, work: { outline: { text: '本機想覆蓋的綱要', lang: 'zh' } } },
+  }), env));
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.data.error.code, 'work_conflict');
+  assert.equal(blocked.data.work.outline.text, '雲端已有的綱要');
+
+  const still = await read(await handle(req('/meetings/' + id + '/work', { token: 'owner-token' }), env));
+  assert.equal(still.data.work.outline.text, '雲端已有的綱要');
+  assert.equal(still.data.work.rev, 1);
+
+  const lww = await read(await handle(req('/meetings/' + id + '/work', {
+    method: 'POST', token: 'owner-token',
+    body: { workRev: 0, work: { outline: { text: '手動覆蓋的綱要', lang: 'zh' } } },
+  }), env));
+  assert.equal(lww.status, 200);
+  assert.equal(lww.data.work.outline.text, '手動覆蓋的綱要');
+  assert.equal(lww.data.work.rev, 2);
+
+  const okAuto = await read(await handle(req('/meetings/' + id + '/work', {
+    method: 'POST', token: 'owner-token',
+    body: { mode: 'auto', workRev: 2, work: { outline: { text: '以目前 rev 為基準的更新', lang: 'zh' } } },
+  }), env));
+  assert.equal(okAuto.status, 200);
+  assert.equal(okAuto.data.work.outline.text, '以目前 rev 為基準的更新');
+  assert.equal(okAuto.data.work.rev, 3);
+});

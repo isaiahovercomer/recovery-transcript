@@ -42,7 +42,7 @@ import { exportBasename, withExt, extractMessageNo } from './filenames.js';
 import { finiteDuration } from './rec-file.js';
 import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint, waitForNetwork, isTransientNetError, cancelledError } from './net-resume.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, lineFriendship, logout, unlink, api } from './auth.js';
-import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, ensureMeeting, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject, projectCloudBar, refreshMountedCloudBars, maybePromptCloudSync, enqueueLocalMedia } from './collab.js';
+import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, ensureMeeting, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject, projectCloudBar, refreshMountedCloudBars, maybePromptCloudSync, enqueueLocalMedia, startBackgroundWorkSync } from './collab.js';
 
 import { chooseAudioRoute, cloudStatusText, cloudPercent, cloudPending, cloudReady, needsResume, onUploadState, isUploading, stopOriginalUpload, adoptUploadState } from './orig-upload.js';
 import { startCloudUpload, getOriginalFile, abandonCloudUpload } from './orig-upload-net.js';
@@ -59,7 +59,7 @@ import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwit
   matchPointInPreviewItems } from './flow-ui.js';
 import { planOutlineDistribution, applyOutlinePlan, summarizeApplyResult, restoreMissingOwnerMeetings, messageLabel } from './outline-split.js';
 import { configureWorkSync, scheduleWorkPush, flushWorkPushes, syncWorkOnOpen, pushProjectWork, applyWorkToProject, decideWorkSync, shouldHoldWorkPush } from './collab-work.js';
-import { markAudioSynced, markPhotoSynced } from './cloud-sync.js';
+import { markAudioSynced, markPhotoSynced, setCloudSyncError } from './cloud-sync.js';
 import { sourceMarksOf } from './collab-hydrate.js';
 import { markOrigAudioSynced } from './cloud-sync.js';
 import { localAudioStatsText, compressReassureText, runShareAudioUploads, uploadSuccessText } from './audio-share.js';
@@ -127,18 +127,32 @@ async function route() {
   const navKey = a === 'read' ? 'pages' : (a || '');
   document.querySelectorAll('.nav a').forEach(x => x.classList.toggle('on', x.getAttribute('href') === '#/' + navKey));
   document.body.classList.toggle('reader', a === 'read');
-  if (a === 'pages') return viewPublicList(main());
-  if (a === 'read' && b) return viewPublicRead(main(), decodeURIComponent(b));
-  if (a === 'settings') return viewSettings();
-  if (a === 'help') return viewHelp();
-  if (a === 'tools') return viewToolsHub(b);
-  if (a === 'c' && b) return viewCollab(decodeURIComponent(b), main());
-  if (a === 'p' && b) {
-    if (!current || current.id !== b) current = await projects.get(b);
-    if (!current) { location.hash = '#/'; return; }
-    return viewProject(c || resumeStep(current));
+  try {
+    if (a === 'pages') return await viewPublicList(main());
+    if (a === 'read' && b) return await viewPublicRead(main(), decodeURIComponent(b));
+    if (a === 'settings') return viewSettings();
+    if (a === 'help') return viewHelp();
+    if (a === 'tools') return viewToolsHub(b);
+    if (a === 'c' && b) return await viewCollab(decodeURIComponent(b), main());
+    if (a === 'p' && b) {
+      if (!current || current.id !== b) current = await projects.get(b);
+      if (!current) { location.hash = '#/'; return; }
+      return await viewProject(c || resumeStep(current));
+    }
+    return await viewHome();
+  } finally {
+    startBackgroundWorkSync({
+      toastConflict: msg => toast(msg),
+      refreshHome: async () => {
+        const hash = location.hash || '#/';
+        if (hash !== '#/' && hash !== '#' && hash !== '') return;
+        const root = main();
+        const next = await publicSection();
+        const oldSec = root.querySelector('[data-public-collab]');
+        if (oldSec && next) oldSec.replaceWith(next);
+      },
+    });
   }
-  return viewHome();
 }
 addEventListener('hashchange', route);
 const save = () => current && projects.save(current);
@@ -3030,7 +3044,7 @@ const HELP = `
 <li>匯出區的「發佈為網頁」會把目前這份稿發佈成獨立閱讀頁，連結可分享。同一場可以再發佈更新，也可以隨時下架。</li>
 <li>上方「公開信息與記錄」不必登入，可依類別與關鍵字閱讀已發佈的聚會信息逐字稿與會議記錄。</li>
 <li>錄音旁可貼 YouTube、PDF、文字檔或網頁網址。YouTube 會先取公開字幕（繁體優先），沒有字幕時才用 Gemini 整理。PDF 會先擷取文字，掃描頁再做 OCR。一份檔案若有多篇信息，會先列出確認清單再依篇數分配或新開聚會（已有綱要的場次會略過）。</li>
-<li>公開協作開啟後，名稱、備註、共同筆記、綱要、逐字稿（含合併與標註結果）、錄音與照片會同步到後端。場次開頭與「誰可以看見」都有「同步到雲端」按鈕，可把這台裝置尚未上傳的內容立即推上雲端，並拉下伺服器較新的稿；兩邊都有未同步修改時，會先保留本機，再讓你選「用本機覆蓋雲端」或「用雲端取代本機」。打開時若這台裝置還有尚未同步的檔案或稿件，會詢問要不要現在同步。沒有網路時，錄音、照片、綱要、合併編修、標註、共同筆記與分享方式仍可先在這台裝置完成；需上傳的內容會排入佇列，恢復連線後自動同步（同步狀態顯示「離線，有 N 項待同步」）。需要連到伺服器的處理（例如轉成逐字稿、AI 整理）會先記下，並提示「將在恢復連線後進行」。已登入且已核准的使用者打開時，會載入伺服器上較新的綱要與逐字稿，並自動把伺服器上的錄音與照片載入這台裝置；你在這台裝置尚未同步的修改不會被覆蓋。免登入訪客看不到錄音。要公開閱讀需再按「發佈為網頁」。</li>
+<li>公開協作開啟後，名稱、備註、共同筆記、綱要、逐字稿（含合併與標註結果）、錄音與照片會同步到後端。場次開頭與「誰可以看見」都有「同步到雲端」按鈕，可把這台裝置尚未上傳的內容立即推上雲端，並拉下伺服器較新的稿；兩邊都有未同步修改時，會先保留本機，再讓你選「用本機覆蓋雲端」或「用雲端取代本機」。已連結公開協作的場次，打開 App 或回到首頁、以及本機工作稿存檔後，會自動把較新的綱要、逐字稿、合併與標註傳到雲端；與雲端衝突時會保留本機並請你選擇。打開時若這台裝置還有尚未同步的檔案，會詢問要不要現在同步。沒有網路時，錄音、照片、綱要、合併編修、標註、共同筆記與分享方式仍可先在這台裝置完成；需上傳的內容會排入佇列，恢復連線後自動同步（同步狀態顯示「離線，有 N 項待同步」）。需要連到伺服器的處理（例如轉成逐字稿、AI 整理）會先記下，並提示「將在恢復連線後進行」。已登入且已核准的使用者打開時，會載入伺服器上較新的綱要與逐字稿，並自動把伺服器上的錄音與照片載入這台裝置；你在這台裝置尚未同步的修改不會被覆蓋。免登入訪客看不到錄音。要公開閱讀需再按「發佈為網頁」。</li>
 <li>送到 AI 的音訊與文字只交給 Google Gemini 處理（選用 Groq、OpenAI 或 Grok 時，逐字辨識的音訊送到 Groq、OpenAI 或 xAI；設定了 Claude、OpenAI、DeepSeek 金鑰時，文字工作也可能送到它們；選用 Claude 時，書報搜尋送到 Anthropic）。</li>
 <li>換手機或清除瀏覽器資料會讓專案消失，重要的稿件請匯出 Word 保存。</li>
 <li>職事書報的內容版權屬於水流職事站與台灣福音書房，產生的稿件請作為個人或召會內部使用。</li>
@@ -3062,7 +3076,10 @@ configureWorkSync({
   api,
   saveProject: p => projects.save(p),
   enqueueWork: p => enqueueSync({ type: 'work', projectId: p.id }),
+  getUser: currentUser,
+  onConflict: () => {},
   onError: e => {
+    if (e && e.project && e.project.id) setCloudSyncError(e.project.id, e.message || '');
     if (errorSetsOfflineBanner(e)) { setNetBanner('offline'); return; }
     toast('綱要或逐字稿尚未同步到伺服器：' + (e && e.message || e), 'err');
   },

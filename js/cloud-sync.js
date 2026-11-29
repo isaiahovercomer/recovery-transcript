@@ -146,6 +146,22 @@ export function isWorkUnsynced(p) {
   return false;
 }
 
+/**
+ * 公開協作卡「本機有未上傳」只在離線、失敗或衝突時出現。
+ * 本機較新而即將／正在自動上傳時不顯示，避免已勾公開協作卻像沒同步。
+ */
+export function localWorkUploadIssue(p, { online } = {}) {
+  if (!canSyncWork(p)) return null;
+  if (p.workHoldSig || shouldHoldWorkPush(p)) {
+    return { key: 'conflict', text: '本機與雲端的綱要或逐字稿有衝突' };
+  }
+  const err = getCloudSyncError(p && p.id);
+  if (err) return { key: 'failed', text: err };
+  const off = online === false || (online == null && typeof navigator !== 'undefined' && navigator.onLine === false);
+  if (off && isWorkUnsynced(p)) return { key: 'offline', text: '目前離線，工作稿尚未上傳' };
+  return null;
+}
+
 /** 狀態列的「項」以類別計：錄音、照片、綱要與逐字稿，照片不論幾張都算 1 項。 */
 export function unsyncedCount(items) {
   if (!items || !items.length) return 0;

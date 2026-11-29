@@ -410,10 +410,18 @@ async function loadDetail(env, user, id) {
 }
 
 
-/** 只有公開協作的聚會才同步綱要／逐字稿；權限與共同筆記相同。採 last-write-wins，rev 遞增。 */
-async function saveMeetingWork(env, user, row, input) {
+/** 只有公開協作的聚會才同步綱要／逐字稿；權限與共同筆記相同。預設 last-write-wins；mode=auto 時若雲端 rev 比客戶端基準新則 409，不覆蓋。 */
+async function saveMeetingWork(env, user, row, input, { baseRev, mode } = {}) {
   if (!canEditContent(user, row)) return { error: err('不能修改這場聚會', 403) };
   if (!row.is_public) return { error: err('只有公開協作的聚會會同步綱要與逐字稿', 403) };
+  if (mode === 'auto') {
+    const current = await loadWork(env, row.id);
+    const curRev = Number(current && current.rev) || 0;
+    const expected = Number(baseRev) || 0;
+    if (curRev > expected) {
+      return { error: json({ error: { message: '雲端已有較新的綱要或逐字稿，已保留不覆蓋', code: 'work_conflict' }, work: current }, 409) };
+    }
+  }
   try {
     const out = await saveWork(env, row.id, input);
     await env.DB.prepare('UPDATE meetings SET updated_at = ? WHERE id = ?').bind(out.work.updatedAt, row.id).run();
@@ -505,7 +513,7 @@ export async function handleMeetings(req, env, user) {
   }
   if (bits.length === 3 && bits[2] === 'work' && (req.method === 'PATCH' || req.method === 'POST')) {
     const b = await readJson(req);
-    const saved = await saveMeetingWork(env, user, row, b.work || b);
+    const saved = await saveMeetingWork(env, user, row, b.work || b, { baseRev: b.workRev, mode: b.mode });
     if (saved.error) return saved.error;
     return loadDetail(env, user, id);
   }
