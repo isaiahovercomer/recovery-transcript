@@ -93,7 +93,10 @@ test('工作稿：dirty、未上傳、或衝突暫緩都算未同步；已同步
   const synced = base({ outline: { text: '已上雲', lang: 'zh' } });
   markWorkSynced(synced, { rev: 2, updatedAt: 20 });
   assert.equal(isWorkUnsynced(synced), false);
-  assert.equal(isWorkUnsynced(base({ collab: false, outline: { text: '私密' } })), false);
+  // 0.30.25：我自己的私密聚會也同步文字，所以還沒傳的也算未同步；別人的私密、沒連到後端的不算
+  assert.equal(isWorkUnsynced(base({ collab: false, outline: { text: '私密' } })), true);
+  assert.equal(isWorkUnsynced(base({ collab: false, serverMine: false, outline: { text: '別人的私密' } })), false);
+  assert.equal(isWorkUnsynced(base({ collab: false, serverId: null, outline: { text: '還沒連到後端' } })), false);
 });
 
 test('cloudStatus：已同步／有 N 項未同步／同步中／失敗', () => {

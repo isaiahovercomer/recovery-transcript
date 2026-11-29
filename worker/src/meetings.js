@@ -410,10 +410,14 @@ async function loadDetail(env, user, id) {
 }
 
 
-/** 只有公開協作的聚會才同步綱要／逐字稿；權限與共同筆記相同。預設 last-write-wins；mode=auto 時若雲端 rev 比客戶端基準新則 409，不覆蓋。 */
+/**
+ * 綱要／逐字稿存到後端。1.19.0 起私密聚會也存（以前只有公開協作的才存，私密的直接回 403）：
+ * 換手機、清除瀏覽器資料、或用另一個瀏覽器開，登入後都拿得回來。
+ * 權限與共同筆記相同（canEditContent）：公開協作＝登入且核准的人；私密＝建立者與管理者。
+ * 預設 last-write-wins；mode=auto 時若雲端 rev 比客戶端基準新則 409，不覆蓋。
+ */
 async function saveMeetingWork(env, user, row, input, { baseRev, mode } = {}) {
   if (!canEditContent(user, row)) return { error: err('不能修改這場聚會', 403) };
-  if (!row.is_public) return { error: err('只有公開協作的聚會會同步綱要與逐字稿', 403) };
   if (mode === 'auto') {
     const current = await loadWork(env, row.id);
     const curRev = Number(current && current.rev) || 0;

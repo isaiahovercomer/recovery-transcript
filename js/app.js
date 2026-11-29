@@ -154,6 +154,7 @@ async function route() {
   } finally {
     startBackgroundWorkSync({
       toastConflict: msg => toast(msg),
+      toastInfo: msg => toast(msg),
       refreshHome: async () => {
         const hash = location.hash || '#/';
         if (hash !== '#/' && hash !== '#' && hash !== '') return;
@@ -361,7 +362,7 @@ async function viewHome() {
       h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('meeting')}/minutes`; } }, '📝 交通會議範例'),
       h('small.hint', null, '不必登入，每一步的結果與匯出（Word／PDF／TXT）都能先看到。')),
     h('h2.sec', null, '我的聚會'),
-    h('p.hint', null, '這裡是這台裝置上的聚會。選擇「只給自己參看」的，只存在這台瀏覽器，不會出現在免登入的公開列表。'),
+    h('p.hint', null, '這裡是這台裝置上的聚會。選擇「只給自己參看」的，綱要與逐字稿會備份到後端（換手機或清除瀏覽器資料後，登入就能載回來），不會出現在公開協作的清單，也不會出現在免登入的公開列表。'),
     list.length ? h('div.plist', null, list.map(projectCard)) : h('p.hint', null, '還沒有聚會。'),
     storageHintEl(),
     shared,
@@ -1344,7 +1345,7 @@ function tabAudio(body, mode = 'audio') {
   const localCloudLine = () => {
     const a = p.audio; const st = shareAudioState.get(p.id) || {};
     const row = (chip, text, btn) => h('div.cloudline', { style: { marginTop: '6px' } }, chip, ' ', h('span.muted', null, text), btn ? h('div.row.wrap', { style: { marginTop: '6px' } }, btn) : null);
-    if (!p.collab || !p.serverId) return row(h('span.chip', null, '只存在這台裝置'), '這場是私密聚會，錄音不會上傳。要分享給一起配搭的人，請到下方「誰可以看見」選公開協作。');
+    if (!p.collab || !p.serverId) return row(h('span.chip', null, '錄音只在這台裝置'), '這場是私密聚會，在這台裝置上處理的錄音不會上傳（綱要與逐字稿會備份到後端）。要分享給一起配搭的人，請到下方「誰可以看見」選公開協作。');
     if (st.state === 'uploading') return row(h('span.chip', null, '上傳中…'), '正在把處理好的錄音傳到雲端，請不要關閉本頁。');
     if (a && a.shareConfirmed && st.state !== 'error') return row(h('span.chip.ok', null, '已上傳✓'), '處理後的錄音已存到雲端，一起配搭的人可以在檔案清單看到。');
     if (st.state === 'queued') return row(h('span.chip.warn', null, '等待網路'), '已排入上傳，恢復連線後會自動傳到雲端。');
@@ -3415,7 +3416,7 @@ const HELP = `
 <p>另外，每一處書報引用都有「查各網站原文」：由後端直接到屬靈書報 logos-rhema.com（書報、恢復本聖經，會再開文章頁取回整段）、職事書報真理檢索 bibletool.online（中文），以及 ministrybooks.org、bibleread.online（英文）取回相關段落，簡體自動轉成繁體並套用職事用字（例如統一寫成「藉着」），依和講者所念的吻合度排序，標明來源、書名與篇章。lsmchinese.org 沒有站內搜尋，只能手動開網站翻書。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
 <h3>資料與隱私</h3>
 <ul>
-<li>建立聚會時可以選「只給自己參看」「公開協作（需登入）」或「公開發佈為網頁（免登入可閱覽）」。只給自己參看的聚會與草稿不會出現在公開列表。已建立的私密聚會，可在場次開頭勾選「公開協作」；確認後會把這台裝置上的錄音、照片、綱要與逐字稿同步到雲端，已核准的使用者就可以一起編輯。也可以再改回只給自己參看，雲端資料不會自動刪除。</li>
+<li>建立聚會時可以選「只給自己參看」「公開協作（需登入）」或「公開發佈為網頁（免登入可閱覽）」。只給自己參看的聚會與草稿不會出現在公開列表；它的綱要與逐字稿會自動備份到後端，換手機或清除瀏覽器資料後登入就能載回來，兩台裝置改的不一樣時會先保留這台的，再讓你選要留哪一份。已建立的私密聚會，可在場次開頭勾選「公開協作」；確認後錄音、照片、綱要與逐字稿都會同步到雲端，已核准的使用者就可以一起編輯。也可以再改回只給自己參看，雲端資料不會自動刪除。</li>
 <li>匯出區的「發佈為網頁」會把目前這份稿發佈成獨立閱讀頁，連結可分享。同一場可以再發佈更新，也可以隨時下架。</li>
 <li>上方「公開信息與記錄」不必登入，可依類別與關鍵字閱讀已發佈的聚會信息逐字稿與會議記錄。</li>
 <li>錄音旁可貼 YouTube、PDF、文字檔或網頁網址。YouTube 會先取公開字幕（繁體優先），沒有字幕時才用 Gemini 整理。PDF 會先擷取文字，掃描頁再做 OCR。一份檔案若有多篇信息，會先列出確認清單再依篇數分配或新開聚會（已有綱要的場次會略過）。</li>
@@ -3575,7 +3576,7 @@ async function restoreOwnerMeetingsIfNeeded() {
     createProject: d => projects.create(d),
     saveProject: p => projects.save(p),
   });
-  if (r.added) toast(`已從後端補回 ${r.added} 場聚會（名稱與日期）。若當初是「只給自己參看」，或這台裝置的本機資料已被清除，綱要文字無法從雲端還原。`);
+  if (r.added) toast(`已從後端補回 ${r.added} 場聚會。備份在後端的綱要與逐字稿會自動載回來（0.30.25 以前建立、還沒備份過的私密聚會，文字只在原來那台裝置上）。`);
 }
 (async () => {
   let lineBack = null;

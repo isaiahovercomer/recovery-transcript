@@ -1,4 +1,4 @@
-// 公開協作：後端聚會、錄音與照片。沒有勾選的聚會仍只存在這台裝置。
+// 後端聚會、錄音與照片；公開協作。0.30.25 起沒有勾公開協作的（私密）聚會，綱要與逐字稿也會備份到後端（js/collab-work.js）。
 import { h, toast, modal, fmtBytes, todayLocal, progressDock, readBlob, withBusy, liveStatus, loadingEl, spinner } from './ui.js';
 import { projects, blobs } from './store.js';
 import { addPhoto } from './photos.js';
@@ -9,7 +9,7 @@ import { AUDIO_FILE_ACCEPT, nextFileInputId } from './media-accept.js';
 import { api, apiRaw, currentUser, API, authHeader } from './auth.js';
 import { isOwnerOrAdmin } from './publish-access.js';
 import { linkOrCreateLocal, planCollabHydrate, applyCollabHydrate, summarizeHydrate, attachSourceMarks, findCachedMedia, isMediaCached, rememberCachedMedia, forgetCachedMedia, shareBlobKey } from './collab-hydrate.js';
-import { pushProjectWork, autoSyncAuthReason, kickAutoSyncLinkedWork } from './collab-work.js';
+import { pushProjectWork, autoSyncAuthReason, kickAutoSyncLinkedWork, linkLocalMeetingsForBackup, shouldHoldWorkPush, isWorkDirty, applyWorkToProject } from './collab-work.js';
 import {
   unsyncedItems, listLocalShareables, formatItemList, cloudStatus,
   shouldPromptCloudSync, publishConfirmText, privateConfirmText,
@@ -103,6 +103,7 @@ function applyMeeting(p, m) {
   p.webKind = m.webKind || '';
   if (p.webPublished) p.webIntent = true;
   p.serverMine = !!m.mine;
+  if (p.serverGone) delete p.serverGone;   // 拿得到這場聚會＝後端那一份還在
   p._ownerName = m.ownerName || '';
   p._files = m.files || [];
   if (m.work) p._work = m.work;
@@ -117,6 +118,8 @@ export async function pullMeta(p) {
     await projects.save(p);
   } catch (e) {
     if (e.status === 403 || e.status === 404) p.collab = false;
+    // 後端那一份已經不在了（多半是在別的裝置刪掉）：記下來，之後不再同步、也不自動重建
+    if (e.status === 404 && !p.serverGone) { p.serverGone = true; try { await projects.save(p); } catch { /* 存不了就下次再記 */ } }
   }
   return p;
 }
@@ -168,9 +171,11 @@ export async function ensureMeeting(p, { public: isPublic = false } = {}) {
     title: p.name || '未命名聚會', note: p.note || '', content: p.content || '',
     date: p.date || '', type: p.type || 'message', localId: p.id,
   };
-  if (!p.serverId || p.serverMine !== false) body.public = !!isPublic;
-  const m = p.serverId
-    ? await api('/meetings/' + encodeURIComponent(p.serverId), { method: 'POST', body })
+  // serverGone：後端那一份已被刪除。使用者又在這場聚會上繼續做（例如上傳錄音）時，當成還沒建立過，重新建一列
+  const sid = p.serverGone ? null : p.serverId;
+  if (!sid || p.serverMine !== false) body.public = !!isPublic;
+  const m = sid
+    ? await api('/meetings/' + encodeURIComponent(sid), { method: 'POST', body })
     : await api('/meetings', { method: 'POST', body });
   p.serverId = m.id;
   applyMeeting(p, m);
@@ -657,33 +662,60 @@ function isOnHome() {
  * 已連結公開協作的場次：在背景把本機較新的工作稿補傳到雲端（含從未成功上傳的舊場）。
  * 只用呼叫端注入的 api（一般是使用者瀏覽器裡的登入態）。測試請注入 mock，不要打真實聚會。
  */
-export function startBackgroundWorkSync({ refreshHome, toastConflict } = {}) {
+const PRIVATE_NOTICE_KEY = 'rt-private-backup-notice';
+let bgSyncRunning = null;
+export function startBackgroundWorkSync(opts = {}) {
+  // 同一時間只跑一輪：換頁很快時不會同時替同一場聚會在後端建兩列
+  if (bgSyncRunning) return bgSyncRunning;
+  bgSyncRunning = runBackgroundWorkSync(opts).finally(() => { bgSyncRunning = null; });
+  return bgSyncRunning;
+}
+async function runBackgroundWorkSync({ refreshHome, toastConflict, toastInfo } = {}) {
+  const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+  const u = currentUser();
+  // 0.30.25：從來沒連過後端的私密聚會（沒上傳過錄音的），有綱要或逐字稿就先在後端建一列，下面才傳得上去
+  if (online && u && u.status === 'approved') {
+    try { await linkLocalMeetingsForBackup({ projects: await projects.list(), ensure: p => ensureMeeting(p, { public: false }) }); }
+    catch { /* 連不上就下一輪再說 */ }
+  }
+  let privatePushed = 0;
   return kickAutoSyncLinkedWork({
     listProjects: () => projects.list(),
     getUser: currentUser,
     isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
     api,
     saveProject: p => projects.save(p),
+    // 公開協作的清單＋我自己的聚會（含私密）：知道後端每一場的版本，沒變的就不必一場一場去問
     loadMeetingSteps: async () => {
-      const data = await api('/meetings/public');
-      return (data && data.meetings) || [];
+      const [pub, mine] = await Promise.all([api('/meetings/public'), api('/meetings').catch(() => null)]);
+      return [...((mine && mine.meetings) || []), ...((pub && pub.meetings) || [])];
     },
     onConflict: () => {},
     onItem: (item, p) => {
       if (!p) return;
+      if (item.action === 'push' && !p.collab) privatePushed++;
+      if (item.action === 'error' && item.status === 404 && !p.serverGone) { p.serverGone = true; projects.save(p).catch(() => {}); return; }   // 後端那一份已刪除
       if (item.action === 'error') setCloudSyncError(p.id, item.reason || '自動上傳失敗');
-      else if (item.action === 'push' || item.action === 'same') setCloudSyncError(p.id, '');
+      else if (item.action === 'push' || item.action === 'same' || item.action === 'pull') setCloudSyncError(p.id, '');
     },
     onAuth: () => {},
   }).then(async report => {
     if (!report) return report;
+    // 私密聚會第一次備份到後端：講一聲（每個瀏覽器只講一次，不用按任何鈕）
+    if (privatePushed && toastInfo) {
+      let told = false;
+      try { told = localStorage.getItem(PRIVATE_NOTICE_KEY) === '1'; localStorage.setItem(PRIVATE_NOTICE_KEY, '1'); } catch { /* 不能存就每次都不講，免得一直跳 */ told = true; }
+      if (!told) toastInfo(`私密聚會的綱要與逐字稿已備份到後端（${privatePushed} 場）。換手機或清除瀏覽器資料後，登入就能載回來。`);
+    }
     if (toastConflict && report.conflicts) {
       const n = report.conflicts;
       toastConflict(n === 1
         ? '有一場聚會的工作稿與雲端有衝突，已保留本機。請打開後選擇用本機覆蓋或用雲端取代。'
         : `有 ${n} 場聚會的工作稿與雲端有衝突，已保留本機。請打開後選擇如何同步。`);
     }
-    if (refreshHome && (report.pushed || report.conflicts || report.errors) && isOnHome()) {
+    // 新裝置：剛補回來的聚會，文字在背景載回來了
+    if (report.pulled && toastInfo) toastInfo(`已從後端載回 ${report.pulled} 場聚會的綱要與逐字稿。`);
+    if (refreshHome && (report.pushed || report.pulled || report.conflicts || report.errors) && isOnHome()) {
       await refreshHome(report);
     }
     return report;
@@ -838,16 +870,47 @@ export function projectCloudBar(p) {
         owner ? h('button.btn.sm', { type: 'button', onclick: e => makePrivateFromUi(p, e.currentTarget) }, '改回只給自己') : null));
   }
   if (p.webPublished) return null;
+  // 私密聚會：文字也備份到後端（0.30.25）。兩台裝置改的不一樣時先保留這台的，讓使用者選要留哪一份
+  const linked = !!p.serverId && p.serverMine !== false && !p.serverGone;
+  const held = linked && !!(p.workHoldSig || shouldHoldWorkPush(p));
+  const backup = p.serverGone ? h('span.chip.warn', { title: '這場聚會在後端的那一份已經刪除（多半是在別的裝置刪的）。這台裝置上的還在，不會再同步。' }, '後端那一份已刪除')
+    : !linked || !hasLocalWork(p) ? null
+    : held ? h('span.chip.warn', null, '和後端那一份不一樣')
+      : isWorkDirty(p) ? h('span.chip', null, '文字備份中…') : h('span.chip.ok', null, '文字已備份到後端');
   return h('div.cloudbar', { 'data-cloudbar': '1' },
-    cloudBarTags(h('span.chip', null, '只給自己（私密）')),
+    cloudBarTags(h('span.chip', null, '只給自己（私密）'), backup),
     cloudBarActions(
+      held ? h('button.btn.sm.primary', { type: 'button', onclick: e => resolveWorkConflictFromUi(p, e.currentTarget) }, '選擇要留哪一份') : null,
       h('label.cloud-publish', null,
         h('input', { type: 'checkbox', checked: false, onchange: ev => {
           const inp = ev.currentTarget;
           inp.checked = false;
           makePublicFromUi(p).then(ok => { if (ok) window.dispatchEvent(new HashChangeEvent('hashchange')); });
         } }),
-        h('span', null, '公開協作（會把錄音、照片、綱要與逐字稿同步到雲端）'))));
+        h('span', null, '公開協作（其他人也看得到）'))));
+}
+
+/** 私密聚會：這台裝置和後端各有一份不同的修改時，讓使用者選要留哪一份（公開協作走 runCloudSyncFromUi） */
+export async function resolveWorkConflictFromUi(p, btn) {
+  const c = await modal('綱要或逐字稿有兩份不同的修改', conflictText(),
+    [['稍後', null], ['用雲端取代本機', 'remote'], ['用本機覆蓋雲端', 'local', 'primary']]);
+  if (c !== 'local' && c !== 'remote') return null;
+  try {
+    await withBusy(btn, '處理中…', async () => {
+      if (c === 'remote') {
+        const data = await api('/meetings/' + encodeURIComponent(p.serverId) + '/work');
+        if (!data || !data.work) throw new Error('後端沒有這場聚會的稿');
+        applyWorkToProject(p, data.work);   // 裏面會記成已同步、清掉「先保留本機」的記號
+        await projects.save(p);
+      } else {
+        p.workHoldSig = '';
+        await pushProjectWork(p, { api, saveProject: x => projects.save(x) });   // 不帶 mode=auto：直接覆蓋後端
+      }
+    }, { rethrow: true });
+    toast(c === 'remote' ? '已換成後端那一份' : '已用這台裝置的內容覆蓋後端');
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    return c;
+  } catch (e) { toast('沒有處理成功：' + e.message, 'err'); return null; }
 }
 
 export async function makePublicFromUi(p) {

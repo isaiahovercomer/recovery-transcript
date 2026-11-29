@@ -4,7 +4,7 @@ import {
   packWork, workSig, hasLocalWork, workHasContent, isWorkDirty,
   decideWorkSync, applyWorkToProject, markWorkSynced, canSyncWork, syncWorkOnOpen,
   shouldHoldWorkPush, scheduleWorkPush, configureWorkSync, flushWorkPushes,
-  sameWorkContent, autoSyncAuthReason, autoSyncLinkedWork, workFlagsHaveContent,
+  sameWorkContent, autoSyncAuthReason, autoSyncLinkedWork, workFlagsHaveContent, linkLocalMeetingsForBackup, isBlankNeverSynced,
 } from '../../js/collab-work.js';
 
 const base = () => ({
@@ -13,11 +13,47 @@ const base = () => ({
   stages: {}, merge: { overrides: {} },
 });
 
-test('私密聚會或未連結者不應同步', () => {
-  assert.equal(canSyncWork({ ...base(), collab: false }), false);
+test('哪些聚會會同步文字：公開協作、以及我自己的聚會（私密的也算，0.30.25 起）；沒連到後端、範例、別人的私密、後端已刪除的不同步', () => {
+  assert.equal(canSyncWork(base()), true);
+  assert.equal(canSyncWork({ ...base(), collab: false }), true, '我自己的私密聚會（舊資料沒有 serverMine 欄位）');
+  assert.equal(canSyncWork({ ...base(), collab: false, serverMine: true }), true);
+  assert.equal(canSyncWork({ ...base(), collab: false, serverMine: false }), false, '別人的私密聚會（管理者打開看的）');
+  assert.equal(canSyncWork({ ...base(), collab: true, serverMine: false }), true, '別人的公開協作照舊');
   assert.equal(canSyncWork({ ...base(), serverId: null }), false);
   assert.equal(canSyncWork({ ...base(), sample: true }), false);
-  assert.equal(canSyncWork(base()), true);
+  assert.equal(canSyncWork({ ...base(), collab: false, serverGone: true }), false, '後端那一份已在別的裝置刪除');
+});
+
+test('還沒連到後端的私密聚會：有綱要或逐字稿才在後端建一列；一輪有上限；沒權限就整輪停', async () => {
+  const mk = (id, extra = {}) => ({ ...base(), id, collab: false, serverId: null, ...extra });
+  const withText = (id, extra) => mk(id, { outline: { text: '壹　神愛世人', lang: 'zh' }, ...extra });
+  const list = [mk('empty'), withText('a'), withText('b'), withText('linked', { serverId: 'srv9' }), withText('sample', { sample: true }), withText('c')];
+  const made = [];
+  const ensure = async p => { made.push(p.id); p.serverId = 'new-' + p.id; p.serverMine = true; };
+  assert.equal(await linkLocalMeetingsForBackup({ projects: list, ensure, limit: 2 }), 2);
+  assert.deepEqual(made, ['a', 'b'], '空的、已連結的、範例都跳過；一輪最多 2 場');
+  assert.equal(await linkLocalMeetingsForBackup({ projects: list, ensure, limit: 10 }), 1);
+  assert.deepEqual(made, ['a', 'b', 'c']);
+  // 斷線：這一場失敗，下一場照做；沒權限（401／403）：整輪停
+  const flaky = [withText('x'), withText('y')];
+  let n = 0;
+  assert.equal(await linkLocalMeetingsForBackup({ projects: flaky, ensure: async p => { if (n++ === 0) throw new Error('fetch failed'); p.serverId = 's'; } }), 1);
+  const denied = [withText('x'), withText('y')]; let calls = 0;
+  assert.equal(await linkLocalMeetingsForBackup({ projects: denied, ensure: async () => { calls++; throw Object.assign(new Error('no'), { status: 403 }); } }), 0);
+  assert.equal(calls, 1);
+});
+
+test('背景補傳：我自己的私密聚會也會把本機的綱要與逐字稿傳上去；別人的私密不傳', async () => {
+  const mine = { ...base(), id: 'mine', serverId: 'srvM', collab: false, serverMine: true, outline: { text: '私密聚會的綱要', lang: 'zh', withVerses: false } };
+  const theirs = { ...base(), id: 'theirs', serverId: 'srvT', collab: false, serverMine: false, outline: { text: '別人的', lang: 'zh', withVerses: false } };
+  const pushed = [];
+  const report = await autoSyncLinkedWork({
+    projects: [mine, theirs], getUser: () => ({ status: 'approved' }), isOnline: true,
+    workStepsByMeetingId: { srvM: { rev: 0, updatedAt: 0 }, srvT: { rev: 0, updatedAt: 0 } },
+    pushWork: async p => { pushed.push(p.id); return { rev: 1, updatedAt: 5 }; },
+  });
+  assert.deepEqual(pushed, ['mine']);
+  assert.equal(report.pushed, 1);
 });
 
 test('本機空、伺服器有稿 → 拉下；本機有稿、伺服器空 → 補上傳', () => {
@@ -232,11 +268,13 @@ test('autoSyncLinkedWork：沒有權限時記錄原因且不拋到外層', async
   assert.match(r.results[0].reason, /沒有權限/);
 });
 
-test('autoSyncLinkedWork：私密與範例略過', async () => {
+test('autoSyncLinkedWork：別人的私密、沒連到後端的、範例都略過', async () => {
   let pushed = 0;
   const r = await autoSyncLinkedWork({
     projects: [
-      { ...base(), collab: false, outline: { text: '私密' } },
+      { ...base(), collab: false, serverMine: false, outline: { text: '別人的私密' } },
+      { ...base(), collab: false, serverId: null, outline: { text: '還沒連到後端' } },
+      { ...base(), collab: false, serverGone: true, outline: { text: '後端已刪除' } },
       { ...base(), sample: true, outline: { text: '範例' } },
     ],
     getUser: () => ({ status: 'approved' }),
@@ -245,6 +283,47 @@ test('autoSyncLinkedWork：私密與範例略過', async () => {
   });
   assert.equal(pushed, 0);
   assert.equal(r.results.length, 0);
+});
+
+test('autoSyncLinkedWork：新裝置剛補回來的空聚會，背景直接把後端的文字載回來', async () => {
+  const remote = { rev: 3, updatedAt: 500, outline: { text: '後端的綱要', lang: 'zh', withVerses: false }, stages: {}, merge: { overrides: {} } };
+  const fresh = { ...base(), collab: false, serverMine: true };          // 沒有任何文字、從來沒同步過
+  let saved = 0, pushed = 0;
+  const r = await autoSyncLinkedWork({
+    projects: [fresh],
+    getUser: () => ({ status: 'approved' }),
+    isOnline: () => true,
+    workStepsByMeetingId: { srv1: { outline: true, rev: 3, updatedAt: 500 } },
+    api: async () => ({ work: remote }),
+    saveProject: async () => { saved++; },
+    pushWork: async () => { pushed++; },
+  });
+  assert.equal(r.pulled, 1);
+  assert.equal(pushed, 0);
+  assert.equal(saved, 1);
+  assert.equal(fresh.outline.text, '後端的綱要');
+  assert.equal(fresh.workRev, 3);
+  assert.equal(isWorkDirty(fresh), false, '載回來之後算已同步，下一輪不會又傳回去');
+});
+
+test('autoSyncLinkedWork：同步過之後自己清空的、或本機已經有字的，背景不載（留給打開時處理）', async () => {
+  const remote = { rev: 3, updatedAt: 500, outline: { text: '後端的綱要', lang: 'zh', withVerses: false }, stages: {}, merge: { overrides: {} } };
+  const cleared = { ...base(), collab: false, serverMine: true, workSyncedSig: 'x', workSyncedAt: 400, workRev: 2 };
+  const hasText = { ...base(), id: 'p2', collab: false, serverMine: true, stages: { raw: ['本機已經有逐字稿'] } };
+  assert.equal(isBlankNeverSynced(cleared), false);
+  assert.equal(isBlankNeverSynced(hasText), false);
+  assert.equal(isBlankNeverSynced({ ...base() }), true);
+  const r = await autoSyncLinkedWork({
+    projects: [cleared],
+    getUser: () => ({ status: 'approved' }),
+    isOnline: () => true,
+    workStepsByMeetingId: { srv1: { outline: true, rev: 3, updatedAt: 500 } },
+    api: async () => ({ work: remote }),
+    saveProject: async () => {},
+    pushWork: async () => { throw new Error('不該推'); },
+  });
+  assert.equal(r.pulled, 0);
+  assert.equal((cleared.outline && cleared.outline.text) || '', '');
 });
 
 test('workFlagsHaveContent 看旗標與 rev', () => {

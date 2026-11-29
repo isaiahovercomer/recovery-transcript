@@ -132,10 +132,26 @@ test('公開協作可寫入綱要與逐字稿，GET 看得到，後寫覆蓋先�
     method: 'PATCH', token: 'owner-token', body: { public: false },
   }), env));
   assert.equal(closed.data.public, false);
-  const noWork = await read(await handle(req('/meetings/' + id + '/work', {
-    method: 'PATCH', token: 'owner-token', body: { work: { outline: { text: '私密不該同步' } } },
+  // 1.19.0：私密聚會的綱要與逐字稿也存後端（以前回 403）。建立者與管理者讀寫得到，其他人讀寫都不行；改回私密時原有的稿不刪
+  const kept = await read(await handle(req('/meetings/' + id + '/work', { token: 'owner-token' }), env));
+  assert.equal(kept.status, 200);
+  assert.equal(kept.data.work.outline.text, '同伴改的綱要', '改回私密不會把後端的稿刪掉');
+  const saved = await read(await handle(req('/meetings/' + id + '/work', {
+    method: 'PATCH', token: 'owner-token', body: { work: { outline: { text: '私密聚會的綱要' } } },
   }), env));
-  assert.equal(noWork.status, 403);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.work.outline.text, '私密聚會的綱要');
+  for (const [method, body] of [['GET', undefined], ['POST', { work: { outline: { text: '別人想改' } } }]]) {
+    const r = await read(await handle(req('/meetings/' + id + '/work', { method, token: 'peer-token', body }), env));
+    assert.equal(r.status, 403, `其他使用者不能${method === 'GET' ? '讀' : '寫'}私密聚會的稿`);
+  }
+  assert.equal((await read(await handle(req('/meetings/' + id, { token: 'peer-token' }), env))).status, 403);
+  const again = await read(await handle(req('/meetings/' + id + '/work', { token: 'owner-token' }), env));
+  assert.equal(again.data.work.outline.text, '私密聚會的綱要', '別人那一次沒有寫進去');
+  const mine = await read(await handle(req('/meetings', { token: 'owner-token' }), env));
+  assert.equal(mine.data.meetings.find(m => m.id === id).workSteps.outline, true, '我的聚會清單帶得到私密聚會的進度（背景同步靠它判斷要不要傳）');
+  const pub = await read(await handle(req('/meetings/public', { token: 'peer-token' }), env));
+  assert.ok(!pub.data.meetings.some(m => m.id === id), '私密聚會不出現在公開協作清單');
 });
 
 test('POST /work 與 PATCH 相同可寫入；POST 更新聚會亦可', async () => {

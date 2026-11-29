@@ -1,4 +1,5 @@
-// 公開協作：把本機綱要／逐字稿／合併與標註結果同步到後端（私密聚會不上傳）。
+// 把本機綱要／逐字稿／合併與標註結果同步到後端。
+// 0.30.25 起私密聚會也同步（以前只有公開協作的才同步）：文字不再只存在這台瀏覽器，換裝置登入就載得回來。
 import { debounce } from './autosave.js';
 import { isTransientNetError } from './net-resume.js';
 
@@ -187,8 +188,29 @@ export function markWorkSynced(p, work) {
   return p;
 }
 
+/**
+ * 這場聚會的文字要不要和後端同步：已連到後端（有 serverId）、不是範例，而且
+ * 是公開協作（大家一起改），或是我自己的聚會（私密的也算）。
+ * 別人的私密聚會（管理者打開看的）不同步：serverMine === false 而且不是公開協作。
+ * serverGone：後端那一份已經不在了（在別的裝置刪掉）——不再同步，也不會自動重建，免得刪掉的聚會又跑回來。
+ */
 export function canSyncWork(p) {
-  return !!(p && p.collab && p.serverId && !p.sample);
+  return !!(p && p.serverId && !p.sample && !p.serverGone && (p.collab || p.serverMine !== false));
+}
+
+/**
+ * 還沒連到後端的本機聚會（從來沒上傳過錄音的私密聚會）：有綱要或逐字稿就先在後端建一列（私密），之後照平常同步。
+ * 一輪最多做 limit 場；失敗的下一輪再試。回傳這一輪新連上的場數。ensure(p) 由呼叫端給（collab.js 的 ensureMeeting）。
+ */
+export async function linkLocalMeetingsForBackup({ projects, ensure, limit = 10 } = {}) {
+  let linked = 0;
+  for (const p of projects || []) {
+    if (linked >= limit) break;
+    if (!p || p.sample || p.serverId || !hasLocalWork(p)) continue;
+    try { await ensure(p); if (p.serverId) linked++; }
+    catch (e) { if (e && (e.status === 401 || e.status === 403)) break; /* 其他錯誤（斷線等）：這一場下一輪再試 */ }
+  }
+  return linked;
 }
 
 /** 打開聚會時依 decideWorkSync 決定拉下、補上傳或保留本機。注入 api／save／push，方便測試。 */
@@ -253,9 +275,14 @@ async function loadRemoteWork(p, api) {
   return work || { rev: 0, updatedAt: 0 };
 }
 
+/** 這台裝置從來沒同步過這一場，而且本機沒有任何文字（換手機、清除瀏覽器資料後剛補回來的聚會）。 */
+export function isBlankNeverSynced(p) {
+  return !!p && !hasLocalWork(p) && !p.workSyncedSig && !(Number(p.workSyncedAt) || 0) && !(Number(p.workRev) || 0);
+}
+
 /** 自動上傳前先看雲端：只在雲端沒有或較舊時才傳；內容相同就記成已同步；衝突則打住。 */
 export async function reconcileAndMaybePush(p, {
-  api, saveProject, onConflict, pushWork, mode = 'auto', remote, skipPull = true,
+  api, saveProject, onConflict, pushWork, mode = 'auto', remote, skipPull = true, pullWhenBlank = false,
 } = {}) {
   if (!canSyncWork(p)) return { action: 'skip' };
   if (shouldHoldWorkPush(p)) return { action: 'conflict' };
@@ -278,7 +305,8 @@ export async function reconcileAndMaybePush(p, {
     const saved = fn ? await fn(p) : null;
     return { action, work: saved };
   }
-  if (action === 'pull' && !skipPull && work) {
+  // pullWhenBlank：這台裝置從來沒同步過這一場、本機一個字都沒有（新裝置剛把聚會補回來）→ 背景也直接載回，沒有東西會被蓋掉
+  if (action === 'pull' && work && (!skipPull || (pullWhenBlank && isBlankNeverSynced(p)))) {
     applyWorkToProject(p, work);
     if (saveProject) await saveProject(p);
     return { action, work };
@@ -364,12 +392,12 @@ export async function autoSyncLinkedWork({
   const reason = autoSyncAuthReason(typeof getUser === 'function' ? getUser() : getUser);
   if (reason) {
     if (onAuth) onAuth(reason);
-    return { skipped: 'auth', reason, results: [], pushed: 0, conflicts: 0, errors: 0 };
+    return { skipped: 'auth', reason, results: [], pushed: 0, pulled: 0, conflicts: 0, errors: 0 };
   }
   const online = typeof isOnline === 'function' ? isOnline() : isOnline;
   if (online === false) {
     const msg = '目前離線，無法自動把工作稿同步到雲端。恢復連線後會再傳。';
-    return { skipped: 'offline', reason: msg, results: [], pushed: 0, conflicts: 0, errors: 0 };
+    return { skipped: 'offline', reason: msg, results: [], pushed: 0, pulled: 0, conflicts: 0, errors: 0 };
   }
   const projects = list || (listProjects ? await listProjects() : []);
   let stepsMap = workStepsByMeetingId || {};
@@ -400,7 +428,7 @@ export async function autoSyncLinkedWork({
       }
       const remote = await remoteForAuto(p, { api, workStepsByMeetingId: stepsMap });
       const out = await reconcileAndMaybePush(p, {
-        api, saveProject, onConflict, pushWork, mode: 'auto', remote, skipPull: true,
+        api, saveProject, onConflict, pushWork, mode: 'auto', remote, skipPull: true, pullWhenBlank: true,
       });
       item = { id: p.id, serverId: p.serverId, action: out.action };
     } catch (e) {
@@ -415,6 +443,7 @@ export async function autoSyncLinkedWork({
     reason: '',
     results,
     pushed: results.filter(r => r.action === 'push').length,
+    pulled: results.filter(r => r.action === 'pull').length,
     conflicts: results.filter(r => r.action === 'conflict').length,
     errors: results.filter(r => r.action === 'error').length,
   };
