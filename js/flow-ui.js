@@ -49,10 +49,12 @@ export function translationAdvance(p) {
   };
 }
 
-/** 書報引用各狀態的筆數（todo／found／notfound／accepted／rejected） */
+/** 書報引用各狀態的筆數（todo／found／notfound／accepted／rejected）；另外 autoAdopted 是自動採用的、autoKept 是自動核對後維持口述的（它們的 status 仍是 todo） */
 export function quoteCounts(qs) {
-  const c = { total: (qs || []).length, accepted: 0, found: 0, notfound: 0, rejected: 0, todo: 0, done: 0 };
+  const c = { total: (qs || []).length, accepted: 0, found: 0, notfound: 0, rejected: 0, todo: 0, done: 0, autoAdopted: 0, autoKept: 0 };
   for (const q of qs || []) {
+    if (q.auto && q.status === 'accepted' && q.auto.decision === 'adopt') { c.autoAdopted++; continue; }
+    if (q.auto && q.status === 'todo') { c.autoKept++; continue; }
     if (q.status === 'accepted') c.accepted++;
     else if (q.status === 'found') c.found++;
     else if (q.status === 'notfound') c.notfound++;
@@ -67,6 +69,13 @@ export function quoteCounts(qs) {
 export function quoteEntryLabel(qs) {
   const c = quoteCounts(qs);
   if (!c.total || !c.done) return `📖 核對宣讀的書報（${c.total} 處）`;
+  if (c.autoAdopted || c.autoKept) {
+    const bits2 = [`已自動採用 ${c.autoAdopted} 處`, `${c.autoKept} 處維持口述`];
+    const manual = c.accepted + c.rejected + c.found + c.notfound;
+    if (manual) bits2.push(`手動 ${manual} 處`);
+    if (c.todo) bits2.push(`${c.todo} 處未核對`);
+    return `📖 核對宣讀的書報（共 ${c.total} 處：${bits2.join('，')}）`;
+  }
   const bits = [];
   if (c.accepted) bits.push(`採用 ${c.accepted}`);
   if (c.found) bits.push(`已查到 ${c.found}`);
@@ -79,7 +88,8 @@ export function quoteEntryLabel(qs) {
 export function quoteEntryView(qs) {
   const c = quoteCounts(qs);
   if (!c.total) return { kind: 'hint', text: '✓ 本篇未偵測到宣讀書報' };
-  return { kind: 'button', label: quoteEntryLabel(qs), hint: '換成已出版的原文' };
+  const auto = c.autoAdopted || c.autoKept;
+  return { kind: 'button', label: quoteEntryLabel(qs), hint: auto ? '可以重新核對、逐處改選或還原成口述' : '換成已出版的原文' };
 }
 
 /**

@@ -8,7 +8,7 @@ export const WORK_LIMITS = {
   merge: 450000,
   analysis: 80000,
   minutes: 200000,
-  extras: 80000,
+  extras: 200000,
   totalChars: 800000,
 };
 
@@ -168,6 +168,13 @@ function cleanExtras(body) {
       if (!q || typeof q !== 'object') return clip(q, 400);
       const o = {};
       for (const k of ['title', 'ref', 'text', 'book', 'note']) if (q[k] != null) o[k] = clip(q[k], 2000);
+      // v0.30.13：書報核對要跨裝置保住的欄位（口述原文、狀態、採用的原文、自動核對結果）。口述原文一直保留，才能還原。
+      for (const k of ['hint', 'spoken']) if (q[k] != null) o[k] = clip(q[k], 1500);
+      if (q.useText != null) o.useText = clip(q.useText, 1800);
+      if (Number.isInteger(q.chunk) && q.chunk >= 0 && q.chunk < 1000) o.chunk = q.chunk;
+      if (['todo', 'found', 'notfound', 'accepted', 'rejected'].includes(q.status)) o.status = q.status;
+      if (q.result && typeof q.result === 'object') o.result = { found: !!q.result.found, title: clip(q.result.title, 200), where: clip(q.result.where, 200), url: clip(q.result.url, 400), engine: clip(q.result.engine, 20), site: clip(q.result.site, 100), confidence: Number(q.result.confidence) || 0 };
+      if (q.auto && typeof q.auto === 'object') o.auto = { decision: clip(q.auto.decision, 12), fit: Number(q.auto.fit) || 0, cov: Number(q.auto.cov) || 0, rev: Number(q.auto.rev) || 0, reason: clip(q.auto.reason, 300), at: Number(q.auto.at) || 0, ...(q.auto.site ? { site: clip(q.auto.site, 100) } : {}) };
       return o;
     });
   }

@@ -172,7 +172,8 @@ export function applyWorkToProject(p, work) {
   if (work.minutes != null) p.minutes = work.minutes || '';
   if (work.speakers) p.speakers = work.speakers;
   if (work.corrections) p.corrections = work.corrections;
-  if (work.quotes) p.quotes = work.quotes;
+  // 舊版雲端只存了書報的簡化欄位（沒有口述原文和狀態）：這台裝置有完整的就不要被蓋成簡化版
+  if (work.quotes && (!(p.quotes || []).length || work.quotes.every(q => q && typeof q === 'object' && q.spoken != null))) p.quotes = work.quotes;
   markWorkSynced(p, work);
   return p;
 }

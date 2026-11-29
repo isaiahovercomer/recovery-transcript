@@ -1,6 +1,7 @@
 // 各書報網站的原文候選：產生搜尋關鍵字、呼叫後端（/quote-search）、簡轉繁（含職事用字）、排序，以及「採用」時放進逐字稿的資料。
 // 不改 js/text.js，只呼叫它已有的轉換與相似度函式。
 import { normalizeChinese, t2s, textLang, containment } from './text.js';
+import { fitScore, judgeQuote } from './quote-auto.js';
 
 const SPLIT = /[，。、；：？！「」『』（）()《》〈〉…—－─\s,.;:!?"'“”‘’\[\]【】]+/;
 
@@ -49,7 +50,8 @@ export function scoreCandidate(spoken, text) {
 export function rankCandidates(spoken, list, { wording = true, max = 8 } = {}) {
   const conv = (list || []).filter(c => c && c.text).map(c => {
     const t = convertCandidate(c, { wording });
-    return { ...t, score: Math.round(scoreCandidate(spoken, t.text) * 100) / 100 };
+    const f = fitScore(spoken, t.text);
+    return { ...t, score: Math.round(scoreCandidate(spoken, t.text) * 100) / 100, fit: f.fit, cov: f.cov, rev: f.rev };
   });
   const seen = new Set();
   const uniq = conv.filter(c => { const k = c.source + '|' + c.text.slice(0, 40); if (seen.has(k)) return false; seen.add(k); return true; });
@@ -77,7 +79,8 @@ export function applyCandidate(q, c) {
 }
 /** 存進專案的精簡版（不含多餘欄位，最多 8 筆、每筆文字 1500 字內） */
 export function slimCandidates(list) {
-  return (list || []).slice(0, 8).map(c => ({ source: c.source, sourceName: c.sourceName, book: c.book, chapter: c.chapter, text: String(c.text || '').slice(0, 1500), lang: c.lang, url: c.url, partial: !!c.partial, score: c.score, kind: c.kind }));
+  return (list || []).slice(0, 8).map(c => ({ source: c.source, sourceName: c.sourceName, book: c.book, chapter: c.chapter, text: String(c.text || '').slice(0, 1500), lang: c.lang, url: c.url, partial: !!c.partial, score: c.score, kind: c.kind,
+    ...(c.fit != null ? { fit: c.fit, cov: c.cov, rev: c.rev } : {}) }));
 }
 export function sourceLine(s) {
   const name = s.name || s.id;
@@ -91,8 +94,12 @@ export function sourceLine(s) {
 /** 一鍵查全部：預設採用原文的門檻（最佳候選吻合度） */
 export const BULK_ADOPT_SCORE = 0.6;
 export function bulkDefaultChoice(q) {
-  const best = (q && q.siteCandidates || [])[0];
-  return best && (best.score || 0) >= BULK_ADOPT_SCORE ? 'adopt' : 'keep';
+  const list = (q && q.siteCandidates || []);
+  const best = list[0];
+  if (!best) return 'keep';
+  // 有「雙向吻合度」的候選（v0.30.13 起）：用自動核對同一套判斷（英文用單字比對，避免不相干的長文章也得高分）；舊資料沿用吻合度門檻
+  if (list.some(c => c.fit != null) && q.spoken) return judgeQuote(q, list.filter(c => c.text)).decision === 'adopt' ? 'adopt' : 'keep';
+  return (best.score || 0) >= BULK_ADOPT_SCORE ? 'adopt' : 'keep';
 }
 /**
  * 一鍵查全部：逐一（不同時打，避免超過後端限流）查各網站原文。

@@ -14,6 +14,7 @@ import { buildBody, parseJSONLoose, finishRaw, coreClean, coreCorrect, corePara 
 import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, openaiRequest, openaiText, deepseekRequest, deepseekText, textOnly, DEFAULT_GROQ_TEXT_MODEL, DEFAULT_OPENAI_TEXT_MODEL, DEFAULT_DEEPSEEK_MODEL } from '../../js/ai-chain.js';
 import { maxTriesFor, retryDelayMs } from './retry.js';
 import { MIN_AUTO_SEC, normalizePiece, judgeFinish, notifyText } from './pipeline-notify.js';
+import { autoQuoteStep, quoteProgress } from './quote-auto.js';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 export const APP_URL = 'https://isaiahovercomer.github.io/recovery-transcript/';
@@ -51,6 +52,7 @@ function viewPipeline(pl, rows, { withData = true } = {}) {
   const t = now();
   return {
     id: pl.id, label: pl.label, status: pl.status, n: pl.n, error: pl.error || '', notify: pl.notify ? JSON.parse(pl.notify) : null,
+    ...(String(pl.spec || '').includes('"autoQuotes":true') ? { quoteAuto: quoteProgress(rows) } : {}),
     createdAt: pl.created_at, updatedAt: pl.updated_at, finishedAt: pl.finished_at, now: t,
     chunks: rows.map(r => {
       const d = JSON.parse(r.data || '{}');
@@ -78,7 +80,7 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
     const id = 'p' + rid(12), t = now();
     const spec = {
       type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80),
-      cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600) },
+      cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600), ...(cfg.autoQuotes ? { autoQuotes: true } : {}) },
       chunks: chunks.map(c => ({ i: c.i | 0, start: +c.start || 0, dur: +c.dur || 0, overlap: +c.overlap || 0 })),
     };
     const stmts = [env.DB.prepare('INSERT INTO pipelines (id, user_id, label, status, spec, n, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -175,7 +177,7 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
   const id = 'p' + rid(12), t = now();
   const spec = {
     type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80),
-    cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600) },
+    cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600), ...(cfg.autoQuotes ? { autoQuotes: true } : {}) },
     chunks: segs.map(({ raw, ...c }) => c),
     orig: { meetingId: meeting.id, fileId: file.id, duration, durationSource: server > 0 ? 'server' : 'client', clientDuration: client, enhance: !!o.enhance, ...(piece ? { piece } : {}),
       llm: { kind: 'generate', model: String(o.llm.model), body: o.llm.body } },
@@ -472,16 +474,23 @@ async function runPipelineStep(env, id, deps) {
   // 3. 全部做完（或失敗）：收尾、通知。「真的有文字」才算做完；只處理了整篇的一部分時不發「完成」
   if (rows.every(r => r.stage === 'done' || r.stage === 'error')) {
     const fin = judgeFinish(spec, rows);
+    // 整篇每一段都有文字：接著自動核對宣讀的書報（前台勾了才做；一次一處，做完才收尾、發 LINE，所以只會有一封通知）
+    let quote = null;
+    if (fin.kind === 'complete' && spec.cfg && spec.cfg.autoQuotes) {
+      const qa = await autoQuoteStep(env, id, spec, rows, deps);
+      if (qa.more) return { retryIn: 600 };
+      quote = qa.summary;
+    }
     await env.DB.prepare('UPDATE pipelines SET status = ?, error = ?, updated_at = ?, finished_at = ? WHERE id = ?')
       .bind(fin.status, fin.badIdx.length ? `${fin.badIdx.length} 段失敗` : null, now(), now(), id).run();
-    await notify(env, pl, spec, { kind: fin.kind, badIdx: fin.badIdx, n: rows.length });
+    await notify(env, pl, spec, { kind: fin.kind, badIdx: fin.badIdx, n: rows.length, quote });
     return {};
   }
   return { retryIn: waiting ? 8000 : 2000 };
 }
 
 /** 做完用 LINE 通知（用 LINE 登入過的人才有；官方帳號要先加好友） */
-async function notify(env, pl, spec, { kind = 'complete', badIdx = [], n = pl.n, error = '' } = {}) {
+async function notify(env, pl, spec, { kind = 'complete', badIdx = [], n = pl.n, error = '', quote = null } = {}) {
   // 每條流程只通知一次：先搶到「通知權」（notify 還是空的才搶得到），搶不到代表已經通知過
   const claim = await env.DB.prepare("UPDATE pipelines SET notify = ? WHERE id = ? AND notify IS NULL").bind(JSON.stringify({ pending: true, kind, at: now() }), pl.id).run();
   if (claim && claim.meta && claim.meta.changes === 0) return;
@@ -502,10 +511,10 @@ async function notify(env, pl, spec, { kind = 'complete', badIdx = [], n = pl.n,
     if (!idn) res = { ok: false, error: '沒有用 LINE 登入過，無法用 LINE 通知' };
     else {
       const link = appUrl(env) + (spec.localId ? `#/p/${spec.localId}/transcript` : '');
-      res = await pushLine(env, idn.sub, notifyText({ kind, label: pl.label, spec, n, badIdx, error, switched, link }));
+      res = await pushLine(env, idn.sub, notifyText({ kind, label: pl.label, spec, n, badIdx, error, switched, link, quote }));
     }
   } catch (e) { res = { ok: false, error: String(e && e.message || e).slice(0, 180) }; }
-  await env.DB.prepare('UPDATE pipelines SET notify = ? WHERE id = ?').bind(JSON.stringify({ ...res, kind, at: now() }), pl.id).run();
+  await env.DB.prepare('UPDATE pipelines SET notify = ? WHERE id = ?').bind(JSON.stringify({ ...res, kind, at: now(), ...(quote ? { quote } : {}) }), pl.id).run();
 }
 
 /** 排程：清掉 7 天前的流程；太久沒動的叫醒 */

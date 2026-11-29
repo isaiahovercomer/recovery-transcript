@@ -31,6 +31,7 @@ const DEFAULTS = {
   quoteMark: '『』',               // 『』 | “”
   bookMark: '《》',                // 《》 | none
   wording: true,
+  autoQuotes: true,               // 逐字稿做完後自動核對宣讀的書報（吻合度高的直接採用出版原文）
   matchThreshold: 70,
   pdfMode: 'sharp',              // sharp（清晰預設）| lite（輕量約 3MB）
   keepReadingLine: true,

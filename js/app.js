@@ -34,7 +34,9 @@ import { pdfPageCount } from './pdftext.js';
 const PAGE_SPLIT = 3;
 import { addPhoto, removePhoto, movePhoto, photoBlocks } from './photos.js';
 import { openSample } from './samples.js';
-import { quoteEngine } from './audio.js';
+import { quoteEngine, revertBadQuoteChunks } from './audio.js';
+import { quoteAutoLine, restoreAllAuto, needsAutoQuote } from './quote-auto.js';
+import { autoCheckAll } from './quote-auto-run.js';
 import { searchQuoteSites, applyCandidate, slimCandidates, sourceLine, searchAllQuotes, bulkDefaultChoice } from './quote-sites.js';
 import { startRecording, recording, unfinished, discardRecording, assemble, supported as recSupported, isIOS } from './recorder.js';
 import { dfnClearCheckpoints } from './dfn.js';
@@ -552,12 +554,18 @@ function refreshStepbar(p, tab) {
   if (!a) return;
   a.classList.toggle('primary', stepDone(p, tab));
 }
+const autoQuoteBusy = new Set();
+const autoQuoteFailAt = new Map();
 function quoteEntryRow(p, openQuotes) {
   const view = quoteEntryView(p.quotes || []);
   if (view.kind === 'hint') return h('p.hint.quote-zero', null, view.text);
-  return h('div.row.wrap', null,
-    h('button.btn.quote-entry', { type: 'button', onclick: openQuotes }, view.label),
-    h('span.muted', null, view.hint));
+  const line = quoteAutoLine(p.quotes || []);
+  return h('div.quote-entry-box', null,
+    h('div.row.wrap', null,
+      h('button.btn.quote-entry', { type: 'button', onclick: openQuotes }, view.label),
+      h('span.muted', null, view.hint)),
+    line ? h('p.hint.quote-auto', null, '📖 自動核對：' + line + '。逐字稿的口述原文都有保留，可以逐處還原。') : null,
+    h('div.hint.quote-auto-live', { role: 'status' }));
 }
 /** 第 1 步的「黑板與圖表照片」：有照片就展開，沒有就收起來 */
 function photoSection(p) {
@@ -1175,6 +1183,7 @@ function cloudStatusLine(v, p) {
   if (!v) return '後端處理中…正在查詢進度';
   const s = cloudStageOf(v);
   const el = '・已 ' + fmtElapsed(Math.max(0, ((v.now || Date.now()) - (v.createdAt || (p.pipeline && p.pipeline.at) || Date.now())) / 1000));
+  if (s.cur >= 4 && v.quoteAuto && v.status === 'running' && v.quoteAuto.pending > 0) return `逐字稿每一段都做好了・正在自動核對宣讀的書報 ${v.quoteAuto.checked}/${v.quoteAuto.total} 處${el}`;
   if (s.cur >= 4) return '全部做完，正在收尾' + el;
   const cd = cooldownLine(v);
   return `階段 ${s.cur + 1}/4・${CLOUD_STAGE_NAMES[s.cur]}${s.prep ? '（把雲端原檔交給 AI）' : ''} ${s.pct}%${el}${cd ? '・' + cd : ''}`;
@@ -1635,6 +1644,7 @@ function tabAudio(body, mode = 'audio') {
         count('raw') ? h('div.xlabel', null, '匯出逐字稿（目前最新的版本）') : null,
         count('raw') ? exportBar(() => withPhotos(parseTranscript(fullText(p))), () => exportBasename(p, 'transcript'), { compact: true }) : null));
       switchViewer();
+      maybeAutoQuotes(allDone, onServer);
       return;
     }
     stagesBox.append(stepCard('轉成逐字稿', p.audio.cloud
@@ -1660,6 +1670,7 @@ function tabAudio(body, mode = 'audio') {
       count('raw') ? h('div.xlabel', null, '匯出逐字稿（目前最新的版本）') : null,
       count('raw') ? exportBar(() => withPhotos(parseTranscript(fullText(p))), () => exportBasename(p, 'transcript'), { compact: true }) : null));
     switchViewer();
+    maybeAutoQuotes(allDone, onServer);
   }
   function prevStage(id) { return { clean: 'raw', correct: 'clean', para: 'correct' }[id]; }
 
@@ -2138,6 +2149,15 @@ function tabAudio(body, mode = 'audio') {
             toast(`已套用：採用原文 ${ad} 處、保留口述 ${kp} 處`);
           } }, '套用勾選')));
     };
+    const autoN = qs.filter(q => q.auto && q.auto.decision === 'adopt' && q.status === 'accepted').length;
+    if (autoN) {
+      bulk.append(h('div.row.wrap', null,
+        h('span.chip.ok', null, `已自動採用 ${autoN} 處`),
+        h('button.btn.sm', { type: 'button', onclick: async ev => {
+          if (!await confirmBox('還原所有自動採用？', `會把自動採用的 ${autoN} 處都改回講者口述的原文（口述一直有保留）。之後仍可以逐處再採用。`, '全部還原')) return;
+          const k = restoreAllAuto(qs); await save(); draw(); toast(`已還原 ${k} 處成口述`); ev.target.disabled = true;
+        } }, '↩ 還原所有自動採用')));
+    }
     bulk.append(h('button.btn.primary', { type: 'button', onclick: bulkStart }, `🔎 一鍵查全部（${qs.length} 處）`),
       h('span.muted', null, '　逐一到各網站找原文（中文或英文依每一處講的語言決定），查完列出對照清單讓你一次選擇。'));
     const engineHint = quoteEngine() === 'claude'
@@ -2149,7 +2169,32 @@ function tabAudio(body, mode = 'audio') {
         h('summary', null, '查詢方式說明'),
         h('p.hint', null, `按「查各網站原文」，後端會到屬靈書報、職事書報真理檢索（中文，簡體會自動轉成繁體並套用職事用字）與 ministrybooks.org、bibleread.online（英文）找相符的原文，列成候選，按「採用這段」就把繁體原文放進逐字稿。也可以用 AI 上網查（目前用 ${engineHint}）。書名用《》、內文『』斜體。`)),
       wrap));
-    rebuildQuoteStage(p); await save(); renderStages();
+    { const bad = rebuildQuoteStage(p); if (bad.length) { revertBadQuoteChunks(p, bad); rebuildQuoteStage(p); } }
+    await save(); renderStages();
+  }
+  /** 後端沒有幫忙核對的（舊逐字稿、只重做部分段落、後端沒做成）：逐字稿每一段都有文字後，在這個畫面補查（一次一處；失敗 10 分鐘內不再自動重試） */
+  function maybeAutoQuotes(allDone, onServer) {
+    if (!allDone || onServer || settings.get().autoQuotes === false) return;
+    if (!(p.quotes || []).some(needsAutoQuote) || !session.get()) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (autoQuoteBusy.has(p.id) || Date.now() - (autoQuoteFailAt.get(p.id) || 0) < 600000) return;
+    autoQuoteBusy.add(p.id);
+    const live = () => stagesBox.querySelector('.quote-auto-live');
+    (async () => {
+      try {
+        const out = await autoCheckAll(p.quotes, {
+          search: q => searchQuoteSites(q, { wording: settings.get().wording !== false }),
+          paraOf: q => { const t = (p.stages.para || [])[q.chunk]; return t == null ? null : String(t); },
+          onProgress: (k, m, q) => { const el = live(); if (el) el.textContent = q ? `自動核對宣讀的書報：正在查第 ${k + 1}/${m} 處（${quoteBookName(q)}）…` : ''; },
+        });
+        if ((p.quotes || []).some(q => q.status === 'accepted')) { const bad = rebuildQuoteStage(p); if (bad.length) { revertBadQuoteChunks(p, bad); rebuildQuoteStage(p); } }
+        if (out.failed) autoQuoteFailAt.set(p.id, Date.now());
+        await save();
+        trace('自動核對書報：' + quoteAutoLine(p.quotes || []));
+        if (out.checked) toast('已自動核對書報：' + quoteAutoLine(p.quotes || []));
+      } catch (e) { autoQuoteFailAt.set(p.id, Date.now()); trace('自動核對書報沒做成：' + errText(e)); }
+      finally { autoQuoteBusy.delete(p.id); if (stagesBox.isConnected) renderStages(); }
+    })();
   }
   function quoteCard(q, k, redraw) {
     const r = q.result || {};
@@ -2195,7 +2240,10 @@ function tabAudio(body, mode = 'audio') {
     };
     drawCands();
     return h('div.qcard.' + q.status, null,
-      h('div.row', null, h('b', null, `${k + 1}. ${q.title || '（未說書名）'}`), h('span.chip' + (q.status === 'accepted' ? '.ok' : q.status === 'notfound' ? '.warn' : q.status === 'found' ? '.ok' : ''), null, { todo: '未查', found: '已查到', notfound: '未找到', accepted: '已採用', rejected: '已保留口述' }[q.status] || '未查')),
+      h('div.row', null, h('b', null, `${k + 1}. ${q.title || '（未說書名）'}`), h('span.chip' + (q.status === 'accepted' ? '.ok' : q.status === 'notfound' ? '.warn' : q.status === 'found' ? '.ok' : ''), null, (q.auto && q.status === 'todo') ? '維持口述' : ({ todo: '未查', found: '已查到', notfound: '未找到', accepted: '已採用', rejected: '已保留口述' }[q.status] || '未查')),
+        q.auto ? h('span.chip' + (q.auto.decision === 'adopt' && q.status === 'accepted' ? '.ok' : q.auto.decision === 'gray' ? '.warn' : ''), { title: q.auto.reason || '' },
+          q.auto.decision === 'adopt' ? (q.status === 'accepted' ? `自動採用・吻合 ${Math.round((q.auto.fit || 0) * 100)}%` : '原為自動採用，已還原') : q.auto.decision === 'gray' ? `待確認・吻合 ${Math.round((q.auto.fit || 0) * 100)}%` : '自動核對：維持口述') : null),
+      q.auto && q.auto.reason ? h('div.muted', null, '自動核對：', q.auto.reason) : null,
       h('div.muted', null, '講者念的：', q.spoken.slice(0, 160) + (q.spoken.length > 160 ? '…' : '')),
       r.engine ? h('div.muted', null, '搜尋：', r.engine === 'claude' ? 'Claude（只搜指定網站）' : 'Gemini（Google 搜尋）', r.offsite ? h('b', { style: { color: 'var(--danger)' } }, '　⚠ 來源不在指定網站，請特別核對') : '') : null,
       r.found ? h('div.muted', null, '找到：', r.title || '', r.where ? `（${r.where}）` : '', r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, ' 來源') : '', r.confidence != null ? `　可信度 ${Math.round(r.confidence * 100)}%` : '') : null,
@@ -2215,7 +2263,7 @@ function tabAudio(body, mode = 'audio') {
           redraw();
         } }, q.status === 'notfound' ? '未找到 · 重查' : (q.status === 'found' || r.text || r.found) ? '已查到 · 重查' : '上網查原文'),
         h('button.btn.sm' + (q.status === 'accepted' ? '.q-accepted' : '.primary'), { type: 'button', onclick: async () => { if (!own.value.trim()) return toast('請先填入原文', 'err'); q.useText = own.value.trim(); q.status = 'accepted'; await save(); toast('已採用，會放進逐字稿'); redraw(); } }, q.status === 'accepted' ? '已採用' : '採用'),
-        h('button.btn.sm' + (q.status === 'rejected' ? '.q-kept' : ''), { type: 'button', onclick: async () => { q.status = 'rejected'; await save(); toast('已保留口述'); redraw(); } }, q.status === 'rejected' ? '已保留口述' : '保留口述')));
+        h('button.btn.sm' + (q.status === 'rejected' ? '.q-kept' : ''), { type: 'button', onclick: async () => { q.status = 'rejected'; await save(); toast('已保留口述'); redraw(); } }, q.status === 'rejected' ? '已保留口述' : (q.auto && q.auto.decision === 'adopt' && q.status === 'accepted') ? '還原成口述' : '保留口述')));
   }
 
 
@@ -3033,6 +3081,7 @@ function viewSettings() {
         '已內建約 980 個職事常用詞（取自歷年特會綱目、信息與晨興聖言），管理者也可以加共用詞彙；這裏只要補充你自己常遇到的特別詞。只存在這台裝置。')),
     h('div.card', null, h('h2.sec.m0', null, '用字與格式'),
       h('label.tog', null, inp('wording', { type: 'checkbox' }), ' 套用職事用字規則（裏、着、祂、甚麼、召會、喫、作、彀…）'),
+      h('label.tog', null, inp('autoQuotes', { type: 'checkbox' }), ' 逐字稿每一段都做好後，自動核對宣讀的書報（吻合度高的直接採用出版原文，其餘維持口述；口述原文都保留，可還原）'),
       fld('書報引文的引號', inp('quoteMark', { options: [['『』', '『』（台灣雙引號）'], ['“”', '“ ”']] })),
       fld('書名', inp('bookMark', { options: [['《》', '加《》'], ['none', '不加（官方綱目寫法）']] })),
       fld('紙張', inp('paper', { options: [['A4', 'A4'], ['Letter', 'Letter（官方綱目）']] })),

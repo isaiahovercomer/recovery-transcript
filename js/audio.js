@@ -1,5 +1,6 @@
 // 錄音處理：本機壓縮切段（ffmpeg.wasm）→ 上傳 → 逐字 → 去贅字 → 語料校正 → 分段 → 書報核對 → 翻譯
 import { pieceInfo, MIN_AUTO_SEC } from './piece.js';
+import { buildQuoteChunk, quoteChunkIntact, mergeServerQuotes } from './quote-auto.js';
 import { settings, projects, blobs } from './store.js';
 import { fetchBlobWithProgress } from './ui.js';
 import { uploadFile, fileAlive, generate, generateJSON, transcribe, transcribeBody, buildBody, isSkipped, markSkipped, notifyQuotaSwitch, notifyNoBackup, currentTextProvider } from './gemini.js';
@@ -720,7 +721,7 @@ export async function pullServerPipeline(p) {
     if (e.status === 404) { delete p.pipeline; await projects.save(p); return { status: 'gone' }; }
     throw e;
   }
-  let changed = false;
+  let changed = false, quotesChanged = false;
   for (const c of v.chunks) {
     const d = c.data || {}; const i = c.i;
     for (const st of ['raw', 'clean', 'correct', 'para']) {
@@ -729,13 +730,23 @@ export async function pullServerPipeline(p) {
       if (p.stages[st][i] !== d[st]) { p.stages[st][i] = d[st]; changed = true; }
     }
     if (d.correction) { p.corrections = p.corrections || []; p.corrections[i] = d.correction; }
-    if (d.quotes) p.quotes = (p.quotes || []).filter(q => q.chunk !== i).concat(d.quotes);
+    if (d.quotes) {
+      // 這台裝置上手動核對過的書報不會被後端的覆蓋；後端自動核對的結果（q.auto）照收
+      const before = JSON.stringify((p.quotes || []).filter(q => q.chunk === i));
+      p.quotes = mergeServerQuotes(p.quotes, i, d.quotes);
+      if (JSON.stringify(p.quotes.filter(q => q.chunk === i)) !== before) quotesChanged = true;
+    }
     if (d.flags) { p.flags = { ...(p.flags || {}), ...d.flags }; }
+  }
+  if (quotesChanged && (p.quotes || []).some(q => q.status === 'accepted')) {
+    const bad = rebuildQuoteStage(p);
+    if (bad.length) { revertBadQuoteChunks(p, bad); rebuildQuoteStage(p); }
+    changed = true;
   }
   const finished = v.status !== 'running';
   if (finished) {
     p.lastPipeline = { status: v.status, error: v.error, notify: v.notify, at: Date.now(),
-      failed: v.chunks.filter(c => c.stage === 'error').map(c => ({ i: c.i, error: c.error })) };
+      failed: v.chunks.filter(c => c.stage === 'error').map(c => ({ i: c.i, error: c.error })), ...(v.quoteAuto ? { quote: v.quoteAuto } : {}) };
     delete p.pipeline;
     pipelineApi.stop(v.id).catch(() => {}); // 結果已取回，刪掉後端那份
   }
@@ -763,7 +774,7 @@ function frontAIFor(onProgress) {
   };
 }
 /** 給共用核心的設定（後端處理時由前台一起送過去） */
-export function coreCfg(p) { const s = settings.get(); return { models: { light: s.models.light, analyze: s.models.analyze }, wording: !!s.wording, glossary: glossaryList(p, 500) }; }
+export function coreCfg(p) { const s = settings.get(); return { models: { light: s.models.light, analyze: s.models.analyze }, wording: !!s.wording, glossary: glossaryList(p, 500), autoQuotes: s.autoQuotes !== false }; }
 export const stageClean = (p, i, { onProgress } = {}) => coreClean(p, i, { ai: frontAIFor(onProgress), cfg: coreCfg(p) });
 export const stageCorrect = (p, i, { onProgress } = {}) => coreCorrect(p, i, { ai: frontAIFor(onProgress), cfg: coreCfg(p) });
 export const stagePara = (p, i, { onProgress } = {}) => corePara(p, i, { ai: frontAIFor(onProgress), cfg: coreCfg(p) });
@@ -843,26 +854,33 @@ export function quoteBlock(q, text) {
   const where = q.result && q.result.where ? `（${q.result.where}）` : '';
   return `\n\n> ${t}${where}${l}${text}${r}\n\n`;
 }
+/**
+ * 重建「書報核對」版本：從分段稿出發，只把被採用（手動或自動）的那段口述換成出版原文。
+ * 分段稿不動；每一段都做完整性檢查（拿掉換進去的原文和被換掉的口述後必須一字不差），沒通過的那一段不換。
+ * 回傳沒通過檢查的段落編號。
+ */
 export function rebuildQuoteStage(p) {
   const n = p.audio ? p.audio.chunks.length : 0;
   p.stages.quote = [];
+  const bad = [];
   for (let i = 0; i < n; i++) {
-    let t = (p.stages.para || [])[i] ?? (p.stages.correct || [])[i];
+    const t = (p.stages.para || [])[i] ?? (p.stages.correct || [])[i];
     if (t == null) continue;
-    for (const q of (p.quotes || []).filter(q => q.chunk === i && q.status === 'accepted')) {
-      const key = findLoose(t, q.spoken);
-      if (key) t = t.replace(key, quoteBlock(q, q.useText || q.result.text));
+    const built = buildQuoteChunk(t, (p.quotes || []).filter(q => q.chunk === i), (q, text) => quoteBlock(q, text));
+    if (!quoteChunkIntact(t, built)) { bad.push(i); p.stages.quote[i] = t.replace(/\n{3,}/g, '\n\n').trim(); continue; }
+    p.stages.quote[i] = built.text;
+  }
+  return bad;
+}
+/** 完整性檢查沒通過的段落：自動採用的改回口述並說明（手動採用的不動，只是這段暫時不替換） */
+export function revertBadQuoteChunks(p, bad) {
+  for (const q of p.quotes || []) {
+    if (bad.includes(q.chunk) && q.auto && q.auto.decision === 'adopt' && q.status === 'accepted') {
+      q.status = 'rejected';
+      q.auto = { ...q.auto, decision: 'gray', reason: '完整性檢查沒通過（換進去後會和逐字稿對不上），已維持口述' };
     }
-    p.stages.quote[i] = t.replace(/\n{3,}/g, '\n\n').trim();
   }
 }
-// 分段後文字可能多了換行，這裏用「忽略空白」的方式找回原片段
-function findLoose(text, frag) {
-  if (text.includes(frag)) return frag;
-  const pat = frag.replace(/\s+/g, '').split('').map(c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
-  const m = text.match(new RegExp(pat)); return m ? m[0] : null;
-}
-
 /* ---------- 翻譯（經文段落直接換成另一語言的恢復本） ---------- */
 export async function translateUnit(p, unitSrc, dir, index, opts = {}) {
   const { onProvider, signal, total, depth = 0, _skipWrite = false } = opts;

@@ -58,11 +58,18 @@ export function judgeFinish(spec, rows) {
 
 const segList = idx => idx.map(i => i + 1).join('、');
 /** LINE 文字。kind：complete | warn | fail | stop（處理停止） */
-export function notifyText({ kind, label, spec, n, badIdx = [], error = '', switched = [], link = '' }) {
+/** 自動核對書報的結果一行（沒有宣讀書報就不寫） */
+export function quoteSummaryLine(s) {
+  if (!s || !s.total) return '';
+  const tail = '口述原文都有保留，可以還原。';
+  if (!s.checked) return `\n📖 宣讀的書報共 ${s.total} 處：自動核對沒做成，可以在網頁上按「核對宣讀的書報」。`;
+  return `\n📖 宣讀的書報共 ${s.total} 處：已自動採用出版原文 ${s.autoAdopted} 處，${s.kept} 處維持口述${s.gray ? `（其中 ${s.gray} 處吻合度中等，可在網頁手動採用）` : ''}${s.pending ? `；${s.pending} 處沒核對到` : ''}。${tail}`;
+}
+export function notifyText({ kind, label, spec, n, badIdx = [], error = '', switched = [], link = '', quote = null }) {
   const len = spec && spec.orig ? `錄音長度 ${clock(spec.orig.duration)}` : `共 ${n} 段`;
   const sw = switched.length ? `\n（${switched.join('、')} 額度不足，已自動改用下一家 AI）` : '';
   if (kind === 'stop') return `⚠ 逐字稿處理停止：${label}\n原因：${error}\n${link}`;
   if (kind === 'fail') return `⚠ 逐字稿沒有做成：${label}\n${len}；這一次處理的 ${n} 段都失敗了，可以打開網頁重做。${sw}\n${link}`;
   if (kind === 'warn') return `⚠ 逐字稿大部分做好了：${label}\n${len}；第 ${segList(badIdx)} 段沒有成功（可在網頁上重做），其餘都做好了。${sw}\n打開網頁就會自動取回：\n${link}`;
-  return `✅ 逐字稿完成：${label}\n${len}，每一段都有逐字稿，去贅字、校正、分段都做好了。${sw}\n打開網頁就會自動取回：\n${link}`;
+  return `✅ 逐字稿完成：${label}\n${len}，每一段都有逐字稿，去贅字、校正、分段都做好了。${sw}${quoteSummaryLine(quote)}\n打開網頁就會自動取回：\n${link}`;
 }
