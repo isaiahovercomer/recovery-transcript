@@ -7,6 +7,7 @@
 // 小段聲音放在 R2 的 live/<流程 id>/<段號>，跟著流程一起刪（整個原檔另外照舊上傳，重做、播放都用那一份）。
 import { json, err } from './http.js';
 import { kick } from './jobs.js';
+import { captureSlotBase } from './work.js';
 import { canEditContent, sniffKind, acceptBytes } from './meetings.js';
 import { cleanKeywords, segPrompt, OPENAI_SEG_MODEL } from './seg-audio.js';
 import { estimateTokens, bodyChars } from '../../js/gemini-tier.js';
@@ -56,6 +57,7 @@ export async function startLivePipeline(env, user, b, cfg, conf = {}) {
     chunks: [],
     live: { meetingId: meeting.id, sid: String(o.sid), open: true, source: o.source === 'file' ? 'file' : 'rec', engine: liveEngine(type, conf), startedAt: t,
       llm: { kind: 'generate', model: String(o.llm.model), body: o.llm.body } },
+    base: await captureSlotBase(env, meeting.id, null),   // 1.21.0：這場聚會現有各段的樣子（段落是之後才加的，所以全部記），結束時用來分辨使用者有沒有手改過
   };
   if (JSON.stringify(spec).length > 1400 * 1024) return err('內容太大', 413);
   await env.DB.prepare('INSERT INTO pipelines (id, user_id, label, status, spec, n, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)')

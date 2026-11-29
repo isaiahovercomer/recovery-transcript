@@ -2004,6 +2004,8 @@ function tabAudio(body, mode = 'audio') {
       if (v && v.status !== 'running') {
         if (v.status === 'done') toast(v.error ? `後端處理完成（${v.error}）` : '後端處理完成：逐字稿都做好了');
         else if (v.status === 'error') toast('後端處理停止：' + (v.error || ''), 'err');
+        const keptN = new Set((v.keptSlots || []).map(k => k.split(':')[0])).size;
+        if (keptN) toast(`有 ${keptN} 段你在處理期間自己改過，已保留你的修改，沒有換成後端的結果。`);
         renderStages(); return;
       }
       // 正在編輯逐字稿時不要整個重畫（會蓋掉還沒存的修改），只更新進度

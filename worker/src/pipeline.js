@@ -20,7 +20,7 @@ import { startTranslatePipeline, runTranslateStep, viewTranslate, listTranslateP
 import { probeAudio } from '../../js/audio-slice.js';
 import { SEG_SEC, SEG_OVERLAP, SEG_STAGGER_MS, r2Source, segJobSpec, altEngine } from './seg-audio.js';
 import { startLivePipeline, handleLive, liveJobSpec, removeLiveObjects } from './live.js';
-import { absorbPipelineRows } from './work.js';
+import { absorbPipelineRows, captureSlotBase } from './work.js';
 import { mergeServerQuotes } from '../../js/quote-auto.js';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
@@ -57,7 +57,8 @@ export async function absorbPipeline(env, pl, spec) {
     const m = await env.DB.prepare('SELECT id FROM meetings WHERE id = ?').bind(mid).first();
     if (!m) return null;
     const { results } = await env.DB.prepare('SELECT i, data FROM pipeline_chunks WHERE pid = ? ORDER BY i').bind(pl.id).all();
-    const out = await absorbPipelineRows(env, mid, results, { mergeQuotes: mergeServerQuotes });
+    // base＝流程建立當下各格的樣子（1.21.0 起建立的流程才有）：之後使用者手改過的那幾格不蓋
+    const out = await absorbPipelineRows(env, mid, results, { mergeQuotes: mergeServerQuotes, base: spec.base && typeof spec.base === 'object' ? spec.base : null });
     if (out.changed) await env.DB.prepare('UPDATE meetings SET updated_at = ? WHERE id = ?').bind(out.updatedAt, mid).run();
     return out;
   } catch { return null; }
@@ -129,7 +130,7 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
     }
     const spec = {
       type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80), ...(b._inLine ? { inLine: true } : {}),
-      ...(meetingId ? { meetingId } : {}),
+      ...(meetingId ? { meetingId, base: await captureSlotBase(env, meetingId, chunks.map(c => c.i | 0)) } : {}),
       cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600), ...(cfg.autoQuotes ? { autoQuotes: true } : {}) },
       chunks: chunks.map(c => ({ i: c.i | 0, start: +c.start || 0, dur: +c.dur || 0, overlap: +c.overlap || 0 })),
     };
@@ -252,6 +253,7 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
     chunks: segs.map(({ raw, ...c }) => c),
     orig: { meetingId: meeting.id, fileId: file.id, duration, durationSource: server > 0 ? 'server' : 'client', clientDuration: client, enhance: !!o.enhance, ...(piece ? { piece } : {}), ...(seg ? { seg } : {}),
       llm: { kind: 'generate', model: String(o.llm.model), body: o.llm.body } },
+    base: await captureSlotBase(env, meeting.id, segs.map(c => c.i)),   // 1.21.0：這幾段現在的樣子，結束時用來分辨使用者有沒有手改過
   };
   if (JSON.stringify(spec).length > MAX_SPEC) return err('內容太大', 413);
   const stmts = [env.DB.prepare('INSERT INTO pipelines (id, user_id, label, status, spec, n, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -641,17 +643,18 @@ async function runPipelineStep(env, id, deps) {
       quote = qa.summary;
     }
     // 先把結果寫進聚會，再發通知：收到 LINE 時，不管用哪個瀏覽器開都已經看得到
-    await absorbPipeline(env, pl, spec);
+    const ab = await absorbPipeline(env, pl, spec);
+    const keptSegs = ab && Array.isArray(ab.kept) ? [...new Set(ab.kept.map(k => k.i))].sort((x, y) => x - y) : [];   // 使用者手改過、沒有被這次結果換掉的段落
     await env.DB.prepare('UPDATE pipelines SET status = ?, error = ?, updated_at = ?, finished_at = ? WHERE id = ?')
       .bind(fin.status, fin.badIdx.length ? `${fin.badIdx.length} 段失敗` : null, now(), now(), id).run();
-    await notify(env, pl, spec, { kind: fin.kind, badIdx: fin.badIdx, n: rows.length, quote });
+    await notify(env, pl, spec, { kind: fin.kind, badIdx: fin.badIdx, n: rows.length, quote, keptSegs });
     return {};
   }
   return { retryIn: waiting ? 8000 : 2000 };
 }
 
 /** 做完用 LINE 通知（用 LINE 登入過的人才有；官方帳號要先加好友） */
-async function notify(env, pl, spec, { kind = 'complete', badIdx = [], n = pl.n, error = '', quote = null } = {}) {
+async function notify(env, pl, spec, { kind = 'complete', badIdx = [], n = pl.n, error = '', quote = null, keptSegs = [] } = {}) {
   // 每條流程只通知一次：先搶到「通知權」（notify 還是空的才搶得到），搶不到代表已經通知過
   const claim = await env.DB.prepare("UPDATE pipelines SET notify = ? WHERE id = ? AND notify IS NULL").bind(JSON.stringify({ pending: true, kind, at: now() }), pl.id).run();
   if (claim && claim.meta && claim.meta.changes === 0) return;
@@ -674,7 +677,7 @@ async function notify(env, pl, spec, { kind = 'complete', badIdx = [], n = pl.n,
       const link = notifyLink(env, spec);
       const text = spec && spec.translate
         ? translateNotifyText({ kind, label: pl.label, n, badIdx, error, switched, link, dir: spec.translate.dir })   // 後端翻譯：寫法和逐字稿通知一致
-        : notifyText({ kind, label: pl.label, spec, n, badIdx, error, switched, link, quote });
+        : notifyText({ kind, label: pl.label, spec, n, badIdx, error, switched, link, quote, keptSegs });
       res = await pushLine(env, idn.sub, text);
     }
   } catch (e) { res = { ok: false, error: String(e && e.message || e).slice(0, 180) }; }

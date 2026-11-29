@@ -4,6 +4,7 @@
 import { blobs, projects, settings } from './store.js';
 import { API, authHeader, currentUser } from './auth.js';
 import { ensureMeeting } from './collab.js';
+import { slotBase } from './work-sig.js';
 import { origTemplate, coreCfg, onPipelineEnd } from './audio.js';
 import { createSegQueue, segQueueText, SEG_MIN_AUTO_SEC } from './seg-queue.js';
 import { ROT_SEC, ROT_OVERLAP } from './rec-rotate.js';
@@ -72,7 +73,7 @@ const net = {
     const r = await req('/pipelines', { method: 'POST', json: { label: p.name, name: p.name, type: p.type, localId: p.id, cfg: coreCfg(p),
       live: { meetingId: p.serverId, sid: s.sid, source: s.source, llm: origTemplate(p, { enhance: !!(p.audio && p.audio.enhance) }) } } });
     // 接到這場聚會上：第 2 步會照原本的方式自動取回後端做好的段落
-    p.pipeline = { id: r.id, at: Date.now(), n: r.n || 0, orig: true, live: true };
+    p.pipeline = { id: r.id, at: Date.now(), n: r.n || 0, orig: true, live: true, guard: 1, base: slotBase(p, (p.audio && p.audio.chunks || []).map(c => c.i)), got: {} };   // guard：之後使用者自己改過的那一格，取回時不蓋
     p.lastPipeline = null;
     await projects.save(p);
     host.trace('邊錄邊傳：後端流程已建立');

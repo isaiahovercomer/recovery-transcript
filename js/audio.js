@@ -27,6 +27,7 @@ import { planTranslate, estTokens } from './ai-limits.js';
 import { translateRawPiece as engineRawPiece } from './translate-engine.js';
 import { plainSecondPersonYou } from './merge-source.js';
 import { finishTranslationText, prepTranslateSrc } from './translate-finish.js';
+import { slotBase, takeServerSlot } from './work-sig.js';
 import { isRequestTooLarge, friendlyErrorMessage, friendlyWithReason, textTimeoutMs, textMaxTimeoutMs } from './friendly-error.js';
 
 export const STAGES = [
@@ -677,6 +678,7 @@ export async function startOrigPipeline(p, { only = null, auto = false } = {}) {
     if (!chunks.length) return null;
   }
   const enhance = !!a.enhance;
+  const base = slotBase(p, (chunks || a.chunks).map(c => c.i));   // 0.30.28：交辦當下各段的樣子，取回時用來分辨「使用者後來有沒有改過」
   const r = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, cfg: coreCfg(p),
     orig: { ...src, duration: a.duration, enhance, segSec: chunkSecFor(p, settings.get(), true), llm: origTemplate(p, { enhance }), ...(chunks ? { chunks, piece: pieceInfo(p) } : {}), ...(auto ? { auto: true } : {}) } });
   if (fresh && Array.isArray(r.chunks) && r.chunks.length) {
@@ -686,7 +688,7 @@ export async function startOrigPipeline(p, { only = null, auto = false } = {}) {
     a.mode = 'whole';
   }
   for (const c of (chunks || a.chunks)) { if (p.flags) { delete p.flags['rawAlert' + c.i]; } }
-  p.pipeline = { id: r.id, at: Date.now(), n: (chunks || r.chunks || a.chunks).length, orig: true, redo: only && only.length ? only.slice() : null };
+  p.pipeline = { id: r.id, at: Date.now(), n: (chunks || r.chunks || a.chunks).length, orig: true, redo: only && only.length ? only.slice() : null, guard: 1, base, got: {} };
   p.lastPipeline = null;
   xferClear(p);
   await projects.save(p);
@@ -734,7 +736,7 @@ export async function startServerPipeline(p, { onProgress, signal, onWait, onRes
   onProgress && onProgress(1, '錄音都上傳好了，正在把處理工作交給後端…');
   await withNetResume(async () => {
     const { id } = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, ...(p.serverId && !p.serverGone ? { meetingId: p.serverId } : {}), cfg: coreCfg(p), chunks });
-    p.pipeline = { id, at: Date.now(), n: todo.length };
+    p.pipeline = { id, at: Date.now(), n: todo.length, guard: 1, base: slotBase(p, todo.map(c => c.i)), got: {} };
     xferClear(p);
     await projects.save(p);
   }, { action: '送出', done: todo.length, total: todo.length, ...hooks });
@@ -757,12 +759,15 @@ export async function pullServerPipeline(p) {
     if (next.length >= (p.audio.chunks || []).length && key(next) !== key(p.audio.chunks) && !(next.length === 0)) { p.audio.chunks = next; p.audio.mode = 'whole'; changed = true; }
     if (p.pipeline.n !== v.n) { p.pipeline.n = v.n; }
   }
+  const kept = new Set(p.pipeline.kept || []);
   for (const c of v.chunks) {
     const d = c.data || {}; const i = c.i;
     for (const st of ['raw', 'clean', 'correct', 'para']) {
       if (d[st] == null) continue;
-      p.stages[st] = p.stages[st] || [];
-      if (p.stages[st][i] !== d[st]) { p.stages[st][i] = d[st]; changed = true; }
+      // 0.30.28：交辦之後使用者自己改過的那一格不蓋（以前每次取回都會把它換回後端的結果）
+      const r = takeServerSlot(p, p.pipeline, st, i, d[st]);
+      if (r === 'set') changed = true;
+      else if (r === 'kept') kept.add(i + ':' + st);
     }
     if (d.correction) { p.corrections = p.corrections || []; p.corrections[i] = d.correction; }
     if (d.quotes) {
@@ -778,16 +783,18 @@ export async function pullServerPipeline(p) {
     if (bad.length) { revertBadQuoteChunks(p, bad); rebuildQuoteStage(p); }
     changed = true;
   }
+  if (kept.size !== (p.pipeline.kept || []).length) { p.pipeline.kept = [...kept]; changed = true; }
   const finished = v.status !== 'running';
   if (finished) {
     p.lastPipeline = { status: v.status, error: v.error, notify: v.notify, at: Date.now(),
+      ...(kept.size ? { kept: [...new Set([...kept].map(k => +k.split(':')[0]))].sort((x, y) => x - y) } : {}),
       failed: v.chunks.filter(c => c.stage === 'error').map(c => ({ i: c.i, error: c.error })), ...(v.quoteAuto ? { quote: v.quoteAuto } : {}) };
     delete p.pipeline;
     pipelineApi.stop(v.id).catch(() => {}); // 結果已取回，刪掉後端那份
     pipelineEnded(p, v.id);
   }
   if (changed || finished) await projects.save(p);
-  return { ...v, changed };
+  return { ...v, changed, keptSlots: [...kept] };
 }
 export const stopServerPipeline = async p => { if (p.pipeline) await pipelineApi.stop(p.pipeline.id); };
 /** 後端流程結束（結果已取回、或已經不在）時通知有興趣的模組（邊錄邊傳的佇列用來收掉自己的紀錄） */

@@ -145,8 +145,11 @@ export function decideWorkSync(p, work) {
   const remoteOutline = textish(work && work.outline && work.outline.text);
   if (!local && !remote) return 'none';
   if (local && !remote) return 'push';
-  // 第一次打開：本機還沒同步過、綱要是空的，但伺服器已有綱要 → 拉下（不要把空綱要當成衝突去覆蓋伺服器）
-  if (neverSynced && remote && !localOutline && remoteOutline) return 'pull';
+  // 第一次同步：本機還沒同步過、有別的內容（例如逐字稿、會議記錄）但綱要是空的，而伺服器已有綱要。
+  // 0.30.27 以前這裏直接整份拉下——本機還沒傳過的會議記錄會被清掉、逐字稿可能被伺服器的換掉。
+  // 0.30.28：回報 conflict，四個呼叫的地方都會先逐格合併（tryMergeRemote）：空的綱要補上伺服器的，
+  // 本機獨有的內容留着並接着上傳，真的兩邊都有而且不一樣才請人選。
+  if (neverSynced && local && remote && !localOutline && remoteOutline) return 'conflict';
   if (!local && remote) return 'pull';
   if (!dirty && serverAt > syncedAt) return 'pull';
   if (!dirty) return 'none';

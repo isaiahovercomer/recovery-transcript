@@ -1,5 +1,6 @@
 // 公開協作的綱要、逐字稿與合併／標註結果。完整稿存在 meeting_work；列表只附帶精簡步驟進度，不下發全文。
 import { err, json } from './http.js';
+import { slotSig, canOverwriteSlot } from '../../js/work-sig.js';
 
 export const WORK_LIMITS = {
   outline: 200000,
@@ -331,16 +332,39 @@ function racedError() {
 
 const PIPE_STAGES = ['raw', 'clean', 'correct', 'para'];
 /**
+ * 流程建立當下，這場聚會裏各段各版「現在的樣子」（指紋；空的不記）。1.21.0：流程結束要寫進聚會時用它分辨——
+ * 那一格還是這個樣子＝使用者要重做、接着做的舊內容，可以換；不一樣了＝流程開始之後有人手改過，不蓋。
+ * idxs＝這條流程要做的段落；null＝現有的每一段（邊錄邊傳：段落是之後才加的）。
+ * 回傳 { 段落編號: { raw, clean, correct, para } }；讀不到就回空的（等於「只寫進空的格子」）。
+ */
+export async function captureSlotBase(env, meetingId, idxs = null) {
+  const base = {};
+  try {
+    const cur = await loadWork(env, meetingId);
+    const want = idxs ? new Set(idxs.map(i => i | 0)) : null;
+    for (const st of PIPE_STAGES) {
+      const arr = cur.stages && Array.isArray(cur.stages[st]) ? cur.stages[st] : [];
+      arr.forEach((x, i) => { if (want && !want.has(i)) return; const h = slotSig(x); if (h) (base[i] || (base[i] = {}))[st] = h; });
+    }
+  } catch { /* 讀不到就當成都是空的 */ }
+  return base;
+}
+
+/**
  * 後端流程做完的結果直接寫進聚會（1.20.0）。以前結果只暫存在 pipeline_chunks 7 天，要靠「當初那個瀏覽器」回來取；
  * 換一個瀏覽器（例如從 LINE 通知點進來）就看不到。現在流程一結束，後端自己把各段的逐字稿併進 meeting_work，
  * 任何一台登入的裝置照平常的同步就拿得到。
  * 規則和前台取回時一樣：只寫這條流程處理的那幾段、只寫 逐字／去贅字／校正／分段 四版；沒有文字的（失敗的段落）不寫，
  * 不會把原有的蓋成空白；綱要、合併、標註、會議記錄、譯文、「書報核對」與「定稿」兩版都不碰。
  * 書報：這台之前手動核對過的保留（mergeQuotes 由呼叫的人傳入，和前台用同一個函式）。
- * rows＝pipeline_chunks 的列。回傳 { changed, rev }；內容沒有不同就不寫（版本不動）。
+ * rows＝pipeline_chunks 的列。回傳 { changed, rev, kept }；內容沒有不同就不寫（版本不動）。
+ * base（1.21.0）＝流程建立當下各格的指紋（captureSlotBase）。有給的話，**使用者手改過的不蓋**：某一格只在
+ * 「是空的」或「還是流程建立當下的樣子」時才寫；其餘＝流程開始之後有人改過那一格，保留，記在 kept（[{ i, st }]）。
+ * 沒給（1.20.0 建立、還在跑的流程）就照 1.20.0 的行為直接寫。
  */
-export async function absorbPipelineRows(env, meetingId, rows, { mergeQuotes, now = Date.now() } = {}) {
+export async function absorbPipelineRows(env, meetingId, rows, { mergeQuotes, base = null, now = Date.now() } = {}) {
   for (let attempt = 0; attempt < 4; attempt++) {
+    const kept = [];
     const cur = await loadWork(env, meetingId);
     const stages = {};
     for (const [k, v] of Object.entries(cur.stages || {})) if (Array.isArray(v)) stages[k] = v.slice();
@@ -355,23 +379,25 @@ export async function absorbPipelineRows(env, meetingId, rows, { mergeQuotes, no
         if (typeof d[st] !== 'string' || !d[st].trim()) continue;
         const arr = stages[st] || (stages[st] = []);
         while (arr.length < i) arr.push('');
-        if (arr[i] !== d[st]) { arr[i] = d[st]; touched++; }
+        if (arr[i] === d[st]) continue;
+        if (base && !canOverwriteSlot(arr[i], { base: (base[i] || {})[st] })) { kept.push({ i, st }); continue; }
+        arr[i] = d[st]; touched++;
       }
       if (d.correction && Array.isArray(d.correction.edits)) { while (corrections.length < i) corrections.push(null); corrections[i] = d.correction; }
       if (Array.isArray(d.quotes) && mergeQuotes) quotes = mergeQuotes(quotes, i, d.quotes);
     }
     const next = sanitizeWork({ ...cur, stages, corrections, quotes });
-    if (next.error) return { changed: false, rev: cur.rev, skipped: next.error };
+    if (next.error) return { changed: false, rev: cur.rev, skipped: next.error, kept };
     const before = sanitizeWork(cur);
-    if (!touched && !before.error && before.cols.extras_json === next.cols.extras_json && before.cols.stages_json === next.cols.stages_json) return { changed: false, rev: cur.rev };
+    if (!touched && !before.error && before.cols.extras_json === next.cols.extras_json && before.cols.stages_json === next.cols.stages_json) return { changed: false, rev: cur.rev, kept };
     try {
       const out = await saveWork(env, meetingId, { ...cur, stages, corrections, quotes }, { now, expectRev: cur.rev });
-      return { changed: true, rev: out.work.rev, updatedAt: out.work.updatedAt };
+      return { changed: true, rev: out.work.rev, updatedAt: out.work.updatedAt, kept };
     } catch (e) {
       if (!e || e.code !== 'work_raced') throw e;   // 剛好有人同時存了一次：重讀再併一次
     }
   }
-  return { changed: false, rev: 0, skipped: '一直有人同時在存' };
+  return { changed: false, rev: 0, skipped: '一直有人同時在存', kept: [] };
 }
 
 export async function deleteWork(env, ids) {
