@@ -1,3 +1,18 @@
+# 部署紀錄：v0.30.28／後端 1.21.0
+
+日期：2026-11-30 07:08（Asia/Taipei，UTC+8）。依 webhook 指令（Isaiah 的常設授權）部署。
+
+- 分支：`claude/keep-user-edits-1.21.0`；部署 commit：`45b1f68f5dbb80583f54ba89d10dd19d00986944`（對 origin/main 11a25bc 超前 2、落後 0；第 2 個 commit 只改 HANDOFF.md）
+- 內容：2b 補強——使用者手改過的段落不蓋（細節見 HANDOFF.md）
+- 測試：`cd worker && npm ci && npm test` → tests 698、pass 698、fail 0
+- 後端：在 worker/ 跑 `npx wrangler deploy`；Worker version id `a78e18a8-5317-4a6c-97eb-887c10c49e8a`；/health＝1.21.0（無 migration、無新 secret）
+- 前台：`npx wrangler pages deploy /tmp/rt-pages-0.30.28 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄含 vendor/ 與新檔 js/work-sig.js；從 worker/ 目錄執行）；deployment：https://4ad95ac8.recovery-transcript.pages.dev
+- 驗收：version.json＝0.30.28；頁尾 v0.30.28；sw.js VERSION＝0.30.28 且清單有 js/work-sig.js；線上 js/work-sig.js 200 且有 takeServerSlot；js/audio.js 有 takeServerSlot；js/collab-work.js 有「第一次同步」說明；/health＝1.21.0
+- 合併：fast-forward 進 main，main＝`45b1f68f5dbb80583f54ba89d10dd19d00986944`（此紀錄另以文件 commit 推上 main）
+- 未動：D1 settings、「真的切段」「邊錄邊傳」開關、lab:queue、其他分支；未對線上聚會做寫入測試
+
+---
+
 # 部署紀錄：v0.30.27／後端 1.20.0
 
 日期：2026-11-30 00:35（Asia/Taipei，UTC+8）。依 webhook 指令（Isaiah 的常設授權）部署。
