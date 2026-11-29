@@ -1,3 +1,66 @@
+# 部署紀錄：v0.30.18／後端 1.15.0 不變
+
+部署時間：2026-11-29（Asia/Taipei，UTC+8）  
+分支：`claude/merge-0.30.18`  
+部署 commit：`64f4e0dac6c9124a45b0b032dcca53bb45d997fd`（比當時的 `origin/main` `6fc5c16a421297175e9fded9b472e29db9dcb60d` 超前 4 個 commit、落後 0）  
+帳號：`npx wrangler whoami` 為 isaiah.overcomer@gmail.com（Isaiah.overcomer@gmail.com's Account）
+
+只部署前台。未部署 Worker（後端維持 1.15.0）。未改 settings，未對 D1 做寫入，也未改動其他分支。
+
+## 測試
+
+在 `worker/` 執行 `npm ci && npm test`：
+
+- tests 622
+- pass 622
+- fail 0
+- cancelled 0
+- skipped 0
+- todo 0
+
+## 前台
+
+- 靜態目錄與 v0.30.17 相同（排除 `worker/`、`.git`、docs、`HANDOFF.md`、`README.md`、`.nojekyll`、`DEPLOY-LOG.md`），部署目錄：`/tmp/recovery-transcript-pages-0.30.18`
+- 指令：`npx wrangler pages deploy /tmp/recovery-transcript-pages-0.30.18 --project-name recovery-transcript --branch production --commit-dirty=true`
+- Pages 部署網址：`https://aee229d6.recovery-transcript.pages.dev`
+- 正式站：`https://recovery-transcript.pages.dev/`
+
+驗收：
+
+- `https://recovery-transcript.pages.dev/version.json`：`{ "version": "0.30.18", "date": "2026-11-29" }`
+- 正式站首頁頁尾：`<span class="ver">版本 <b id="ver">v0.30.18</b></span>`
+- 正式站 `page.html`（308 轉到 `/page`）頁尾：`<span class="ver">版本 <b id="ver">v0.30.18</b></span>`
+- 已上線的 `sw.js`：`const VERSION = '0.30.18'`
+- 已上線的 `js/version.js`：`export const VERSION = '0.30.18'`
+- 已上線的 `sw.js` `FILES` 清單含 `js/eta-progress.js`
+- `https://recovery-transcript.pages.dev/js/eta-progress.js` HTTP 200（4217 bytes）
+
+## 後端（未部署，維持不變）
+
+- 驗收：`https://recovery-transcript-api.isaiah-overcomer.workers.dev/health`  
+  `{"ok":true,"service":"recovery-transcript-api","version":"1.15.0"}`
+
+## 合併與推送
+
+驗收全部通過後：
+
+```
+git checkout main
+git merge --ff-only 64f4e0dac6c9124a45b0b032dcca53bb45d997fd
+```
+
+快轉合併後 main 為 `64f4e0dac6c9124a45b0b032dcca53bb45d997fd`。本紀錄另一次 commit 後再 `git push origin main`。
+
+## 摘要
+
+| 項目 | 值 |
+| --- | --- |
+| 測試 | 622 項全部通過 |
+| 後端版本 | 1.15.0（未部署，維持不變） |
+| 前台版本 | 0.30.18 |
+| main commit | `64f4e0dac6c9124a45b0b032dcca53bb45d997fd` |
+| Pages 部署網址 | https://aee229d6.recovery-transcript.pages.dev |
+
 # 部署紀錄：v0.30.17／後端 1.15.0
 
 部署時間：2026-11-29（Asia/Taipei，UTC+8）  
