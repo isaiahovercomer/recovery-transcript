@@ -1,0 +1,107 @@
+# 部署紀錄：v0.30.16／後端 1.14.0
+
+部署時間：2026-11-29（Asia/Taipei，UTC+8）  
+分支：`claude/phase1-true-segments`  
+部署 commit：`901fd25b3f2109405dd54122db8dd063ce3084ef`（比當時的 `origin/main` `1da6ac7fbc74243f8f5645bf3488c0a45f56df83` 超前 1 個 commit、落後 0）  
+帳號：`npx wrangler whoami` 為 isaiah.overcomer@gmail.com（Isaiah.overcomer@gmail.com's Account）
+
+未採用衝突指令中的分支 `fable-0.30.16`（`ee5f608`）。
+
+## 測試
+
+在 `worker/` 執行 `npm ci && npm test`：
+
+- tests 596
+- pass 596
+- fail 0
+- cancelled 0
+- skipped 0
+- todo 0
+
+## 部署前檢查
+
+遠端 D1 `recovery-transcript` 查詢 `pipelines WHERE status='running'`：0 筆，直接部署。
+
+## 後端
+
+- 指令：`cd worker && npx wrangler deploy`
+- Worker 名稱：`recovery-transcript-api`
+- Current Version ID：`54ae13ab-dfd4-4775-a4b9-8906800178b5`
+- 驗收：`https://recovery-transcript-api.isaiah-overcomer.workers.dev/health`  
+  `{"ok":true,"service":"recovery-transcript-api","version":"1.14.0"}`
+
+## 前台
+
+- 靜態目錄與 v0.30.15 相同（排除 `worker/`、`.git`、docs、`HANDOFF.md`、`README.md`、`.nojekyll`），部署目錄：`/tmp/recovery-transcript-pages-0.30.16`
+- 指令：`npx wrangler pages deploy /tmp/recovery-transcript-pages-0.30.16 --project-name recovery-transcript --branch production --commit-dirty=true`
+- Pages 部署網址：`https://76271ad2.recovery-transcript.pages.dev`
+- 正式站：`https://recovery-transcript.pages.dev/`
+
+驗收：
+
+- `https://recovery-transcript.pages.dev/version.json`：`{ "version": "0.30.16", "date": "2026-11-29" }`
+- 正式站 HTML 頁尾：`<span class="ver">版本 <b id="ver">v0.30.16</b></span>`
+- 已上線的 `sw.js`：`const VERSION = '0.30.16'`
+- 已上線的 `js/version.js`：`export const VERSION = '0.30.16'`
+
+## 綱目附經文驗收
+
+在 `#/tools/outline` 貼上「壹　神愛世人—約三16。」是否仍會附上經文。
+
+作法：先比對正式站已送出的 `js/merge.js`、`js/text.js`、`js/zh-refs.js`、`js/books.js` 與此次部署內容，位元組完全相同。再以 Node 直接呼叫該頁使用的同一條路徑：`extractRefs` → `linesForOutlineRefs(refs, getVerses, verseLabel)`（即 `outlineBlocks(..., { withVerses: true })` 為每一點附經文的邏輯）。語料來源為 `https://hymn-translation.pages.dev/data/`，`corpusStatus().failed === 0`。
+
+結果：
+
+- 出處解析為 `{ "osis": "John", "ch": 3, "from": 16, "to": 16 }`
+- 附上 1 行：`約3:16　神愛世[人]，甚至將祂的獨生子賜給他們，叫一切信入祂的，不至滅亡，反得永遠的生命。`
+
+## 合併與推送
+
+驗收全部通過後：
+
+```
+git checkout main
+git merge --ff-only 901fd25b3f2109405dd54122db8dd063ce3084ef
+git push origin main
+```
+
+`origin/main` 現為 `901fd25b3f2109405dd54122db8dd063ce3084ef`。
+
+## 小實驗（lab:queue）
+
+寫入前確認管理後台「真的切段」對應設定 `config.segMode`：儲存的 `config` JSON 沒有 `segMode` 欄位，因此沿用預設值 `off`。
+
+遠端 D1 使用 schema 的 upsert：
+
+```sql
+INSERT INTO settings (k, v) VALUES ('lab:queue', '1') ON CONFLICT(k) DO UPDATE SET v = excluded.v
+```
+
+寫入後比對所有 settings 列：只新增 `lab:queue` = `1`；其餘列（含 `config`）的長度與內容雜湊均未改變。`config.segMode` 仍為缺席（預設 `off`）。
+
+排程於 2026-11-29 16:00:56（Asia/Taipei，UTC+8）撿起任務並清除 `lab:queue`。等待 15 分鐘後查詢（16:11:20，Asia/Taipei，UTC+8）：`lab:queue` 已不存在；最新（也是唯一）`lab_runs` 列已完成，不必再等。
+
+- id：`x2409d610de9df3fc6a85d763`
+- status：`done`
+- spec：`{}`
+- created_at：2026-11-29 16:00:56（Asia/Taipei，UTC+8）
+- updated_at：2026-11-29 16:01:41（Asia/Taipei，UTC+8）
+- summary：
+
+```json
+{"file":{"kind":"mp4","minutes":86.8,"sizeMB":42.5,"startSec":1736,"durSec":300,"pieceMB":2.38,"hasExistingTranscript":false,"keywords":0},"A":{"withKeywords":{"ok":true,"ms":5495,"chars":0,"glossary":{"kinds":0,"n":0},"simToExisting":null,"keywordsUsed":0},"noKeywords":{"ok":true,"ms":5363,"chars":0,"glossary":{"kinds":0,"n":0},"simToExisting":null,"keywordsUsed":0},"geminiInline":{"ok":true,"ms":18906,"chars":0,"glossary":{"kinds":0,"n":0},"simToExisting":null,"promptTokens":9810},"withVsWithout":0},"B":{"ok":false,"stage":"processing","state":"FAILED","reportedMime":"video/mp4","clipWorks":false,"clipped":null,"full":null,"error":"Gemini 沒有把這個檔處理成可用的影片（狀態 FAILED）"}}
+```
+
+寫入後再次確認：`config` 未改，`segMode` 仍為缺席（預設 `off`），管理後台「真的切段」維持關閉。
+
+## 摘要
+
+| 項目 | 值 |
+| --- | --- |
+| 測試 | 596 項全部通過 |
+| 後端版本 | 1.14.0 |
+| 前台版本 | 0.30.16 |
+| main commit | `901fd25b3f2109405dd54122db8dd063ce3084ef` |
+| Worker Version ID | `54ae13ab-dfd4-4775-a4b9-8906800178b5` |
+| Pages 部署網址 | https://76271ad2.recovery-transcript.pages.dev |
+| lab_runs | `x2409d610de9df3fc6a85d763`，status=`done`（摘要見上） |
