@@ -1,3 +1,18 @@
+# 部署紀錄：v0.30.26／後端 1.19.0 不變
+
+日期：2026-11-30 00:18（Asia/Taipei，UTC+8）。Isaiah 於 00:13 在對話中同意部署這個修正；只部署前台 Pages，後端 Worker 沒動。
+
+- 分支：`fix/login-blocked-hint`（以 origin/main 5462f0e 為基底，不需 rebase）；部署 commit：`2c29279bfe78ceea22bac9108e4cc32396604b2d`（超前 2、落後 0）
+- 原因：0.30.24 之後，Isaiah 的 Firefox 仍在設定頁只看到「用 LINE 登入」、沒有 Google 按鈕，按下去出現「登入失敗：NetworkError when attempting to fetch resource.」。用無頭 Firefox 重現：擋住 `api.line.me/liff/v2/apps/…`（LIFF 初始化）就出現一模一樣的英文訊息；擋住 `accounts.google.com/gsi/client` 就沒有 Google 按鈕。後端、CORS、Service Worker 都正常；多半是瀏覽器的追蹤保護或擋廣告外掛擋住了 Google／LINE 的登入程式。
+- 修正：`js/auth.js` 的 LIFF 與 Google 登入程式載入／初始化失敗時，改顯示中文說明並指出被擋的網域，且失敗不記住（再按會重試）；`js/app.js` 的 Google 按鈕位置載入不了時顯示說明文字。
+- 測試：`cd worker && npm ci && npm test` → tests 671、pass 671、fail 0
+- 前台：`npx wrangler pages deploy /tmp/rt-pages-0.30.26 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄作法同 0.30.25，含 vendor/；和 0.30.25 只差 7 個檔）；deployment：https://301d99ff.recovery-transcript.pages.dev
+- 驗收：version.json＝0.30.26；頁尾 v0.30.26；sw.js VERSION＝0.30.26；js/auth.js 有被擋網域的中文說明；後端 /health＝1.19.0；/public-config 的 CORS 正常；無頭 Firefox：正常情況有 Google 按鈕、按「用 LINE 登入」會轉到 access.line.me；擋住 api.line.me 與 gsi/client 時顯示中文說明
+- 合併：fast-forward 進 main，main＝`2c29279bfe78ceea22bac9108e4cc32396604b2d`（此紀錄另以文件 commit 推上 main）
+- 未動：Worker、settings、「真的切段」「邊錄邊傳」開關、lab:queue、其他分支
+
+---
+
 # 部署紀錄：v0.30.25／後端 1.19.0
 
 日期：2026-11-29 23:30（Asia/Taipei，UTC+8）。依 webhook 指令（Isaiah 的常設授權）部署。
