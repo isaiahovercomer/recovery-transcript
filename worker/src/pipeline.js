@@ -13,6 +13,7 @@ import { planSegments, fillTemplate, storedDuration, looksBroken, clock, SEG_MAX
 import { buildBody, parseJSONLoose, finishRaw, coreClean, coreCorrect, corePara } from '../../js/stages-core.js';
 import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, openaiRequest, openaiText, deepseekRequest, deepseekText, textOnly, DEFAULT_GROQ_TEXT_MODEL, DEFAULT_OPENAI_TEXT_MODEL, DEFAULT_DEEPSEEK_MODEL } from '../../js/ai-chain.js';
 import { maxTriesFor, retryDelayMs } from './retry.js';
+import { MIN_AUTO_SEC, normalizePiece, judgeFinish, notifyText } from './pipeline-notify.js';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 export const APP_URL = 'https://isaiahovercomer.github.io/recovery-transcript/';
@@ -148,6 +149,8 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
   const duration = server > 0 ? server : client;
   if (!(duration > 0)) return err('讀不到錄音的長度，無法切時間區段');
   if (duration > 6 * 3600) return err('錄音超過 6 小時，請先分成兩個檔');
+  // 自動開始的辨識：太短的錄音（多半是誤觸錄音）不處理，請使用者確認後在第 2 步手動開始
+  if (o.auto && duration < MIN_AUTO_SEC) return err(`這段錄音只有 ${Math.max(1, Math.round(duration))} 秒（不到 ${MIN_AUTO_SEC} 秒），不會自動辨識。如果是誤錄的，可以刪除；真的要辨識請到第 2 步手動開始。`, 400, { code: 'too_short' });
   // 前台可指定要做哪些時間區段（例如既有聚會只重做空白的那一段；已有逐字稿的帶 raw 直接從去贅字接著做）；沒指定就由後端依長度切
   let segs;
   if (Array.isArray(o.chunks) && o.chunks.length) {
@@ -160,12 +163,21 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
     }
   } else segs = planSegments(duration, segSecFor(conf.geminiTier, Math.min(SEG_MAX_SEC, Number(o.segSec) || SEG_MAX_SEC)));   // Tier 1：每段最長 3.5 分鐘（每分鐘 token 上限）
   if (!segs.length || segs.length > 120) return err('段落數不正確');
+  // 同一段錄音已經有後端在處理、而且時間區段重疊：不再開第二條（避免重複辨識、重複通知）
+  {
+    const { results: busy } = await env.DB.prepare("SELECT id, json_extract(spec, '$.chunks') AS ch FROM pipelines WHERE user_id = ? AND status = 'running' AND json_extract(spec, '$.orig.fileId') = ?").bind(user.id, file.id).all();
+    for (const b0 of busy || []) {
+      let old = []; try { old = JSON.parse(b0.ch || '[]'); } catch { /* 略過 */ }
+      if (old.some(a => segs.some(c => a.start < c.start + c.dur - 1 && c.start < a.start + a.dur - 1))) return err('這段錄音已經有後端在辨識了，不會重複開始；請看進度。', 409, { code: 'already_running', id: b0.id });
+    }
+  }
+  const piece = normalizePiece(o.piece);
   const id = 'p' + rid(12), t = now();
   const spec = {
     type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80),
     cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600) },
     chunks: segs.map(({ raw, ...c }) => c),
-    orig: { meetingId: meeting.id, fileId: file.id, duration, durationSource: server > 0 ? 'server' : 'client', clientDuration: client, enhance: !!o.enhance,
+    orig: { meetingId: meeting.id, fileId: file.id, duration, durationSource: server > 0 ? 'server' : 'client', clientDuration: client, enhance: !!o.enhance, ...(piece ? { piece } : {}),
       llm: { kind: 'generate', model: String(o.llm.model), body: o.llm.body } },
   };
   if (JSON.stringify(spec).length > MAX_SPEC) return err('內容太大', 413);
@@ -307,7 +319,7 @@ export async function runPipeline(env, id, deps) {
       const fails = (Number(pl.fails) || 0) + 1;
       if (fails >= 3) {
         await env.DB.prepare("UPDATE pipelines SET status = 'error', error = ?, fails = ?, updated_at = ?, finished_at = ? WHERE id = ?").bind('後端處理出錯：' + msg, fails, now(), now(), id).run();
-        try { await notify(env, pl, JSON.parse(pl.spec), { error: '後端處理出錯：' + msg }); } catch { /* 通知失敗不影響 */ }
+        try { await notify(env, pl, JSON.parse(pl.spec), { kind: 'stop', error: '後端處理出錯：' + msg }); } catch { /* 通知失敗不影響 */ }
         return {};
       }
       await env.DB.prepare('UPDATE pipelines SET fails = ?, error = ?, updated_at = ? WHERE id = ?').bind(fails, '暫時出錯，稍後自動重試：' + msg, now(), id).run();
@@ -323,7 +335,7 @@ async function runPipelineStep(env, id, deps) {
   const spec = JSON.parse(pl.spec);
   const stop = async msg => {
     await env.DB.prepare("UPDATE pipelines SET status = 'error', error = ?, updated_at = ?, finished_at = ? WHERE id = ?").bind(msg, now(), now(), id).run();
-    await notify(env, pl, spec, { error: msg });
+    await notify(env, pl, spec, { kind: 'stop', error: msg });
     return {};
   };
   const c = await deps.getConfig(env);
@@ -457,41 +469,43 @@ async function runPipelineStep(env, id, deps) {
   }
   if (rows.some(r => NEXT[r.stage])) return { retryIn: 5000 }; // 有段落在等重試
 
-  // 3. 全部做完（或失敗）：收尾、通知
+  // 3. 全部做完（或失敗）：收尾、通知。「真的有文字」才算做完；只處理了整篇的一部分時不發「完成」
   if (rows.every(r => r.stage === 'done' || r.stage === 'error')) {
-    const bad = rows.filter(r => r.stage === 'error').length;
-    const status = bad === rows.length ? 'error' : 'done';
+    const fin = judgeFinish(spec, rows);
     await env.DB.prepare('UPDATE pipelines SET status = ?, error = ?, updated_at = ?, finished_at = ? WHERE id = ?')
-      .bind(status, bad ? `${bad} 段失敗` : null, now(), now(), id).run();
-    await notify(env, pl, spec, { bad, n: rows.length });
+      .bind(fin.status, fin.badIdx.length ? `${fin.badIdx.length} 段失敗` : null, now(), now(), id).run();
+    await notify(env, pl, spec, { kind: fin.kind, badIdx: fin.badIdx, n: rows.length });
     return {};
   }
   return { retryIn: waiting ? 8000 : 2000 };
 }
 
 /** 做完用 LINE 通知（用 LINE 登入過的人才有；官方帳號要先加好友） */
-async function notify(env, pl, spec, { bad = 0, n = pl.n, error = '' } = {}) {
+async function notify(env, pl, spec, { kind = 'complete', badIdx = [], n = pl.n, error = '' } = {}) {
+  // 每條流程只通知一次：先搶到「通知權」（notify 還是空的才搶得到），搶不到代表已經通知過
+  const claim = await env.DB.prepare("UPDATE pipelines SET notify = ? WHERE id = ? AND notify IS NULL").bind(JSON.stringify({ pending: true, kind, at: now() }), pl.id).run();
+  if (claim && claim.meta && claim.meta.changes === 0) return;
+  // 只處理了整篇的一部分（例如誤錄的短檔、只重做某一段）：不發「逐字稿完成」，只記錄
+  if (kind === 'partial') {
+    await env.DB.prepare('UPDATE pipelines SET notify = ? WHERE id = ?').bind(JSON.stringify({ ok: false, skipped: 'partial', kind, at: now() }), pl.id).run();
+    return;
+  }
   let res;
   let switched = [];
   try {
     const { results } = await env.DB.prepare('SELECT data FROM pipeline_chunks WHERE pid = ?').bind(pl.id).all();
     for (const r of results) { try { switched.push(...(JSON.parse(r.data || '{}').aiNote || [])); } catch {} }
-    switched = [...new Set(switched)];
+    switched = [...new Set(switched)].map(x => PROVIDER_ZH[x] || x);
   } catch {}
   try {
     const idn = await env.DB.prepare("SELECT sub FROM identities WHERE user_id = ? AND provider = 'line' LIMIT 1").bind(pl.user_id).first();
     if (!idn) res = { ok: false, error: '沒有用 LINE 登入過，無法用 LINE 通知' };
     else {
       const link = appUrl(env) + (spec.localId ? `#/p/${spec.localId}/transcript` : '');
-      const text = error
-        ? `⚠ 逐字稿處理停止：${pl.label}\n原因：${error}\n${link}`
-        : `✅ 逐字稿完成：${pl.label}\n${spec.orig ? `錄音長度 ${clock(spec.orig.duration)}` : `共 ${n} 段`}${bad ? `，其中 ${bad} 個時間區段失敗（可在網頁上重做）` : '，去贅字、校正、分段都做好了'}。` +
-          (switched.length ? `\n（${switched.map(x => PROVIDER_ZH[x]).join('、')} 額度不足，已自動改用下一家 AI）` : '') +
-          `\n打開網頁就會自動取回：\n${link}`;
-      res = await pushLine(env, idn.sub, text);
+      res = await pushLine(env, idn.sub, notifyText({ kind, label: pl.label, spec, n, badIdx, error, switched, link }));
     }
   } catch (e) { res = { ok: false, error: String(e && e.message || e).slice(0, 180) }; }
-  await env.DB.prepare('UPDATE pipelines SET notify = ? WHERE id = ?').bind(JSON.stringify({ ...res, at: now() }), pl.id).run();
+  await env.DB.prepare('UPDATE pipelines SET notify = ? WHERE id = ?').bind(JSON.stringify({ ...res, kind, at: now() }), pl.id).run();
 }
 
 /** 排程：清掉 7 天前的流程；太久沒動的叫醒 */

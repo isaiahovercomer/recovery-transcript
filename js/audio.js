@@ -1,4 +1,5 @@
 // 錄音處理：本機壓縮切段（ffmpeg.wasm）→ 上傳 → 逐字 → 去贅字 → 語料校正 → 分段 → 書報核對 → 翻譯
+import { pieceInfo, MIN_AUTO_SEC } from './piece.js';
 import { settings, projects, blobs } from './store.js';
 import { fetchBlobWithProgress } from './ui.js';
 import { uploadFile, fileAlive, generate, generateJSON, transcribe, transcribeBody, buildBody, isSkipped, markSkipped, notifyQuotaSwitch, notifyNoBackup, currentTextProvider } from './gemini.js';
@@ -628,11 +629,12 @@ export function origTemplate(p, { enhance = false } = {}) {
   return { kind: 'generate', model: s.models.analyze,
     body: buildBody([{ file: { uri: '__ORIG_URI__', mime: '__ORIG_MIME__' } }, { text }], { temperature: 0.1, thinking: enhance ? 'medium' : 'low', maxTokens: 8192 }) };
 }
+export { pieceInfo, MIN_AUTO_SEC };
 /**
  * 新流程：雲端原檔一條龍。只送一次「範本」給後端，不上傳錄音；後端自己讀實際長度、切時間區段、交給 AI、做完用 LINE 通知。
  * only：只重做這幾段（例如逐字稿是空的那一段）；其他還沒做完的段落若已有逐字稿，帶過去從去贅字接著做。
  */
-export async function startOrigPipeline(p, { only = null } = {}) {
+export async function startOrigPipeline(p, { only = null, auto = false } = {}) {
   const src = cloudSourceOf(p);
   if (!src) throw new Error('找不到雲端原檔，請先在第 1 步上傳錄音');
   const a = p.audio;
@@ -648,7 +650,7 @@ export async function startOrigPipeline(p, { only = null } = {}) {
   }
   const enhance = !!a.enhance;
   const r = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, cfg: coreCfg(p),
-    orig: { ...src, duration: a.duration, enhance, segSec: chunkSecFor(p, settings.get(), true), llm: origTemplate(p, { enhance }), ...(chunks ? { chunks } : {}) } });
+    orig: { ...src, duration: a.duration, enhance, segSec: chunkSecFor(p, settings.get(), true), llm: origTemplate(p, { enhance }), ...(chunks ? { chunks, piece: pieceInfo(p) } : {}), ...(auto ? { auto: true } : {}) } });
   if (fresh && Array.isArray(r.chunks) && r.chunks.length) {
     // 時間區段以後端讀到的實際長度為準
     a.chunks = r.chunks.map(c => ({ i: c.i, start: c.start, dur: c.dur, overlap: c.overlap || 0 }));

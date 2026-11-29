@@ -13,7 +13,7 @@ import { withHelpHeadingIds, helpTocHtml } from './help-toc.js';
 import { clearLocalCaches, MODEL_CACHE } from './local-cache.js';
 import { splitMessages } from './split.js';
 import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, applyCorrections, findQuote,
-  rebuildQuoteStage, translateChunk, translateUnit, makeMinutes, applySpeakers, submitAllRaw, adoptSharedOriginal, cloudSourceOf, startOrigPipeline, ffTail, probeDurationFfmpeg, pendingRaw, getRawJob, retryRawJob, errText, completeness, clearRawChunk, backupRawEngine,
+  rebuildQuoteStage, translateChunk, translateUnit, makeMinutes, applySpeakers, submitAllRaw, adoptSharedOriginal, cloudSourceOf, startOrigPipeline, MIN_AUTO_SEC, ffTail, probeDurationFfmpeg, pendingRaw, getRawJob, retryRawJob, errText, completeness, clearRawChunk, backupRawEngine,
   canServerPipeline, startServerPipeline, pullServerPipeline, stopServerPipeline, quoteBookName, stageNote, audioDuration, attachOriginalAudio } from './audio.js';
 import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig } from './merge.js';
 import { mergeHitSummary } from './merge-hits.js';
@@ -1105,13 +1105,26 @@ function resumeCloud(pj, { manual = false } = {}) {
 async function autoTranscribe(pj) {
   if (!pj || pj.pipeline || !cloudSourceOf(pj)) return;
   if (['raw', 'clean', 'correct', 'para'].some(st => (pj.stages && pj.stages[st] || []).some(hasStageText))) return;
+  const sec = Number(pj.audio && pj.audio.duration) || 0;
+  if (sec > 0 && sec < MIN_AUTO_SEC) {
+    trace(`錄音只有 ${Math.round(sec)} 秒，不自動辨識`);
+    toast(`這段錄音只有 ${Math.max(1, Math.round(sec))} 秒，不會自動辨識（可能是誤錄）。要辨識請到第 2 步按「開始轉逐字稿」；誤錄的可以刪除。`, 'err');
+    return;
+  }
   try {
     if (!await requireApprovedUser()) return;
-    const r = await startOrigPipeline(pj);
+    const r = await startOrigPipeline(pj, { auto: true });
     if (!r) return;
     trace('已自動開始轉逐字稿');
     toast('已自動開始轉逐字稿（由後端處理）：可以離開，做完會用 LINE 通知你');
   } catch (e) {
+    if (e && e.code === 'already_running' && e.data && e.data.id && !pj.pipeline) { // 後端其實已經在處理：接上那一條，不要當成失敗
+      pj.pipeline = { id: e.data.id, at: Date.now(), n: (pj.audio && pj.audio.chunks || []).length, orig: true };
+      try { await projects.save(pj); } catch { /* 略過 */ }
+      trace('後端已在處理這段錄音，接上進度');
+      if (current && current.id === pj.id && /\/(audio|transcript)$/.test(location.hash) && !window.__picking) route();
+      return;
+    }
     console.error(e);
     trace('自動轉逐字稿沒有開始：' + errText(e));
     pj.lastPipeline = { status: 'error', error: '自動轉逐字稿沒有開始：' + errText(e), at: Date.now() };
@@ -1610,7 +1623,7 @@ function tabAudio(body, mode = 'audio') {
       const failedLast = !onServer && L && L.status === 'error' && Date.now() - L.at < 3 * 86400e3;
       const btnLabel = allDone ? '✓ 已完成（再按一次會補做沒做完的部分）' : rawCount ? '繼續做完（去贅字 → 校正 → 分段）' : '開始轉逐字稿';
       const cloudBtn = onServer ? null : h('button.btn' + (allDone ? '' : '.primary.big'), { type: 'button', onclick: () => startCloud() }, btnLabel);
-      stagesBox.append(stepCard('轉成逐字稿', `錄音在雲端（${fmtTime(p.audio.duration || 0)}），不用再上傳。上傳完成後會自動開始；後端依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。可以隨時離開，做完會用 LINE 通知你。`,
+      stagesBox.append(stepCard('轉成逐字稿', `錄音在雲端（${fmtTime(p.audio.duration || 0)}），不用再上傳。上傳完成後會自動開始；後端依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。可以隨時離開；整篇每一段都做好才會用 LINE 通知你「完成」。`,
         p.audio.cloud && p.audio.cloud.state !== 'done' ? cloudCard(p) : null,
         onServer ? null : completeBox(),
         failedLast ? h('div.warnbox.danger', { role: 'alert' }, h('b', null, '上次沒有做完'), h('p', null, L.error || '原因不明'),
@@ -1878,7 +1891,7 @@ function tabAudio(body, mode = 'audio') {
     return h('div.hint', null,
       L.status === 'done' ? '☁ 上次由後端處理完成。' : L.status === 'stopped' ? '☁ 上次後端處理已停止。' : `☁ 上次後端處理停止：${L.error || ''}`,
       L.failed && L.failed.length ? ` 失敗的段落：${L.failed.map(f => `第 ${f.i + 1} 段（${f.error}）`).join('；')}，可以按「繼續」重做。` : '',
-      nt ? (nt.ok ? ' LINE 通知已送出。' : ` LINE 通知沒送出：${nt.error}`) : '');
+      nt ? (nt.skipped === 'partial' ? ' 這次只處理了整篇的一部分，所以沒有發 LINE「完成」通知（整篇每一段都做好才會通知）。' : nt.ok ? ' LINE 通知已送出。' : ` LINE 通知沒送出：${nt.error}`) : '');
   }
   if (p.pipeline) setTimeout(poll, 200);
 

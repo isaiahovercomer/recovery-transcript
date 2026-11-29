@@ -14,6 +14,7 @@ async function call(path, { method = 'GET', body } = {}) {
   const msg = d.error && typeof d.error === 'object' ? d.error.message : d.error;
   if (!r.ok) {
     const err = Object.assign(new Error(msg || ('HTTP ' + r.status)), { status: r.status });
+    if (d.error && typeof d.error === 'object') { err.code = d.error.code; err.data = d.error; }
     if (r.status === 429 || r.status === 408 || r.status === 524 || r.status >= 500) err.transient = true;
     throw err;
   }
