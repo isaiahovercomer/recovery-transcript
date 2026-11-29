@@ -25,7 +25,7 @@ import { hasTranslation, translationText, translationDirLabel, resolvedMergeSour
 import { hasSavedMerge, savedMergeMatches, savedAlignment, persistMergeResult } from './merge-persist.js';
 import { blocksToMarkup, applyEditedMarkup, persistEditedDoc, editedDocMatches, hasEditedDoc, resolveDocBlocks, transferHighlights, stripHighlights, analysisText, applyAnalysisToEdited, UNSAVED_EDIT_TITLE, UNSAVED_EDIT_BODY } from './doc-edit.js';
 import { inspectTranslation, beginUnitTranslation, writeTranslationUnit, applyRealign, applyEditToPartial, translationResumeHint, countFilled, nextTranslateRetryMs, isFatalTranslateError, shouldStopTranslateRetry, translateRetryStatus, waitTranslateGap, TRANSLATE_UNIT_GAP_MS, translateRetryDecision, translateUnitLimit, translateGlossary } from './translate-units.js';
-import { diffHtml, fmtTime, normalizeChinese } from './text.js';
+import { diffHtml, fmtTime, normalizeChinese, loadOpenCC } from './text.js';
 import { setupInstall, installButton } from './install.js';
 import { viewTools } from './tools.js';
 import { docxText } from './docx-read.js';
@@ -136,6 +136,9 @@ async function route() {
   document.querySelectorAll('.nav a').forEach(x => x.classList.toggle('on', x.getAttribute('href') === '#/' + navKey));
   document.body.classList.toggle('reader', a === 'read');
   try {
+    // 首頁、說明、設定、公開清單不用簡繁轉換，直接畫；其餘畫面（聚會各步驟、工具、協作）先確定 OpenCC 已載入
+    // （首頁畫完後背景就在載，平常這裏不用等；載不到也照樣進去，只是不轉換）
+    if (a && !['pages', 'read', 'settings', 'help'].includes(a)) await loadOpenCC();
     if (a === 'pages') return await viewPublicList(main());
     if (a === 'read' && b) return await viewPublicRead(main(), decodeURIComponent(b));
     if (a === 'settings') return viewSettings();
@@ -931,7 +934,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
         if (isTxt(f)) md += (md ? '\n\n' : '') + (await f.text()).trim();
         else { const r = await docxText(f); md += (md ? '\n\n' : '') + r.text; if (r.numbered > 3) warn = '（這份 Word 用了自動編號，壹、一、1 等編號可能讀不到，請檢查）'; }
       }
-      if (local.length) md = normalizeChinese(md, { wording: false });
+      if (local.length) { await loadOpenCC(); md = normalizeChinese(md, { wording: false }); }
       if (!ai.length) { pr.remove(); await finishOutline(md, o.lang || 'zh', '已讀取，請檢查一次' + warn); return; }
       // 1. 先把檔案上傳（存在 Gemini 48 小時）；大份 PDF 記下頁數，分頁辨識
       const units = [];
@@ -1048,7 +1051,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     async function onDone() {
       const data = mergeOutlineParts(P_.map(x => { try { return parseJSONLoose(x.result); } catch { return null; } }));
       let got = outlineToMarkup(data);
-      if (data.lang !== 'en') got = normalizeChinese(got, { wording: false });
+      if (data.lang !== 'en') { await loadOpenCC(); got = normalizeChinese(got, { wording: false }); }
       const lang = data.lang || 'zh';
       o.job = null; await doSave(); prog.replaceChildren();
       await finishOutline((job.local ? job.local + '\n\n' : '') + got, lang, '辨識完成，請檢查一次' + (job.warn || ''), data);
@@ -3584,9 +3587,12 @@ async function restoreOwnerMeetingsIfNeeded() {
   // 邊錄邊傳：上次沒傳完的小段接著傳；失敗時交回整檔流程（整個原檔已在雲端就直接開始辨識）
   setLiveHost({ getProject: pid => (current && current.id === pid ? current : null), trace, onFailed: async pj => { if (cloudReady(pj)) await autoTranscribe(pj); } });
   bootLive();
-  route();
+  // 第一個畫面畫完才在背景載 OpenCC（約 500KB，以前擋在開頁最前面）；要用到它的畫面與動作各自會等它載好
+  try { await route(); } finally { loadOpenCC(); }
 })();
 setupUpdateBanner();
+// 簡繁轉換庫沒載到（第一次用就離線）卻要轉換：不要悄悄放行，講一聲（一次）
+addEventListener('rt:opencc-missing', () => toast('簡繁轉換元件沒有載到（可能離線），這次的文字沒有轉成繁體。連上網路後重做這一步即可。', 'err'));
 // 沒接住的錯誤：留紀錄並提示，避免按了沒反應卻不知道為什麼
 {
   let lastErr = 0;

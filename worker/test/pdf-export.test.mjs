@@ -186,7 +186,8 @@ test('replaceChildren 與 append 會略過 null，首頁不再預載差異庫，
   assert.match(ui, /_okKid|_patchInsert/);
   const idx = readFileSync(join(root, 'index.html'), 'utf8');
   assert.equal(/<script[^>]+diff-match-patch/.test(idx), false);
-  assert.match(idx, /opencc\.js/);
+  assert.equal(/<script[^>]+opencc/.test(idx), false);   // 0.30.20 起不擋開頁：由 js/text.js 的 loadOpenCC() 在首頁畫完後載
+  assert.match(readFileSync(join(root, 'js/text.js'), 'utf8'), /vendor\/opencc\.js/);
   const sw = readFileSync(join(root, 'sw.js'), 'utf8');
   const files = sw.slice(sw.indexOf('const FILES'), sw.indexOf('self.addEventListener'));
   assert.equal(files.includes('docx.iife.js'), false);

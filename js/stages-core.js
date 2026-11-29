@@ -3,7 +3,7 @@
 // ai：{ generate(parts, opts) → { text }, generateJSON(parts, opts) → { data } }
 // cfg：{ models: { light, analyze }, wording, glossary: [詞彙] }
 import { P } from './prompts.js';
-import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, formatVerseLine, textLang, isCitationSpoken, cleanupVerseArtifacts, findHymn, splitSentences, insertedWords, bookFromAny, corpusStatus } from './text.js';
+import { loadOpenCC, normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, formatVerseLine, textLang, isCitationSpoken, cleanupVerseArtifacts, findHymn, splitSentences, insertedWords, bookFromAny, corpusStatus } from './text.js';
 import { dedupeHead } from './dsp.js';
 import { markTranslationStale } from './merge-source.js';
 import { sanitizeTranscript } from './transcript-guard.js';
@@ -93,6 +93,7 @@ export async function coreClean(p, i, { ai, cfg }) {
 
 /* ---------- ③ 用字與語料校正（AI 只提出替換清單，程式套用） ---------- */
 export async function coreCorrect(p, i, { ai, cfg, attempt = null }) {
+  await loadOpenCC();   // 這裏面會做簡繁轉換
   const s = cfg;
   let src = p.stages.clean ? p.stages.clean[i] : p.stages.raw[i];
   src = normalizeChinese(src, { wording: s.wording });

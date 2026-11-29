@@ -6,7 +6,7 @@ import { generate, generateJSON, uploadFile, currentTextProvider } from './gemin
 import { settings } from './store.js';
 import { P } from './prompts.js';
 import { outlineToMarkup } from './doc.js';
-import { normalizeChinese } from './text.js';
+import { normalizeChinese, loadOpenCC } from './text.js';
 import { extractPdfText, renderThinPages } from './pdftext.js';
 import { needsAiSplit, splitByStarts, splitMessages } from './split.js';
 import { applyShareMode } from './collab.js';
@@ -64,6 +64,7 @@ function b64ToFile(b64, name, mime) {
 }
 
 async function ocrImage(blob) {
+  await loadOpenCC();   // 這裏面會做簡繁轉換
   const data = await fileToBase64(blob);
   const { text } = await generate([
     { inline: { mime: 'image/jpeg', data } },
@@ -72,6 +73,7 @@ async function ocrImage(blob) {
   return normalizeChinese(text || '', { wording: false }).trim();
 }
 async function ocrPdfFile(file, onProgress) {
+  await loadOpenCC();   // 這裏面會做簡繁轉換
   onProgress && onProgress(0.7, '正在用 Gemini 辨識掃描的 PDF（可能要 1～3 分鐘）…');
   const part = file.size > 14 * 1048576
     ? { file: await uploadFile(file, { name: file.name }) }
@@ -91,6 +93,7 @@ export async function ocrOutlineFile(file) {
 }
 
 async function textFromPdf(file, { prefer, onProgress }) {
+  await loadOpenCC();   // 這裏面會做簡繁轉換
   let extracted = null;
   try { extracted = await extractPdfText(file, (v, t) => onProgress && onProgress(0.35 + v * 0.25, t)); }
   catch { extracted = null; }
@@ -192,6 +195,7 @@ export async function createProjectsFromPieces(pieces, { current, target, share,
 
 /** 載入網址。回傳 { cancelled, many, count, opened, target }。 */
 export async function importUrlInto({ url, prefer = 'auto', current = null, share = null, name = '', date = '', type = 'message', onProgress, onDistributeOutline } = {}) {
+  await loadOpenCC();   // 這裏面會做簡繁轉換
   if (!url) { toast('請貼上網址', 'err'); return { cancelled: true }; }
   if (!await requireUser()) return { cancelled: true };
   onProgress && onProgress(0.1, '正在由後端抓取網址（YouTube 字幕、PDF 或網頁，通常幾秒到半分鐘）…');

@@ -24,8 +24,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://recovery-transcript.pages.dev/icons/og-image.png">
 <link rel="stylesheet" href="css/app.css">
-<!-- OpenCC 須在第一次簡轉繁前就位（text.js 會把沒載到的情況記住）；差異對照庫改為用到時才載入 -->
-<script src="vendor/opencc.js" defer></script>
+<!-- OpenCC（簡繁轉換，約 500KB）不在這裏載：首頁畫完後由 js/text.js 的 loadOpenCC() 在背景載，要轉換的地方會先等它；差異對照庫改為用到時才載入 -->
 <script type="module" src="js/app.js"></script>
 
 <script>
@@ -64,7 +63,7 @@ if ('serviceWorker' in navigator) {
   <span>主恢復信息逐字稿與會議記錄生成器</span>
   <span>・<a href="https://interlinear-bible-bcq.pages.dev/" target="_blank" rel="noopener">原文聖經</a></span>
   <span>・<a href="https://hymn-translation.pages.dev/" target="_blank" rel="noopener">詩歌翻譯語料庫</a></span>
-  <span class="ver">版本 <b id="ver">v0.30.19</b></span>
+  <span class="ver">版本 <b id="ver">v0.30.20</b></span>
 </footer>
 </body>
 </html>

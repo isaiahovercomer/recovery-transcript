@@ -15,7 +15,7 @@ import { dfnRun, dfnSupported } from './dfn.js';
 import { trimGlossary, glossaryLang } from './glossary-trim.js';
 import { coreClean, coreCorrect, corePara, applyCorrections, setStage, finishRaw, hasStageText } from './stages-core.js';
 import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn, parseRefs, findHymn,
-  splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny, cleanupVerseArtifacts } from './text.js';
+  splitSentences, insertedWords, MINISTRY_TERMS, t2s, fmtTime, bookFromAny, cleanupVerseArtifacts, loadOpenCC } from './text.js';
 import { finiteDuration, isWebm, readWebmDuration } from './rec-file.js';
 import { rememberOriginalAudio } from './audio-share.js';
 import { api } from './auth.js';
@@ -505,6 +505,7 @@ async function runJob(p, key, make, onProgress) {
 
 /** 先把還沒辨識的段落全部上傳、交給後端（各段在後端同時辨識）；回傳交辦了幾段 */
 export async function submitAllRaw(p, { all = false, only, onProgress, signal, onWait, onResume, ctl } = {}) {
+  await loadOpenCC();   // 這裏面會做簡繁轉換
   if (retileForTier(p)) await projects.save(p);   // Tier 1：段落比上限長就先重切短
   const n = p.audio.chunks.length; let sent = 0;
   const eng = rawEngine(p);
@@ -543,6 +544,7 @@ export async function submitAllRaw(p, { all = false, only, onProgress, signal, o
 }
 
 export async function stageRaw(p, i, { onProgress } = {}) {
+  await loadOpenCC();   // 這裏面會做簡繁轉換
   const s = settings.get();
   let text;
   let eng = rawEngine(p);
@@ -698,6 +700,7 @@ export function canServerPipeline(p) {
  * 已經有逐字辨識的段落直接從去贅字接著做；已經分段完成的段落不再送。
  */
 export async function startServerPipeline(p, { onProgress, signal, onWait, onResume, ctl } = {}) {
+  await loadOpenCC();   // 這裏面會做簡繁轉換
   const s = settings.get();
   const eng = rawEngine(p);
   const n = p.audio.chunks.length;
@@ -923,6 +926,7 @@ export function revertBadQuoteChunks(p, bad) {
  * 前台自己翻、後端（Worker）翻完取回，都走這一支，所以兩邊的結果一樣。不寫入、不呼叫模型。
  */
 export async function finishTranslation(src, rawText, dir) {
+  await loadOpenCC();   // 這裏面會做簡繁轉換
   const s = settings.get();
   // 經文段：用原文段的出處，換成另一語言恢復本
   const srcBlocks = src.split(/\n\s*\n/), outBlocks = rawText.split(/\n\s*\n/);
@@ -1003,6 +1007,7 @@ export function meetingInfo(p) {
   return { date, title: `${date.startsWith('（') ? '' : date}${m.name || p.name || '事奉交通'}記要`, time: m.time, place: m.place, chair: m.chair, recorder: m.recorder, attend: m.attend, absent: m.absent, agenda: (m.agenda || '').trim() };
 }
 export async function makeMinutes(p, { onProvider } = {}) {
+  await loadOpenCC();   // 這裏面會做簡繁轉換
   const src = fullText(p).trim();
   if (!src) throw new Error('還沒有可以整理的逐字稿');
   const { text } = await generate([{ text: src }], { system: P.minutes(meetingInfo(p)), model: settings.get().models.analyze, thinking: 'medium', onProvider });

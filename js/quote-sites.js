@@ -1,6 +1,6 @@
 // 各書報網站的原文候選：產生搜尋關鍵字、呼叫後端（/quote-search）、簡轉繁（含職事用字）、排序，以及「採用」時放進逐字稿的資料。
 // 不改 js/text.js，只呼叫它已有的轉換與相似度函式。
-import { normalizeChinese, t2s, textLang, containment } from './text.js';
+import { normalizeChinese, t2s, textLang, containment, loadOpenCC } from './text.js';
 import { fitScore, judgeQuote } from './quote-auto.js';
 
 const SPLIT = /[，。、；：？！「」『』（）()《》〈〉…—－─\s,.;:!?"'“”‘’\[\]【】]+/;
@@ -62,6 +62,7 @@ export function rankCandidates(spoken, list, { wording = true, max = 8 } = {}) {
 
 /** 打後端搜尋，回傳 {candidates（已轉繁、排序）, sources, lang}。call 預設用 auth.js 的 api */
 export async function searchQuoteSites(q, { wording = true, call } = {}) {
+  await loadOpenCC();   // 搜尋詞要轉簡、候選要轉繁
   const req = buildSearchRequest(q);
   if (!req.queries.length) throw new Error('這一處沒有足夠的文字可以搜尋');
   const doCall = call || (async (path, opt) => (await import('./auth.js')).api(path, opt));

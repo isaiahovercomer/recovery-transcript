@@ -26,14 +26,42 @@ export async function corpusJson(path) {
 }
 
 /* ---------- 簡轉繁（OpenCC s2t，不做臺灣詞彙在地化） ---------- */
-let _s2t = null, _t2s = null;
+// 0.30.20 起前台不在開頁時就載 OpenCC（約 500KB，佔首頁下載量一半）：首頁畫完後才在背景載；
+// 真的要轉換的地方（辨識、校正、翻譯、綱要、書報原文）在動手前都先 await loadOpenCC()。
+// 後端（Worker）由 js/opencc-global.js 放到 globalThis，loadOpenCC() 在那裏立刻回來。
+let _s2t = null, _t2s = null, _loading = null, _warned = false;
+
+/** 載入 OpenCC（只載一次）。永遠不丟例外：載不到（離線又沒快取）時回 false，轉換會照原文放行，和以前載入失敗時一樣。 */
+export function loadOpenCC() {
+  if (globalThis.OpenCC) return Promise.resolve(true);
+  if (typeof document === 'undefined') return Promise.resolve(false);
+  if (!_loading) {
+    _loading = new Promise(res => {
+      const s = document.createElement('script');
+      s.src = new URL('../vendor/opencc.js', import.meta.url).href;
+      s.onload = () => res(!!globalThis.OpenCC);
+      s.onerror = () => { s.remove(); _loading = null; console.warn('[opencc] 載入失敗，這次不做簡繁轉換'); res(false); };   // 下次再試
+      document.head.appendChild(s);
+    });
+  }
+  return _loading;
+}
+const conv = (from, to) => (globalThis.OpenCC ? globalThis.OpenCC.Converter({ from, to }) : null);
+function missing(text) {
+  // 還沒載到就被呼叫：不把「原樣放行」記下來（以前會記住，之後整頁都不再轉換），並在背景補載
+  if (typeof document !== 'undefined') {
+    if (!_warned) { _warned = true; console.warn('[opencc] 還沒載入就被呼叫，這一次照原文放行'); try { dispatchEvent(new CustomEvent('rt:opencc-missing')); } catch { /* 沒有畫面就不通知 */ } }
+    loadOpenCC();
+  }
+  return text;
+}
 export function s2t(text) {
-  if (!_s2t) _s2t = globalThis.OpenCC ? globalThis.OpenCC.Converter({ from: 'cn', to: 't' }) : (x => x);
-  return _s2t(text);
+  if (!_s2t) _s2t = conv('cn', 't');
+  return _s2t ? _s2t(text) : missing(text);
 }
 export function t2s(text) {
-  if (!_t2s) _t2s = globalThis.OpenCC ? globalThis.OpenCC.Converter({ from: 't', to: 'cn' }) : (x => x);
-  return _t2s(text);
+  if (!_t2s) _t2s = conv('t', 'cn');
+  return _t2s ? _t2s(text) : missing(text);
 }
 
 /* ---------- 職事用字（移植自 recovery-library-agent/wording.py v1.2） ---------- */
