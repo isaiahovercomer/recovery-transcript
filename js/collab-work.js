@@ -2,6 +2,7 @@
 // 0.30.25 起私密聚會也同步（以前只有公開協作的才同步）：文字不再只存在這台瀏覽器，換裝置登入就載得回來。
 import { debounce } from './autosave.js';
 import { isTransientNetError } from './net-resume.js';
+import { mergeWork3, cellHashes } from './work-merge.js';
 
 const STAGE_KEYS = ['raw', 'clean', 'correct', 'para', 'quote', 'final'];
 
@@ -153,6 +154,22 @@ export function decideWorkSync(p, work) {
   return 'push';
 }
 
+/**
+ * 這台裝置沒有這場的錄音，但逐字稿已經從後端載回來（換了瀏覽器、換手機，或後端流程做完才在這台打開）：
+ * 補一筆「只有文字」的錄音資料，第 2 步以後才進得去、看得到逐字稿。形式和「來自網址的逐字稿」相同（mode: 'text'），
+ * 多一個 textOnly 記號；之後在這台選檔或錄音，會照平常換成真的錄音資料。回傳有沒有改動。
+ */
+export function ensureTextOnlyAudio(p) {
+  if (!p || p.sample) return false;
+  if (p.audio && !p.audio.textOnly) return false;
+  const n = Math.max(0, ...STAGE_KEYS.map(k => (p.stages && Array.isArray(p.stages[k]) ? p.stages[k].length : 0)));
+  if (!n || !stagesHaveText(p.stages)) return false;
+  if (p.audio && (p.audio.chunks || []).length === n) return false;
+  p.audio = { name: '這台裝置沒有錄音（只有文字）', size: 0, duration: 0, mode: 'text', textOnly: true,
+    chunks: Array.from({ length: n }, (_, i) => ({ i, start: 0, dur: 0 })) };
+  return true;
+}
+
 export function applyWorkToProject(p, work) {
   if (!p || !work) return p;
   if (work.outline) {
@@ -172,20 +189,52 @@ export function applyWorkToProject(p, work) {
   if (work.analysis) p.analysis = work.analysis;
   if (work.minutes != null) p.minutes = work.minutes || '';
   if (work.speakers) p.speakers = work.speakers;
-  if (work.corrections) p.corrections = work.corrections;
+  // 校正建議每段一筆 { base, edits }。後端 1.19.0 以前把它存成空的 { from, to }，載回來會讓「校正」那一版的建議清單壞掉：
+  // 雲端是那種舊資料時，這台有完整的就留着，沒有就清空。
+  if (work.corrections) {
+    const ok = c => c == null || (typeof c === 'object' && Array.isArray(c.edits));
+    if (work.corrections.every(ok)) p.corrections = work.corrections;
+    else if (!(p.corrections || []).some(c => c && Array.isArray(c.edits))) p.corrections = [];
+  }
   // 舊版雲端只存了書報的簡化欄位（沒有口述原文和狀態）：這台裝置有完整的就不要被蓋成簡化版
   if (work.quotes && (!(p.quotes || []).length || work.quotes.every(q => q && typeof q === 'object' && q.spoken != null))) p.quotes = work.quotes;
+  ensureTextOnlyAudio(p);
   markWorkSynced(p, work);
   return p;
 }
 
-export function markWorkSynced(p, work) {
+/**
+ * 記下「已經和雲端同步到這裏」。sentSig＝這次實際送出去的那一份（上傳時用）：
+ * 送出去到收到回覆之間使用者又打了字，那幾個字還沒上傳，不能跟着被記成已同步。
+ * 另外記下雲端這一份每一格的指紋（workRemote），下次兩邊都有修改時才分得出雲端改了哪幾格（見 work-merge.js）。
+ */
+export function markWorkSynced(p, work, { sentSig } = {}) {
   if (!p) return p;
   p.workRev = Number(work && work.rev) || 0;
   p.workSyncedAt = Number(work && work.updatedAt) || Date.now();
-  p.workSyncedSig = workSig(packWork(p));
+  p.workSyncedSig = sentSig || workSig(packWork(p));
   p.workHoldSig = '';
+  if (work && ('stages' in work || 'outline' in work)) p.workRemote = cellHashes(packRemoteWork(work));
+  else delete p.workRemote;
   return p;
+}
+
+/**
+ * 本機有還沒上傳的修改、雲端又比較新：先試着把兩邊合起來（改的不是同一個地方就合得起來）。
+ * 合得起來：聚會物件已經換成合併後的內容，「上次同步」記成雲端這一份（本機多出來的修改接著會上傳）。
+ * 回傳 mergeWork3 的結果；ok 為 false 表示兩邊改了同一格，照舊請人選。
+ */
+export function tryMergeRemote(p, work) {
+  if (!p || !work) return { ok: false, conflicts: ['?'], fromRemote: [], fromLocal: [] };
+  let base = null;
+  try { base = p.workSyncedSig ? JSON.parse(p.workSyncedSig) : null; } catch { base = null; }
+  const remote = packRemoteWork(work);
+  const r = mergeWork3({ local: packWork(p), base: base || packWork({}), remote, remoteBase: base ? (p.workRemote || null) : null });
+  if (!r.ok) return r;
+  applyWorkToProject(p, { ...r.merged, rev: work.rev, updatedAt: work.updatedAt });
+  p.workSyncedSig = workSig(remote);
+  p.workRemote = cellHashes(remote);
+  return r;
 }
 
 /**
@@ -227,9 +276,15 @@ export async function syncWorkOnOpen(p, work, { pushWork, saveProject, onConflic
     return { action, work: saved };
   }
   if (action === 'conflict') {
+    const m = tryMergeRemote(p, work);
+    if (m.ok) {
+      if (saveProject) { p._skipWorkPush = true; try { await saveProject(p); } finally { p._skipWorkPush = false; } }
+      const saved = (pushWork && isWorkDirty(p)) ? await pushWork(p) : null;
+      return { action: 'merge', work: saved, fromRemote: m.fromRemote, fromLocal: m.fromLocal };
+    }
     p.workHoldSig = workSig(packWork(p));
-    if (onConflict) onConflict(p, work);
-    return { action };
+    if (onConflict) onConflict(p, work, m.conflicts);
+    return { action, conflicts: m.conflicts };
   }
   return { action: 'none' };
 }
@@ -239,12 +294,13 @@ export async function pushProjectWork(p, { api, saveProject, mode } = {}) {
   if (!isWorkDirty(p) && p.workRev) return null;
   if (!hasLocalWork(p) && !p.workRev) return null;
   const body = { work: packWork(p), workRev: Number(p.workRev) || 0 };
+  const sentSig = workSig(body.work);
   if (mode === 'auto') body.mode = 'auto';
   // 用 POST：瀏覽器對 PATCH 會先做 CORS 預檢，舊後端 Allow-Methods 沒有 PATCH，預檢結果還會被快取最多一天。POST 本來就在允許清單裏。
   const data = await api('/meetings/' + encodeURIComponent(p.serverId) + '/work', { method: 'POST', body });
   const work = data && data.work;
   if (work) {
-    markWorkSynced(p, work);
+    markWorkSynced(p, work, { sentSig });
     if (saveProject) {
       p._skipWorkPush = true;
       try { await saveProject(p); } finally { p._skipWorkPush = false; }
@@ -296,9 +352,20 @@ export async function reconcileAndMaybePush(p, {
   }
   const action = decideWorkSync(p, work);
   if (action === 'conflict') {
+    // 兩邊改的不是同一個地方（例如這台改綱要、後端流程剛把逐字稿寫進來）：合起來，不必請人選
+    const m = tryMergeRemote(p, work);
+    if (m.ok) {
+      if (saveProject) { p._skipWorkPush = true; try { await saveProject(p); } finally { p._skipWorkPush = false; } }
+      let saved = null;
+      if (isWorkDirty(p)) {
+        const fn = pushWork || (api ? (proj => pushProjectWork(proj, { api, saveProject, mode })) : null);
+        saved = fn ? await fn(p) : null;
+      }
+      return { action: 'merge', work: saved || work, fromRemote: m.fromRemote, fromLocal: m.fromLocal };
+    }
     holdConflict(p, work, onConflict);
     if (saveProject) await saveProject(p);
-    return { action, work };
+    return { action, work, conflicts: m.conflicts };
   }
   if (action === 'push') {
     const fn = pushWork || (api ? (proj => pushProjectWork(proj, { api, saveProject, mode })) : null);
@@ -321,10 +388,16 @@ async function runPush(p) {
   if (auth) { if (hooks.onError) try { hooks.onError(Object.assign(new Error(auth), { code: 'auth' })); } catch {} return; }
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
   if (offline && hooks.enqueueWork) { await hooks.enqueueWork(p); return; }
+  const once = () => reconcileAndMaybePush(p, {
+    api: hooks.api, saveProject: hooks.saveProject, onConflict: hooks.onConflict, mode: 'auto', skipPull: true,
+  });
   try {
-    await reconcileAndMaybePush(p, {
-      api: hooks.api, saveProject: hooks.saveProject, onConflict: hooks.onConflict, mode: 'auto', skipPull: true,
-    });
+    try { await once(); }
+    catch (e) {
+      // 409＝看完雲端到送出之間，雲端又多了一版（另一台裝置，或後端流程剛寫進來）：再對一次，把兩邊合起來
+      if (!(e && e.status === 409)) throw e;
+      await once();
+    }
   } catch (e) {
     const denied = permissionReason(e);
     if (denied) { if (hooks.onError) try { hooks.onError(Object.assign(new Error(denied), { status: 403, project: p })); } catch {} return; }

@@ -118,3 +118,45 @@ test('前次 save() 未完成時再打字，flushAllDrafts 最終落盤為最新
   h.detach();
   detachAllDrafts();
 });
+
+test('文字框沒動過：換畫面時不會把它的舊內容寫回資料（資料這段時間可能被後端較新的內容更新過）', async () => {
+  detachAllDrafts();
+  const p = { stages: { para: ['文字框打開時的內容'] } };
+  let saves = 0;
+  const el = makeField(p.stages.para[0]);
+  bindAutosave(el, { write: v => { p.stages.para[0] = v; }, save: async () => { saves++; }, delay: 700 });
+  p.stages.para[0] = '後端載回來的新內容';          // 例如：打開聚會時從後端載回較新的逐字稿
+  await flushAllDrafts();                            // 換畫面時會做的事
+  assert.equal(p.stages.para[0], '後端載回來的新內容', '沒有被文字框的舊內容蓋回去');
+  assert.equal(saves, 0);
+  // 使用者真的打了字：照常寫回並存檔
+  el.value = '使用者改的內容'; el.dispatch('input');
+  await flushAllDrafts();
+  assert.equal(p.stages.para[0], '使用者改的內容');
+  assert.equal(saves, 1);
+  detachAllDrafts();
+});
+
+test('換畫面後解除上一個畫面的自動存檔：之後再怎麼 flush 都不會寫回', async () => {
+  detachAllDrafts();
+  const p = { minutes: '舊的會議記錄' };
+  const el = makeField(p.minutes);
+  bindAutosave(el, { write: v => { p.minutes = v; }, save: async () => {}, delay: 700 });
+  el.value = '離開前打的字'; el.dispatch('input');
+  await flushAllDrafts();                            // route() 一開始：先把離開前的修改存好
+  detachAllDrafts();                                 // 然後解除
+  assert.equal(p.minutes, '離開前打的字');
+  p.minutes = '後來從後端載回來的';
+  el.value = '已經不在畫面上的文字框'; el.dispatch('input');
+  await flushAllDrafts();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(p.minutes, '後來從後端載回來的');
+});
+
+test('app.js 換畫面時：先存、再解除上一個畫面的自動存檔', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../../js/app.js', import.meta.url), 'utf8');
+  const body = src.slice(src.indexOf('async function route() {'), src.indexOf("addEventListener('hashchange', route);"));
+  const a = body.indexOf('await flushAllDrafts()'), b = body.indexOf('detachAllDrafts()'), c = body.indexOf('viewProject(');
+  assert.ok(a >= 0 && b > a && c > b, '順序：flushAllDrafts → detachAllDrafts → 畫新的畫面');
+});

@@ -1,6 +1,6 @@
 // 公開協作：列出尚未上雲的錄音／照片／工作稿，並一次同步到雲端（私密聚會不上傳）。
 import {
-  hasLocalWork, isWorkDirty, canSyncWork, decideWorkSync, applyWorkToProject, shouldHoldWorkPush,
+  hasLocalWork, isWorkDirty, canSyncWork, decideWorkSync, applyWorkToProject, shouldHoldWorkPush, tryMergeRemote,
 } from './collab-work.js';
 import { offlineStatusText } from './offline-sync.js';
 import { runShareAudioUploads } from './audio-share.js';
@@ -379,7 +379,13 @@ export async function syncToCloud(p, deps = {}) {
       results.work = 'push';
     } else {
       const action = decideWorkSync(p, remote);
-      if (action === 'conflict') {
+      const merged = action === 'conflict' ? tryMergeRemote(p, remote) : null;
+      if (merged && merged.ok) {
+        // 兩邊改的不是同一個地方：合起來，本機多出來的修改接著上傳
+        if (typeof saveProject === 'function') await saveProject(p);
+        if (isWorkDirty(p)) await pushWork(p);
+        results.work = 'merge';
+      } else if (action === 'conflict') {
         results.work = 'conflict';
       } else if (action === 'push') {
         p.workHoldSig = '';
@@ -412,6 +418,7 @@ export function syncResultText(results) {
   }
   if (results.work === 'push') bits.push('已把綱要與逐字稿上傳到雲端');
   if (results.work === 'pull') bits.push('已載入伺服器上較新的綱要與逐字稿');
+  if (results.work === 'merge') bits.push('這台裝置和後端各自的修改已經合在一起');
   if (results.work === 'conflict') bits.push('綱要或逐字稿與雲端有衝突，已保留本機');
   if (results.errors && results.errors.length) {
     bits.push(results.errors.length + ' 項沒傳上去：' + results.errors.map(e => e.message).join('；'));

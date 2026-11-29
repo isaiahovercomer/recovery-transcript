@@ -426,13 +426,22 @@ async function saveMeetingWork(env, user, row, input, { baseRev, mode } = {}) {
       return { error: json({ error: { message: '雲端已有較新的綱要或逐字稿，已保留不覆蓋', code: 'work_conflict' }, work: current }, 409) };
     }
   }
-  try {
-    const out = await saveWork(env, row.id, input);
-    await env.DB.prepare('UPDATE meetings SET updated_at = ? WHERE id = ?').bind(out.work.updatedAt, row.id).run();
-    return out;
-  } catch (e) {
-    return { error: err(e.message || '無法同步綱要與逐字稿', e.status || 500) };
+  // 讀版本和寫入之間剛好有另一份存檔（另一台裝置，或後端流程做完寫進來）：
+  // 自動上傳 → 回 409（和「雲端較新」一樣，前台會把兩邊合起來再傳）；使用者明確選「用本機覆蓋」→ 再試
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const out = await saveWork(env, row.id, input);
+      await env.DB.prepare('UPDATE meetings SET updated_at = ? WHERE id = ?').bind(out.work.updatedAt, row.id).run();
+      return out;
+    } catch (e) {
+      if (e && e.code === 'work_raced') {
+        if (mode === 'auto') return { error: json({ error: { message: '雲端已有較新的綱要或逐字稿，已保留不覆蓋', code: 'work_conflict' }, work: await loadWork(env, row.id) }, 409) };
+        continue;
+      }
+      return { error: err(e.message || '無法同步綱要與逐字稿', e.status || 500) };
+    }
   }
+  return { error: err('同一時間有另一份存檔，請再試一次', 409) };
 }
 
 export async function handleMeetings(req, env, user) {

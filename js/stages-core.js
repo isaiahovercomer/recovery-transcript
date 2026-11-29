@@ -186,7 +186,7 @@ export function mergeSpokenSpans(src, spokens, gap = 16) {
 }
 
 export function applyCorrections(p, i) {
-  const c = p.corrections[i]; if (!c) return;
+  const c = p.corrections[i]; if (!c || !Array.isArray(c.edits) || typeof c.base !== 'string') return;   // 別台載回來的舊資料可能不完整
   let t = c.base;
   // 長的先換（避免短字串先吃掉長字串的一部分）
   for (const e of [...c.edits].filter(e => e.on).sort((a, b) => b.from.length - a.from.length)) t = t.split(e.from).join(e.to);

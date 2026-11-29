@@ -9,7 +9,7 @@ import { AUDIO_FILE_ACCEPT, nextFileInputId } from './media-accept.js';
 import { api, apiRaw, currentUser, API, authHeader } from './auth.js';
 import { isOwnerOrAdmin } from './publish-access.js';
 import { linkOrCreateLocal, planCollabHydrate, applyCollabHydrate, summarizeHydrate, attachSourceMarks, findCachedMedia, isMediaCached, rememberCachedMedia, forgetCachedMedia, shareBlobKey } from './collab-hydrate.js';
-import { pushProjectWork, autoSyncAuthReason, kickAutoSyncLinkedWork, linkLocalMeetingsForBackup, shouldHoldWorkPush, isWorkDirty, applyWorkToProject } from './collab-work.js';
+import { pushProjectWork, autoSyncAuthReason, kickAutoSyncLinkedWork, linkLocalMeetingsForBackup, shouldHoldWorkPush, isWorkDirty, applyWorkToProject, ensureTextOnlyAudio } from './collab-work.js';
 import {
   unsyncedItems, listLocalShareables, formatItemList, cloudStatus,
   shouldPromptCloudSync, publishConfirmText, privateConfirmText,
@@ -678,6 +678,9 @@ async function runBackgroundWorkSync({ refreshHome, toastConflict, toastInfo } =
     try { await linkLocalMeetingsForBackup({ projects: await projects.list(), ensure: p => ensureMeeting(p, { public: false }) }); }
     catch { /* 連不上就下一輪再說 */ }
   }
+  try {
+    for (const p of await projects.list()) { if (!p.audio && ensureTextOnlyAudio(p)) await projects.save(p); }
+  } catch { /* 下一輪再補 */ }
   let privatePushed = 0;
   return kickAutoSyncLinkedWork({
     listProjects: () => projects.list(),
@@ -696,7 +699,7 @@ async function runBackgroundWorkSync({ refreshHome, toastConflict, toastInfo } =
       if (item.action === 'push' && !p.collab) privatePushed++;
       if (item.action === 'error' && item.status === 404 && !p.serverGone) { p.serverGone = true; projects.save(p).catch(() => {}); return; }   // 後端那一份已刪除
       if (item.action === 'error') setCloudSyncError(p.id, item.reason || '自動上傳失敗');
-      else if (item.action === 'push' || item.action === 'same' || item.action === 'pull') setCloudSyncError(p.id, '');
+      else if (item.action === 'push' || item.action === 'same' || item.action === 'pull' || item.action === 'merge') setCloudSyncError(p.id, '');
     },
     onAuth: () => {},
   }).then(async report => {
@@ -785,6 +788,24 @@ export async function hydrateLinkedProject(p, meeting = null, { pendingAudio = f
   result.plan = plan;
   result.message = summarizeHydrate(result, plan);
   return result;
+}
+
+/**
+ * 用後端的聚會代號，找到這個瀏覽器裏對應的那一場；沒有就建立一場連上去（文字在打開時會從後端載回來）。
+ * 完成通知的連結帶着這個代號：換了瀏覽器、換手機、清過資料之後，同一個帳號登入就打得開。
+ * 讀不到會丟錯（401＝還沒登入；403／404＝這個帳號看不到，或已經刪除）。
+ */
+export async function localForServerMeeting(id) {
+  const list = await projects.list();
+  const hit = list.find(p => p.serverId === id && !p.serverGone && !p.sample);
+  if (hit) return hit;
+  const m = await api('/meetings/' + encodeURIComponent(id));
+  const { local } = await linkOrCreateLocal(list, m, {
+    createProject: d => projects.create(d),
+    saveProject: p => projects.save(p),
+    today: todayLocal(),
+  });
+  return local;
 }
 
 /** 打開公開協作的聚會：連到這台裝置上已有的場次（第一次才新建），並載入伺服器上的錄音與照片。 */

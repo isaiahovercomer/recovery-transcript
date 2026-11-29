@@ -1,0 +1,126 @@
+// 三方合併（0.30.27）：本機這一份、雲端這一份、上次同步時的那一份。
+// 以前只要「本機有還沒上傳的修改、雲端又比較新」就算衝突，停下來請人選一邊；
+// 其實多半是兩邊改了不同的地方（這台改綱要，另一台或後端流程寫進逐字稿）。這裏一格一格比：
+//   只有雲端改 → 用雲端的；只有本機改 → 留本機的；兩邊改成一樣 → 沒事；
+//   兩邊改了同一格而且不一樣 → 才是真的衝突（照舊請人選）。
+// 「一格」＝綱要、每一段逐字稿的每一版、譯文、合併結果、標註、會議記錄、發言者名稱、每一段的校正建議、每一段的書報。
+// 純函式，不碰 DOM、不連網；後端流程寫進聚會的規則見 worker/src/work.js 的 absorbPipelineRows。
+import { mergeServerQuotes } from './quote-auto.js';
+
+const STAGE_KEYS = ['raw', 'clean', 'correct', 'para', 'quote', 'final'];
+const UNIT_KEYS = ['translation', 'merge', 'analysis', 'speakers'];
+
+const isEmpty = v => v == null || v === '' || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
+/** 欄位順序不影響、空的欄位不算：兩邊實質相同就得到同一個字串 */
+export function stableString(v) {
+  if (v == null) return '';
+  if (typeof v === 'string') return v;
+  if (typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return v.length ? '[' + v.map(x => stableString(x) || 'null').join(',') + ']' : '';
+  const keys = Object.keys(v).filter(k => !isEmpty(v[k]) && v[k] !== false).sort();
+  return keys.length ? '{' + keys.map(k => JSON.stringify(k) + ':' + (typeof v[k] === 'string' ? JSON.stringify(v[k]) : stableString(v[k]))).join(',') + '}' : '';
+}
+/** 短指紋（FNV-1a 加長度）：記「上次同步時雲端每一格長什麼樣」，不必整份再存一次 */
+export function hashText(s) {
+  s = String(s || '');
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16) + ':' + s.length;
+}
+
+const quoteKey = q => (q && Number.isInteger(q.chunk) ? 'quotes:' + q.chunk : 'quotes:-');
+/** 把一份工作稿（packWork 的形狀）拆成一格一格：key → 原本的值。空的格子不列。 */
+export function workCells(w) {
+  const m = new Map();
+  if (!w) return m;
+  if (w.outline && String(w.outline.text || '').trim()) m.set('outline', w.outline);
+  for (const k of STAGE_KEYS) {
+    const arr = w.stages && w.stages[k];
+    if (!Array.isArray(arr)) continue;
+    arr.forEach((x, i) => { if (x != null && String(x) !== '') m.set(`stage:${k}:${i}`, String(x)); });
+  }
+  for (const k of UNIT_KEYS) {
+    let v = w[k];
+    if (k === 'merge' && v && !v.result && !v.edited && isEmpty(v.overrides)) v = null;
+    if (k === 'analysis' && v && isEmpty(v.tags)) v = null;
+    if (k === 'translation' && v && !(Array.isArray(v.chunks) && v.chunks.some(x => String(x || '').trim())) && !v.dir && !v.status) v = null;
+    if (!isEmpty(v)) m.set(k, v);
+  }
+  if (String(w.minutes || '') !== '') m.set('minutes', String(w.minutes));
+  (Array.isArray(w.corrections) ? w.corrections : []).forEach((c, i) => { if (c && typeof c === 'object' && Array.isArray(c.edits)) m.set('corr:' + i, c); });
+  for (const q of (Array.isArray(w.quotes) ? w.quotes : [])) {
+    if (q == null) continue;
+    const key = quoteKey(q);
+    if (!m.has(key)) m.set(key, []);
+    m.get(key).push(q);
+  }
+  return m;
+}
+/** 雲端這一份每一格的指紋（同步完記在聚會上，下次才知道雲端哪幾格變了） */
+export function cellHashes(w) {
+  const out = {};
+  for (const [k, v] of workCells(w)) out[k] = hashText(stableString(v));
+  return out;
+}
+
+const NAMES = { outline: '綱要', translation: '譯文', merge: '合併結果', analysis: '重點標註', minutes: '會議記錄', speakers: '發言者名稱' };
+const STAGE_ZH = { raw: '逐字', clean: '去贅字', correct: '校正', para: '分段', quote: '書報核對', final: '定稿' };
+/** 給人看的格子名稱（真的衝突時說明是哪裏） */
+export function cellLabel(key) {
+  const m = /^stage:(\w+):(\d+)$/.exec(key);
+  if (m) return `第 ${+m[2] + 1} 段的「${STAGE_ZH[m[1]] || m[1]}」`;
+  return NAMES[key] || key;
+}
+
+/**
+ * local、base、remote 都是 packWork 的形狀；base＝上次同步時本機的那一份（沒同步過就給空的）。
+ * remoteBase＝上次同步時雲端每一格的指紋（cellHashes）；沒有（舊資料）就拿 base 來比，比較保守。
+ * 回傳 { ok, merged, conflicts: [格子], fromRemote: [格子], fromLocal: [格子] }。ok 為 false 時 merged 不可用。
+ */
+export function mergeWork3({ local, base, remote, remoteBase = null } = {}) {
+  const L = workCells(local), B = workCells(base), S = workCells(remote);
+  const keys = new Set([...L.keys(), ...B.keys(), ...S.keys()]);
+  const pick = new Map();
+  const conflicts = [], fromRemote = [], fromLocal = [];
+  for (const key of keys) {
+    const lv = L.get(key), sv = S.get(key);
+    const l = stableString(lv), b = stableString(B.get(key)), s = stableString(sv);
+    const localChanged = l !== b;
+    const remoteChanged = remoteBase ? hashText(s) !== (remoteBase[key] || hashText('')) : s !== b;
+    if (!localChanged) { pick.set(key, sv); if (s !== l) fromRemote.push(key); continue; }
+    if (!remoteChanged || l === s) { pick.set(key, lv); if (s !== l) fromLocal.push(key); continue; }
+    if (key.startsWith('quotes:')) {
+      // 書報：兩邊都動過 → 以雲端這一段的清單為準，這台手動核對過的結果保留（和取回後端結果時同一條規則）
+      const c = key === 'quotes:-' ? undefined : +key.slice(7);
+      pick.set(key, c === undefined ? (lv || []) : mergeServerQuotes(lv || [], c, sv || []));
+      fromLocal.push(key); continue;
+    }
+    if (key.startsWith('corr:')) { pick.set(key, lv); fromLocal.push(key); continue; }   // 校正建議：留這台的（勾選狀態在這台）
+    conflicts.push(key);
+  }
+  if (conflicts.length) return { ok: false, merged: null, conflicts, fromRemote, fromLocal };
+  const src = k => (pick.has(k) ? pick.get(k) : undefined);
+  const stages = {};
+  for (const k of STAGE_KEYS) {
+    const len = Math.max(Array.isArray(local && local.stages && local.stages[k]) ? local.stages[k].length : 0,
+      Array.isArray(remote && remote.stages && remote.stages[k]) ? remote.stages[k].length : 0);
+    if (!len) continue;
+    stages[k] = Array.from({ length: len }, (_, i) => { const v = src(`stage:${k}:${i}`); return v == null ? '' : v; });
+  }
+  const corrLen = Math.max(...[...pick.keys()].filter(k => k.startsWith('corr:') && pick.get(k)).map(k => +k.slice(5) + 1), 0);
+  const quoteKeys = [...pick.keys()].filter(k => k.startsWith('quotes:') && pick.get(k) && pick.get(k).length)
+    .sort((a, b2) => (a === 'quotes:-') - (b2 === 'quotes:-') || (+a.slice(7)) - (+b2.slice(7)));
+  const lo = (local && local.outline) || (remote && remote.outline) || null;
+  const merged = {
+    outline: src('outline') || (lo ? { text: '', lang: lo.lang === 'en' ? 'en' : 'zh', withVerses: !!lo.withVerses } : null),
+    stages: Object.keys(stages).length ? stages : null,
+    translation: src('translation') || null,
+    merge: src('merge') || null,
+    analysis: src('analysis') || null,
+    minutes: src('minutes') || '',
+    speakers: src('speakers') || {},
+    corrections: Array.from({ length: corrLen }, (_, i) => src('corr:' + i) || null),
+    quotes: quoteKeys.flatMap(k => pick.get(k)),
+  };
+  return { ok: true, merged, conflicts, fromRemote, fromLocal };
+}

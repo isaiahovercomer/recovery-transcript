@@ -150,6 +150,29 @@ function cleanAnalysis(v) {
   if (dump(out).length > WORK_LIMITS.analysis) return { error: '標註結果超過大小上限' };
   return out;
 }
+/**
+ * 校正建議：每一段一筆（索引＝第幾段），形狀是 { base: 校正前的全文, edits: [{ type, from, to, why, on, ref }] }。
+ * 1.19.0 以前這裏把每一筆存成 { from, to }，而真正的資料沒有這兩個欄位，所以存進去的全是空的；
+ * 別台裝置載回來之後，逐字稿「校正」那一版的建議清單會壞掉。1.20.0 起照原樣存；舊的空資料不留。
+ * 太大（整份超過 12 萬字）就整份不存：只影響別台裝置能不能調整校正建議，逐字稿本身不受影響。
+ */
+export const CORRECTIONS_BUDGET = 120000;
+function cleanCorrections(list) {
+  const out = list.slice(0, 200).map(c => {
+    if (!c || typeof c !== 'object' || !Array.isArray(c.edits)) return null;
+    return {
+      base: clip(c.base, 40000),
+      edits: c.edits.slice(0, 300).map(e => {
+        if (!e || typeof e !== 'object' || e.from == null) return null;
+        const o = { type: e.type === 'verse' ? 'verse' : 'word', from: clip(e.from, 2000), to: clip(e.to, 6000), why: clip(e.why, 300), on: !!e.on };
+        if (e.ref && typeof e.ref === 'object') { const r = JSON.stringify(e.ref); if (r.length <= 400) o.ref = JSON.parse(r); }
+        return o;
+      }).filter(Boolean),
+    };
+  });
+  while (out.length && out[out.length - 1] == null) out.pop();
+  return JSON.stringify(out).length > CORRECTIONS_BUDGET ? [] : out;
+}
 function cleanExtras(body) {
   const extras = {};
   if (body.speakers && typeof body.speakers === 'object') {
@@ -157,12 +180,7 @@ function cleanExtras(body) {
     for (const [k, v] of Object.entries(body.speakers).slice(0, 200)) o[clip(k, 40)] = clip(v, 80);
     extras.speakers = o;
   }
-  if (Array.isArray(body.corrections)) {
-    extras.corrections = body.corrections.slice(0, 500).map(c => {
-      if (!c || typeof c !== 'object') return null;
-      return { from: clip(c.from ?? c[0], 400), to: clip(c.to ?? c[1], 400) };
-    }).filter(Boolean);
-  }
+  if (Array.isArray(body.corrections)) extras.corrections = cleanCorrections(body.corrections);
   if (Array.isArray(body.quotes)) {
     extras.quotes = body.quotes.slice(0, 200).map(q => {
       if (!q || typeof q !== 'object') return clip(q, 400);
@@ -263,7 +281,7 @@ export async function loadWork(env, meetingId) {
   }
 }
 
-export async function saveWork(env, meetingId, input, { now = Date.now() } = {}) {
+export async function saveWork(env, meetingId, input, { now = Date.now(), expectRev = null } = {}) {
   const clean = sanitizeWork(input);
   if (clean.error) {
     const e = new Error(clean.error);
@@ -274,10 +292,11 @@ export async function saveWork(env, meetingId, input, { now = Date.now() } = {})
   const prev = await env.DB.prepare('SELECT rev, updated_at FROM meeting_work WHERE meeting_id = ?').bind(meetingId).first();
   const prevRev = Number(prev && prev.rev) || 0;
   const prevAt = Number(prev && prev.updated_at) || 0;
+  if (expectRev != null && prevRev !== Number(expectRev)) throw racedError();
   const rev = prevRev + 1;
   const updatedAt = Math.max(now, prevAt + 1);
   const c = clean.cols;
-  await env.DB.prepare(`INSERT INTO meeting_work
+  const res = await env.DB.prepare(`INSERT INTO meeting_work
     (meeting_id, outline_json, stages_json, translation_json, merge_json, analysis_json, minutes, extras_json, updated_at, rev)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(meeting_id) DO UPDATE SET
@@ -289,12 +308,70 @@ export async function saveWork(env, meetingId, input, { now = Date.now() } = {})
       minutes = excluded.minutes,
       extras_json = excluded.extras_json,
       updated_at = excluded.updated_at,
-      rev = excluded.rev`).bind(
+      rev = excluded.rev
+    WHERE meeting_work.rev = ?`).bind(
     meetingId, c.outline_json, c.stages_json, c.translation_json, c.merge_json,
-    c.analysis_json, c.minutes, c.extras_json, updatedAt, rev,
+    c.analysis_json, c.minutes, c.extras_json, updatedAt, rev, prevRev,
   ).run();
+  // 讀版本和寫入之間，另一邊（另一台裝置，或後端流程做完寫進來）剛好也存了一次：這次不寫，由呼叫的人決定重來還是回報衝突。
+  // 回報「沒有改到任何一列」時再讀一次確認（真的寫進去了就照常回傳），不單靠那個數字。
+  if (res && res.meta && res.meta.changes === 0) {
+    const now2 = await env.DB.prepare('SELECT rev, updated_at FROM meeting_work WHERE meeting_id = ?').bind(meetingId).first();
+    if (!(now2 && Number(now2.rev) === rev && Number(now2.updated_at) === updatedAt)) throw racedError();
+  }
   const work = { ...presentWork({ ...c, updated_at: updatedAt, rev }) };
   return { work, prevRev, overwritten: prevRev > 0 };
+}
+
+function racedError() {
+  const e = new Error('同一時間有另一份存檔');
+  e.status = 409; e.code = 'work_raced';
+  return e;
+}
+
+const PIPE_STAGES = ['raw', 'clean', 'correct', 'para'];
+/**
+ * 後端流程做完的結果直接寫進聚會（1.20.0）。以前結果只暫存在 pipeline_chunks 7 天，要靠「當初那個瀏覽器」回來取；
+ * 換一個瀏覽器（例如從 LINE 通知點進來）就看不到。現在流程一結束，後端自己把各段的逐字稿併進 meeting_work，
+ * 任何一台登入的裝置照平常的同步就拿得到。
+ * 規則和前台取回時一樣：只寫這條流程處理的那幾段、只寫 逐字／去贅字／校正／分段 四版；沒有文字的（失敗的段落）不寫，
+ * 不會把原有的蓋成空白；綱要、合併、標註、會議記錄、譯文、「書報核對」與「定稿」兩版都不碰。
+ * 書報：這台之前手動核對過的保留（mergeQuotes 由呼叫的人傳入，和前台用同一個函式）。
+ * rows＝pipeline_chunks 的列。回傳 { changed, rev }；內容沒有不同就不寫（版本不動）。
+ */
+export async function absorbPipelineRows(env, meetingId, rows, { mergeQuotes, now = Date.now() } = {}) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const cur = await loadWork(env, meetingId);
+    const stages = {};
+    for (const [k, v] of Object.entries(cur.stages || {})) if (Array.isArray(v)) stages[k] = v.slice();
+    const corrections = Array.isArray(cur.corrections) ? cur.corrections.slice() : [];
+    let quotes = Array.isArray(cur.quotes) ? cur.quotes : [];
+    let touched = 0;
+    for (const r of rows || []) {
+      const i = r.i | 0;
+      let d; try { d = JSON.parse(r.data || '{}'); } catch { continue; }
+      if (i < 0 || i >= 200) continue;
+      for (const st of PIPE_STAGES) {
+        if (typeof d[st] !== 'string' || !d[st].trim()) continue;
+        const arr = stages[st] || (stages[st] = []);
+        while (arr.length < i) arr.push('');
+        if (arr[i] !== d[st]) { arr[i] = d[st]; touched++; }
+      }
+      if (d.correction && Array.isArray(d.correction.edits)) { while (corrections.length < i) corrections.push(null); corrections[i] = d.correction; }
+      if (Array.isArray(d.quotes) && mergeQuotes) quotes = mergeQuotes(quotes, i, d.quotes);
+    }
+    const next = sanitizeWork({ ...cur, stages, corrections, quotes });
+    if (next.error) return { changed: false, rev: cur.rev, skipped: next.error };
+    const before = sanitizeWork(cur);
+    if (!touched && !before.error && before.cols.extras_json === next.cols.extras_json && before.cols.stages_json === next.cols.stages_json) return { changed: false, rev: cur.rev };
+    try {
+      const out = await saveWork(env, meetingId, { ...cur, stages, corrections, quotes }, { now, expectRev: cur.rev });
+      return { changed: true, rev: out.work.rev, updatedAt: out.work.updatedAt };
+    } catch (e) {
+      if (!e || e.code !== 'work_raced') throw e;   // 剛好有人同時存了一次：重讀再併一次
+    }
+  }
+  return { changed: false, rev: 0, skipped: '一直有人同時在存' };
 }
 
 export async function deleteWork(env, ids) {

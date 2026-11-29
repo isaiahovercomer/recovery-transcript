@@ -35,10 +35,13 @@ export function bindAutosave(el, { write, save, delay = DEFAULT_DELAY, onSaved, 
 
   const persist = () => {
     if (closed) return chain;
+    // 文字框從上次存檔後沒有動過：不要把它的內容再寫回聚會資料。
+    // 這段時間資料可能被別的來源更新過（從後端載回較新的逐字稿、後端流程做完寫進來），
+    // 原本每次換畫面都無條件寫回，會把新的內容又蓋成文字框裏的舊內容。
+    if (el.value === last && !queued) { clearTimeout(timer); timer = null; return chain; }
     write && write(el.value);
     clearTimeout(timer);
     timer = null;
-    if (el.value === last && !queued) return chain;
     queued = true;
     const next = chain.then(runWrite, runWrite);
     chain = next.then(() => {}, () => {}); // 鏈不斷，錯誤由 next 傳回此次呼叫端

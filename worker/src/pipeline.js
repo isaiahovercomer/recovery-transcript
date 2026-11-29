@@ -20,6 +20,8 @@ import { startTranslatePipeline, runTranslateStep, viewTranslate, listTranslateP
 import { probeAudio } from '../../js/audio-slice.js';
 import { SEG_SEC, SEG_OVERLAP, SEG_STAGGER_MS, r2Source, segJobSpec, altEngine } from './seg-audio.js';
 import { startLivePipeline, handleLive, liveJobSpec, removeLiveObjects } from './live.js';
+import { absorbPipelineRows } from './work.js';
+import { mergeServerQuotes } from '../../js/quote-auto.js';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 export const APP_URL = 'https://isaiahovercomer.github.io/recovery-transcript/';
@@ -35,7 +37,30 @@ export function appUrl(env) {
 export function notifyLink(env, spec) {
   const base = appUrl(env);
   if (!spec || !spec.localId) return base;
-  return base + (spec.inLine ? '' : '?openExternalBrowser=1') + `#/p/${spec.localId}/transcript`;
+  // 1.20.0：後面多帶後端的聚會代號。結果已經寫進聚會，換一個瀏覽器開（那裏沒有這個本機代號）也找得到同一場。舊版前台會忽略多出來的這一段。
+  const mid = specMeetingId(spec);
+  return base + (spec.inLine ? '' : '?openExternalBrowser=1') + `#/p/${spec.localId}/transcript` + (mid ? '/' + mid : '');
+}
+/** 這條流程是哪一場聚會的（後端的聚會代號）；舊版前台交來、沒有帶的回空字串 */
+export function specMeetingId(spec) {
+  const v = spec && ((spec.orig && spec.orig.meetingId) || (spec.live && spec.live.meetingId) || spec.meetingId);
+  return /^[\w-]{1,64}$/.test(String(v || '')) ? String(v) : '';
+}
+/**
+ * 流程結束（做完、部分完成、出錯停下）：把各段結果寫進這場聚會（見 work.js 的 absorbPipelineRows）。
+ * 這一步失敗不影響收尾與通知——pipeline_chunks 裏的結果還在，原來那個瀏覽器照舊取得回來。
+ */
+export async function absorbPipeline(env, pl, spec) {
+  const mid = specMeetingId(spec);
+  if (!mid || (spec && spec.translate)) return null;
+  try {
+    const m = await env.DB.prepare('SELECT id FROM meetings WHERE id = ?').bind(mid).first();
+    if (!m) return null;
+    const { results } = await env.DB.prepare('SELECT i, data FROM pipeline_chunks WHERE pid = ? ORDER BY i').bind(pl.id).all();
+    const out = await absorbPipelineRows(env, mid, results, { mergeQuotes: mergeServerQuotes });
+    if (out.changed) await env.DB.prepare('UPDATE meetings SET updated_at = ? WHERE id = ?').bind(out.updatedAt, mid).run();
+    return out;
+  } catch { return null; }
 }
 const MAX_SPEC = 1500 * 1024;
 const MAX_TRIES = 3;
@@ -96,8 +121,15 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
       for (const k of ['tx', 'llm']) if (c[k] && (!/^[\w.\-]{2,80}$/.test(String(c[k].model || '')) || !c[k].body)) return err('辨識設定不正確');
     }
     const id = 'p' + rid(12), t = now();
+    // 這條流程是哪一場聚會的：前台有帶、而且這個人改得了那場才記（做完要把結果寫進那場聚會）
+    let meetingId = '';
+    if (/^[\w-]{1,64}$/.test(String(b.meetingId || ''))) {
+      const mt = await env.DB.prepare('SELECT * FROM meetings WHERE id = ?').bind(String(b.meetingId)).first();
+      if (mt && canEditContent(user, mt)) meetingId = mt.id;
+    }
     const spec = {
       type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80), ...(b._inLine ? { inLine: true } : {}),
+      ...(meetingId ? { meetingId } : {}),
       cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600), ...(cfg.autoQuotes ? { autoQuotes: true } : {}) },
       chunks: chunks.map(c => ({ i: c.i | 0, start: +c.start || 0, dur: +c.dur || 0, overlap: +c.overlap || 0 })),
     };
@@ -376,6 +408,7 @@ export async function runPipeline(env, id, deps) {
       const fails = (Number(pl.fails) || 0) + 1;
       if (fails >= 3) {
         await env.DB.prepare("UPDATE pipelines SET status = 'error', error = ?, fails = ?, updated_at = ?, finished_at = ? WHERE id = ?").bind('後端處理出錯：' + msg, fails, now(), now(), id).run();
+        try { await absorbPipeline(env, pl, JSON.parse(pl.spec)); } catch { /* 已做好的段落還在流程裏，不影響 */ }
         try { await notify(env, pl, JSON.parse(pl.spec), { kind: 'stop', error: '後端處理出錯：' + msg }); } catch { /* 通知失敗不影響 */ }
         return {};
       }
@@ -392,6 +425,7 @@ async function runPipelineStep(env, id, deps) {
   const spec = JSON.parse(pl.spec);
   const stop = async msg => {
     await env.DB.prepare("UPDATE pipelines SET status = 'error', error = ?, updated_at = ?, finished_at = ? WHERE id = ?").bind(msg, now(), now(), id).run();
+    await absorbPipeline(env, pl, spec);   // 停下來之前已經做好的段落先寫進聚會
     await notify(env, pl, spec, { kind: 'stop', error: msg });
     return {};
   };
@@ -606,6 +640,8 @@ async function runPipelineStep(env, id, deps) {
       if (qa.more) return { retryIn: 600 };
       quote = qa.summary;
     }
+    // 先把結果寫進聚會，再發通知：收到 LINE 時，不管用哪個瀏覽器開都已經看得到
+    await absorbPipeline(env, pl, spec);
     await env.DB.prepare('UPDATE pipelines SET status = ?, error = ?, updated_at = ?, finished_at = ? WHERE id = ?')
       .bind(fin.status, fin.badIdx.length ? `${fin.badIdx.length} 段失敗` : null, now(), now(), id).run();
     await notify(env, pl, spec, { kind: fin.kind, badIdx: fin.badIdx, n: rows.length, quote });

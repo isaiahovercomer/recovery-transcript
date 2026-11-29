@@ -733,7 +733,7 @@ export async function startServerPipeline(p, { onProgress, signal, onWait, onRes
   });
   onProgress && onProgress(1, '錄音都上傳好了，正在把處理工作交給後端…');
   await withNetResume(async () => {
-    const { id } = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, cfg: coreCfg(p), chunks });
+    const { id } = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, ...(p.serverId && !p.serverGone ? { meetingId: p.serverId } : {}), cfg: coreCfg(p), chunks });
     p.pipeline = { id, at: Date.now(), n: todo.length };
     xferClear(p);
     await projects.save(p);
