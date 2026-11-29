@@ -1,3 +1,77 @@
+# 部署紀錄：v0.30.17／後端 1.15.0
+
+部署時間：2026-11-29（Asia/Taipei，UTC+8）  
+分支：`claude/phase1-frontend-segments`  
+部署 commit：`354c95c47bea9fb578bebfd6e42d72935cc2196f`（比當時的 `origin/main` `d0037228fd2e6e3fa207dcb51b37d5aa7cd7a4f9` 超前 1 個 commit、落後 0）  
+帳號：`npx wrangler whoami` 為 isaiah.overcomer@gmail.com（Isaiah.overcomer@gmail.com's Account）
+
+未合併 `fable-0.30.16`。未改 settings（`liveMode`、`segMode` 維持缺席／關閉），未做資料庫遷移，也未對 D1 做其他寫入。
+
+## 測試
+
+在 `worker/` 執行 `npm ci && npm test`：
+
+- tests 617
+- pass 617
+- fail 0
+- cancelled 0
+- skipped 0
+- todo 0
+
+## 部署前檢查
+
+遠端 D1 `recovery-transcript` 查詢 `pipelines WHERE status='running'`：0 筆，直接部署。
+
+## 後端
+
+- 指令：`cd worker && npx wrangler deploy`
+- Worker 名稱：`recovery-transcript-api`
+- Current Version ID：`1a06b50e-91bc-45a3-8c8f-409644362e5f`
+- 驗收：`https://recovery-transcript-api.isaiah-overcomer.workers.dev/health`  
+  `{"ok":true,"service":"recovery-transcript-api","version":"1.15.0"}`
+
+## 前台
+
+- 靜態目錄與 v0.30.16 相同（排除 `worker/`、`.git`、docs、`HANDOFF.md`、`README.md`、`.nojekyll`），部署目錄：`/tmp/recovery-transcript-pages-0.30.17`
+- 指令：`npx wrangler pages deploy /tmp/recovery-transcript-pages-0.30.17 --project-name recovery-transcript --branch production --commit-dirty=true`
+- Pages 部署網址：`https://fb934a84.recovery-transcript.pages.dev`
+- 正式站：`https://recovery-transcript.pages.dev/`
+
+驗收：
+
+- `https://recovery-transcript.pages.dev/version.json`：`{ "version": "0.30.17", "date": "2026-11-29" }`
+- 正式站 HTML 頁尾：`<span class="ver">版本 <b id="ver">v0.30.17</b></span>`
+- 已上線的 `sw.js`：`const VERSION = '0.30.17'`
+- 已上線的 `js/version.js`：`export const VERSION = '0.30.17'`
+- 已上線的 `sw.js` `FILES` 清單含 `js/rec-rotate.js`、`js/seg-queue.js`、`js/live-seg.js`、`js/audio-slice.js`
+- 正式站這四個檔皆回 HTTP 200：
+  - `https://recovery-transcript.pages.dev/js/rec-rotate.js` HTTP 200（8087 bytes）
+  - `https://recovery-transcript.pages.dev/js/seg-queue.js` HTTP 200（13853 bytes）
+  - `https://recovery-transcript.pages.dev/js/live-seg.js` HTTP 200（15374 bytes）
+  - `https://recovery-transcript.pages.dev/js/audio-slice.js` HTTP 200（20524 bytes）
+
+## 合併與推送
+
+驗收全部通過後：
+
+```
+git checkout main
+git merge --ff-only 354c95c47bea9fb578bebfd6e42d72935cc2196f
+```
+
+快轉合併後 main 為 `354c95c47bea9fb578bebfd6e42d72935cc2196f`。本紀錄另一次 commit 後再 `git push origin main`。
+
+## 摘要
+
+| 項目 | 值 |
+| --- | --- |
+| 測試 | 617 項全部通過 |
+| 後端版本 | 1.15.0 |
+| 前台版本 | 0.30.17 |
+| main commit | `354c95c47bea9fb578bebfd6e42d72935cc2196f` |
+| Worker Version ID | `1a06b50e-91bc-45a3-8c8f-409644362e5f` |
+| Pages 部署網址 | https://fb934a84.recovery-transcript.pages.dev |
+
 # 部署紀錄：v0.30.16／後端 1.14.0
 
 部署時間：2026-11-29（Asia/Taipei，UTC+8）  
