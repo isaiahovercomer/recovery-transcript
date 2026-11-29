@@ -1,3 +1,16 @@
+# 部署紀錄：v0.30.25／後端 1.19.0
+
+日期：2026-11-29 23:30（Asia/Taipei，UTC+8）。依 webhook 指令（Isaiah 的常設授權）部署。
+
+- 分支：`claude/private-work-sync-1.19.0`；部署 commit：`6d076cec150c85211e5ccb47ba818e1d7e129af4`（對 origin/main 4382d2f 超前 1、落後 0）
+- 內容：私密聚會的綱要與逐字稿也存到後端（第 2 階段 2a）
+- 測試：`cd worker && npm ci && npm test` → tests 671、pass 671、fail 0
+- 後端：在 worker/ 跑 `npx wrangler deploy`；Worker version id `ac95bb40-e9cf-4dec-b68f-239c52de0e23`；/health＝1.19.0（無 migration、無新 secret）
+- 前台：`npx wrangler pages deploy /tmp/rt-pages-0.30.25 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄含 vendor/；因 wrangler 在 repo 根目錄寫快取會權限錯誤，改從 worker/ 目錄執行同一指令）；deployment：https://85033fcf.recovery-transcript.pages.dev
+- 驗收：version.json＝0.30.25；頁尾 v0.30.25；sw.js VERSION＝0.30.25；js/collab-work.js 有 linkLocalMeetingsForBackup 與 isBlankNeverSynced；js/collab.js 有「文字已備份到後端」；/health＝1.19.0
+- 合併：fast-forward 進 main
+- 未動：D1 settings、「真的切段」「邊錄邊傳」開關、lab:queue、其他分支；未對線上聚會做寫入測試
+
 # 部署紀錄：v0.30.24／後端 1.18.0 不變
 
 日期：2026-11-29 23:10（Asia/Taipei，UTC+8）。Isaiah 於 23:01 在對話中同意部署這個修正；只部署前台 Pages，後端 Worker 沒動。
