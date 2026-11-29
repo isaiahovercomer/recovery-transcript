@@ -285,3 +285,32 @@ test('POST /work mode=auto：雲端較新時 409 不覆蓋；未帶 mode 仍 las
   assert.equal(okAuto.data.work.outline.text, '以目前 rev 為基準的更新');
   assert.equal(okAuto.data.work.rev, 3);
 });
+
+test('1.20.0：存稿時可以順便帶錄音的時間區段（source），讀回來拿得到；一般存稿不會把它弄丟；mode=auto 版本舊了回 409 並附上後端那一份', async () => {
+  const db = fresh();
+  const env = envOf(db);
+  user(db, { id: 'ownerownerownerowner', name: '建立者', status: 'approved', role: 'user', token: 'owner-token' });
+  const made = await read(await handle(req('/meetings', { method: 'POST', token: 'owner-token', body: { title: '主日', type: 'message' } }), env));
+  const id = made.data.id;
+  const source = { fileId: 'abcdef0123456789', duration: 420, chunks: [{ i: 0, start: 0, dur: 210 }, { i: 1, start: 208, dur: 212, overlap: 2 }] };
+  const first = await read(await handle(req('/meetings/' + id + '/work', { method: 'POST', token: 'owner-token', body: { work: { outline: { text: '壹' } }, workRev: 0, mode: 'auto', source } }), env));
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.data.work.source, source);
+  // 第二次存稿沒帶 source：原有的還在
+  const second = await read(await handle(req('/meetings/' + id + '/work', { method: 'POST', token: 'owner-token', body: { work: { outline: { text: '貳' } }, workRev: 1, mode: 'auto' } }), env));
+  assert.equal(second.status, 200);
+  assert.equal(second.data.work.rev, 2);
+  assert.deepEqual(second.data.work.source, source);
+  // 亂七八糟的 source 不影響存稿
+  const junk = await read(await handle(req('/meetings/' + id + '/work', { method: 'POST', token: 'owner-token', body: { work: { outline: { text: '參' } }, workRev: 2, mode: 'auto', source: { chunks: [{ i: 'x' }] } } }), env));
+  assert.equal(junk.status, 200);
+  assert.deepEqual(junk.data.work.source, source);
+  // 版本舊了：409，附上後端那一份（前台拿它來逐段合併）
+  const stale = await read(await handle(req('/meetings/' + id + '/work', { method: 'POST', token: 'owner-token', body: { work: { outline: { text: '舊裝置的稿' } }, workRev: 1, mode: 'auto' } }), env));
+  assert.equal(stale.status, 409);
+  assert.equal(stale.data.work.outline.text, '參');
+  assert.equal(stale.data.work.rev, 3);
+  const got = await read(await handle(req('/meetings/' + id + '/work', { token: 'owner-token' }), env));
+  assert.equal(got.data.work.outline.text, '參');
+  assert.deepEqual(got.data.work.source, source);
+});

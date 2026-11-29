@@ -22,7 +22,8 @@ export const WORK_TABLE_SQL = `CREATE TABLE IF NOT EXISTS meeting_work (
   minutes TEXT NOT NULL DEFAULT '',
   extras_json TEXT NOT NULL DEFAULT '',
   updated_at INTEGER NOT NULL DEFAULT 0,
-  rev INTEGER NOT NULL DEFAULT 0
+  rev INTEGER NOT NULL DEFAULT 0,
+  source_json TEXT NOT NULL DEFAULT ''
 )`;
 
 const STAGE_KEYS = ['raw', 'clean', 'correct', 'para', 'quote', 'final'];
@@ -31,6 +32,8 @@ const workTableOk = new WeakSet();
 export async function ensureWorkTable(env) {
   if (!env || !env.DB || workTableOk.has(env.DB)) return;
   await env.DB.prepare(WORK_TABLE_SQL).run();
+  // 1.20.0：錄音的時間區段（source_json）。已經有這張表的資料庫補上這一欄；有了就會報錯，略過即可
+  try { await env.DB.prepare("ALTER TABLE meeting_work ADD COLUMN source_json TEXT NOT NULL DEFAULT ''").run(); } catch { /* 已經有這欄 */ }
   workTableOk.add(env.DB);
 }
 
@@ -216,6 +219,7 @@ export function presentWork(row) {
     return {
       outline: null, stages: null, translation: null, merge: null, analysis: null,
       minutes: '', speakers: {}, corrections: [], quotes: [],
+      source: null,
       updatedAt: 0, rev: 0,
     };
   }
@@ -230,9 +234,59 @@ export function presentWork(row) {
     speakers: extras.speakers || {},
     corrections: extras.corrections || [],
     quotes: extras.quotes || [],
+    source: parseJson(row.source_json, null),
     updatedAt: Number(row.updated_at) || 0,
     rev: Number(row.rev) || 0,
   };
+}
+
+/**
+ * 錄音的時間區段（1.20.0）：這場聚會的逐字稿是照哪一個錄音檔、切成哪幾段做出來的。
+ * 另一台裝置沒有錄音檔，要靠這個才知道逐字稿有幾段、每段是幾分到幾分（才看得到第 2 步、才播得到對的位置）。
+ * 這一欄只有後端自己寫（流程做完時），或前台明確送 source 來時寫；一般存綱要、逐字稿不會動到它。
+ */
+export function cleanSource(v) {
+  if (!v || typeof v !== 'object' || !Array.isArray(v.chunks)) return null;
+  const seen = new Set();
+  const chunks = [];
+  for (const c of v.chunks.slice(0, 400)) {
+    if (!c || typeof c !== 'object') continue;
+    const i = Math.floor(Number(c.i)), start = Number(c.start), dur = Number(c.dur), overlap = Number(c.overlap) || 0;
+    if (!(i >= 0 && i < 400) || seen.has(i) || !(start >= 0) || !(dur > 0) || !Number.isFinite(start) || !Number.isFinite(dur)) continue;
+    seen.add(i);
+    chunks.push({ i, start, dur, ...(overlap > 0 && overlap <= 30 ? { overlap } : {}) });
+  }
+  if (!chunks.length) return null;
+  chunks.sort((a, b) => a.i - b.i);
+  const fileId = /^[0-9a-f]{8,64}$/i.test(String(v.fileId || '')) ? String(v.fileId) : '';
+  const duration = Number(v.duration) > 0 && Number.isFinite(Number(v.duration)) ? Number(v.duration) : 0;
+  return { ...(fileId ? { fileId } : {}), ...(duration ? { duration } : {}), chunks };
+}
+
+/** 流程這次做的幾段併進原有的時間區段（同一個錄音檔才併；換了錄音檔就整份換掉） */
+export function mergeSource(old, add) {
+  const a = cleanSource(add);
+  if (!a) return cleanSource(old);
+  const o = cleanSource(old);
+  if (!o || (a.fileId && o.fileId && a.fileId !== o.fileId)) return a;
+  const byI = new Map(o.chunks.map(c => [c.i, c]));
+  for (const c of a.chunks) byI.set(c.i, c);
+  const fileId = a.fileId || o.fileId || '';
+  const duration = a.duration || o.duration || 0;
+  return { ...(fileId ? { fileId } : {}), ...(duration ? { duration } : {}), chunks: [...byI.values()].sort((x, y) => x.i - y.i) };
+}
+
+/** 前台送來的時間區段（原本那台裝置才會送）：整份換掉。失敗不往外丟——這只是附帶資料，不能害綱要、逐字稿存不進去。 */
+export async function saveSource(env, meetingId, input) {
+  try {
+    const src = cleanSource(input);
+    if (!src) return false;
+    await ensureWorkTable(env);
+    const s = JSON.stringify(src);
+    if (s.length > 60000) return false;
+    const r = await env.DB.prepare('UPDATE meeting_work SET source_json = ? WHERE meeting_id = ? AND source_json != ?').bind(s, meetingId, s).run();
+    return !!(r && r.meta && r.meta.changes);
+  } catch { return false; }
 }
 
 export function workHasContent(work) {
@@ -263,7 +317,11 @@ export async function loadWork(env, meetingId) {
   }
 }
 
-export async function saveWork(env, meetingId, input, { now = Date.now() } = {}) {
+/**
+ * guardRev（1.20.0）：只在後端這一份「仍然是這個版本」時才寫；被別人（另一台裝置、後端流程）搶先寫了就不寫，回傳 raced。
+ * 沒給 guardRev 就是原本的行為（直接蓋）。
+ */
+export async function saveWork(env, meetingId, input, { now = Date.now(), guardRev = null } = {}) {
   const clean = sanitizeWork(input);
   if (clean.error) {
     const e = new Error(clean.error);
@@ -271,13 +329,13 @@ export async function saveWork(env, meetingId, input, { now = Date.now() } = {})
     throw e;
   }
   await ensureWorkTable(env);
-  const prev = await env.DB.prepare('SELECT rev, updated_at FROM meeting_work WHERE meeting_id = ?').bind(meetingId).first();
+  const prev = await env.DB.prepare('SELECT rev, updated_at, source_json FROM meeting_work WHERE meeting_id = ?').bind(meetingId).first();
   const prevRev = Number(prev && prev.rev) || 0;
   const prevAt = Number(prev && prev.updated_at) || 0;
   const rev = prevRev + 1;
   const updatedAt = Math.max(now, prevAt + 1);
   const c = clean.cols;
-  await env.DB.prepare(`INSERT INTO meeting_work
+  const res = await env.DB.prepare(`INSERT INTO meeting_work
     (meeting_id, outline_json, stages_json, translation_json, merge_json, analysis_json, minutes, extras_json, updated_at, rev)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(meeting_id) DO UPDATE SET
@@ -289,11 +347,13 @@ export async function saveWork(env, meetingId, input, { now = Date.now() } = {})
       minutes = excluded.minutes,
       extras_json = excluded.extras_json,
       updated_at = excluded.updated_at,
-      rev = excluded.rev`).bind(
+      rev = excluded.rev${guardRev == null ? '' : `
+      WHERE meeting_work.rev = ${prevRev}`}`).bind(
     meetingId, c.outline_json, c.stages_json, c.translation_json, c.merge_json,
     c.analysis_json, c.minutes, c.extras_json, updatedAt, rev,
   ).run();
-  const work = { ...presentWork({ ...c, updated_at: updatedAt, rev }) };
+  if (guardRev != null && res && res.meta && res.meta.changes === 0) return { raced: true, prevRev };
+  const work = { ...presentWork({ ...c, updated_at: updatedAt, rev, source_json: (prev && prev.source_json) || '' }) };
   return { work, prevRev, overwritten: prevRev > 0 };
 }
 

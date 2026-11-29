@@ -35,10 +35,13 @@ export function bindAutosave(el, { write, save, delay = DEFAULT_DELAY, onSaved, 
 
   const persist = () => {
     if (closed) return chain;
-    write && write(el.value);
     clearTimeout(timer);
     timer = null;
+    // 0.30.26：文字框沒有被改過（和上次存的一樣、也沒有排隊中的寫入）就什麼都不做——連「寫回記憶體」也不做。
+    // 以前這裏一律先把文字框的內容寫回記憶體。畫面重畫之前會把所有文字框沖一次（flushAllDrafts），
+    // 這時若剛從後端載回較新的內容，文字框裏還是舊的，就把剛載回來的那一段蓋回舊的，接着還會傳上去蓋掉後端那一份。
     if (el.value === last && !queued) return chain;
+    write && write(el.value);
     queued = true;
     const next = chain.then(runWrite, runWrite);
     chain = next.then(() => {}, () => {}); // 鏈不斷，錯誤由 next 傳回此次呼叫端

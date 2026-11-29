@@ -20,6 +20,7 @@ import { startTranslatePipeline, runTranslateStep, viewTranslate, listTranslateP
 import { probeAudio } from '../../js/audio-slice.js';
 import { SEG_SEC, SEG_OVERLAP, SEG_STAGGER_MS, r2Source, segJobSpec, altEngine } from './seg-audio.js';
 import { startLivePipeline, handleLive, liveJobSpec, removeLiveObjects } from './live.js';
+import { flushPipelineWork, captureBase, pipelineMeetingId } from './pipeline-work.js';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 export const APP_URL = 'https://isaiahovercomer.github.io/recovery-transcript/';
@@ -35,7 +36,10 @@ export function appUrl(env) {
 export function notifyLink(env, spec) {
   const base = appUrl(env);
   if (!spec || !spec.localId) return base;
-  return base + (spec.inLine ? '' : '?openExternalBrowser=1') + `#/p/${spec.localId}/transcript`;
+  // 1.20.0：最後多帶後端的聚會代號。那個瀏覽器裏沒有這一場（localId 找不到）時，0.30.26 起的前台會改用這個代號向後端要；
+  // 舊版前台只看前三節，多帶一節不影響。
+  const mid = String((spec.orig && spec.orig.meetingId) || (spec.live && spec.live.meetingId) || spec.meetingId || '');
+  return base + (spec.inLine ? '' : '?openExternalBrowser=1') + `#/p/${spec.localId}/transcript` + (/^[a-f0-9]{16,64}$/.test(mid) ? '/' + mid : '');
 }
 const MAX_SPEC = 1500 * 1024;
 const MAX_TRIES = 3;
@@ -58,6 +62,8 @@ export async function ensurePipelines(env) {
     updated_at INTEGER NOT NULL, PRIMARY KEY (pid, i))`).run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_pipelines_user ON pipelines(user_id, created_at)').run();
   try { await env.DB.prepare('ALTER TABLE pipelines ADD COLUMN fails INTEGER NOT NULL DEFAULT 0').run(); } catch { /* 已經有這欄 */ }
+  // 1.20.0：每一段「寫進聚會寫到哪裏」的紀錄（pipeline-work.js）
+  try { await env.DB.prepare('ALTER TABLE pipeline_chunks ADD COLUMN wsig TEXT').run(); } catch { /* 已經有這欄 */ }
   ensured.add(env.DB);
 }
 
@@ -70,7 +76,9 @@ function viewPipeline(pl, rows, { withData = true } = {}) {
     createdAt: pl.created_at, updatedAt: pl.updated_at, finishedAt: pl.finished_at, now: t,
     chunks: rows.map(r => {
       const d = JSON.parse(r.data || '{}');
+      let kept = null; try { kept = (JSON.parse(r.wsig || '{}') || {}).kept || null; } catch { kept = null; }   // 這一段有哪些階段因為使用者改過而沒有寫進聚會
       return { i: r.i, stage: r.stage, mode: r.raw_mode || '', error: r.error || '', attempts: r.attempts, updatedAt: r.updated_at,
+        ...(kept ? { kept: Object.keys(kept) } : {}),
         ...(withData ? { data: d } : {}) };
     }),
   };
@@ -96,18 +104,26 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
       for (const k of ['tx', 'llm']) if (c[k] && (!/^[\w.\-]{2,80}$/.test(String(c[k].model || '')) || !c[k].body)) return err('辨識設定不正確');
     }
     const id = 'p' + rid(12), t = now();
+    // 1.20.0：前台帶 sync 與後端的聚會代號（而且這個人改得了那場聚會）→ 做完一段就寫進那場聚會；沒帶就照舊只暫存、等前台取回
+    let meetingId = '';
+    if (b.sync && /^[a-f0-9]{16,64}$/.test(String(b.meetingId || ''))) {
+      const meeting = await env.DB.prepare('SELECT * FROM meetings WHERE id = ?').bind(String(b.meetingId)).first();
+      if (meeting && canEditContent(user, meeting)) meetingId = meeting.id;
+    }
     const spec = {
       type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80), ...(b._inLine ? { inLine: true } : {}),
       cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600), ...(cfg.autoQuotes ? { autoQuotes: true } : {}) },
       chunks: chunks.map(c => ({ i: c.i | 0, start: +c.start || 0, dur: +c.dur || 0, overlap: +c.overlap || 0 })),
+      ...(meetingId ? { meetingId, sync: 1 } : {}),
     };
+    const base = await captureBase(env, meetingId, chunks.map(c => c.i | 0));
     const stmts = [env.DB.prepare('INSERT INTO pipelines (id, user_id, label, status, spec, n, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(id, user.id, String(b.label || spec.name).slice(0, 200), 'running', JSON.stringify(spec), chunks.length, t, t)];
     for (const c of chunks) {
       const has = c.raw != null && String(c.raw).trim();
       const data = has ? { raw: String(c.raw) } : { flags: c.rawFlag ? { ['raw' + (c.i | 0)]: String(c.rawFlag).slice(0, 300) } : {} };
-      stmts.push(env.DB.prepare('INSERT INTO pipeline_chunks (pid, i, stage, raw_spec, data, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .bind(id, c.i | 0, has ? 'clean' : 'raw', has ? null : JSON.stringify({ tx: c.tx || null, llm: c.llm || null }), JSON.stringify(data), t));
+      stmts.push(env.DB.prepare('INSERT INTO pipeline_chunks (pid, i, stage, raw_spec, data, updated_at, wsig) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(id, c.i | 0, has ? 'clean' : 'raw', has ? null : JSON.stringify({ tx: c.tx || null, llm: c.llm || null }), JSON.stringify(data), t, base.get(c.i | 0) || null));
     }
     await env.DB.batch(stmts);
     await kick(env, id);
@@ -125,6 +141,8 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
   const pl = await env.DB.prepare('SELECT * FROM pipelines WHERE id = ?').bind(m[1]).first();
   if (!pl || (pl.user_id !== user.id && user.role !== 'admin')) return err('找不到這個處理流程（可能已超過 7 天被清除）', 404);
   if (req.method === 'DELETE') {
+    // 1.20.0：停止或刪掉之前，先把已經做好、還沒寫進聚會的段落寫進去（沒帶 sync 的流程這一行什麼都不做）
+    try { await flushPipelineWork(env, pl, JSON.parse(pl.spec), { force: true }); } catch { /* 看不懂的舊格式：照舊 */ }
     // 停止：還在跑就標成已停止（已完成的段落保留，前台取回後再刪）；已結束就直接刪掉
     if (pl.status === 'running') {
       await env.DB.prepare("UPDATE pipelines SET status = 'stopped', updated_at = ?, finished_at = ? WHERE id = ?").bind(now(), now(), pl.id).run();
@@ -152,6 +170,7 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
   } catch { /* 沒有冷卻資訊就算了 */ }
   try {
     const spec = JSON.parse(pl.spec);
+    if (pipelineMeetingId(spec)) v.sync = true;   // 這條流程做完一段就會寫進聚會（1.20.0）
     if (spec.live) { v.live = { open: !!spec.live.open, engine: spec.live.engine, source: spec.live.source || 'rec' }; v.segments = spec.chunks; }
     if (spec.orig) {
       v.orig = { duration: spec.orig.duration, durationSource: spec.orig.durationSource, enhance: !!spec.orig.enhance, ...(spec.orig.seg ? { seg: spec.orig.seg.engine } : {}) };
@@ -220,12 +239,14 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
     chunks: segs.map(({ raw, ...c }) => c),
     orig: { meetingId: meeting.id, fileId: file.id, duration, durationSource: server > 0 ? 'server' : 'client', clientDuration: client, enhance: !!o.enhance, ...(piece ? { piece } : {}), ...(seg ? { seg } : {}),
       llm: { kind: 'generate', model: String(o.llm.model), body: o.llm.body } },
+    ...(b.sync ? { sync: 1 } : {}),   // 1.20.0：做完一段就寫進這場聚會（0.30.26 起的前台才會帶）
   };
   if (JSON.stringify(spec).length > MAX_SPEC) return err('內容太大', 413);
+  const base = await captureBase(env, spec.sync ? meeting.id : '', segs.map(c => c.i));
   const stmts = [env.DB.prepare('INSERT INTO pipelines (id, user_id, label, status, spec, n, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(id, user.id, String(b.label || spec.name).slice(0, 200), 'running', JSON.stringify(spec), segs.length, t, t)];
-  for (const c of segs) stmts.push(env.DB.prepare('INSERT INTO pipeline_chunks (pid, i, stage, raw_spec, data, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(id, c.i, c.raw ? 'clean' : 'raw', c.raw ? null : JSON.stringify({ orig: 1 }), JSON.stringify(c.raw ? { raw: c.raw } : {}), t));
+  for (const c of segs) stmts.push(env.DB.prepare('INSERT INTO pipeline_chunks (pid, i, stage, raw_spec, data, updated_at, wsig) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, c.i, c.raw ? 'clean' : 'raw', c.raw ? null : JSON.stringify({ orig: 1 }), JSON.stringify(c.raw ? { raw: c.raw } : {}), t, base.get(c.i) || null));
   await env.DB.batch(stmts);
   if (!seg && segs.some(c => !c.raw)) { try { await startIngest(env, user, file); } catch { /* 流程裏會再叫一次 */ } }
   await kick(env, id);
@@ -390,7 +411,10 @@ async function runPipelineStep(env, id, deps) {
   if (!pl || pl.status !== 'running') return {};
   await env.DB.prepare('UPDATE pipelines SET updated_at = ? WHERE id = ?').bind(now(), id).run();
   const spec = JSON.parse(pl.spec);
+  // 1.20.0：上一步做好的段落先寫進聚會（沒帶 sync 的流程、翻譯流程什麼都不做；失敗不影響流程）
+  await flushPipelineWork(env, pl, spec);
   const stop = async msg => {
+    await flushPipelineWork(env, pl, spec, { force: true });
     await env.DB.prepare("UPDATE pipelines SET status = 'error', error = ?, updated_at = ?, finished_at = ? WHERE id = ?").bind(msg, now(), now(), id).run();
     await notify(env, pl, spec, { kind: 'stop', error: msg });
     return {};
@@ -595,7 +619,7 @@ async function runPipelineStep(env, id, deps) {
   if (rows.some(r => NEXT[r.stage])) return { retryIn: 5000 }; // 有段落在等重試
 
   // 邊錄邊傳、還在錄：目前收到的都做完了就先睡，下一段傳到（或按結束）時會再被叫醒；不收尾、不通知
-  if (spec.live && spec.live.open && rows.every(r => r.stage === 'done' || r.stage === 'error')) return {};
+  if (spec.live && spec.live.open && rows.every(r => r.stage === 'done' || r.stage === 'error')) { await flushPipelineWork(env, pl, spec); return {}; }
   // 3. 全部做完（或失敗）：收尾、通知。「真的有文字」才算做完；只處理了整篇的一部分時不發「完成」
   if (rows.every(r => r.stage === 'done' || r.stage === 'error')) {
     const fin = judgeFinish(spec, rows);
@@ -606,6 +630,9 @@ async function runPipelineStep(env, id, deps) {
       if (qa.more) return { retryIn: 600 };
       quote = qa.summary;
     }
+    // 先把最後做好的段落寫進聚會，才標成做完、發通知（前台看到「做完」會把這條流程刪掉；通知的連結點進來也要已經看得到）。
+    // force：每一段都重新核對一次，保證沒有漏寫的
+    await flushPipelineWork(env, pl, spec, { force: true });
     await env.DB.prepare('UPDATE pipelines SET status = ?, error = ?, updated_at = ?, finished_at = ? WHERE id = ?')
       .bind(fin.status, fin.badIdx.length ? `${fin.badIdx.length} 段失敗` : null, now(), now(), id).run();
     await notify(env, pl, spec, { kind: fin.kind, badIdx: fin.badIdx, n: rows.length, quote });

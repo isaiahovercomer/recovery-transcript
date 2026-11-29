@@ -118,3 +118,23 @@ test('前次 save() 未完成時再打字，flushAllDrafts 最終落盤為最新
   h.detach();
   detachAllDrafts();
 });
+
+test('0.30.26：文字框沒被改過，flush 不會把它的舊內容寫回記憶體（剛從後端載回來的那一段不會被蓋回去）；有改過的照舊寫入', async () => {
+  const p = { stages: { para: ['這台原本的第一段'] } };
+  let saves = 0;
+  const el = makeField(p.stages.para[0]);
+  const h = bindAutosave(el, { write: v => { p.stages.para[0] = v; }, save: async () => { saves++; }, delay: 700 });
+  // 畫面畫好之後，背景從後端載回了較新的第一段（文字框裏還是舊的）
+  p.stages.para[0] = '另一台裝置改過的第一段';
+  await flushAllDrafts();   // 重畫之前會沖一次
+  assert.equal(p.stages.para[0], '另一台裝置改過的第一段', '沒人動過文字框，就不能把舊字寫回去');
+  assert.equal(saves, 0);
+  assert.equal(h.dirty(), false);
+  // 使用者真的打了字：照舊寫入並存檔
+  el.value = '使用者在這台改的第一段';
+  el.dispatch('input');
+  await flushAllDrafts();
+  assert.equal(p.stages.para[0], '使用者在這台改的第一段');
+  assert.equal(saves, 1);
+  h.detach();
+});

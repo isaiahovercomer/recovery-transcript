@@ -1,6 +1,6 @@
 // 公開協作：列出尚未上雲的錄音／照片／工作稿，並一次同步到雲端（私密聚會不上傳）。
 import {
-  hasLocalWork, isWorkDirty, canSyncWork, decideWorkSync, applyWorkToProject, shouldHoldWorkPush,
+  hasLocalWork, isWorkDirty, canSyncWork, decideWorkSync, applyWorkToProject, shouldHoldWorkPush, mergeRemoteWork,
 } from './collab-work.js';
 import { offlineStatusText } from './offline-sync.js';
 import { runShareAudioUploads } from './audio-share.js';
@@ -307,8 +307,11 @@ export function reminderText(items) {
   return `這場是公開協作，這台裝置上有${list}尚未同步，要現在同步到雲端嗎？`;
 }
 
-export function conflictText() {
-  return '伺服器上有較新的內容，這台裝置也有尚未同步的修改。已先保留你在這台裝置上的稿。要怎麼處理？';
+/** where＝哪幾處兩邊都改過（describeConflicts 的結果）；不知道就不列 */
+export function conflictText(where = '') {
+  return '這台裝置和後端各有修改，大部分已經可以自動合在一起；只有同一段兩邊都改過、而且改得不一樣的地方要你決定'
+    + (where ? `：${where}。` : '。')
+    + '已先保留這台裝置上的。不管選哪一邊，其他地方兩邊的修改都會留着。';
 }
 
 /**
@@ -369,10 +372,13 @@ export async function syncToCloud(p, deps = {}) {
 
   if (canSyncWork(p) && typeof pushWork === 'function') {
     const remote = p._work;
-    if (forceWork === 'remote' && remote) {
-      applyWorkToProject(p, remote);
+    // 0.30.26：選了要留哪一邊也不再整份換掉——逐段合併，只有同一段兩邊都改過的地方照選的那一邊
+    if ((forceWork === 'remote' || forceWork === 'local') && remote) {
+      mergeRemoteWork(p, remote, { prefer: forceWork });
+      delete p.workConflicts;
       if (typeof saveProject === 'function') await saveProject(p);
-      results.work = 'pull';
+      if (isWorkDirty(p)) { await pushWork(p); results.work = 'push'; }
+      else results.work = 'pull';
     } else if (forceWork === 'local') {
       p.workHoldSig = '';
       await pushWork(p);
@@ -380,7 +386,16 @@ export async function syncToCloud(p, deps = {}) {
     } else {
       const action = decideWorkSync(p, remote);
       if (action === 'conflict') {
-        results.work = 'conflict';
+        // 兩邊都有修改：先逐段合併；同一段兩邊都改了才問使用者
+        const m = mergeRemoteWork(p, remote);
+        if (m.ok) {
+          if (typeof saveProject === 'function') await saveProject(p);
+          if (isWorkDirty(p)) { await pushWork(p); results.work = 'push'; }
+          else results.work = 'pull';
+        } else {
+          p.workConflicts = m.conflicts.slice(0, 40);
+          results.work = 'conflict';
+        }
       } else if (action === 'push') {
         p.workHoldSig = '';
         await pushWork(p);

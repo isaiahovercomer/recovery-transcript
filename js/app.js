@@ -49,7 +49,7 @@ import { finiteDuration, deleteWebRecording, audioComesFromRecording } from './r
 import { pipelineEtaSec, etaText } from './eta-progress.js';
 import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint, waitForNetwork, isTransientNetError, cancelledError } from './net-resume.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, lineFriendship, logout, unlink, api } from './auth.js';
-import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, ensureMeeting, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject, projectCloudBar, refreshMountedCloudBars, maybePromptCloudSync, enqueueLocalMedia, startBackgroundWorkSync } from './collab.js';
+import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, ensureMeeting, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject, projectCloudBar, refreshMountedCloudBars, maybePromptCloudSync, enqueueLocalMedia, startBackgroundWorkSync, getSharedFileBlob } from './collab.js';
 
 import { chooseAudioRoute, cloudStatusText, cloudPercent, cloudPending, cloudReady, needsResume, onUploadState, isUploading, stopOriginalUpload, adoptUploadState } from './orig-upload.js';
 import { startCloudUpload, getOriginalFile, abandonCloudUpload } from './orig-upload-net.js';
@@ -66,9 +66,10 @@ import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwit
   translationAdvance, quoteEntryLabel, quoteEntryView, analysisRerunIsPrimary, shouldConfirmDiscardEdited,
   matchPointInPreviewItems } from './flow-ui.js';
 import { planOutlineDistribution, applyOutlinePlan, summarizeApplyResult, restoreMissingOwnerMeetings, messageLabel } from './outline-split.js';
-import { configureWorkSync, scheduleWorkPush, flushWorkPushes, syncWorkOnOpen, pushProjectWork, applyWorkToProject, decideWorkSync, shouldHoldWorkPush } from './collab-work.js';
+import { configureWorkSync, scheduleWorkPush, flushWorkPushes, syncWorkOnOpen, pushProjectWork, applyWorkToProject, decideWorkSync, shouldHoldWorkPush, mergeRemoteWork, isWorkDirty, isBlankNeverSynced, workHasContent, canSyncWork } from './collab-work.js';
+import { cloudAudioStub, hasAnyStageText } from './cloud-audio-stub.js';
 import { markAudioSynced, markPhotoSynced, setCloudSyncError } from './cloud-sync.js';
-import { sourceMarksOf } from './collab-hydrate.js';
+import { sourceMarksOf, findCachedMedia } from './collab-hydrate.js';
 import { markOrigAudioSynced } from './cloud-sync.js';
 import { localAudioStatsText, compressReassureText, runShareAudioUploads, uploadSuccessText } from './audio-share.js';
 import { FILE_X, photoUploadLabel } from './file-card.js';
@@ -130,7 +131,7 @@ async function route() {
   }
   lastHash = intended;
   revokeCollabUrls();
-  const [, a, b, c] = (location.hash || '#/').split('/');
+  const [, a, b, c, d] = (location.hash || '#/').split('/');
   window.scrollTo(0, 0);
   const navKey = a === 'read' ? 'pages' : (a || '');
   document.querySelectorAll('.nav a').forEach(x => x.classList.toggle('on', x.getAttribute('href') === '#/' + navKey));
@@ -144,9 +145,12 @@ async function route() {
     if (a === 'settings') return viewSettings();
     if (a === 'help') return viewHelp();
     if (a === 'tools') return viewToolsHub(b);
-    if (a === 'c' && b) return await viewCollab(decodeURIComponent(b), main());
+    if (a === 'c' && b) return await viewCollab(decodeURIComponent(b), main(), { step: c });
     if (a === 'p' && b) {
       if (!current || current.id !== b) current = await projects.get(b);
+      // 0.30.26：連結最後帶着後端的聚會代號（LINE 完成通知的連結）。這個瀏覽器裏沒有這一場，就用代號向後端要——
+      // 在 Safari 錄音、從別的瀏覽器點通知，登入後一樣開得了。
+      if (!current && /^[a-f0-9]{16,64}$/.test(d || '')) return await viewByMeetingId(b, c, d);
       if (!current) return viewMissingProject(b, c);   // 不再悄悄跳回首頁：說清楚為什麼找不到、要去哪裏開
       return await viewProject(c || resumeStep(current));
     }
@@ -173,21 +177,27 @@ const save = () => current && projects.save(current);
  * 這個瀏覽器裏沒有這場聚會。最常見的情形：LINE 完成通知的連結被 LINE 內建瀏覽器打開，
  * 而聚會資料存在當初操作的 Safari／Chrome／主畫面 App 裏（各自分開）。原本會直接跳回空的首頁，讓人以為逐字稿不見了。
  */
-function viewMissingProject(id, tab) {
+function viewMissingProject(id, tab, { meetingId = '', why = '' } = {}) {
   const el = main(); el.replaceChildren();
   const step = /^(audio|transcript|outline|merge|analyze|minutes)$/.test(tab || '') ? tab : 'transcript';
-  const hash = `#/p/${encodeURIComponent(id)}/${step}`;
+  const hash = `#/p/${encodeURIComponent(id)}/${step}` + (meetingId ? '/' + meetingId : '');
   const here = location.origin + location.pathname;
   const inLine = /\bLine\//i.test(navigator.userAgent || '');
   const link = h('input.inp', { readOnly: true, value: here + hash, hidden: true, onfocus: ev => ev.target.select() });
+  const u = currentUser();
+  const loggedIn = !!(u && u.status === 'approved');
   el.append(h('div.card', null,
     h('h1.pagetitle', null, '這個瀏覽器裏找不到這場聚會'),
-    h('p', null, '逐字稿沒有不見。聚會的錄音、綱要和逐字稿，存在「當初上傳或錄音時用的那個瀏覽器」裏；LINE 內建的瀏覽器、Safari／Chrome、主畫面上的 App，各有各的資料，從另一個地方點連結進來就會找不到。'),
-    h('p', null, inLine
-      ? '你現在是在 LINE 裏面打開的。請按「用手機的瀏覽器開啟」，回到原本的瀏覽器。'
-      : '請回到當初用的那個瀏覽器（或主畫面上的 App），在「我的聚會」打開這一場；也可以複製連結，貼到那個瀏覽器的網址列。'),
-    h('p.hint', null, '這場若有開「公開協作」，登入後在首頁的「公開協作」清單也打得開。'),
+    why ? h('div.notice.warn', null, why) : null,
+    h('p', null, '逐字稿沒有不見。LINE 內建的瀏覽器、Safari／Chrome、主畫面上的 App，各有各的資料；這個連結是從另一個地方開始的聚會，所以這裏還沒有。'),
+    loggedIn
+      ? h('p', null, '你已經登入。自己的聚會（連同備份在後端的綱要與逐字稿）會出現在「我的聚會」；剛登入的話回首頁等幾秒就會補回來。這個連結若不是你的聚會，要對方開「公開協作」才看得到。')
+      : h('p', null, meetingId
+        ? '請先在這個瀏覽器登入（和當初同一個帳號）。登入後再點一次這個連結，就會從後端把這一場的綱要與逐字稿載回來。'
+        : '請先在這個瀏覽器登入（和當初同一個帳號），自己的聚會會從後端補回「我的聚會」；或回到當初用的那個瀏覽器打開。'),
+    inLine ? h('p', null, '你現在是在 LINE 裏面打開的。按「用手機的瀏覽器開啟」可以回到平常用的瀏覽器。') : null,
     h('div.row.wrap', null,
+      loggedIn ? null : h('a.btn.primary', { href: '#/settings', onclick: () => { try { sessionStorage.setItem('rt-after-login', hash); } catch { /* 存不了就請使用者登入後再點一次連結 */ } } }, '前往登入'),
       inLine ? h('a.btn.primary', { href: here + '?openExternalBrowser=1' + hash }, '用手機的瀏覽器開啟') : null,
       h('button.btn', { type: 'button', onclick: async ev => {
         const b = ev.currentTarget;
@@ -196,6 +206,18 @@ function viewMissingProject(id, tab) {
       } }, '複製這場的連結'),
       h('a.btn', { href: '#/' }, '回到我的聚會')),
     link));
+}
+/**
+ * 連結帶着後端的聚會代號、但這個瀏覽器裏沒有這一場（0.30.26）：已經連到這一場的本機聚會就直接開；
+ * 沒有就向後端要（要登入、而且讀得到這場聚會），在這台裝置建一份，文字與錄音的紀錄在打開時從後端載回來。
+ */
+async function viewByMeetingId(localId, tab, meetingId) {
+  const step = /^(audio|transcript|outline|merge|analyze|minutes)$/.test(tab || '') ? tab : 'transcript';
+  const mine = (await projects.list()).find(x => x.serverId === meetingId && !x.sample);
+  if (mine) { location.replace(`#/p/${mine.id}/${step}`); return; }
+  const u = currentUser();
+  if (!u || u.status !== 'approved') return viewMissingProject(localId, tab, { meetingId, why: u ? '這個帳號還沒有核准，暫時讀不到後端的聚會。' : '' });
+  return viewCollab(meetingId, main(), { step, onError: e => viewMissingProject(localId, tab, { meetingId, why: e && (e.status === 403 || e.status === 404) ? '後端找不到這場聚會，或這個帳號沒有權限看（可能不是同一個帳號，或已經刪除）。' : '暫時連不上後端：' + ((e && e.message) || e) }) });
 }
 
 /* ================= 網頁錄音 ================= */
@@ -444,11 +466,29 @@ function moreMenu(items) {
 }
 
 /* ================= 專案頁：一步步引導 ================= */
+/**
+ * 這台裝置沒有錄音、但後端有這場聚會的逐字稿（換手機、清過資料、用另一個瀏覽器登入）——畫面畫出來之前先補齊（0.30.26）：
+ * 1. 這台裝置從來沒同步過、一個字都沒有：直接把後端的綱要與逐字稿載回來（沒有東西會被蓋掉）；
+ * 2. 有逐字稿卻沒有錄音：照後端記的時間區段補一份「錄音在雲端」的紀錄，第 2 步才進得去（要聽的時候才下載）。
+ * 有變動回傳 true。p._work、p._files 是 pullMeta 剛拿到的。
+ */
+function adoptBackendCopy(p) {
+  if (!p || p.sample || !p.serverId || p.audio || !p._work || !canSyncWork(p)) return false;
+  let changed = false;
+  if (isBlankNeverSynced(p) && workHasContent(p._work)) { applyWorkToProject(p, p._work); changed = true; }
+  if (hasAnyStageText(p)) {
+    const a = cloudAudioStub(p, p._files, p._work.source);
+    if (a) { p.audio = a; changed = true; trace('這台裝置沒有錄音：改用雲端那一份（' + a.chunks.length + ' 段）'); }
+  }
+  return changed;
+}
 async function viewProject(tab) {
   const p = current;
+  let adopted = false;
   const canCloud = !p.sample && p.serverId && (typeof navigator === 'undefined' || navigator.onLine !== false);
   if (canCloud) {
     try { await pullMeta(p); } catch { /* 中繼資料稍後再試，先畫出場次 */ }
+    try { adopted = adoptBackendCopy(p); if (adopted) await projects.save(p); } catch { /* 補不成就照舊，不擋畫面 */ }
   }
   photoCache = p.sample ? [] : await photoBlocks(p).catch(() => []);
   const el = main(); el.replaceChildren();
@@ -456,7 +496,7 @@ async function viewProject(tab) {
   if (canCloud) {
     const pid = p.id;
     Promise.resolve().then(async () => {
-      let needPaint = false;
+      let needPaint = false, workPaint = false;
       try {
         const r = await hydrateLinkedProject(p);
         if (r && r.message) toast(r.message);
@@ -464,16 +504,28 @@ async function viewProject(tab) {
       } catch (e) { toast('錄音或照片還沒載入完成：' + e.message, 'err'); }
       try {
         const w = await syncWorkOnOpen(p, p._work, {
-          pushWork: proj => pushProjectWork(proj, { api, saveProject: x => projects.save(x) }),
+          // 帶版本上傳（mode=auto）：後端流程可能正在一段一段寫，後端若比剛才讀到的新就不蓋，改由背景重新合併再傳
+          pushWork: proj => pushProjectWork(proj, { api, saveProject: x => projects.save(x), mode: 'auto' }),
           saveProject: x => projects.save(x),
-          onConflict: () => toast('伺服器上有較新的綱要或逐字稿，已保留你在這台裝置尚未同步的修改。'),
+          onConflict: () => toast('這台裝置和後端有同一段都改過的地方，已先保留這台的。請按上方「選擇要留哪一份」。'),
         });
-        if (w.action === 'pull') { toast('已載入伺服器上的綱要與逐字稿'); needPaint = true; }
+        if (w.action === 'pull') { toast('已載入伺服器上的綱要與逐字稿'); workPaint = true; }
+        if (w.action === 'merge' && w.took) workPaint = true;   // 併進了後端新的段落（這台的修改都還在）
         if (w.action === 'push') toast('已把這台裝置上的綱要與逐字稿補上傳到伺服器');
       } catch (e) { toast('綱要或逐字稿同步失敗：' + e.message, 'err'); }
-      if (needPaint && current && current.id === pid && !p._mediaHydratePainted) {
+      // 剛照後端補的錄音紀錄再存一次：背景同步手上若是補之前讀出來的那一份，它存檔時會把這個紀錄蓋掉
+      if (adopted) { try { await projects.save(p); } catch { /* 下次打開會再補 */ } }
+      // 文字換過了（載回或併入後端較新的內容）：每次都重畫，不然畫面上還是舊字，使用者照着舊字改就會蓋掉新的。
+      // 正在文字框裏打字時不重畫（會打斷輸入）；照片載入的重畫維持只做一次。
+      const ae = document.activeElement;
+      const typing = !!ae && (ae.tagName === 'TEXTAREA' || ae.isContentEditable || (ae.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|file|range|color)$/.test(ae.type || '')));
+      if (current && current.id === pid && ((workPaint && !typing) || (needPaint && !p._mediaHydratePainted))) {
         p._mediaHydratePainted = true;
         if (typeof route === 'function') route();
+      } else if (workPaint && typing) {
+        // 正在打字：等游標離開那個文字框再重畫（重畫前會先把打的字存好）
+        const later = () => { document.removeEventListener('focusout', later, true); if (current && current.id === pid && typeof route === 'function') route(); };
+        document.addEventListener('focusout', later, true);
       }
     }).catch(() => {});
   }
@@ -1684,8 +1736,12 @@ function tabAudio(body, mode = 'audio') {
       h('ul.tl', null, STAGES.map(st => h('li', null, h('b', null, st.name), '：', st.desc)),
         h('li', null, '去贅字會顯示刪了甚麼；校正只列出「哪裏改成甚麼」、每條可取消；分段由程式核對一字不差。'),
         h('li', null, '處理到一半關掉也沒關係，再按一次會從沒做完的段落接續。上傳或送出轉錄途中若網路中斷（飛航模式、Wi-Fi 不穩、暫時的伺服器錯誤），會自動等待恢復後只補傳還沒完成的段，不必從頭再來。'))));
+  /** 各階段目前有幾段有字（用來看「畫面畫出來之後，逐字稿有沒有從別的地方多出幾段」） */
+  function stageTally() { return ['raw', 'clean', 'correct', 'para'].map(st => ((p.stages || {})[st] || []).filter(hasStageText).length).join(','); }
+  let paintedTally = '';
   renderStages();
   function renderStages() {
+    paintedTally = stageTally();
     stagesBox.replaceChildren();
     if (!p.audio) return;
     if (p.audio.mode === 'text') {
@@ -1940,11 +1996,14 @@ function tabAudio(body, mode = 'audio') {
       if (v && v.status !== 'running') {
         if (v.status === 'done') toast(v.error ? `後端處理完成（${v.error}）` : '後端處理完成：逐字稿都做好了');
         else if (v.status === 'error') toast('後端處理停止：' + (v.error || ''), 'err');
+        const keptN = new Set((v.keptSlots || []).map(k => k.split(':')[0])).size;
+        if (keptN) toast(`有 ${keptN} 段你在處理期間自己改過，已保留你的修改，沒有換成後端的結果。`);
         renderStages(); return;
       }
       // 正在編輯逐字稿時不要整個重畫（會蓋掉還沒存的修改），只更新進度
       const editing = viewer.contains(document.activeElement);
-      if (v && v.changed && !editing) renderStages();
+      // 0.30.26：新的段落也可能是「和後端同步時併進來的」（後端做完直接寫進聚會），不一定是這裏取回的；段數變了一樣要重畫
+      if (v && (v.changed || stageTally() !== paintedTally) && !editing) renderStages();
       else { const sb = stagesBox.querySelector('.srvbox'); if (sb) sb.replaceWith(serverBox()); }
     } catch (e) {
       const sb = stagesBox.querySelector('.srvbox .srvmsg'); if (sb) sb.textContent = (e.network ? '連線不穩，稍後再查（後端仍在處理）' : e.message);
@@ -2113,12 +2172,27 @@ function tabAudio(body, mode = 'audio') {
     const c = p.audio.chunks[chunkIndex];
     const player = h('div.player-lazy');
     const playBtn = h('button.btn.sm', { type: 'button' }, '▶ 播放錄音');
+    // 這台裝置沒有錄音檔（從後端補回來的聚會、或本機的原檔清掉了）：問過之後從後端下載，下載一次就存在這台裝置
+    const fetchCloudOriginal = async () => {
+      const src = cloudSourceOf(p);
+      const sf = src && (p._files || []).find(x => x.id === src.fileId);
+      if (!sf) return null;
+      if (!findCachedMedia(p, sf) && !await confirmBox('從後端下載錄音？', `這台裝置沒有這段錄音。要邊聽邊校對，得先從後端下載（${fmtBytes(sf.size)}）；下載一次之後就存在這台裝置，不會重複下載。`, '下載')) return null;
+      const blob = await getSharedFileBlob(p, src.meetingId, sf);
+      const f = new File([blob], sf.name || '錄音', { type: sf.mime || blob.type || '' });
+      p._wholeFile = f;
+      return f;
+    };
     const mountPlayer = () => {
       const el = h('audio.player', { controls: true, preload: 'metadata', autoplay: true });
       player.replaceChildren(el);
       if (c.blobKey) blobs.get(c.blobKey).then(b => { if (b) el.src = URL.createObjectURL(b); });
       else if (p._wholeFile) { el.src = URL.createObjectURL(p._wholeFile); el.addEventListener('loadedmetadata', () => { el.currentTime = c.start; }, { once: true }); }
-      else if (p.audio.cloud || p.audio.origKey) getOriginalFile(p).then(f => { if (!f) return; el.src = URL.createObjectURL(f); el.addEventListener('loadedmetadata', () => { el.currentTime = c.start; }, { once: true }); }).catch(() => {});
+      else if (p.audio.cloud || p.audio.origKey) getOriginalFile(p).then(async f => {
+        if (!f) f = await fetchCloudOriginal();
+        if (!f) { player.replaceChildren(playBtn); return; }   // 沒有下載：按鈕放回去，之後還可以再按
+        el.src = URL.createObjectURL(f); el.addEventListener('loadedmetadata', () => { el.currentTime = c.start; }, { once: true });
+      }).catch(e => { player.replaceChildren(playBtn); toast('錄音載入失敗：' + errText(e), 'err'); });
     };
     playBtn.onclick = ev => { ev.preventDefault(); mountPlayer(); };
     player.append(playBtn);
@@ -2164,7 +2238,7 @@ function tabAudio(body, mode = 'audio') {
 
   function correctionsList() {
     const c = p.corrections && p.corrections[vChunk];
-    if (!c || !c.edits.length) return h('p.hint', null, '這一段沒有校正建議。');
+    if (!c || !Array.isArray(c.edits) || !c.edits.length) return h('p.hint', null, '這一段沒有校正建議。');   // 從後端載回來的只有空殼（沒有 edits）
     return h('details.corr', { open: true }, h('summary', null, `校正建議 ${c.edits.length} 條（取消勾選＝不採用）`),
       h('ul', null, c.edits.map(e => h('li' + (e.type === 'verse' ? '.verse' : ''), null,
         h('label', null, h('input', { type: 'checkbox', checked: e.on, onchange: async ev => { e.on = ev.target.checked; applyCorrections(p, vChunk); await save(); switchViewer(); } }),
@@ -3416,7 +3490,7 @@ const HELP = `
 <p>另外，每一處書報引用都有「查各網站原文」：由後端直接到屬靈書報 logos-rhema.com（書報、恢復本聖經，會再開文章頁取回整段）、職事書報真理檢索 bibletool.online（中文），以及 ministrybooks.org、bibleread.online（英文）取回相關段落，簡體自動轉成繁體並套用職事用字（例如統一寫成「藉着」），依和講者所念的吻合度排序，標明來源、書名與篇章。lsmchinese.org 沒有站內搜尋，只能手動開網站翻書。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
 <h3>資料與隱私</h3>
 <ul>
-<li>建立聚會時可以選「只給自己參看」「公開協作（需登入）」或「公開發佈為網頁（免登入可閱覽）」。只給自己參看的聚會與草稿不會出現在公開列表；它的綱要與逐字稿會自動備份到後端，換手機或清除瀏覽器資料後登入就能載回來，兩台裝置改的不一樣時會先保留這台的，再讓你選要留哪一份。已建立的私密聚會，可在場次開頭勾選「公開協作」；確認後錄音、照片、綱要與逐字稿都會同步到雲端，已核准的使用者就可以一起編輯。也可以再改回只給自己參看，雲端資料不會自動刪除。</li>
+<li>建立聚會時可以選「只給自己參看」「公開協作（需登入）」或「公開發佈為網頁（免登入可閱覽）」。只給自己參看的聚會與草稿不會出現在公開列表；它的綱要與逐字稿會自動備份到後端，換手機或清除瀏覽器資料後登入就能載回來；後端做好的逐字稿也直接存進這場聚會，LINE 完成通知的連結不管用哪個瀏覽器開，登入後都看得到（那台裝置沒有錄音檔時，要聽才從後端下載）。兩台裝置各改各的會自動合在一起，只有同一段兩邊都改過、改得不一樣，才會先保留這台的，再請你選要留哪一份。已建立的私密聚會，可在場次開頭勾選「公開協作」；確認後錄音、照片、綱要與逐字稿都會同步到雲端，已核准的使用者就可以一起編輯。也可以再改回只給自己參看，雲端資料不會自動刪除。</li>
 <li>匯出區的「發佈為網頁」會把目前這份稿發佈成獨立閱讀頁，連結可分享。同一場可以再發佈更新，也可以隨時下架。</li>
 <li>上方「公開信息與記錄」不必登入，可依類別與關鍵字閱讀已發佈的聚會信息逐字稿與會議記錄。</li>
 <li>錄音旁可貼 YouTube、PDF、文字檔或網頁網址。YouTube 會先取公開字幕（繁體優先），沒有字幕時才用 Gemini 整理。PDF 會先擷取文字，掃描頁再做 OCR。一份檔案若有多篇信息，會先列出確認清單再依篇數分配或新開聚會（已有綱要的場次會略過）。</li>
@@ -3438,6 +3512,13 @@ const HELP = `
 setupInstall();
 document.getElementById('ver').textContent = 'v' + VERSION;
 onAuthChange(() => paintNavAccount());
+// 0.30.26：從「找不到這場聚會」那一頁去登入的，登入（而且已核准）之後自動回到原本那個連結
+onAuthChange(me => {
+  if (!me || me.status !== 'approved') return;
+  let back = '';
+  try { back = sessionStorage.getItem('rt-after-login') || ''; if (back) sessionStorage.removeItem('rt-after-login'); } catch { back = ''; }
+  if (/^#\/p\/[^/]+\/[a-z]+(\/[a-f0-9]{16,64})?$/.test(back) && location.hash !== back) setTimeout(() => { location.hash = back; }, 0);
+});
 function paintNavAccount() {
   const a = document.getElementById('navAccount');
   if (!a) return;
@@ -3462,6 +3543,11 @@ configureWorkSync({
 });
 onProjectSave(p => scheduleWorkPush(p));
 
+/** 帶版本上傳；傳的那一下子後端又變了（409，多半是後端流程剛寫進一段）不算失敗，交給背景的自動同步重新合併再傳 */
+async function pushChecked(project) {
+  try { await pushProjectWork(project, { api, saveProject: x => projects.save(x), mode: 'auto' }); }
+  catch (e) { if (e && e.status === 409) { scheduleWorkPush(project); return; } throw e; }
+}
 async function runQueuedItem(item, project) {
   if (!project) project = await projects.get(item.projectId);
   if (!project && item.type !== 'meta') throw new Error('找不到聚會');
@@ -3512,10 +3598,17 @@ async function runQueuedItem(item, project) {
     if (shouldHoldWorkPush(project)) return { hold: true };
     try { await pullMeta(project); } catch (e) { if (!isTransientNetError(e)) throw e; }
     const action = decideWorkSync(project, project._work);
-    if (action === 'conflict') return { hold: true };
+    if (action === 'conflict') {
+      // 兩邊都有修改：先逐段合併；同一段兩邊都改了才打住
+      const m = mergeRemoteWork(project, project._work);
+      if (!m.ok) return { hold: true };
+      await projects.save(project);
+      if (isWorkDirty(project)) await pushChecked(project);
+      return;
+    }
     if (action === 'push' || (action === 'none' && project.workHoldSig === '')) {
       project.workHoldSig = '';
-      await pushProjectWork(project, { api, saveProject: x => projects.save(x) });
+      await pushChecked(project);
     } else if (action === 'pull' && project._work) {
       applyWorkToProject(project, project._work);
       await projects.save(project);

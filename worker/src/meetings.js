@@ -4,7 +4,7 @@
 import { verifyStoredFile, startIngest, ingestStatus } from './orig-audio.js';
 import { err, json } from './http.js';
 import { decoratePages } from './pages.js';
-import { loadWork, saveWork, deleteWork, loadWorkProgressMap } from './work.js';
+import { loadWork, saveWork, saveSource, deleteWork, loadWorkProgressMap } from './work.js';
 
 const ID = /^[a-f0-9]{16,64}$/;
 export const LIMITS = {
@@ -415,20 +415,25 @@ async function loadDetail(env, user, id) {
  * 換手機、清除瀏覽器資料、或用另一個瀏覽器開，登入後都拿得回來。
  * 權限與共同筆記相同（canEditContent）：公開協作＝登入且核准的人；私密＝建立者與管理者。
  * 預設 last-write-wins；mode=auto 時若雲端 rev 比客戶端基準新則 409，不覆蓋。
+ * 1.20.0：後端流程也會寫這一份（做完一段寫一段），所以 mode=auto 的檢查和寫入之間不能被插隊——
+ * 寫入時再核對一次版本（saveWork 的 guardRev），被搶先了一樣回 409，前台會重新合併再傳。
+ * source（選填）：錄音的時間區段，原本那台裝置才會送；存不進去不影響綱要與逐字稿。
  */
-async function saveMeetingWork(env, user, row, input, { baseRev, mode } = {}) {
+async function saveMeetingWork(env, user, row, input, { baseRev, mode, source } = {}) {
   if (!canEditContent(user, row)) return { error: err('不能修改這場聚會', 403) };
-  if (mode === 'auto') {
+  const conflict = current => ({ error: json({ error: { message: '雲端已有較新的綱要或逐字稿，已保留不覆蓋', code: 'work_conflict' }, work: current }, 409) });
+  const auto = mode === 'auto';
+  if (auto) {
     const current = await loadWork(env, row.id);
     const curRev = Number(current && current.rev) || 0;
     const expected = Number(baseRev) || 0;
-    if (curRev > expected) {
-      return { error: json({ error: { message: '雲端已有較新的綱要或逐字稿，已保留不覆蓋', code: 'work_conflict' }, work: current }, 409) };
-    }
+    if (curRev > expected) return conflict(current);
   }
   try {
-    const out = await saveWork(env, row.id, input);
+    const out = await saveWork(env, row.id, input, auto ? { guardRev: true } : {});
+    if (out.raced) return conflict(await loadWork(env, row.id));
     await env.DB.prepare('UPDATE meetings SET updated_at = ? WHERE id = ?').bind(out.work.updatedAt, row.id).run();
+    if (source) await saveSource(env, row.id, source);
     return out;
   } catch (e) {
     return { error: err(e.message || '無法同步綱要與逐字稿', e.status || 500) };
@@ -517,7 +522,7 @@ export async function handleMeetings(req, env, user) {
   }
   if (bits.length === 3 && bits[2] === 'work' && (req.method === 'PATCH' || req.method === 'POST')) {
     const b = await readJson(req);
-    const saved = await saveMeetingWork(env, user, row, b.work || b, { baseRev: b.workRev, mode: b.mode });
+    const saved = await saveMeetingWork(env, user, row, b.work || b, { baseRev: b.workRev, mode: b.mode, source: b.work ? b.source : null });
     if (saved.error) return saved.error;
     return loadDetail(env, user, id);
   }

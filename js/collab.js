@@ -9,7 +9,7 @@ import { AUDIO_FILE_ACCEPT, nextFileInputId } from './media-accept.js';
 import { api, apiRaw, currentUser, API, authHeader } from './auth.js';
 import { isOwnerOrAdmin } from './publish-access.js';
 import { linkOrCreateLocal, planCollabHydrate, applyCollabHydrate, summarizeHydrate, attachSourceMarks, findCachedMedia, isMediaCached, rememberCachedMedia, forgetCachedMedia, shareBlobKey } from './collab-hydrate.js';
-import { pushProjectWork, autoSyncAuthReason, kickAutoSyncLinkedWork, linkLocalMeetingsForBackup, shouldHoldWorkPush, isWorkDirty, applyWorkToProject } from './collab-work.js';
+import { pushProjectWork, autoSyncAuthReason, kickAutoSyncLinkedWork, linkLocalMeetingsForBackup, shouldHoldWorkPush, isWorkDirty, mergeRemoteWork, describeConflicts, scheduleWorkPush } from './collab-work.js';
 import {
   unsyncedItems, listLocalShareables, formatItemList, cloudStatus,
   shouldPromptCloudSync, publishConfirmText, privateConfirmText,
@@ -684,7 +684,11 @@ async function runBackgroundWorkSync({ refreshHome, toastConflict, toastInfo } =
     getUser: currentUser,
     isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
     api,
-    saveProject: p => projects.save(p),
+    // 這裏手上的是這一輪開始時讀出來的那一份。這段時間畫面那一邊可能已經照後端補了「錄音在雲端」的紀錄（0.30.26），存檔時不要把它蓋掉
+    saveProject: async p => {
+      if (!p.audio) { try { const cur = await projects.get(p.id); if (cur && cur.audio && cur.audio.fromBackend) p.audio = cur.audio; } catch { /* 讀不到就照舊存 */ } }
+      return projects.save(p);
+    },
     // 公開協作的清單＋我自己的聚會（含私密）：知道後端每一場的版本，沒變的就不必一場一場去問
     loadMeetingSteps: async () => {
       const [pub, mine] = await Promise.all([api('/meetings/public'), api('/meetings').catch(() => null)]);
@@ -696,7 +700,7 @@ async function runBackgroundWorkSync({ refreshHome, toastConflict, toastInfo } =
       if (item.action === 'push' && !p.collab) privatePushed++;
       if (item.action === 'error' && item.status === 404 && !p.serverGone) { p.serverGone = true; projects.save(p).catch(() => {}); return; }   // 後端那一份已刪除
       if (item.action === 'error') setCloudSyncError(p.id, item.reason || '自動上傳失敗');
-      else if (item.action === 'push' || item.action === 'same' || item.action === 'pull') setCloudSyncError(p.id, '');
+      else if (item.action === 'push' || item.action === 'same' || item.action === 'pull' || item.action === 'merge') setCloudSyncError(p.id, '');
     },
     onAuth: () => {},
   }).then(async report => {
@@ -710,8 +714,8 @@ async function runBackgroundWorkSync({ refreshHome, toastConflict, toastInfo } =
     if (toastConflict && report.conflicts) {
       const n = report.conflicts;
       toastConflict(n === 1
-        ? '有一場聚會的工作稿與雲端有衝突，已保留本機。請打開後選擇用本機覆蓋或用雲端取代。'
-        : `有 ${n} 場聚會的工作稿與雲端有衝突，已保留本機。請打開後選擇如何同步。`);
+        ? '有一場聚會，這台裝置和後端有同一段都改過的地方，已先保留這台的。請打開後選擇要留哪一份。'
+        : `有 ${n} 場聚會，這台裝置和後端有同一段都改過的地方，已先保留這台的。請打開後選擇要留哪一份。`);
     }
     // 新裝置：剛補回來的聚會，文字在背景載回來了
     if (report.pulled && toastInfo) toastInfo(`已從後端載回 ${report.pulled} 場聚會的綱要與逐字稿。`);
@@ -788,11 +792,12 @@ export async function hydrateLinkedProject(p, meeting = null, { pendingAudio = f
 }
 
 /** 打開公開協作的聚會：連到這台裝置上已有的場次（第一次才新建），並載入伺服器上的錄音與照片。 */
-export async function viewCollab(id, el) {
-  el.replaceChildren(loadingEl('正在載入公開協作的聚會…'));
+export async function viewCollab(id, el, { step = '', onError = null } = {}) {
+  el.replaceChildren(loadingEl('正在從後端載入這場聚會…'));
   let m;
   try { m = await api('/meetings/' + encodeURIComponent(id)); }
   catch (e) {
+    if (onError) return onError(e);
     el.replaceChildren(h('a.back', { href: '#/' }, '‹ 我的聚會'), h('div.notice.warn', null, e.status === 401 ? '請先登入。' : e.message));
     return;
   }
@@ -802,7 +807,8 @@ export async function viewCollab(id, el) {
     today: todayLocal(),
   });
   // 先進入場次畫面，錄音／照片在背景載入或需要時再下載，不再用整頁空白擋住。
-  location.replace(`#/p/${local.id}/audio`);
+  // step（0.30.26）：LINE 完成通知的連結要直接到逐字稿那一步；沒指定就照舊到第 1 步
+  location.replace(`#/p/${local.id}/${/^(audio|transcript|outline|merge|analyze|minutes)$/.test(step || '') ? step : 'audio'}`);
 }
 
 function isBrowserOnline() {
@@ -892,25 +898,36 @@ export function projectCloudBar(p) {
 
 /** 私密聚會：這台裝置和後端各有一份不同的修改時，讓使用者選要留哪一份（公開協作走 runCloudSyncFromUi） */
 export async function resolveWorkConflictFromUi(p, btn) {
-  const c = await modal('綱要或逐字稿有兩份不同的修改', conflictText(),
-    [['稍後', null], ['用雲端取代本機', 'remote'], ['用本機覆蓋雲端', 'local', 'primary']]);
+  const where = describeConflicts(p.workConflicts);
+  const c = await modal('有同一段兩邊都改過', conflictText(where),
+    [['稍後', null], ['這幾處用後端的', 'remote'], ['這幾處用這台的', 'local', 'primary']]);
   if (c !== 'local' && c !== 'remote') return null;
   try {
-    await withBusy(btn, '處理中…', async () => {
-      if (c === 'remote') {
-        const data = await api('/meetings/' + encodeURIComponent(p.serverId) + '/work');
-        if (!data || !data.work) throw new Error('後端沒有這場聚會的稿');
-        applyWorkToProject(p, data.work);   // 裏面會記成已同步、清掉「先保留本機」的記號
-        await projects.save(p);
-      } else {
-        p.workHoldSig = '';
-        await pushProjectWork(p, { api, saveProject: x => projects.save(x) });   // 不帶 mode=auto：直接覆蓋後端
-      }
-    }, { rethrow: true });
-    toast(c === 'remote' ? '已換成後端那一份' : '已用這台裝置的內容覆蓋後端');
+    await withBusy(btn, '處理中…', () => resolveWorkConflict(p, c), { rethrow: true });
+    toast(c === 'remote' ? '已處理：兩邊都改過的地方用後端的，其餘兩邊的修改都保留' : '已處理：兩邊都改過的地方用這台裝置的，其餘兩邊的修改都保留');
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     return c;
   } catch (e) { toast('沒有處理成功：' + e.message, 'err'); return null; }
+}
+/**
+ * 0.30.26：選了要留哪一邊之後，不再整份換掉——逐段合併，只有「同一段兩邊都改過」的地方照選的那一邊，其餘兩邊的修改都留着。
+ * 選這台的：合併後帶版本上傳；上傳的那一下子後端又變了（後端流程正在寫）就重新合併再傳，試幾次都不行才直接蓋。
+ */
+export async function resolveWorkConflict(p, prefer) {
+  const save = x => projects.save(x);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const data = await api('/meetings/' + encodeURIComponent(p.serverId) + '/work');
+    const work = data && data.work;
+    if (!work) throw new Error('後端沒有這場聚會的稿');
+    mergeRemoteWork(p, work, { prefer });
+    delete p.workConflicts;
+    p._skipWorkPush = true;
+    try { await save(p); } finally { p._skipWorkPush = false; }
+    if (!isWorkDirty(p)) return;
+    try { await pushProjectWork(p, { api, saveProject: save, mode: 'auto' }); return; }
+    catch (e) { if (!(e && e.status === 409)) throw e; }
+  }
+  await pushProjectWork(p, { api, saveProject: save });
 }
 
 export async function makePublicFromUi(p) {
@@ -962,15 +979,19 @@ export async function runCloudSyncFromUi(p, { btn, forceWork } = {}) {
       uploadMeetingFile,
       blobs,
       saveProject: x => projects.save(x),
-      pushWork: proj => pushProjectWork(proj, { api, saveProject: x => projects.save(x) }),
+      // 帶版本上傳：上傳的那一下子後端又變了（後端流程正在一段一段寫）就不蓋，交給背景的自動同步重新合併再傳
+      pushWork: async proj => {
+        try { return await pushProjectWork(proj, { api, saveProject: x => projects.save(x), mode: 'auto' }); }
+        catch (e) { if (e && e.status === 409) { scheduleWorkPush(proj); return null; } throw e; }
+      },
       FileCtor: typeof File !== 'undefined' ? File : undefined,
       forceWork: force,
     });
     if (r.work === 'conflict') {
-      const c = await modal('綱要或逐字稿有兩份不同的修改', conflictText(),
-        [['稍後', null], ['用雲端取代本機', 'remote'], ['用本機覆蓋雲端', 'local', 'primary']]);
+      const c = await modal('有同一段兩邊都改過', conflictText(describeConflicts(p.workConflicts)),
+        [['稍後', null], ['這幾處用後端的', 'remote'], ['這幾處用這台的', 'local', 'primary']]);
       if (c === 'local' || c === 'remote') return go(c);
-      toast('已保留你在這台裝置尚未同步的修改。可再按「立即上傳本機變更」選擇覆蓋或取代。');
+      toast('已保留你在這台裝置尚未同步的修改。可再按「立即上傳本機變更」選擇要留哪一份。');
       return r;
     }
     toast(syncResultText(r), r.errors && r.errors.length ? 'err' : undefined);

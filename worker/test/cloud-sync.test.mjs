@@ -273,7 +273,8 @@ test('syncToCloud：衝突時保留本機，forceWork 可覆蓋或取代', async
   assert.equal(r.work, 'conflict');
   assert.equal(p.outline.text, '本機未上傳');
   assert.equal(pushed, 0);
-  assert.match(conflictText(), /用本機|較新/);
+  assert.match(conflictText(), /同一段兩邊都改過/);
+  assert.match(conflictText('綱要、逐字稿第 3 段（分段）'), /要你決定：綱要、逐字稿第 3 段（分段）。/);
   assert.match(syncResultText(r), /衝突/);
 
   const r2 = await syncToCloud(p, {

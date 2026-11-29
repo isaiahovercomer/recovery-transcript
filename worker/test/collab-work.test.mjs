@@ -118,11 +118,22 @@ test('hasLocalWork／workHasContent 判斷空稿', () => {
   assert.equal(workHasContent({ rev: 2, outline: { text: '' } }), true);
 });
 
-test('從未同步且本機綱要為空、伺服器已有綱要 → 拉下（即使本機已有逐字稿階段）', () => {
-  const p = { ...base(), stages: { para: ['本機先有的逐字稿'] }, outline: { text: '', lang: 'zh', withVerses: false } };
-  const remote = { outline: { text: '伺服器綱要', lang: 'zh' }, updatedAt: 50, rev: 2 };
+test('從未同步且本機綱要為空、伺服器已有綱要：綱要補上伺服器的，本機先有的逐字稿留着並接着傳上去（0.30.26 起逐段合併，不再整份拉下）', async () => {
+  const p = { ...base(), stages: { para: ['本機先有的逐字稿'] }, minutes: '本機還沒傳過的會議記錄', outline: { text: '', lang: 'zh', withVerses: false } };
+  const remote = { outline: { text: '伺服器綱要', lang: 'zh' }, stages: null, minutes: '', updatedAt: 50, rev: 2 };
   assert.equal(hasLocalWork(p), true);
-  assert.equal(decideWorkSync(p, remote), 'pull');
+  assert.equal(decideWorkSync(p, remote), 'conflict', '交給逐段合併');
+  let saved = 0, told = 0;
+  const r = await syncWorkOnOpen(p, remote, { saveProject: async () => { saved++; }, onConflict: () => { told++; } });
+  assert.equal(r.action, 'merge');
+  assert.equal(told, 0, '空的綱要不算衝突');
+  assert.equal(p.outline.text, '伺服器綱要');
+  assert.deepEqual(p.stages.para, ['本機先有的逐字稿']);
+  assert.equal(p.minutes, '本機還沒傳過的會議記錄', '以前整份拉下時這裏會被清掉');
+  assert.equal(isWorkDirty(p), true, '本機獨有的還要傳上去');
+  assert.equal(p.workRev, 2);
+  // 本機什麼都沒有：照舊直接拉下
+  assert.equal(decideWorkSync({ ...base() }, remote), 'pull');
 });
 
 test('衝突時記下 workHoldSig，相同內容不可自動上傳', async () => {

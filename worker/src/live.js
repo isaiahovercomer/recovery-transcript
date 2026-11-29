@@ -56,6 +56,7 @@ export async function startLivePipeline(env, user, b, cfg, conf = {}) {
     chunks: [],
     live: { meetingId: meeting.id, sid: String(o.sid), open: true, source: o.source === 'file' ? 'file' : 'rec', engine: liveEngine(type, conf), startedAt: t,
       llm: { kind: 'generate', model: String(o.llm.model), body: o.llm.body } },
+    ...(b.sync ? { sync: 1 } : {}),   // 1.20.0：做完一段就寫進這場聚會（0.30.26 起的前台才會帶）
   };
   if (JSON.stringify(spec).length > 1400 * 1024) return err('內容太大', 413);
   await env.DB.prepare('INSERT INTO pipelines (id, user_id, label, status, spec, n, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)')
