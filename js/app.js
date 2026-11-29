@@ -45,7 +45,8 @@ import { searchQuoteSites, applyCandidate, slimCandidates, sourceLine, searchAll
 import { startRecording, recording, unfinished, discardRecording, assemble, supported as recSupported, isIOS } from './recorder.js';
 import { dfnClearCheckpoints } from './dfn.js';
 import { exportBasename, withExt, extractMessageNo } from './filenames.js';
-import { finiteDuration, deleteWebRecording } from './rec-file.js';
+import { finiteDuration, deleteWebRecording, audioComesFromRecording } from './rec-file.js';
+import { pipelineEtaSec, etaText } from './eta-progress.js';
 import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint, waitForNetwork, isTransientNetError, cancelledError } from './net-resume.js';
 import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, lineFriendship, logout, unlink, api } from './auth.js';
 import { publicSection, projectCollabCard, viewCollab, pullMeta, pushMeta, ensureMeeting, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject, projectCloudBar, refreshMountedCloudBars, maybePromptCloudSync, enqueueLocalMedia, startBackgroundWorkSync } from './collab.js';
@@ -1221,7 +1222,8 @@ function cloudStatusLine(v, p) {
   if (s.cur >= 4 && v.quoteAuto && v.status === 'running' && v.quoteAuto.pending > 0) return `逐字稿每一段都做好了・正在自動核對宣讀的書報 ${v.quoteAuto.checked}/${v.quoteAuto.total} 處${el}`;
   if (s.cur >= 4) return '全部做完，正在收尾' + el;
   const cd = cooldownLine(v);
-  return `階段 ${s.cur + 1}/4・${CLOUD_STAGE_NAMES[s.cur]}${s.prep ? '（把雲端原檔交給 AI）' : ''} ${s.pct}%${el}${cd ? '・' + cd : ''}`;
+  const eta = etaText(pipelineEtaSec(v));   // 照到目前為止的速度估「大約還要幾分鐘」；太早估不準時不顯示
+  return `階段 ${s.cur + 1}/4・${CLOUD_STAGE_NAMES[s.cur]}${s.prep ? '（把雲端原檔交給 AI）' : ''} ${s.pct}%${el}${eta ? '・' + eta : ''}${cd ? '・' + cd : ''}`;
 }
 function cloudCard(p) {
   const box = h('div.cloudbox');
@@ -1339,11 +1341,16 @@ function tabAudio(body, mode = 'audio') {
   };
   const showInfo = () => {
     info.replaceChildren();
+    // 稍早畫出來的「網頁錄音」那一列：錄音併進下面這張卡片後就收起來（選檔後只重畫這張卡片，不會整頁重畫）
+    for (const el of body.querySelectorAll('.recinfo')) el.style.display = audioComesFromRecording(p) ? 'none' : '';
     if (!p.audio) return;
     const a = p.audio;
     const stats = a.cloud ? `${fmtBytes(a.size)}・${fmtTime(a.duration)}` : (localAudioStatsText(a) || `${fmtBytes(a.size)}・${fmtTime(a.duration)}・${a.chunks.length} 段`);
     const reassure = compressReassureText(a);
-    info.classList.add('has-x', 'ainfo');
+    // 這段錄音就是網頁錄的那一段：只顯示這一張卡片，下載／重新處理／刪除都放在這裏（原本同一段錄音會出現兩張卡片、兩個刪除）
+    const fromRec = audioComesFromRecording(p);
+    info.classList.add('ainfo');
+    info.classList.toggle('has-x', !fromRec);
     const clearLocal = async ev => {
       ev.preventDefault(); ev.stopPropagation();
       const hasWork = p.stages && Object.keys(p.stages).length;
@@ -1364,13 +1371,14 @@ function tabAudio(body, mode = 'audio') {
       route();
     };
     info.append(
-      h('button.file-x', { type: 'button', title: '移除這台裝置上的錄音', 'aria-label': '移除這台裝置上的錄音', onclick: clearLocal }, FILE_X),
-      h('div', null, h('b', null, a.name), '　' + stats,
+      fromRec ? null : h('button.file-x', { type: 'button', title: '移除這台裝置上的錄音', 'aria-label': '移除這台裝置上的錄音', onclick: clearLocal }, FILE_X),
+      h('div', null, fromRec ? '🎙 ' : null, h('b', null, a.name), '　' + stats,
       a.mode === 'text' ? h('span.chip.ok', null, '來自網址') : a.cloud ? h('span.chip.ok', null, '原檔直傳') : a.mode === 'whole' ? h('span.chip', null, '未壓縮（整檔）') : h('span.chip.ok', null, '已處理並存在這台裝置')),
       reassure ? h('div.muted', null, reassure) : null,
       a.note ? h('div.muted', null, '🎧 ', a.note) : null,
       a.cutInfo && a.cutInfo.length ? h('div.muted', null, '✂ 切點：', a.cutInfo.join('；')) : null,
-      a.cloud ? cloudCard(p) : localCloudLine());
+      a.cloud ? cloudCard(p) : localCloudLine(),
+      fromRec ? recActions(p.recording) : null);
   };
   // 網頁錄的原始錄音：可下載、可重新處理，也可刪除（含已上傳到公開協作的這一檔）
   async function removeWebRecording(ev) {
@@ -1397,18 +1405,25 @@ function tabAudio(body, mode = 'audio') {
       toast('刪除失敗：' + errText(e), 'err');
     } finally { if (btn) btn.disabled = false; }
   }
+  const recGaps = r => (r.gaps && r.gaps.length ? h('span.muted', null, `（在 ${r.gaps.map(fmtTime).join('、')} 曾被系統中斷，中間沒錄到）`) : null);
+  /** 網頁錄音的三個動作：下載、（重新）處理、刪除 */
+  function recButtons(r) {
+    return h('span.row.wrap', null,
+      h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在準備完整錄音…', () => downloadRecording(p)) }, '⬇ 下載完整錄音'),
+      h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在準備錄音…', async () => {
+        const b = await blobs.get(r.key); if (!b) return toast('原始錄音已不在這台裝置', 'err');
+        const f = new File([b], r.name, { type: b.type || 'audio/webm' }); f._duration = r.duration; f._recKey = r.key; await pick(f);
+      }) }, p.audio ? '↻ 重新處理錄音' : '▶ 處理這段錄音'),
+      h('button.btn.sm.danger', { type: 'button', title: '刪除這段網頁錄音', onclick: ev => removeWebRecording(ev) }, '刪除'));
+  }
+  /** 併進錄音卡片裏的那一列（同一段錄音不再另外顯示一張「網頁錄音」卡） */
+  function recActions(r) { return h('div.recacts', null, recGaps(r), recButtons(r)); }
   const recInfo = () => {
     const r = p.recording; if (!r) return null;
+    if (audioComesFromRecording(p)) return null;   // 已併進上面的錄音卡片
     return h('div.recinfo', null,
-      h('span', null, '🎙 網頁錄音：', h('b', null, r.name), `　${fmtBytes(r.size)}・${fmtTime(r.duration)}`,
-        r.gaps && r.gaps.length ? h('span.muted', null, `（在 ${r.gaps.map(fmtTime).join('、')} 曾被系統中斷，中間沒錄到）`) : null),
-      h('span.row.wrap', null,
-        h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在準備完整錄音…', () => downloadRecording(p)) }, '⬇ 下載完整錄音'),
-        h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在準備錄音…', async () => {
-          const b = await blobs.get(r.key); if (!b) return toast('原始錄音已不在這台裝置', 'err');
-          const f = new File([b], r.name, { type: b.type || 'audio/webm' }); f._duration = r.duration; f._recKey = r.key; await pick(f);
-        }) }, p.audio ? '↻ 重新處理錄音' : '▶ 處理這段錄音'),
-        h('button.btn.sm.danger', { type: 'button', title: '刪除這段網頁錄音', onclick: ev => removeWebRecording(ev) }, '刪除')));
+      h('span', null, '🎙 網頁錄音：', h('b', null, r.name), `　${fmtBytes(r.size)}・${fmtTime(r.duration)}`, recGaps(r)),
+      recButtons(r));
   };
   showInfo();
   if (p.audio && p.audio.cloud && needsResume(p)) setTimeout(resumeCurrentCloud, 150);
@@ -1896,7 +1911,7 @@ function tabAudio(body, mode = 'audio') {
     const done = v ? v.chunks.filter(c => c.stage === 'done').length : 0;
     const frac = v && n ? v.chunks.reduce((a, c) => a + (STAGE_W[c.stage] ?? 0), 0) / n : 0;
     const bar = h('div.prog', null, h('div.prog-fill', { style: { width: Math.round(frac * 100) + '%' } }),
-      h('div.prog-txt', null, v ? `後端處理中：${done}/${n} 段完成（${Math.round(frac * 100)}%）${cooldownLine(v) ? '・' + cooldownLine(v) : ''}` : '後端處理中…正在查詢進度'));
+      h('div.prog-txt', null, v ? `後端處理中：${done}/${n} 段完成（${Math.round(frac * 100)}%）${etaText(pipelineEtaSec(v)) ? '・' + etaText(pipelineEtaSec(v)) : ''}${cooldownLine(v) ? '・' + cooldownLine(v) : ''}` : '後端處理中…正在查詢進度'));
     return h('div.jobbox.srvbox', null,
       h('b', null, '☁ 已交給後端處理'),
       h('div.hint', null, '可以離開這頁、關掉螢幕或用手機做別的事，不會中斷。全部做完會用 LINE 通知你（用 LINE 登入、並加入官方帳號好友才收得到）；回來打開這頁就會自動取回結果。'),
