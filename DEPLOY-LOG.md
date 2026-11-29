@@ -1,3 +1,18 @@
+# 部署紀錄：v0.30.24／後端 1.18.0 不變
+
+日期：2026-11-29 23:10（Asia/Taipei，UTC+8）。Isaiah 於 23:01 在對話中同意部署這個修正；只部署前台 Pages，後端 Worker 沒動。
+
+- 分支：`fix/public-config-retry`（rebase 到 origin/main fd3bb43 上）；部署 commit：`579746dd083420b4042ddf7dbc84e85ac2cbabe0`（超前 2、落後 0）
+- 原因：用 Firefox 在設定頁按「用 LINE 登入」出現「登入失敗：NetworkError when attempting to fetch resource.」，Google 按鈕也沒出現。`js/auth.js` 的 `publicConfig()` 只抓一次 `/public-config`，失敗後會一直記住這個失敗，所以 Google 按鈕和 LINE 登入都要整頁重新整理才會好；錯誤訊息也沒有轉成中文。後端、CORS、路由都正常，這不是 1.16.0～1.18.0 造成的。
+- 修正：`publicConfig()` 失敗時不記住（`_pub = null`），1.5 秒後重試一次；連不上時顯示「連線不穩，連不上後端」。
+- 測試：`cd worker && npm ci && npm test` → tests 667、pass 667、fail 0
+- 前台：`npx wrangler pages deploy /tmp/rt-pages-0.30.24 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄作法同 0.30.23，含 vendor/；和 0.30.23 只差 6 個檔）；deployment：https://e9642399.recovery-transcript.pages.dev
+- 驗收：version.json＝0.30.24；頁尾 v0.30.24；sw.js VERSION＝0.30.24；js/auth.js 有 `_pub = null`；js/translate-finish.js 200；後端 /health＝1.18.0；/public-config 的 CORS 正常（200，Allow-Origin 正確；/auth/login 預檢 204）；無頭 Chrome：設定頁有 Google 按鈕，按「用 LINE 登入」會轉到 access.line.me
+- 合併：fast-forward 進 main，main＝`579746dd083420b4042ddf7dbc84e85ac2cbabe0`（此紀錄另以文件 commit 推上 main）
+- 未動：Worker、settings、「真的切段」「邊錄邊傳」開關、lab:queue、其他分支
+
+---
+
 # 部署紀錄：後端 1.18.0／前台 0.30.23
 
 日期：2026-11-29 23:05（Asia/Taipei，UTC+8）。依 Isaiah 常設授權執行；先部署後端 Worker、再部署前台 Pages。
