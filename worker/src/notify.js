@@ -200,6 +200,10 @@ export async function sendPendingNotice(env, info) {
   };
   return dispatch(env, { subject: '【待核准】有新的使用者申請', message, payload });
 }
+/** 給管理者的一般通知（每日自我檢查用）：走上面設定好的每一個管道。回 { ok, empty, results } */
+export async function sendAdminNotice(env, { subject, message, payload }) {
+  return dispatch(env, { subject, message, payload: payload || { type: 'notice', message } });
+}
 export async function sendTestNotice(env) {
   const url = adminUrl(env);
   const message = testNoticeText({ adminUrl: url });

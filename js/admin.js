@@ -4,8 +4,9 @@ import { fmtTime } from './text.js';
 import { api, apiRaw, loadMe, currentUser, googleButton, lineLogin, resumeLineLogin, logout } from './auth.js';
 import { VERSION as APP_VERSION } from './version.js';
 import { labTotalText, labLangText, labZeroNote } from './lab-view.js';
+import { selfCheckSummary, selfCheckRows, selfCheckNotifyText } from './selfcheck-view.js';
 
-const ADMIN_VERSION = '1.6.1';
+const ADMIN_VERSION = '1.7.0';
 const $main = () => document.getElementById('main');
 let S = null; // 後端狀態
 
@@ -49,7 +50,8 @@ function render() {
     h('h1.pagetitle', null, '管理後台'),
     h('p.hint', null, '這裏的金鑰與模型會套用到所有使用者；前台不需要貼金鑰、也不能選模型。金鑰加密存在後端，這頁只顯示末 4 碼。'),
     ...(pending ? [h('div.notice.warn', null, `有 ${pending} 位使用者等待核准。`, h('a', { href: '#settings', onclick: e => { e.preventDefault(); const u = document.getElementById('users'); if (u) { u.scrollIntoView({ behavior: 'smooth', block: 'start' }); u.classList.add('flash'); setTimeout(() => u.classList.remove('flash'), 1600); } } }, '前往 →'))] : []),
-    keysCard(), quotaCard(), modelsCard(), labCard(), vocabCard(), notifyCard(), usersCard(), pricesCard());
+    ...(S.selfcheck && S.selfcheck.bad ? [h('div.notice.warn', null, `每日自我檢查：${S.selfcheck.bad} 項壞了。`, h('a', { href: '#settings', onclick: e => { e.preventDefault(); const c = document.getElementById('selfcheck'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, '看是哪幾項'))] : []),
+    keysCard(), selfCheckCard(), quotaCard(), modelsCard(), labCard(), vocabCard(), notifyCard(), usersCard(), pricesCard());
   document.getElementById('ver').textContent = `前台 v${APP_VERSION}・後台 v${ADMIN_VERSION}・伺服器 v${S.version}`;
 }
 
@@ -121,7 +123,8 @@ function modelsCard() {
   }, '模型設定已儲存', btn);
   const preset = k => { const p = PRESETS[k]; for (const key in p.models) m[key].value = p.models[key]; engine.value = k === 'free' && S.keys.groq ? 'groq' : (k === 'best' && S.keys.openai ? 'openai' : p.engine); qe.value = p.quoteEngine; toast('已填入，按「儲存」才會生效'); };
   return h('div.card', null, h('h2.sec.m0', null, '模型（所有使用者共用）'),
-    h('datalist#gmodels', null, Object.keys(c.prices).filter(x => x.startsWith('gemini')).map(x => h('option', { value: x }))),
+    h('datalist', { id: 'gmodels' },   // h() 不認 '#id'：以前寫成 datalist#gmodels，做出來的不是真的 datalist，模型欄位沒有下拉建議
+      Object.keys(c.prices).filter(x => x.startsWith('gemini')).map(x => h('option', { value: x }))),
     h('div.row.wrap', null, h('span.hint', null, '一鍵填入：'),
       h('button.btn.sm', { type: 'button', onclick: () => preset('best') }, '品質優先（建議）'),
       h('button.btn.sm', { type: 'button', onclick: () => preset('free') }, '省錢（Gemini 3.8 Flash）')),
@@ -135,6 +138,39 @@ function modelsCard() {
     fld('Groq 模型', groqModel), fld('OpenAI 辨識模型', openaiModel, '用於「逐字辨識用」選 OpenAI 時；每段最多約 23 分鐘、25MB（預設每段 9 分鐘沒問題）。語言固定中文，輸出轉繁體。'), fld('OpenAI 文字模型', openaiTextModel, '文字工作輪到 OpenAI 時用的模型（Claude 之後、Gemini 之前）'), fld('Groq 文字模型（額度不足時備用）', groqTextModel), fld('書報原文搜尋', qe), fld('Claude 模型', claudeModel),
     fld('只搜這些網站（每行一個網域）', domains),
     h('button.btn.primary', { type: 'button', onclick: e => save(e.currentTarget) }, '儲存模型設定'));
+}
+
+/* ---------- 每日自我檢查（後端 1.16.0） ---------- */
+function selfCheckCard() {
+  if (S.selfcheck === undefined) return h('div.card', { id: 'selfcheck' }, h('h2.sec.m0', null, '每日自我檢查'),
+    h('p.hint', null, '這個功能要等後端更新到 v1.16.0 才能使用（目前伺服器 v' + S.version + '）。'));
+  const box = h('div');
+  const paint = last => {
+    const sum = selfCheckSummary(last);
+    const when = last && last.at ? new Date(last.at).toLocaleString('zh-TW', { hour12: false }) : '';
+    const note = selfCheckNotifyText(last);
+    box.replaceChildren(...[
+      h('div.notice' + (sum.tone === 'bad' || sum.tone === 'warn' ? '.warn' : sum.tone === 'ok' ? '.info' : ''), null, sum.text + (when ? `・${when}` : '')),
+      // 說明疊在項目名稱下面（手機上三欄會把最要緊的「哪裏壞了」擠出畫面）
+      sum.tone === 'none' ? null : h('table.tbl', { style: 'width:100%' },
+        ...selfCheckRows(last).map(([mark, label, detail]) => h('tr', null, h('td', { style: 'width:1.6em;vertical-align:top' }, mark),
+          h('td', null, label, h('div.hint', { style: 'margin:2px 0 0;overflow-wrap:anywhere' }, detail))))),
+      note ? h('p.hint', null, note) : null].filter(Boolean));
+  };
+  paint(S.selfcheck);
+  const run = async e => {
+    try {
+      await withBusy(e.currentTarget, '正在檢查…', async () => {
+        const r = await api('/admin/selfcheck', { method: 'POST', body: {} });
+        S.selfcheck = r.last; paint(r.last);
+        toast(r.last.bad ? `${r.last.bad} 項壞了` : '檢查完成');
+      }, { rethrow: true });
+    } catch (x) { toast('檢查沒有做完：' + x.message, 'err'); }
+  };
+  return h('div.card', { id: 'selfcheck' }, h('h2.sec.m0', null, '每日自我檢查'),
+    h('p.hint', null, '每天早上 8 點左右（台北時間），後端會自己檢查下面這幾項：經文與詩歌語料、前台網站、各家金鑰、LINE 官方帳號。有壞掉的，會用下面「審核通知設定」的管道通知你（每天一次），修好時再通知一次；那裏沒有設 LINE 的話，會推給有綁 LINE 的管理者本人。金鑰只檢查有沒有效，不檢查額度；檢查不花 AI 的錢。'),
+    box,
+    h('div.row.wrap', null, h('button.btn', { type: 'button', onclick: run }, '現在檢查一次'), h('span.hint', null, '手動檢查不會發通知。')));
 }
 
 /* ---------- 辨識引擎小實驗（第 0.5 階段） ---------- */
@@ -430,7 +466,7 @@ async function previewAdminFile(meetingId, file, ctl = null) {
 /* ---------- 使用者 ---------- */
 function usersCard() {
   const me = currentUser();
-  return h('div.card#users', null, h('h2.sec.m0', null, `使用者（${S.users.length}）`),
+  return h('div.card', { id: 'users' }, h('h2.sec.m0', null, `使用者（${S.users.length}）`),   // h() 不認 '#id' 的寫法：以前寫成 div.card#users，最上面「等待核准」的連結點了捲不過來
     h('p.hint', null, '新使用者用 Google 或 LINE 登入後會出現在這裏，按「核准」才能使用。同一個人綁定兩種登入方式只算一個人。'),
     S.users.length ? h('div.ulist', null, [...S.users].sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1)).map(u => { // 等待核准的排最前面
       const note = h('input.inp.sm', { value: u.note || '', placeholder: '備註（例：哪個會所）' });

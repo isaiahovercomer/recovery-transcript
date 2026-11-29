@@ -12,9 +12,10 @@ import { handleJobs, sweepJobs, makeJobRunner } from './jobs.js';
 import { handlePipelines, runPipeline, sweepPipelines } from './pipeline.js';
 import { runGeminiIngest, sweepGeminiFiles } from './orig-audio.js';
 import { handleAdminLab, runLab, sweepLab } from './lab.js';
-import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice } from './notify.js';
+import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice, sendAdminNotice, pushLine, adminUrl } from './notify.js';
+import { sweepSelfCheck, handleAdminSelfCheck, lastSelfCheck } from './selfcheck.js';
 
-export const VERSION = '1.15.1';
+export const VERSION = '1.16.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -436,6 +437,7 @@ async function adminState(env, url) {
   return {
     version: VERSION, month, config: c, keys, total: await monthCost(env, month), byModel, months,
     notify: await notifyPublicState(env),
+    selfcheck: await lastSelfCheck(env),
     users: users.map(u => ({ ...u, identities: ids.filter(i => i.user_id === u.id), usage: perMap[u.id] || { calls: 0, cost: 0 } })),
   };
 }
@@ -448,9 +450,11 @@ async function testKey(env, name) {
     : name === 'xai' ? await fetch(XAI + '/models', { headers: { Authorization: 'Bearer ' + key } })
     : name === 'deepseek' ? await fetch(DEEPSEEK + '/models', { headers: { Authorization: 'Bearer ' + key } })
     : await fetch(CLAUDE + '/v1/models?limit=1', { headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } });
-  if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error((d.error && d.error.message) || 'HTTP ' + r.status); }
+  if (!r.ok) { const d = await r.json().catch(() => ({})); throw Object.assign(new Error((d.error && d.error.message) || 'HTTP ' + r.status), { status: r.status }); }   // status 給每日自我檢查分辨「被拒絕」和「暫時連不上」
   return true;
 }
+/** 每日自我檢查要用的東西（worker/src/selfcheck.js） */
+const selfDeps = () => ({ keyNames: KEY_NAMES, getKey, testKey, lineOfficial, sendAdminNotice, pushLine, adminUrl });
 
 /* ---------------- 路由 ---------------- */
 export async function handle(req, env, ctx) {
@@ -518,6 +522,9 @@ export async function handle(req, env, ctx) {
     if (path === '/admin/keys') {
       for (const k of KEY_NAMES) if (k in b) await setSetting(env, 'key:' + k, b[k] ? await encrypt(env, String(b[k]).trim()) : null);
       return json(await adminState(env, url));
+    }
+    if (path === '/admin/selfcheck') {   // 每日自我檢查：GET 看最近一次，POST 現在檢查一次（不發通知）
+      try { return json(await handleAdminSelfCheck(env, req, selfDeps())); } catch (e) { return err(e.message || '檢查沒有做完', 500); }
     }
     if (path === '/admin/lab') {   // 辨識引擎小實驗（第 0.5 階段）
       try { return json(await handleAdminLab(env, req, b)); } catch (e) { return err(e.message || '實驗無法開始', 400); }
@@ -604,6 +611,9 @@ export default {
   },
   // 每 10 分鐘：叫醒排隊或卡住的背景工作；每天一次：清掉過期的登入，並中止超過兩天的未完成上傳
   async scheduled(e, env) {
+    // 每日自我檢查（台北早上 8 點後的第一拍）：那一拍只做它，免得和下面的清掃搶同一次執行的對外請求額度；清掃 10 分鐘後照常
+    try { if (await sweepSelfCheck(env, selfDeps())) return; }
+    catch (x) { console.log(JSON.stringify({ level: 'error', event: 'selfcheck', error: String(x && x.message || x) })); }
     try { await sweepJobs(env); }
     catch (x) { console.log(JSON.stringify({ level: 'error', event: 'sweep_jobs', error: String(x && x.message || x) })); }
     try { await sweepGeminiFiles(env); }
