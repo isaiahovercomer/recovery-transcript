@@ -19,7 +19,7 @@ const DEFAULT_HEADER = [
 const list = v => (Array.isArray(v) ? v : []).map(x => String(x == null ? '' : x).trim()).filter(Boolean);
 
 /** info：meetingInfo(p) 的結果；tpl：{ name, category, body } */
-export function minutesTemplatePrompt(info, tpl) {
+export function minutesTemplatePrompt(info, tpl, examples) {
   const b = (tpl && tpl.body) || {};
   const name = String((tpl && tpl.name) || '').trim() || '交通會議';
   const must = list(b.mustCapture);
@@ -81,7 +81,7 @@ ${headLines.join('\n')}
 ${appendices.length ? `
 本文之後依序加上${appendices.length}個附錄（每個附錄標題用「## 」開頭；沒有內容就寫「（無）」）：
 ${appx}
-` : ''}${footer ? `\n最後一行：${footer}` : ''}${info.agenda ? '\n\n【預定議程】（照這個架構填入，標題用議程原文，編號改成上面規定的格式）\n' + info.agenda : ''}`;
+` : ''}${footer ? `\n最後一行：${footer}` : ''}${info.agenda ? '\n\n【預定議程】（照這個架構填入，標題用議程原文，編號改成上面規定的格式）\n' + info.agenda : ''}${Array.isArray(examples) && examples.length ? '\n\n【過去的定稿範例】（只學格式、用字與記錄的詳細程度，不要抄裏面的內容；這次的內容一律以逐字稿為準）\n' + examples.map((e, i) => `--- 範例 ${i + 1}：${e.title || ''}${e.meetDate ? '（' + e.meetDate + '）' : ''} ---\n${e.text}`).join('\n\n') : ''}`;
 }
 
 /** 這場會議目前套用的範本（給 P.minutes 用）；通用交通會議（或資料不完整）回 null */

@@ -37,6 +37,8 @@ import { addPhoto, removePhoto, movePhoto, photoBlocks } from './photos.js';
 import { openSample } from './samples.js';
 import { templatePicker, applyTemplate, templateFor, templateHint } from './template-ui.js';
 import { viewTemplates } from './templates-page.js';
+import { learnCard, examplesForGeneration } from './template-learn.js';   // 0.33.0：讓範本學習（定稿範例、比對初稿學規則）
+import { pickExamples } from './template-examples.js';
 import { preloadFromMeeting, PRELOAD_KEY } from './template-builder-logic.js';
 import { quoteEngine, revertBadQuoteChunks, finishRemoteUnit, prepTranslateSrc } from './audio.js';
 import { buildRemoteRequest, newRemoteDone, remoteState, remoteStatusText, remoteFinalText, pickRemoteToAdopt, REMOTE_POLL_MS } from './translate-remote.js';
@@ -3382,10 +3384,14 @@ function tabMinutes(body) {
         let who = currentTextProvider();
         const label = () => `正在用 ${who} 整理歸納總結（長的會議約 1～3 分鐘）…`;
         pr.startEta({ index: 1, total: 1, chars: fullText(p).length, kind: 'minutes', textFn: label });
-        await makeMinutes(p, { onProvider: w => { who = w || who; ctl.label(`正在用 ${who} 整理…`); } });
+        const tpl = templateFor(p);
+        const examples = tpl ? pickExamples(await examplesForGeneration(p), fullText(p), { sections: tpl.body.standingSections || [] }) : [];
+        p.minutesExamplesUsed = examples.length;
+        await makeMinutes(p, { examples, onProvider: w => { who = w || who; ctl.label(`正在用 ${who} 整理…`); } });
         pr.stopEta();
         ta.value = p.minutes; await save(); drawMin();
         pr.done('完成，請核對後再發布');
+        if (templateFor(p)) route();
       } catch (e) { pr.fail(e.message); throw e; }
       finally { pr.stopEta(); busyEnd(); }
     }, { err: '產生歸納總結失敗：' });
@@ -3402,7 +3408,9 @@ function tabMinutes(body) {
         f('agenda', '預定議程（選填，貼上純文字）', '例：\n壹 訓練中心\n貳 壯年班\n叁 感恩節特會豫備\n肆 2027國際華語特會豫備\n伍 其他', true, 8))),
     stepCard('產生歸納總結', '用最簡要的文字整理所有該記錄的項目：照會議進行順序分 壹、一、1.、a. 各層；決定的事標【決議】、交辦的事標【待辦：負責人／期限】；長篇交通保留較完整的段落。最後附待辦事項總表、重要日程、下次會議、數字摘要。逐字稿本身不會被改動。',
       h('button.btn.primary.big', { type: 'button', onclick: go }, p.minutes ? '重新產生' : '📝 產生歸納總結'), prog,
+      p.minutesExamplesUsed ? h('p.hint', null, `這次參考 ${p.minutesExamplesUsed} 份過去的定稿範例`) : null,
       h('div.xlabel', null, '匯出'), exportBar(() => withPhotos(toBlocks()), () => exportBasename(p, 'summary'), { pubStatus: pubStatusLabel(p) })),
+    templateFor(p) && String(p.minutes || '').trim() ? stepCard('讓範本學習', '', learnCard(p, { save, onTemplateChanged: route })) : null,
     h('h3.sec', null, '排版預覽'), preview,
     h('details.card.helpbox', null, h('summary', null, h('b', null, '修改文字（改完會自動更新預覽與匯出）')),
       h('div.row.wrap', null, h('p.hint', null, '「## 」開頭是小標；行首全形空白代表層級；表格的欄用「｜」分開。'), clearMin), ta),

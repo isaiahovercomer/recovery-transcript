@@ -1,0 +1,31 @@
+// 「讓範本學習」卡片（0.33.0）：定稿存成範例、比對 AI 初稿與定稿找出新規則、名單與詞彙建議；產生記要時取範例。範例全文只有範本擁有者與管理者看得到，所以只用在他們自己的產生流程。
+import { h, toast, modal, confirmBox, withBusy } from './ui.js';
+import { api, currentUser } from './auth.js';
+import { settings } from './store.js';
+import { generateJSON } from './gemini.js';
+import { normalizeChinese, loadOpenCC } from './text.js';
+import { templateFor, applyTemplate, clearTemplateCache } from './template-ui.js';
+import { canStartAi, isQuotaStop } from './template-builder-logic.js';
+import { rosterSuggestions, glossarySuggestions, learnPrompt, normalizeLearned, applyLearning } from './template-examples.js';
+
+export async function examplesForGeneration(p) {
+  try { const tpl = templateFor(p); if (!tpl) return []; const { template } = await api('/templates/' + encodeURIComponent(tpl.id)); if (!template.editable) return []; const { examples } = await api('/templates/' + encodeURIComponent(tpl.id) + '/examples'); return examples || []; } catch { return []; }
+}
+export function learnCard(p, { save, onTemplateChanged } = {}) {
+  const box = h('div.learn-card', null, h('p.hint', null, '正在讀取範本…'));
+  let tpl, rules = [];
+  const draw = () => {
+    if (!tpl.editable) { box.replaceChildren(h('p.hint', null, '只有範本擁有者或管理者可以儲存範例。'), h('button.btn.sm', {type:'button', onclick: async () => { try { const d = await api('/templates', {method:'POST', body:{name:(tpl.name + '（複本）').slice(0,80), category:tpl.category, description:tpl.description, body:tpl.body}}); applyTemplate(p,d.template); clearTemplateCache(); await save(); onTemplateChanged(); } catch(e) { toast(e.message, 'err'); } }}, '複製成我的範本')); return; }
+    const selected = {rules:[], roster:[], glossary:[]};
+    const group = (title, items, key) => items.length ? h('div.learn-group', null, h('b', null, title), items.map(item => { const cb = h('input', {type:'checkbox', checked:true}); selected[key].push({cb,item}); return h('label.learn-item', null, cb, h('span', null, typeof item === 'string' ? item : item.text, item.why ? h('small', null, item.why) : null)); })) : null;
+    const roster = rosterSuggestions(p.minutes, tpl.body.roster || []), glossary = glossarySuggestions(p.corrections, tpl.body.glossary || []);
+    box.replaceChildren(h('div.row.wrap', null,
+      h('button.btn.sm', {type:'button', onclick: async () => { if (!await confirmBox('存成範例？', '將儲存完整定稿，包括健康與私事；只有你和管理者看得到，只供此範本的 AI 參考。', '儲存')) return; try { const d = await api('/templates/' + encodeURIComponent(tpl.id) + '/examples', {method:'POST', body:{meetingId:p.id, title:p.meeting?.name || p.name || '', meetDate:p.date || '', text:p.minutes}}); toast(d.replaced ? '已更新範例' : '已存成範例'); } catch(e) { toast(e.message, 'err'); } }}, '存成範例'),
+      h('button.btn.sm', {type:'button', disabled:!p.minutesDraft || p.minutesDraft === p.minutes, onclick: async ev => { const gate = canStartAi(currentUser()); if (gate) return modal('不能使用 AI', gate); await withBusy(ev.currentTarget, '正在比對…', async () => { try { await loadOpenCC(); const {data} = await generateJSON([{text:'【AI 初稿】\n' + p.minutesDraft + '\n\n【定稿】\n' + p.minutes}], {system:learnPrompt({draft:p.minutesDraft, final:p.minutes, template:tpl}), model:settings.get().models.analyze, thinking:'low'}); rules = normalizeLearned(data, tpl.body.learnedRules, normalizeChinese); draw(); } catch(e) { if (isQuotaStop(e)) { await modal('本月額度已用完', 'AI 已停止，請聯絡管理者。'); return; } throw e; } }, {err:'比對失敗：'}); }}, '比對初稿，找出新規則')),
+      group('建議規則', rules, 'rules'), group('加進常出席名單', roster, 'roster'), group('加進範本詞彙', glossary, 'glossary'),
+      h('button.btn.sm', {type:'button', disabled:!rules.length && !roster.length && !glossary.length, onclick: async () => { const chosen = Object.fromEntries(Object.entries(selected).map(([k,v]) => [k,v.filter(x => x.cb.checked).map(x => x.item)])); const n = chosen.rules.length + chosen.roster.length + chosen.glossary.length; if (!n) return toast('請先勾選要加入的項目', 'err'); try { const body = applyLearning(tpl.body, {...chosen, label:p.date || ''}); const d = await api('/templates/' + encodeURIComponent(tpl.id), {method:'PUT', body:{body, rev:tpl.rev, note:`從定稿學到 ${chosen.rules.length} 條規則，加入 ${chosen.roster.length} 個名單和 ${chosen.glossary.length} 個詞彙`}}); applyTemplate(p,d.template); clearTemplateCache(); await save(); toast(`已存成第 ${d.template.rev} 版`); onTemplateChanged(); } catch(e) { toast(e.message, 'err'); } }}, '把勾選的寫進範本'));
+  };
+  const snap = templateFor(p);
+  api('/templates/' + encodeURIComponent(snap.id)).then(d => {tpl=d.template; draw();}).catch(e => box.replaceChildren(h('p.hint', null, '無法讀取範本：' + e.message)));
+  return box;
+}

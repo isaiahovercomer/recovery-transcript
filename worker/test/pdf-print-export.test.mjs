@@ -20,15 +20,15 @@ function loadPrintHelpers() {
   return new Function('safe', `${chunk}\nreturn { printDocumentTitle, buildPrintPageStyle };`)(safe);
 }
 
-test('PDF 改版後版本號五處一致（目前前台 0.32.0、Worker 1.25.0）', () => {
-  assert.match(read('version.json'), /"version": "0\.32\.0"/);
-  assert.match(read('js/version.js'), /VERSION = '0\.32\.0'/);
-  assert.match(read('sw.js'), /const VERSION = '0\.32\.0'/);
-  assert.match(read('index.html'), /v0\.32\.0/);
-  assert.match(read('page.html'), /v0\.32\.0/);
+test('PDF 改版後版本號五處一致（目前前台 0.33.0、Worker 1.26.0）', () => {
+  assert.match(read('version.json'), /"version": "0\.33\.0"/);
+  assert.match(read('js/version.js'), /VERSION = '0\.33\.0'/);
+  assert.match(read('sw.js'), /const VERSION = '0\.33\.0'/);
+  assert.match(read('index.html'), /v0\.33\.0/);
+  assert.match(read('page.html'), /v0\.33\.0/);
   assert.equal(read('js/version.js').includes('0.30.35'), false);
   assert.equal(read('sw.js').includes('0.30.35'), false);
-  assert.match(read('worker/src/index.js'), /VERSION = '1\.25\.0'/);
+  assert.match(read('worker/src/index.js'), /VERSION = '1\.26\.0'/);
 });
 
 test('已移除 pdf-lib、fontkit、pdf-text 與 Noto 下載路徑', () => {

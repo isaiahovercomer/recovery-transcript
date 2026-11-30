@@ -17,7 +17,7 @@ import { sweepSelfCheck, handleAdminSelfCheck, lastSelfCheck } from './selfcheck
 import { proxyTranscribe, STT_NEW } from './openai-stt.js';
 import { handleTemplates, handleAdminTemplates } from './templates.js';
 
-export const VERSION = '1.25.0';
+export const VERSION = '1.26.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';

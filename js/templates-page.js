@@ -394,6 +394,19 @@ async function viewBuilder(el, id) {
     tpl ? h('p', null, templateLabel(tpl) + `　第 ${tpl.rev || 1} 版`) : h('p', null, '加入幾份同一類會議的記錄，讓 AI 歸納出範本；也可以不給樣本，直接在下面填。'));
   if (!state.draft && !editable) state.draft = { name: '', body: {} };
   drawForm(); drawSamples();
-  el.replaceChildren(head, editable || state.samples.length ? sourcesCard : '', genCard || '', formCard, previewCard, saveBar);
+  const examplesCard = tpl && editable ? h('div.card', null, h('h3', null, '定稿範例'), h('p.hint', null, '範例全文只有範本擁有者和管理者看得到。')) : null;
+  const revsCard = tpl ? h('div.card', null, h('h3', null, '版本紀錄')) : null;
+  if (examplesCard) {
+    const list = h('div.learn-card'); examplesCard.append(list);
+    const refresh = async () => { try { const {examples} = await api('/templates/' + encodeURIComponent(tpl.id) + '/examples'); list.replaceChildren(...examples.map(x => h('div.learn-group', null, h('span', null, `${x.title || '未命名'} ${x.meetDate || ''}　${x.chars} 字${x.pinned ? '　已釘選' : ''}`), h('div.row.wrap', null,
+      h('button.btn.sm', {type:'button', onclick:async () => { try { await api('/templates/' + encodeURIComponent(tpl.id) + '/examples/' + encodeURIComponent(x.id) + '/pin', {method:'POST', body:{pinned:!x.pinned}}); await refresh(); } catch(e) { toast(e.message, 'err'); } }}, x.pinned ? '取消釘選' : '釘選'),
+      h('button.btn.sm', {type:'button', onclick:async () => { if (!await confirmBox('刪除範例？', '這份定稿範例會被刪除。', '刪除', {danger:true})) return; try { await api('/templates/' + encodeURIComponent(tpl.id) + '/examples/' + encodeURIComponent(x.id), {method:'DELETE'}); await refresh(); } catch(e) { toast(e.message, 'err'); } }}, '刪除'))))); if (!examples.length) list.append(h('p.hint', null, '尚無定稿範例。')); } catch(e) { list.replaceChildren(h('p.hint', null, '無法讀取範例：' + e.message)); } }; refresh();
+  }
+  if (revsCard) {
+    api('/templates/' + encodeURIComponent(tpl.id) + '/revs').then(({revs}) => { revsCard.append(...revs.map(r => h('div.learn-group', null, h('span', null, `第 ${r.rev} 版　${new Date(r.createdAt).toLocaleString('zh-TW', {timeZone:'Asia/Taipei'})}　${r.note || ''}`), editable && r.rev !== tpl.rev ? h('div.row.wrap', null,
+      h('button.btn.sm', {type:'button', onclick:async () => { try { const {rev} = await api('/templates/' + encodeURIComponent(tpl.id) + '/revs/' + r.rev); const b = rev.body || {}; await modal(`第 ${r.rev} 版`, h('div', null, h('p', null, '常設議題：' + (b.standingSections || []).join('、')), h('p', null, '規則：' + (b.learnedRules || []).map(x => typeof x === 'string' ? x : x.text).join('、')))); } catch(e) { toast(e.message, 'err'); } }}, '看內容'),
+      h('button.btn.sm', {type:'button', onclick:async () => { if (!await confirmBox('退回這一版？', `會以第 ${r.rev} 版內容建立新版本。`, '退回')) return; try { await api('/templates/' + encodeURIComponent(tpl.id) + '/revert', {method:'POST', body:{rev:r.rev, currentRev:tpl.rev}}); clearTemplateCache(); location.reload(); } catch(e) { toast(e.message, 'err'); } }}, '退回這一版')) : null))); }).catch(e => revsCard.append(h('p.hint', null, '無法讀取版本：' + e.message)));
+  }
+  el.replaceChildren(head, editable || state.samples.length ? sourcesCard : '', genCard || '', formCard, previewCard, examplesCard || '', revsCard || '', saveBar);
   form.addEventListener('input', () => keep());
 }

@@ -1215,3 +1215,6 @@ html:has(body.doc-editing) { scroll-padding-bottom: calc(96px + var(--safe-b)); 
   .tpl-hrow { grid-template-columns: 1fr 1fr; }
   .tpl-compare { grid-template-columns: 1fr; }
 }
+.learn-card, .learn-group { display: grid; gap: .5rem; }
+.learn-item { display: flex; gap: .5rem; align-items: flex-start; }
+.learn-item small { display: block; color: var(--muted, #666); }

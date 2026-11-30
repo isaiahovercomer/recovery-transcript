@@ -143,6 +143,50 @@ export async function handleTemplates(req, env, user) {
   const row = bits.length >= 2 ? await getRow(env, bits[1]) : null;
   if (!row || !canUseTemplate(user, row)) return err('找不到這個範本', 404);
 
+  // 範例全文僅擁有者與管理者可見，因此只有他們的 AI 產生流程能使用這些範例。
+  if (bits[2] === 'examples') {
+    if (!canEditTemplate(user, row)) return err('找不到', 404);
+    const present = x => ({ id:x.id, meetingId:x.meeting_id, source:x.source, title:x.title, meetDate:x.meet_date, text:x.text, chars:x.text.length, pinned:!!x.pinned, createdAt:x.created_at, updatedAt:x.updated_at });
+    if (bits.length === 3 && req.method === 'GET') {
+      const { results } = await env.DB.prepare('SELECT * FROM minute_examples WHERE template_id = ? ORDER BY updated_at DESC LIMIT 50').bind(row.id).all();
+      return json({ examples: (results || []).map(present) });
+    }
+    if (bits.length === 3 && req.method === 'POST') {
+      const b = await readJson(req), text = String(b.text || '').trim(), title = String(b.title || '').trim(), date = String(b.meetDate || '').trim(), meeting = String(b.meetingId || '').trim();
+      if (!text) return err('請填定稿文字');
+      if (text.length > 30000) return err('定稿文字最多 30000 字');
+      if (title.length > 120) return err('標題最多 120 字');
+      if (date.length > 20) return err('日期最多 20 字');
+      const old = meeting ? await env.DB.prepare('SELECT * FROM minute_examples WHERE template_id = ? AND meeting_id = ?').bind(row.id, meeting).first() : null;
+      if (!old) { const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM minute_examples WHERE template_id = ?').bind(row.id).first(); if (count.n >= 50) return err('每個範本最多 50 份範例'); }
+      const id = old?.id || 'mx-' + [...crypto.getRandomValues(new Uint8Array(12))].map(v => v.toString(16).padStart(2, '0')).join(''), t = now();
+      if (old) await env.DB.prepare('UPDATE minute_examples SET owner_id = ?, source = ?, title = ?, meet_date = ?, text = ?, updated_at = ? WHERE id = ?').bind(user.id, clip(b.source || 'final', 40), title, date, text, t, id).run();
+      else await env.DB.prepare('INSERT INTO minute_examples (id, template_id, owner_id, meeting_id, source, title, meet_date, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id, row.id, user.id, meeting, clip(b.source || 'final', 40), title, date, text, t, t).run();
+      const example = await env.DB.prepare('SELECT * FROM minute_examples WHERE id = ?').bind(id).first();
+      return json({ example: present(example), replaced: !!old });
+    }
+    if (bits.length >= 4) {
+      const example = await env.DB.prepare('SELECT * FROM minute_examples WHERE template_id = ? AND id = ?').bind(row.id, bits[3]).first();
+      if (!example) return err('找不到範例', 404);
+      if (bits.length === 4 && req.method === 'DELETE') { await env.DB.prepare('DELETE FROM minute_examples WHERE id = ?').bind(example.id).run(); return json({ ok:true }); }
+      if (bits.length === 5 && bits[4] === 'pin' && req.method === 'POST') { const b = await readJson(req); if (typeof b.pinned !== 'boolean') return err('釘選狀態格式不對'); await env.DB.prepare('UPDATE minute_examples SET pinned = ?, updated_at = ? WHERE id = ?').bind(b.pinned ? 1 : 0, now(), example.id).run(); return json({ example: present(await env.DB.prepare('SELECT * FROM minute_examples WHERE id = ?').bind(example.id).first()) }); }
+    }
+    return err('找不到', 404);
+  }
+  if (bits[2] === 'revs' && req.method === 'GET') {
+    if (bits.length === 3) { const { results } = await env.DB.prepare('SELECT rev, name, note, created_by, created_at FROM minute_template_revs WHERE template_id = ? ORDER BY rev DESC').bind(row.id).all(); return json({ revs:(results || []).map(r => ({rev:r.rev, name:r.name, note:r.note, createdBy:r.created_by, createdAt:r.created_at})) }); }
+    if (bits.length === 4) { if (!canEditTemplate(user, row)) return err('只有建立者或管理者可以查看內容', 403); const r = await env.DB.prepare('SELECT * FROM minute_template_revs WHERE template_id = ? AND rev = ?').bind(row.id, Number(bits[3])).first(); if (!r) return err('找不到版本', 404); return json({ rev:{rev:r.rev, name:r.name, note:r.note, body:parseBody(r.body_json), createdAt:r.created_at} }); }
+  }
+  if (bits.length === 3 && bits[2] === 'revert' && req.method === 'POST') {
+    if (!canEditTemplate(user, row)) return err('只有建立者或管理者可以修改這個範本', 403);
+    const b = await readJson(req);
+    if (Number.isInteger(b.currentRev) && b.currentRev !== Number(row.rev)) return err('這個範本已經被別人改過，請重新整理後再改', 409, {code:'conflict'});
+    const old = await env.DB.prepare('SELECT * FROM minute_template_revs WHERE template_id = ? AND rev = ?').bind(row.id, Number(b.rev)).first();
+    if (!old) return err('找不到版本', 404);
+    const extra = row.scope === 'shared' && !isAdmin(user) ? { share_status:'pending', share_note:'' } : {};
+    await writeRev(env, row, {name:old.name, body_json:old.body_json}, user, `退回第 ${old.rev} 版`, extra);
+    return json({template:presentTemplate(await getRow(env, row.id), user)});
+  }
   if (bits.length === 2 && req.method === 'GET') return json({ template: presentTemplate(row, user) });
   if (bits.length === 2 && req.method === 'PUT') {
     if (!canEditTemplate(user, row)) return err('只有建立者或管理者可以修改這個範本', 403);
@@ -175,6 +219,7 @@ export async function handleTemplates(req, env, user) {
     }
     if (act === 'archive') {
       if (!canEditTemplate(user, row)) return err('只有建立者或管理者可以封存這個範本', 403);
+      // 封存範本時保留範例。
       await env.DB.prepare(`UPDATE minute_templates SET status = 'archived', updated_at = ?, updated_by = ? WHERE id = ?`).bind(now(), user.id, row.id).run();
       return json({ ok: true });
     }

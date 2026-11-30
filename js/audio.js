@@ -992,14 +992,15 @@ export function meetingInfo(p) {
   const date = d && !isNaN(d) ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}（${WEEK[d.getDay()]}）` : '（從逐字稿判斷）';
   return { date, title: `${date.startsWith('（') ? '' : date}${m.name || p.name || '事奉交通'}記要`, time: m.time, place: m.place, chair: m.chair, recorder: m.recorder, attend: m.attend, absent: m.absent, agenda: (m.agenda || '').trim() };
 }
-export async function makeMinutes(p, { onProvider } = {}) {
+export async function makeMinutes(p, { onProvider, examples } = {}) {
   await loadOpenCC();   // 這裏面會做簡繁轉換
   const src = fullText(p).trim();
   if (!src) throw new Error('還沒有可以整理的逐字稿');
-  const { text } = await generate([{ text: src }], { system: P.minutes(meetingInfo(p), templateFor(p)), model: settings.get().models.analyze, thinking: 'medium', onProvider });
+  const { text } = await generate([{ text: src }], { system: P.minutes(meetingInfo(p), templateFor(p), examples), model: settings.get().models.analyze, thinking: 'medium', onProvider });
   const out = normalizeChinese((text || '').trim(), { wording: settings.get().wording }).trim();
   if (!out) throw new Error('AI 沒有回傳歸納總結，請再試一次');
   p.minutes = out;
+  p.minutesDraft = out;
 }
 
 export const STAGE_VERB = { raw: '逐字辨識', clean: '去贅字', correct: '校正', para: '分段' };

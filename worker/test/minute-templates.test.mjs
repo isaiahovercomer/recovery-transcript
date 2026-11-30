@@ -1,4 +1,4 @@
-// 0.31.0／1.25.0：會議記錄範本
+// 0.31.0／1.26.0：會議記錄範本
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -145,7 +145,7 @@ function setup() {
 }
 const ids = r => r.data.templates.map(t => t.id);
 
-test('版本：Worker 1.25.0', () => { assert.equal(VERSION, '1.25.0'); });
+test('版本：Worker 1.26.0', () => { assert.equal(VERSION, '1.26.0'); });
 
 test('清單：沒登入 401、未核准 403；核准使用者第一次查就看到官方種子範本，而且只寫入一次', async () => {
   const { db, call } = setup();
@@ -258,7 +258,7 @@ test('前台：sw.js 快取新模組；首頁與第 5 步都有範本選單；�
   const app = read('js/app.js');
   assert.match(app, /tplField\.hidden = type\.value !== 'meeting'/);
   assert.match(app, /tplRow\(\),\n\s+h\('div\.mtgrid'/);
-  assert.match(read('js/audio.js'), /P\.minutes\(meetingInfo\(p\), templateFor\(p\)\)/);
+  assert.match(read('js/audio.js'), /P\.minutes\(meetingInfo\(p\), templateFor\(p\), examples\)/);
   assert.match(read('js/filenames.js'), /stem = \(title \|\| ''\) \+ '會議記錄'/);
   assert.match(read('js/admin.js'), /templatesCard\(\)/);
 });
