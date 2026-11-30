@@ -1,3 +1,24 @@
+# 交接報告（2026-12-01，前台 0.34.0／後端 1.26.0，尚未部署）——會議記錄範本第 3、4 階段
+
+分支 `feat/meeting-templates-p3`（b2fe18e、e2828ef，從 main af89a4b 開）與疊在上面的 `feat/meeting-templates-p4`（f8b1931、00a2dd2）。部署步驟見 `/workspace/meeting-templates-design/DEPLOY-P3P4.md`：先 D1 migration 0010，再 Worker，最後 Pages。
+
+## 第 3 階段：持續學習（Worker 1.26.0、前台 0.33.0）
+- **migration 0010**（`worker/migrations/0010_minute_examples.sql`，也併進 schema.sql）：只新增 `minute_examples`（id, template_id, owner_id, meeting_id, source, title, meet_date, text, pinned, created_at, updated_at）＋索引 `idx_mx_tpl`、唯一索引 `idx_mx_meeting`（template_id, meeting_id，meeting_id 非空時）。IF NOT EXISTS，可重跑。
+- 端點（`worker/src/templates.js`）：`GET/POST /templates/:id/examples`（同一場會議覆寫；全文最多 3 萬字；每個範本最多 50 份）、`DELETE /templates/:id/examples/:eid`、`POST .../examples/:eid/pin`；**只有範本建立者與管理者**能看能存，其他人一律 404（範例含健康與私事，全文保存）。`GET /templates/:id/revs`、`GET /templates/:id/revs/:rev`、`POST /templates/:id/revert {rev,currentRev}`（寫成新版本，備註「退回第 N 版」；共用範本非管理者退回要重新核准）。封存範本不刪範例。
+- 前台：會議記錄步驟「讓範本學習」卡片（`js/template-learn.js`）：存成範例（先確認說明隱私）、比對 AI 初稿（`p.minutesDraft`）與定稿找出 0～5 條新規則，勾選後寫進範本 `learnedRules`（by:'learned'）；名單與詞彙累積建議（`js/template-examples.js`）。別人的範本只能「複製成我的範本」。
+- 產生會議記錄時取 1～3 份最相近的範例（二字詞 Jaccard＋段落標題命中，釘選優先，合計 1.2 萬字、每份 6000 字）放進 `P.minutes` 的【過去的定稿範例】；沒有範例時通用提示詞一字不差（快照測試保留）。
+- 範本頁加「定稿範例」（釘選／刪除）與「版本紀錄」（看內容、退回這一版）。
+- AI 額度用完：卡片內顯示停止訊息，不自動重試，不跳第二個視窗。
+
+## 第 4 階段：認出發言者（前台 0.34.0，Worker 不用改）
+- 逐字稿步驟「認出發言者」（`js/speaker-ui.js`、`js/speaker-map.js`）：每段的 spk 標記各自獨立，對應存在 `p.speakers` 的 `段號#spk_N` 鍵（舊的全域 `spk_N` 鍵仍有效，作為後備；同步單位不變）。
+- 「由 AI 認出發言者」：依範本出席名單、過去確認過的提示（`speakerHints`）、稱呼、報告主題和前後段推測；不可編造名單外名字（會降成低把握度並空白）。「手動對應」直接填表。確認表格可改名字（名單下拉），把握度低的標黃。
+- 套用：逐字稿匯出／全文用每段對應；會議記錄只替換「全部段落都對應同一人」的標記，對應到多人的保留原樣並提示。勾「記在範本裏，下次認得更準」會把提示寫進範本（新版本）。不使用聲紋（第 5 階段需同意，未做）。
+- 舊的「全部段落一起改」收在新介面下面。
+
+## 已知、沒改的既有問題
+- 本機聚會第一次自動在後端建一列（拿到 serverId）時，背景同步用的是另一份物件；如果畫面上那份在這之前已打開、之後又存檔，晚到的背景存檔可能蓋掉剛改的內容。只發生在「第一次連上後端」那幾秒，本機測試時遇到過，與第 3、4 階段無關，建議另開一輪修。
+
 # 交接報告（2026-12-01，前台 0.32.0／後端 1.25.0 不變）——會議記錄範本第 2 階段：建立範本的頁面
 
 分支 `feat/meeting-templates-p2`（從 main 1a2cfa9 開）。**沒有 migration、Worker 不用重新部署**：第 1 階段的端點（`/templates` 的建立、修改＝新版本、share/unshare/archive）就夠用。`js/prompts.js` 多了 `P.template`（Worker 會一起打包，但 Worker 不會呼叫它），所以只部署 Pages。
