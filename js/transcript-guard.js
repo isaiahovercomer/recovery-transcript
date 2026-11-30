@@ -139,7 +139,10 @@ export function auditRawChunks(chunks, rawList) {
     if (txt == null) continue;
     const found = detectTranscriptAnomaly(txt, c.dur);
     if (found) {
-      anomalies.push({ i: c.i, rate: Math.round(found.rate || 0), summary: found.summary, reasons: found.reasons });
+      // 0.30.36：只有「字數偏少」不算嚴重異常（長時間唱詩、禱告也會偏少），只放進 thin，畫面用黃色提示；
+      // 有重複迴圈、亂碼、太快、幾乎沒字時才列為異常（紅色「建議重跑」）
+      const serious = found.reasons.filter(r => r.type !== 'thin');
+      if (serious.length) anomalies.push({ i: c.i, rate: Math.round(found.rate || 0), summary: serious.map(r => r.detail).join('；'), reasons: serious });
       if (found.reasons.some(r => r.type === 'thin')) thin.push({ i: c.i, rate: Math.round(found.rate || 0) });
     } else if (c.dur >= 120) {
       const units = transcriptUnits(txt);

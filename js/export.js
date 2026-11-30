@@ -5,6 +5,7 @@ import { toast, withBusy } from './ui.js';
 import { publishBlocks } from './publish.js';
 import { safeFileStem } from './filenames.js';
 import { EXPORT_ACTION_LABELS } from './pdf-export.js';
+import { canSystemShare } from './flow-ui.js';
 import { prepareExportBlocks, docxRFonts } from './export-prep.js';
 import { pointLabelIndent, pointLabelGap } from './point-label.js';
 
@@ -257,15 +258,16 @@ export async function shareBlocks(blocks, name, opts = {}) {
  *  opts.compact 時收成「匯出 ▾」選單（第 2、3 步用）；第 5 步仍用完整按鈕列。 */
 function exportActions(getBlocks, getName, opts = {}) {
   const L = EXPORT_ACTION_LABELS;
+  const share = canSystemShare(typeof navigator !== 'undefined' ? navigator : null); // 0.30.36：沒有系統分享選單就不放「分享」（以前會變成第二個「複製」）
   return [
     [L[0], '正在產生文字檔…', () => exportTxt(getBlocks(), getName())],
     [L[1], '正在產生 Word…', () => exportDocx(getBlocks(), getName(), opts)],
     [L[2], '正在準備 PDF…', () => exportPdf(getBlocks(), getName(), opts)],
     [L[3], '正在準備列印…', () => exportPrint(getBlocks(), getName(), opts)],
     [L[4], '正在複製…', () => copyBlocks(getBlocks())],
-    [L[5], '正在準備分享…', ctl => shareBlocks(getBlocks(), getName(), { ...opts, busy: ctl })],
+    share ? [L[5], '正在準備分享…', ctl => shareBlocks(getBlocks(), getName(), { ...opts, busy: ctl })] : null,
     [L[6], '正在確認登入與內容…', ctl => publishBlocks(getBlocks(), getName(), { ...opts, busy: ctl })],
-  ];
+  ].filter(Boolean);
 }
 function runExport(btn, label, doing, fn, getBlocks) {
   const bl = getBlocks();
@@ -297,9 +299,9 @@ export function exportBar(getBlocks, getName, opts = {}) {
   }
   const bar = document.createElement('div'); bar.className = 'xbar';
   const groups = [
-    ['xgrp xgrp-file', 'xbtn xbtn-file', items.slice(0, 4)],
-    ['xgrp xgrp-send', 'xbtn xbtn-send', items.slice(4, 6)],
-    ['xgrp xgrp-pub', 'xbtn xbtn-pub', items.slice(6)],
+    ['xgrp xgrp-file', 'xbtn xbtn-file', items.filter(it => EXPORT_ACTION_LABELS.indexOf(it[0]) < 4)],
+    ['xgrp xgrp-send', 'xbtn xbtn-send', items.filter(it => [4, 5].includes(EXPORT_ACTION_LABELS.indexOf(it[0])))],
+    ['xgrp xgrp-pub', 'xbtn xbtn-pub', items.filter(it => EXPORT_ACTION_LABELS.indexOf(it[0]) >= 6)],
   ];
   for (const [gcls, bcls, grpItems] of groups) {
     const grp = document.createElement('div'); grp.className = gcls;

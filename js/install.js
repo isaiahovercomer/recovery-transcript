@@ -1,5 +1,6 @@
 // 「安裝到手機主畫面」：Android／電腦版 Chrome、Edge 直接跳安裝；iPhone／iPad 顯示步驟；LINE 內建瀏覽器提示改用預設瀏覽器
 import { h, modal, toast } from './ui.js';
+import { isPhoneOrTablet } from './flow-ui.js';
 
 let deferred = null;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -15,6 +16,8 @@ export function setupInstall() {
 
 export function installButton() {
   if (isStandalone()) return null;
+  // 0.30.36：電腦上不顯示「安裝到手機主畫面」
+  if (!isPhoneOrTablet({ ua: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints || 0, platform: navigator.platform || '', coarse: matchMedia('(pointer: coarse)').matches })) return null;
   const b = h('button.btn.install', { type: 'button', onclick: openInstall }, '📲 安裝到手機主畫面');
   buttons.add(b); return b;
 }

@@ -121,6 +121,8 @@ function blockedErr(who, cause) {
 
 /* ---------- Google（Google Identity Services） ---------- */
 let _gis = null;
+// 0.30.36：Google 登入只初始化一次（以前每畫一次按鈕就 initialize 一次，主控台會警告重複初始化）；callback 交給最近一次畫的按鈕
+let _gisInitFor = '', _gisCb = null;
 function loadScript(src) {
   return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = true; s.onload = res; s.onerror = () => rej(new Error('載入失敗：' + src)); document.head.appendChild(s); });
 }
@@ -130,10 +132,11 @@ export async function googleButton(el, { link = false, text = 'signin_with', onS
   if (!googleClientId) { el.textContent = '（Google 登入尚未設定）'; return; }
   _gis = _gis || loadScript('https://accounts.google.com/gsi/client').catch(e => { _gis = null; throw blockedErr('Google', e); });
   await _gis;
-  google.accounts.id.initialize({
-    client_id: googleClientId, ux_mode: 'popup', auto_select: false,
-    callback: async r => { try { onStart && onStart(); const me = await exchange('google', r.credential, link); onDone && onDone(me); } catch (e) { onError && onError(e); } },
-  });
+  _gisCb = async r => { try { onStart && onStart(); const me = await exchange('google', r.credential, link); onDone && onDone(me); } catch (e) { onError && onError(e); } };
+  if (_gisInitFor !== googleClientId) {
+    google.accounts.id.initialize({ client_id: googleClientId, ux_mode: 'popup', auto_select: false, callback: r => _gisCb && _gisCb(r) });
+    _gisInitFor = googleClientId;
+  }
   google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', text, locale: 'zh-TW', width: 260 });
 }
 

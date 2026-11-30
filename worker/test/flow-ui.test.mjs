@@ -4,7 +4,9 @@ import {
   AUDIO_QUALITY_KEY, readAudioQuality, writeAudioQuality, audioQualityLabel, audioQualityHint, audioQualitySwitchLabel,
   hasOutlineText, translationAdvance, quoteCounts, quoteEntryLabel, quoteEntryView,
   analysisRerunIsPrimary, shouldConfirmDiscardEdited, matchPointInPreviewItems,
+  alignChip, analyzeLead, canSystemShare, isPhoneOrTablet,
 } from '../../js/flow-ui.js';
+import { rememberLoginReturn, takeLoginReturn } from '../../js/login-return.js';
 import { stepDone, stepUnlocked } from '../../js/steps.js';
 
 function memStore(init = {}) {
@@ -96,4 +98,44 @@ test('對齊結果的大點／中點能對上合併預覽對應段落', () => {
   assert.equal(matchPointInPreviewItems(items, { label: '一', text: '生命的供應' }), 1);
   assert.equal(matchPointInPreviewItems(items, { label: '壹', text: '神的經綸是永遠的' }), 0);
   assert.equal(matchPointInPreviewItems(items, { label: '貳', text: '沒有' }), -1);
+});
+
+test('0.30.36：對齊結果小標，手動指定的寫「手動指定」（不再顯示 0%・手動）', () => {
+  assert.deepEqual(alignChip({ unit: 3, score: 0, manual: true }), { cls: 'ok', text: '手動指定' });
+  assert.deepEqual(alignChip({ unit: 3, score: 0.82 }), { cls: 'ok', text: '82%' });
+  assert.deepEqual(alignChip({ unit: 3, score: 0.3 }), { cls: 'warn', text: '30%' });
+  assert.deepEqual(alignChip({ unit: -1, score: 0 }), { cls: '', text: '未念到' });
+  assert.deepEqual(alignChip(null), { cls: '', text: '未念到' });
+});
+
+test('0.30.36：第 5 步說明依是否已分析，對應「開始分析／重新分析」', () => {
+  assert.match(analyzeLead({}), /開始分析/);
+  assert.match(analyzeLead({ analysis: { segs: [] } }), /重新分析/);
+  assert.doesNotMatch(analyzeLead({ analysis: {} }), /開始分析/);
+});
+
+test('0.30.36：沒有系統分享選單時不放「分享」', () => {
+  assert.equal(canSystemShare({ share: () => {} }), true);
+  assert.equal(canSystemShare({}), false);
+  assert.equal(canSystemShare(null), false);
+});
+
+test('0.30.36：「安裝到手機主畫面」只在手機、平板顯示', () => {
+  assert.equal(isPhoneOrTablet({ ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' }), true);
+  assert.equal(isPhoneOrTablet({ ua: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) Mobile' }), true);
+  assert.equal(isPhoneOrTablet({ ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 5 }), true);
+  assert.equal(isPhoneOrTablet({ ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 0 }), false);
+  assert.equal(isPhoneOrTablet({ ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', maxTouchPoints: 0, coarse: false }), false);
+});
+
+test('0.30.36：登入後回到原來的畫面（只收站內路徑、用一次就清掉、30 分鐘過期）', () => {
+  const m = {};
+  const s = { getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: k => { delete m[k]; } };
+  assert.equal(rememberLoginReturn('#/c/abc123', s, 1000), true);
+  assert.equal(takeLoginReturn(s, 2000), '#/c/abc123');
+  assert.equal(takeLoginReturn(s, 3000), '');
+  assert.equal(rememberLoginReturn('#/settings', s, 1000), false);
+  assert.equal(rememberLoginReturn('https://evil.example/', s, 1000), false);
+  rememberLoginReturn('#/p/1/audio', s, 0);
+  assert.equal(takeLoginReturn(s, 31 * 60 * 1000), '');
 });

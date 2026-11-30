@@ -20,14 +20,14 @@ function loadPrintHelpers() {
   return new Function('safe', `${chunk}\nreturn { printDocumentTitle, buildPrintPageStyle };`)(safe);
 }
 
-test('前台版本 0.30.35 五處一致，Worker 仍為 1.24.0', () => {
-  assert.match(read('version.json'), /"version": "0\.30\.35"/);
-  assert.match(read('js/version.js'), /VERSION = '0\.30\.35'/);
-  assert.match(read('sw.js'), /const VERSION = '0\.30\.35'/);
-  assert.match(read('index.html'), /v0\.30\.35/);
-  assert.match(read('page.html'), /v0\.30\.35/);
-  assert.equal(read('js/version.js').includes('0.30.34'), false);
-  assert.equal(read('sw.js').includes('0.30.34'), false);
+test('前台版本 0.30.36 五處一致，Worker 仍為 1.24.0', () => {
+  assert.match(read('version.json'), /"version": "0\.30\.36"/);
+  assert.match(read('js/version.js'), /VERSION = '0\.30\.36'/);
+  assert.match(read('sw.js'), /const VERSION = '0\.30\.36'/);
+  assert.match(read('index.html'), /v0\.30\.36/);
+  assert.match(read('page.html'), /v0\.30\.36/);
+  assert.equal(read('js/version.js').includes('0.30.35'), false);
+  assert.equal(read('sw.js').includes('0.30.35'), false);
   assert.match(read('worker/src/index.js'), /VERSION = '1\.24\.0'/);
 });
 
@@ -41,7 +41,8 @@ test('已移除 pdf-lib、fontkit、pdf-text 與 Noto 下載路徑', () => {
 
   const exp = read('js/export.js');
   const pdfx = read('js/pdf-export.js');
-  const sw = read('sw.js');
+  // sw.js 只在「清掉舊快取」的那一行（LEGACY_PDF_ASSETS）提到舊的 PDF 元件與字型，其餘不得再下載
+  const sw = read('sw.js').split('\n').filter(l => !l.startsWith('const LEGACY_PDF_ASSETS =')).join('\n');
   const files = sw.match(/const FILES = \[([\s\S]*?)\];/)?.[1] || sw;
   for (const src of [exp, pdfx, sw, read('js/app.js'), read('index.html'), read('page.html')]) {
     assert.equal(src.includes('pdf-lib'), false);
@@ -127,4 +128,16 @@ test('列印樣式：A4、邊界、系統中文字型、螢光底色保留', () 
   // 正文不可設 break-inside:avoid，否則 Chrome 列印會長文重複出現在下一頁
   assert.match(appCss, /#print-root \.d-p, #print-root \.d-quote \{ break-inside: auto/);
   assert.equal(/#print-root \.d-p, #print-root \.d-quote \{[^}]*break-inside:\s*avoid/.test(appCss), false);
+});
+
+test('0.30.36：啟動時也清掉 MODELS 裏舊的思源宋體與 PDF 元件（其他模型保留）', () => {
+  const sw = read('sw.js');
+  const m = sw.match(/^const LEGACY_PDF_ASSETS = (\/.*\/);/m);
+  assert.ok(m, '要有 LEGACY_PDF_ASSETS');
+  const re = eval(m[1]);
+  assert.equal(re.test('https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@Serif2.003/Serif/SubsetOTF/TC/NotoSerifTC-Regular.otf'), true);
+  assert.equal(re.test('https://rt.example/vendor/pdf-lib/pdf-lib.min.js'), true);
+  assert.equal(re.test('https://rt.example/vendor/deepfilternet3/model.onnx'), false);
+  assert.equal(re.test('https://rt.example/vendor/opencc.js'), false);
+  assert.match(sw, /caches\.open\(MODELS\)\.then\(c => c\.keys\(\)[\s\S]*LEGACY_PDF_ASSETS\.test\(r\.url\)[\s\S]*c\.delete\(r\)/);
 });

@@ -10,11 +10,13 @@ export const HL_PICK = 'al-hl-pick';    // 改起點時預覽的目標段落
 
 const norm = s => String(s || '').replace(/[\s　]+/g, '');
 
-/** 預覽元素分類：綱目點、附列經文（綱目帶的，不是逐字稿）、其他（逐字稿段落、念的經文、引文…） */
+/** 預覽元素分類：綱目點、附列經文（綱目帶的，不是逐字稿）、篇首標題（總題、篇數、篇題、讀經）、其他（逐字稿段落、念的經文、引文…）
+ *  0.30.36：篇首標題另成 'head'，不再當逐字稿段落，免得佔掉比對範圍、讓逐字稿一句都對不到 */
 export function previewKind(className) {
   const c = ' ' + String(className || '') + ' ';
   if (c.includes(' d-pt ')) return 'pt';
   if (c.includes(' d-verses ')) return 'att';
+  if (/ d-(doctitle|subject|msgno|msgtitle|reading) /.test(c)) return 'head';
   return 'body';
 }
 
@@ -35,20 +37,26 @@ export function pointBodyRange(items, j) {
 /**
  * 逐字稿單位 → 預覽裏的段落（items 下標，找不到給 -1）。
  * 合併預覽保留逐字稿原順序，所以由前往後比對；一段可以含好幾句。
+ * 只比對逐字稿段落（kind 'body'）；篇首標題、綱目點、附列經文都跳過。
+ * 0.30.36：對到第一句之前不限範圍（以前從第 0 個元素起只看 7 個，篇首與綱目附列經文一多就全部對不到）；
+ * 對到之後，下一句只往後找 7 個逐字稿段落，避免跳到很後面的同一句。
  */
 export function mapUnitsToItems(units, items) {
   const list = items || [];
   const out = new Array((units || []).length).fill(-1);
   const texts = list.map(it => (it.kind === 'body' ? norm(it.text) : null));
-  let e = 0, off = 0;
+  const WINDOW = 7;
+  let e = 0, off = 0, matched = false;
   (units || []).forEach((u, k) => {
     const t = norm(u && (u.block ? ((u.block.runs || []).map(r => r.t).join('') || u.t) : u.t));
     if (!t) return;
     const key = t.slice(0, Math.min(10, t.length));
-    for (let i = e; i < list.length && i <= e + 6; i++) {
+    let seen = 0;
+    for (let i = e; i < list.length; i++) {
       if (texts[i] == null) continue;
+      if (matched && ++seen > WINDOW) break;
       const at = texts[i].indexOf(key, i === e ? off : 0);
-      if (at >= 0) { out[k] = i; e = i; off = at + key.length; return; }
+      if (at >= 0) { out[k] = i; e = i; off = at + key.length; matched = true; return; }
     }
   });
   return out;

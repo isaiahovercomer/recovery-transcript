@@ -1153,6 +1153,22 @@ button.file-x:hover, button.file-x:focus-visible { background: var(--danger, #b4
 .pick-step-btns { gap: 8px; padding-left: 26px; }
 .pick-step-btns .btn { min-height: 40px; }
 @media (max-width: 860px) {
-  .modal-back.pick-start { align-items: flex-end; justify-content: center; padding-top: 40dvh; }
-  .modal.pick-start { width: 100%; max-height: 58dvh; }
+  /* 0.30.36：手機改成貼底的抽屜（最多半個螢幕高），背景不變暗，上半部看得到預覽裏的金色色塊 */
+  .modal-back.pick-start { align-items: flex-end; justify-content: center; padding: 0; background: rgba(16, 18, 28, .08); }
+  .modal.pick-start { width: 100%; max-height: 50vh; max-height: 50dvh; border-radius: 18px 18px 0 0; padding: 14px 16px calc(12px + var(--safe-b)); box-shadow: 0 -8px 30px rgba(0, 0, 0, .22); }
+  .modal.pick-start h3 { font-size: 16px; margin-bottom: 6px; }
+  .doc .al-hl-pick { scroll-margin-top: calc(var(--safe-t) + 112px); }
+}
+
+/* 0.30.36：編輯時，捲到游標位置不要被底部的「儲存／取消」列蓋住 */
+html:has(body.doc-editing) { scroll-padding-bottom: calc(96px + var(--safe-b)); }
+
+/* 0.30.36：觸控螢幕上，小按鈕至少 40～44px 高，好按 */
+@media (pointer: coarse) {
+  .report .al button.link, .steps .step button.link, .al button.link { min-height: 44px; min-width: 44px; padding: 0 10px; }
+  .qopt .qhelp { width: 36px; height: 36px; line-height: 34px; font-size: 14px; }
+  .qopt input[type=checkbox], .cand input[type=radio], label.cand input { width: 22px; height: 22px; }
+  a.back { display: inline-flex; align-items: center; min-height: 40px; }
+  label.tog { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; }
+  label.tog input[type=checkbox] { width: 22px; height: 22px; flex: none; }
 }

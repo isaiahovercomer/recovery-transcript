@@ -612,7 +612,8 @@ export async function stageRaw(p, i, { onProgress } = {}) {
  * 太少表示可能沒聽寫完整。回傳 { bad: 切段有問題, thin: [{ i, rate }] }
  */
 export function completeness(p) {
-  const a = p.audio; if (!a || a.mode === 'text') return { bad: false, thin: [], anomalies: [], ok: true };
+  // 範例的錄音只有文字、長度是示範用的：不做字數與異常檢查，免得第一次來看的人以為結果壞了（0.30.36）
+  const a = p.audio; if (!a || a.mode === 'text' || p.sample) return { bad: false, thin: [], anomalies: [], empty: [], ok: true };
   const bad = !(a.duration > 0) || a.chunks.some(c => !(c.dur > 0));
   const { thin, anomalies, ok: auditOk } = auditRawChunks(a.chunks, p.stages.raw || []);
   // 畫面上顯示的是最新一步的結果：最新一步是空的（或每一步都沒有），這一段就是沒有逐字稿

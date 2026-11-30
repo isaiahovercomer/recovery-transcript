@@ -66,7 +66,8 @@ import { estimateStorage, storageUsageText } from './storage-space.js';
 import { bindAutosave, flushAllDrafts, detachAllDrafts, setAutosaveErrorHandler } from './autosave.js';
 import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwitchLabel,
   translationAdvance, quoteEntryLabel, quoteEntryView, analysisRerunIsPrimary, shouldConfirmDiscardEdited,
-  matchPointInPreviewItems } from './flow-ui.js';
+  matchPointInPreviewItems, alignChip, analyzeLead } from './flow-ui.js';
+import { rememberLoginReturn, takeLoginReturn } from './login-return.js';
 import { planOutlineDistribution, applyOutlinePlan, summarizeApplyResult, restoreMissingOwnerMeetings, messageLabel } from './outline-split.js';
 import { configureWorkSync, scheduleWorkPush, flushWorkPushes, syncWorkOnOpen, pushProjectWork, applyWorkToProject, decideWorkSync, shouldHoldWorkPush, tryMergeRemote, isWorkDirty, ensureTextOnlyAudio, isBlankNeverSynced, canSyncWork } from './collab-work.js';
 import { markAudioSynced, markPhotoSynced, setCloudSyncError } from './cloud-sync.js';
@@ -323,6 +324,8 @@ async function offerBackup(file, sec) {
 }
 
 /* ================= 首頁 ================= */
+/** 首頁：還沒登入時選的錄音檔，先記在這裏（同一個分頁、不重新整理時有效） */
+let homeHeldFile = null;
 async function viewHome() {
   const list = (await projects.list()).filter(p => !p.sample); // 範例只從上方按鈕打開，不列在「我的聚會」
   const s = settings.get();
@@ -338,11 +341,12 @@ async function viewHome() {
     if (f) { trace(`首頁選檔：${f.name} ${f.size}B`); start(f); }
   } });
   async function start(f) {
-    if (f) window.__pendingAudio = f;
+    // 0.30.36：還沒登入或還沒核准時，先把檔案記在首頁（不放進 __pendingAudio，免得之後打開別的聚會第 1 步時被誤帶進去）
     if (!await requireApprovedUser()) {
-      if (f) toast('已選好錄音檔。請先登入並等管理者核准，核准後再從首頁選一次或把檔案拖進來。');
+      if (f) { homeHeldFile = f; toast(`已記住「${f.name}」。登入並經管理者核准後回到首頁，按「用剛選的錄音檔開始」即可。`); if (!location.hash || location.hash === '#/') route(); }
       return;
     }
+    if (f && homeHeldFile === f) homeHeldFile = null;
     const p = await projects.create({ name: name.value.trim() || (f ? f.name.replace(/\.[^.]+$/, '') : '未命名聚會'), date: date.value, type: type.value });
     await projects.save(p);
     if (f) window.__pendingAudio = f;
@@ -365,6 +369,12 @@ async function viewHome() {
   const shared = await publicSection();
   el.append(
     ...[accountNotice()].filter(Boolean),
+    homeHeldFile ? h('section.card.notice.held-file', null,
+      h('b', null, `剛才選的錄音檔「${homeHeldFile.name}」還在。`),
+      isApprovedUser() ? ' 已可以開始處理。' : ' 登入並經管理者核准後，就能用這個檔開始。',
+      h('div.row.wrap', null,
+        isApprovedUser() ? h('button.btn.primary', { type: 'button', onclick: () => start(homeHeldFile) }, '用剛選的錄音檔開始') : h('a.btn.primary', { href: '#/settings', onclick: () => rememberLoginReturn('#/') }, '前往登入'),
+        h('button.btn', { type: 'button', onclick: () => { homeHeldFile = null; route(); } }, '不用了'))) : null,
     left ? h('section.card.notice', null, h('b', null, `上次的錄音「${left.name}」沒有正常結束（約 ${fmtTime(left.acc)}）。`), ' 錄到的部分都還在這台裝置上。',
       h('div.row.wrap', null,
         h('button.btn.primary', { type: 'button', onclick: async e => { e.target.disabled = true; try { await dropLive(left.pid, '上次的錄音沒有正常結束'); await finishRecording(await assemble(left, t => toast(t)), left); } catch (err) { toast('整理失敗：' + err.message, 'err'); e.target.disabled = false; } } }, '整理這段錄音'),
@@ -402,7 +412,7 @@ async function viewHome() {
         } }),
         h('button.btn', { type: 'button', onclick: () => start(null) }, '先建立，稍後再上傳')),
       h('p.hint', null, '已有錄音檔請按「選擇錄音檔」；在現場可按「直接錄音」。錄音時可換頁（iPhone 請用 Safari 開本網站）。誰可以看見這場聚會，到第 1 步或最後匯出、發佈時再選。'),
-      currentUser() ? null : h('p.hint', null, '還沒登入也可以先選錄音檔；選好後會請你登入（第一次要等管理者核准）。先看範例不必登入。'));
+      currentUser() ? null : h('p.hint', null, '還沒登入也可以先選錄音檔：會先記在這裏，登入並經管理者核准後回到首頁就能接著用（用 LINE 登入會跳到 LINE 再回來，回來後要再選一次檔）。先看範例不必登入。'));
     bindDropZone(startCard, { accept: AUDIO_ACCEPT, onFiles: (fs, ev, sk) => {
       if (fs && fs[0]) { trace(`首頁拖放：${fs[0].name} ${fs[0].size}B`); start(fs[0]); return; }
       if (sk && sk.length) { trace('略過不支援的檔案：' + sk.map(x => x.name).join('、')); toast(`「${sk[0].name}」不是錄音或影片檔，沒有上傳。`, 'err'); }
@@ -777,7 +787,10 @@ async function requireApprovedUser() {
   const u = currentUser();
   if (!u) {
     if (session.get()) return true; // 有登入但暫時連不上後端：讓後端回覆實際原因
-    if (await confirmBox('需要先登入', '選擇錄音檔或開始錄音前，請先用 Google 或 LINE 登入；第一次登入要等管理者核准。先看範例不必登入。', '前往登入')) location.hash = '#/settings';
+    if (await confirmBox('需要先登入', '選擇錄音檔或開始錄音前，請先用 Google 或 LINE 登入；第一次登入要等管理者核准。先看範例不必登入。', '前往登入')) {
+      rememberLoginReturn(location.hash || '#/'); // 登入完成後回到這裏（0.30.36）
+      location.hash = '#/settings';
+    }
     return false;
   }
   if (u.status !== 'approved') { await modal(u.status === 'disabled' ? '帳號已停用' : '等待核准', u.status === 'disabled' ? '你的帳號已被停用，請聯絡管理者。' : '已收到你的申請，管理者核准後就能使用。'); return false; }
@@ -1178,15 +1191,16 @@ function viewToolsHub(sub) {
   el.replaceChildren(tabs, box);
   if (sub !== 'outline') { viewTools(box); return; }
   let st; try { st = JSON.parse(localStorage.getItem(TOOL_OUTLINE)) || {}; } catch { st = {}; }
-  const host = { name: st.name || '綱要', outline: st.outline || { text: '', lang: 'zh', withVerses: true } };
+  // 0.30.36：名稱留空就是空的（以前預設「綱要」會跑進檔名，變成「綱要 第一篇信息綱目附經文」）；檔名改用綱要裏的總題
+  const host = { name: st.name && st.name !== '綱要' ? st.name : '', outline: st.outline || { text: '', lang: 'zh', withVerses: true } };
   const keep = () => { try { localStorage.setItem(TOOL_OUTLINE, JSON.stringify({ name: host.name, outline: host.outline })); } catch {} };
-  const nm = h('input.inp', { value: host.name === '綱要' ? '' : host.name, placeholder: '檔名（例：2026 秋季長老同工訓練 第一篇）', oninput: () => { host.name = nm.value.trim() || '綱要'; keep(); } });
+  const nm = h('input.inp', { value: host.name, placeholder: '檔名（例：2026 秋季長老同工訓練 第一篇；留空就用綱要的總題）', oninput: () => { host.name = nm.value.trim(); keep(); } });
   box.append(
     h('h1.pagetitle', null, '生成綱目附經文'),
     h('p.hint', null, '只有綱目、還沒附經文的綱要：上傳或貼上，就會把每一點引用的經節查恢復本，逐節列在該點下面，可匯出 Word、PDF。不用建立聚會；內容存在這台裝置。'),
     h('label.fld', null, h('span', null, '名稱'), nm),
     h('div.row.wrap', null, h('button.btn.sm', { type: 'button', onclick: async () => {
-      if (!host.outline.text.trim() || await confirmBox('清除綱要？', '清掉目前的綱要文字，重新開始。', '清除')) { host.outline.text = ''; host.name = '綱要'; keep(); route(); }
+      if (!host.outline.text.trim() || await confirmBox('清除綱要？', '清掉目前的綱要文字，重新開始。', '清除')) { host.outline.text = ''; host.name = ''; keep(); route(); }
     } }, '清除，重新開始')));
   outlineEditor(box, host, { save: keep, standalone: true, title: '上傳綱要' });
 }
@@ -1843,6 +1857,7 @@ function tabAudio(body, mode = 'audio') {
 
   /** 完整度：切段有問題（讀不到總長，整段變一段）或某段字數太少，就說清楚怎麼辦 */
   function completeBox() {
+    if (p.sample) return null; // 範例：示範用的文字，不做完整度檢查（0.30.36）
     const { bad, thin, anomalies, empty } = completeness(p);
     const n = p.audio.chunks.length;
     const back = h('button.btn.sm.primary', { type: 'button', onclick: () => { location.hash = `#/p/${p.id}/audio`; } }, '回第 1 步重新處理錄音');
@@ -3032,7 +3047,6 @@ async function tabMerge(body) {
     report.replaceChildren(...last.alignment.map(a => {
       const pt = last.points[a.j];
       const ok = a.unit >= 0;
-      const weak = ok && (a.weak || a.score < 0.5);
       // 點左邊一點：右邊捲過去，並把這一點目前對到的段落標上色塊（0.30.32）
       const pick = ev => {
         if (ev.target.closest('button')) return;
@@ -3044,7 +3058,7 @@ async function tabMerge(body) {
       return h('div.al' + (ok ? '' : '.miss'), { onclick: pick, tabindex: '0', onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(ev); } } },
         h('span.al-lab', { style: { paddingLeft: (pt.level - 1) * 10 + 'px' } }, pt.label),
         h('span.al-txt', null, pt.text.slice(0, 26) + (pt.text.length > 26 ? '…' : '')),
-        h('span.chip' + (ok ? (weak ? '.warn' : '.ok') : ''), null, ok ? `${Math.round(a.score * 100)}%${a.manual ? '・手動' : ''}` : '未念到'),
+        (() => { const c = alignChip(a); return h('span.chip' + (c.cls ? '.' + c.cls : ''), null, c.text); })(),
         h('button.link', { type: 'button', onclick: () => pickStart(a.j) }, '改起點'));
     }));
     startBtn.hidden = false;
@@ -3134,6 +3148,9 @@ async function tabMerge(body) {
       else if (v != null && +v >= 0) preview1(+v);
       else hl.clearPick();
     });
+    // 0.30.36：一打開就先標出目前的起點（手機沒有滑鼠移過，以前要先點一個選項才看得到色塊）
+    const curUnit = last.alignment && last.alignment[j] ? last.alignment[j].unit : -1;
+    if (curUnit >= 0) setTimeout(() => preview1(curUnit), 60);
     let r;
     try {
       r = await modal(`「${last.points[j].label}」從哪一句開始？`, sel, [['取消', null], ['確定', 'ok', 'primary']], { cls: 'pick-start' });
@@ -3280,7 +3297,7 @@ async function tabAnalyze(body) {
       }));
   };
   body.append(
-    stepCard('標註重點並匯出', '按「開始分析」標出重點段落，再匯出 Word／PDF。不想標註也可以直接匯出。' + (hasTranslation(p) ? `目前與第 4 步相同，使用${mergeSourceLabel(p, fullText(p))}。` : ''),
+    stepCard('標註重點並匯出', analyzeLead(p) + (hasTranslation(p) ? `目前與第 4 步相同，使用${mergeSourceLabel(p, fullText(p))}。` : ''),
       hasTranslation(p) ? mergeSrcPicker(p, { onChange: () => { location.hash = `#/p/${p.id}/analyze`; window.dispatchEvent(new HashChangeEvent('hashchange')); } }) : null,
       h('div.legend.big', null, Object.values(HL).map(x => h('span.hl', { style: { background: x.css } }, x.name))),
       analyzeActions,
@@ -3569,7 +3586,11 @@ const HELP = `
 /* ================= 啟動 ================= */
 setupInstall();
 document.getElementById('ver').textContent = 'v' + VERSION;
-onAuthChange(() => paintNavAccount());
+onAuthChange(me => {
+  paintNavAccount();
+  // 0.30.36：從「需要先登入」的地方來的，登入完成就回到原來那一頁（例如別人分享的公開協作連結）
+  if (me) { const back = takeLoginReturn(); if (back && back !== location.hash) location.hash = back; }
+});
 function paintNavAccount() {
   const a = document.getElementById('navAccount');
   if (!a) return;

@@ -110,3 +110,11 @@ test('findRepeatLoop 能處理沒有標點的連續短語', () => {
   assert.ok(loop && loop.run >= 6);
   assert.match(loop.phrase, /阿們/);
 });
+
+test('0.30.36：只是字數偏少（長時間唱詩、禱告）不列為嚴重異常，只放進 thin', () => {
+  const body = Array.from({ length: 12 }, (_, i) => `第 ${i + 1} 句正常的內容，講到神聖的經綸。`).join('');
+  const r = auditRawChunks([{ i: 0, dur: 25 * 60 }], [body]);
+  assert.equal(r.anomalies.length, 0);
+  assert.equal(r.thin.length, 1);
+  assert.equal(r.thin[0].i, 0);
+});

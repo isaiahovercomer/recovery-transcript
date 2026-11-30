@@ -76,3 +76,37 @@ test('app.js：點左邊綱目點會標色塊；改起點有往上一段／往�
   const sw = readFileSync(new URL('../../sw.js', import.meta.url), 'utf8');
   assert.ok(sw.includes("'js/merge-highlight.js'"));
 });
+
+test('0.30.36：previewKind 把總題、篇題、讀經等標頭算成 head（不參與逐字稿對應）', () => {
+  assert.equal(previewKind('d-doctitle'), 'head');
+  assert.equal(previewKind('d-subject'), 'head');
+  assert.equal(previewKind('d-msgno'), 'head');
+  assert.equal(previewKind('d-msgtitle'), 'head');
+  assert.equal(previewKind('d-reading'), 'head');
+  assert.equal(previewKind('d-p ind3'), 'body');
+});
+
+test('0.30.36：前面有總題、讀經、附列經文等很多標頭時，第一句仍對得到（以前全部是 -1，改起點看不到金色色塊）', () => {
+  const its = [
+    { kind: 'head', text: '總題：神聖的分賜' },
+    { kind: 'head', text: '第一篇' },
+    { kind: 'head', text: '享受基督' },
+    { kind: 'head', text: '讀經：約一1～4' },
+    ...Array.from({ length: 6 }, (_, i) => ({ kind: 'att', text: `約一${i + 1} 太初有話…` })),
+    { kind: 'pt', text: '壹 神的經綸' },
+    { kind: 'att', text: '弗一10 為著時期滿足時的經綸…' },
+    { kind: 'body', text: '弟兄姊妹，我們今天來看神的經綸。' },
+    { kind: 'body', text: '神的經綸就是神的家庭行政。' },
+  ];
+  const units = [{ t: '弟兄姊妹，我們今天來看神的經綸。' }, { t: '神的經綸就是神的家庭行政。' }];
+  assert.deepEqual(mapUnitsToItems(units, its), [12, 13]);
+});
+
+test('0.30.36：附列經文、標頭的文字和逐字稿一樣時，也不會被當成逐字稿段落', () => {
+  const its = [
+    { kind: 'att', text: '百姓阿，你們當時時信靠祂。' },
+    { kind: 'head', text: '百姓阿，你們當時時信靠祂。' },
+    { kind: 'body', text: '百姓阿，你們當時時信靠祂。' },
+  ];
+  assert.deepEqual(mapUnitsToItems([{ t: '百姓阿，你們當時時信靠祂。' }], its), [2]);
+});

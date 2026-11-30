@@ -224,8 +224,17 @@ export function modal(title, body, buttons = [['關閉', null]], opts = {}) {
     const back = h('div.modal-back' + (opts.cls ? '.' + opts.cls : ''));
     const box = h('div.modal' + (opts.cls ? '.' + opts.cls : ''), { role: 'dialog', 'aria-modal': 'true' },
       h('h3', null, title), typeof body === 'string' ? h('div.modal-body', { html: body }) : h('div.modal-body', null, body),
-      h('div.modal-btns', null, buttons.map(([label, val, cls]) => h('button.btn' + (cls ? '.' + cls : ''), { type: 'button', onclick: () => { back.remove(); res(val); } }, label))));
-    back.appendChild(box); back.addEventListener('click', e => { if (e.target === back) { back.remove(); res(null); } });
+      h('div.modal-btns', null, buttons.map(([label, val, cls]) => h('button.btn' + (cls ? '.' + cls : ''), { type: 'button', onclick: () => close(val) }, label))));
+    // 0.30.36：按 Esc 關閉（等同按背景或「取消」）；疊了好幾層時只關最上面那層
+    const onKey = e => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      const all = document.querySelectorAll('.modal-back');
+      if (all[all.length - 1] !== back) return;
+      e.preventDefault(); close(null);
+    };
+    function close(val) { document.removeEventListener('keydown', onKey); back.remove(); res(val); }
+    back.appendChild(box); back.addEventListener('click', e => { if (e.target === back) close(null); });
+    document.addEventListener('keydown', onKey);
     document.body.appendChild(back);
     const f = box.querySelector('input,textarea,select'); (f || box.querySelector('.btn')).focus();
   });

@@ -29,7 +29,7 @@ test('匯出按鈕拆成 PDF 與列印，沒有舊的「列印或另存 PDF」',
   const exp = readFileSync(join(root, 'js/export.js'), 'utf8');
   assert.match(exp, /EXPORT_ACTION_LABELS/);
   assert.match(exp, /exportPrint/);
-  assert.match(exp, /items\.slice\(0, 4\)/);
+  assert.match(exp, /EXPORT_ACTION_LABELS\.indexOf\(it\[0\]\) < 4/); // 0.30.36：沒有系統分享時少一顆，改用標籤分組
   const pub = readFileSync(join(root, 'js/public.js'), 'utf8');
   assert.match(pub, /['"]PDF['"]/);
   assert.match(pub, /['"]列印['"]/);

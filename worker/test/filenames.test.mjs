@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   safeFileStem, parseZhInt, toZhInt, extractMessageNo,
-  gatheringName, exportBasename, withExt,
+  gatheringName, exportBasename, withExt, outlineSubject,
 } from '../../js/filenames.js';
 
 test('safeFileStem 清掉非法字元並修剪空白', () => {
@@ -123,4 +123,12 @@ test('檔名清掉斜線等非法字元', () => {
     exportBasename({ name: '2026/感恩節:特會 第一篇', type: 'message' }, 'transcript'),
     '2026 感恩節 特會 第一篇信息逐字稿',
   );
+});
+
+test('0.30.36：工具頁的綱要名稱留空時，檔名用綱要裏的總題（不再出現「綱要 第一篇…」）', () => {
+  assert.equal(outlineSubject('總題：神聖的分賜\n第一篇　享受基督'), '神聖的分賜');
+  assert.equal(outlineSubject('第一篇'), '');
+  assert.equal(exportBasename({ name: '', outline: { text: '總題：測試特會\n第一篇　享受基督' } }, 'outlineVerses'), '測試特會 第一篇信息綱目附經文');
+  assert.equal(exportBasename({ name: '', outline: { text: '第一篇　享受基督' } }, 'outline'), '第一篇信息綱要');
+  assert.equal(exportBasename({ name: '2026 秋季 第一篇', outline: { text: '總題：X' } }, 'outlineVerses'), '2026 秋季 第一篇信息綱目附經文');
 });

@@ -93,6 +93,12 @@ function outlineText(p) {
   return o && o.text ? o.text : '';
 }
 
+/** 綱要裏的總題（「總題：神聖的分賜」→「神聖的分賜」）；沒有就回傳空字串 */
+export function outlineSubject(text) {
+  const m = String(text || '').match(/^[ \t　]*總題[：:][ \t　]*(.+)$/m);
+  return m ? safeFileStem(m[1].trim(), '', 60) : '';
+}
+
 function rawName(p) {
   return String((p && p.name) || '').trim();
 }
@@ -125,7 +131,8 @@ function withMsg(title, msg, tail) {
  */
 export function exportBasename(p, kind = 'transcript') {
   const meeting = p && p.type === 'meeting';
-  const title = gatheringName(p);
+  // 0.30.36：沒有名稱的綱要（工具頁「生成綱目附經文」名稱留空）改用綱要的「總題」
+  const title = gatheringName(p) || (!meeting && (kind === 'outline' || kind === 'outlineVerses') ? outlineSubject(outlineText(p)) : '');
   const msg = meeting ? null : messageMeta(p);
   const date = p && /^\d{4}-\d{2}-\d{2}$/.test(p.date || '') ? p.date : '';
 

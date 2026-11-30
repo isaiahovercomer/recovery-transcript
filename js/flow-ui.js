@@ -113,3 +113,32 @@ export function matchPointInPreviewItems(items, point) {
   if (exact >= 0) return exact;
   return list.findIndex(it => String(it.label || '').trim() === lab);
 }
+
+/* ---------- 0.30.36：全站檢查後的小修正（純函式，可在 Node 測試） ---------- */
+
+/** 第 4 步「對齊結果」每一點右邊的小標：手動指定的不顯示分數（以前會寫「0%・手動」，看起來像對齊失敗） */
+export function alignChip(a) {
+  if (!a || !(a.unit >= 0)) return { cls: '', text: '未念到' };
+  if (a.manual) return { cls: 'ok', text: '手動指定' };
+  const weak = a.weak || a.score < 0.5;
+  return { cls: weak ? 'warn' : 'ok', text: `${Math.round((a.score || 0) * 100)}%` };
+}
+
+/** 第 5 步說明：已經分析過時，按鈕是「重新分析」，說明也要跟著改 */
+export function analyzeLead(p) {
+  return p && p.analysis
+    ? '已標出重點段落；內容改過可按「重新分析」，或直接匯出 Word／PDF。'
+    : '按「開始分析」標出重點段落，再匯出 Word／PDF。不想標註也可以直接匯出。';
+}
+
+/** 這個瀏覽器有沒有系統分享選單；沒有時不放「分享」（以前會悄悄改成複製，和「複製」重複） */
+export function canSystemShare(nav) {
+  return !!(nav && typeof nav.share === 'function');
+}
+
+/** 手機或平板（才顯示「安裝到手機主畫面」）；電腦不顯示 */
+export function isPhoneOrTablet({ ua = '', maxTouchPoints = 0, platform = '', coarse = false } = {}) {
+  if (/android|iphone|ipad|ipod|mobile/i.test(ua)) return true;
+  if (platform === 'MacIntel' && maxTouchPoints > 1) return true; // iPadOS 的 Safari 會假裝成 Mac
+  return !!coarse && maxTouchPoints > 0;
+}

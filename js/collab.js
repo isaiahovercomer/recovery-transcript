@@ -1,5 +1,6 @@
 // 後端聚會、錄音與照片；公開協作。0.30.25 起沒有勾公開協作的（私密）聚會，綱要與逐字稿也會備份到後端（js/collab-work.js）。
 import { h, toast, modal, fmtBytes, todayLocal, progressDock, readBlob, withBusy, liveStatus, loadingEl, spinner } from './ui.js';
+import { rememberLoginReturn } from './login-return.js';
 import { projects, blobs } from './store.js';
 import { addPhoto } from './photos.js';
 import { audioDuration } from './audio.js';
@@ -814,7 +815,12 @@ export async function viewCollab(id, el) {
   let m;
   try { m = await api('/meetings/' + encodeURIComponent(id)); }
   catch (e) {
-    el.replaceChildren(h('a.back', { href: '#/' }, '‹ 我的聚會'), h('div.notice.warn', null, e.status === 401 ? '請先登入。' : e.message));
+    // 0.30.36：別人分享的協作連結，沒登入時給「前往登入」，登入完成後回到這個連結（以前只寫「請先登入。」就卡住）
+    const back = location.hash || ('#/c/' + encodeURIComponent(id));
+    el.replaceChildren(h('a.back', { href: '#/' }, '‹ 我的聚會'), e.status === 401
+      ? h('div.notice.warn', null, h('p.m0', null, '這是公開協作的聚會，要先用 Google 或 LINE 登入才能打開。登入完成後會自動回到這裏（第一次登入要等管理者核准）。'),
+        h('div.row.wrap', null, h('a.btn.primary', { href: '#/settings', onclick: () => rememberLoginReturn(back) }, '前往登入')))
+      : h('div.notice.warn', null, e.message));
     return;
   }
   const { local } = await linkOrCreateLocal(await projects.list(), m, {
