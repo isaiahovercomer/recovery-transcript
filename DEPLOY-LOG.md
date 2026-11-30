@@ -1,3 +1,19 @@
+# 部署紀錄：v0.30.35／後端 1.24.0 不變
+
+日期：2026-11-30 23:08（Asia/Taipei，UTC+8）。Grok Bot 做的修正，Isaiah 核准後部署（card 回答：「把瀏覽器存成 PDF 部署成 0.30.35」）。只部署 Pages，Worker 未改、未重佈。
+
+- 分支：`fix/pdf-browser-print`；部署 commit：`c720203fd02d65e5b15bcbe53249d704ccca3c3c`（對 origin/main 272b3d6 超前 1、落後 0）
+- 內容：「PDF」改走瀏覽器列印視窗（`window.print` 與專用列印樣式），請使用者選「儲存為 PDF」／分享後存到「檔案」／「下載 PDF」，使用裝置既有的中文字型；不再下載約 16MB 的 pdf-lib 與思源宋體。建議檔名仍由 `document.title` 帶出（不含額外後綴）。已移除 `js/pdf-text.js`、`vendor/pdf-lib` 與 `pdf-fonts-v1` 快取；設定項「PDF 附圖」已從介面拿掉。PDF 與列印仍分開。
+- 測試：`cd worker && npm ci && npm test` → tests 748、pass 748、fail 0
+- 部署前：D1 沒有 running 的流程（唯讀查詢：`SELECT id, label, updated_at FROM pipelines WHERE status = 'running'`，0 筆）
+- 後端：未部署（`worker/src` 相對 main 無變更）；/health 仍為 1.24.0
+- 前台：`npx wrangler pages deploy /tmp/rt-static-0.30.35 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，含 vendor/；確認沒有 vendor/pdf-lib 與 js/pdf-text.js；從 worker/ 目錄執行）；deployment：https://5a5d4fcf.recovery-transcript.pages.dev
+- 驗收（加 cache-busting）：version.json＝0.30.35；首頁與 page 頁尾 v0.30.35；sw.js VERSION＝0.30.35（快取清單無 js/pdf-text.js，啟動時會刪 pdf-fonts-v1）；js/version.js＝0.30.35；js/export.js 為 openPrintView／window.print／「儲存為 PDF」，不含 createPdfBlob 或 pdf-text；js/pdf-text.js 與 vendor/pdf-lib 已不在部署包內（缺檔時 Pages 回退首頁 HTML，不是舊的 JS）；js/model-fallback.js 200 且有「改用 OpenAI 接著做」；js/merge-highlight.js 200；登入被擋提示仍在；/health＝1.24.0
+- 合併：fast-forward 進 main（此紀錄另以文件 commit 推上 main）
+- 未動：Worker、D1 settings、「真的切段」「邊錄邊傳」開關、其他分支；未對線上聚會做寫入測試
+
+---
+
 # 部署紀錄：v0.30.34／後端 1.24.0 不變
 
 日期：2026-11-30 22:3x（Asia/Taipei，UTC+8）。Grok Bot 做的修正，Isaiah 核准後部署（card t17u：「把文字 PDF 部署成 0.30.34」）。只部署 Pages，Worker 未改、未重佈。
