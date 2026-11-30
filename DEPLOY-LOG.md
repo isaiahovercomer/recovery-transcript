@@ -1,3 +1,16 @@
+# 部署紀錄：v0.32.0（會議記錄範本第 2 階段：會議範本頁；後端維持 1.25.0，無 D1 migration）
+
+日期：2026-12-01 01:2x（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t23s10：「把範本第二階段部署成 0.32.0」；「藉着」規則維持不變）。
+
+- 分支：`feat/meeting-templates-p2`；部署 commit：`c87093c`（對 origin/main 1a2cfa9 超前 1、落後 0）
+- 內容：導覽列「會議範本」（手機「範本」）；範本清單（我的／共用／官方，顯示共用狀態）、建立與修改（存成新版本）、刪除自己的（先確認，後端封存）、申請共用、複製成我的；樣本可貼上文字、PDF、Word .docx（.doc 提醒另存）、網址、我的會議，可多份合用；「由 AI 產生範本」（走既有 AI 順序與備援，每條規則註明出自哪份樣本，額度用完就停、不自動重試）；試產比對；第 5 步「用這場的記錄建立新範本」。
+- 後端：worker/src、migrations、schema.sql 與 main 無差異，不部署 Worker；/health＝1.25.0。js/prompts.js 新增的 P.template 會被 Worker 打包，但 Worker 不呼叫，不影響。
+- 測試：`cd worker && npm ci && npm test` → tests 784、pass 784、fail 0
+- 部署前：D1 沒有 running 的流程（0 筆，唯讀查詢）
+- 前台：`npx wrangler pages deploy /tmp/rt-pages-032 --project-name recovery-transcript --branch production --commit-dirty=true`（tar 產生，排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，vendor/ 內的 README.md 保留；從 worker/ 目錄執行）；deployment：https://5303cb30.recovery-transcript.pages.dev
+- 驗收（加 cache-busting）：version.json、js/version.js、sw.js、首頁與 page 頁尾都是 0.32.0；js/templates-page.js、template-schema.js、template-builder-logic.js、template-ui.js、template-prompt.js、template-seed.js 都 200；換模型（改用 OpenAI 接著做）、合併色塊、瀏覽器存成 PDF、前往登入、手動指定、範本選單都還在。未登入 Playwright（電腦、手機）：導覽列顯示「會議範本」／「範本」、不溢出，範本頁說明要登入並有「前往登入」，沒有頁面錯誤。
+- 退回方式：Pages 改回 0.31.0 的部署 dbe717e2；後端與 D1 沒有變。
+
 # 部署紀錄：v0.31.0／後端 1.25.0（會議記錄範本第 1 階段，含 D1 migration 0009）
 
 日期：2026-12-01 00:5x（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card 回答：「把範本第一階段部署成 1.25.0／0.31.0，包含新增資料表」）。
