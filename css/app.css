@@ -157,21 +157,53 @@ label.drop { position: relative; }
 .ainfo { margin-top: 10px; font-size: 14px; }
 .ainfo .chip { margin-left: 6px; }
 
-.split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+.split { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; row-gap: 14px; margin-bottom: 14px; align-items: stretch; }
 .split .narrowcol { max-width: none; }
 @media (max-width: 860px) { .split { grid-template-columns: 1fr; } }
-/* 寬螢幕左右並排時，右邊合併預覽與左邊對齊結果同一可視高度，在框內捲動，不把整頁撐開 */
-@media (min-width: 861px) {
-  .split > .col:not(.narrowcol) > .doc.paper,
-  .split > .col:not(.narrowcol) > textarea.doc-edit {
-    max-height: 75vh;
-    overflow-y: auto;
-    min-height: 0;
-  }
-  .split > .col:not(.narrowcol) > .doc.paper .d-pt { scroll-margin-top: 8px; }
-}
 .col { min-width: 0; display: flex; flex-direction: column; }
 .colhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 15px; flex-wrap: wrap; }
+/* 「編輯」列本來有上下外距，放在標題列裏會把右邊標題與預覽框往下推 */
+.split > .col > .colhead .doc-edit-bar { margin: 0; }
+/* 寬螢幕左右並排時，兩欄標題同一列等高，對齊結果與合併預覽同一上緣、下緣與高度，在框內捲動 */
+@media (min-width: 861px) {
+  .split {
+    grid-template-rows: auto auto 75vh;
+    row-gap: 0;
+    align-items: stretch;
+  }
+  .split > .col {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: 1 / span 3;
+    min-width: 0;
+    min-height: 0;
+  }
+  .split > .col > .colhead {
+    flex-wrap: nowrap;
+    align-items: center;
+    min-height: 0;
+  }
+  .split > .col > .report,
+  .split > .col > .split-pane {
+    min-height: 0;
+    height: 100%;
+    max-height: none;
+    overflow: hidden;
+  }
+  .split > .col > .split-pane {
+    display: flex;
+    flex-direction: column;
+  }
+  .split > .col > .report,
+  .split > .col > .split-pane > .doc.paper,
+  .split > .col > .split-pane > textarea.doc-edit {
+    overflow-y: auto;
+    min-height: 0;
+    max-height: none;
+    height: 100%;
+  }
+  .split > .col > .split-pane .d-pt { scroll-margin-top: 8px; }
+}
 .editor { width: 100%; min-height: 420px; flex: 1; font: 15px/1.75 var(--serif-zh); color: var(--fg); background: #fff; border: 1px solid var(--edge); border-radius: 12px; padding: 12px 14px; resize: vertical; }
 .editor.tall { min-height: 360px; margin-top: 10px; }
 .editor.short { min-height: 90px; margin-top: 8px; font-size: 14px; flex: none; resize: none; overflow: hidden; field-sizing: content; }
