@@ -1,3 +1,18 @@
+# 部署紀錄：v0.30.30／後端 1.22.0
+
+日期：2026-11-30 08:3x（Asia/Taipei，UTC+8）。依 webhook 指令（Isaiah 的常設授權）部署。
+
+- 分支：`claude/translate-into-meeting-1.22.0`；部署 commit：`1ab6e6e7a0a70e98f61276ac6929573fe97806e3`（對 origin/main 27bad52 超前 1、落後 0）
+- 內容：後端翻譯做完，譯文直接寫進聚會（細節見 HANDOFF.md 最上面一節）
+- 測試：`cd worker && npm ci && npm test` → tests 719、pass 719、fail 0
+- 後端：在 worker/ 跑 `npx wrangler deploy`；Worker version id `69307fed-c14f-4ac6-b67c-065ca07760e6`；/health＝1.22.0（無 migration、無新 secret）
+- 前台：`npx wrangler pages deploy /tmp/rt-pages-0.30.30 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄含 vendor/；從 worker/ 目錄執行）；deployment：https://b6f938a5.recovery-transcript.pages.dev
+- 驗收：version.json＝0.30.30；頁尾 v0.30.30；sw.js VERSION＝0.30.30；線上 js/work-merge.js 有 mergeTranslation；線上 js/translate-remote.js 有 meetingId；/health＝1.22.0
+- 合併：fast-forward 進 main（此紀錄另以文件 commit 推上 main）
+- 未動：D1 settings、「真的切段」「邊錄邊傳」開關、lab:queue、其他分支；未對線上聚會做寫入測試
+
+---
+
 # 部署紀錄：v0.30.29／後端 1.21.0 不變
 
 日期：2026-11-30 07:5x（Asia/Taipei，UTC+8）。依 webhook 指令（Isaiah 的常設授權）部署；只部署前台 Pages，後端 Worker 沒動。
