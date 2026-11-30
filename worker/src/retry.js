@@ -10,7 +10,7 @@ export const DEFAULT_COOLDOWN_MS = 65000;        // 沒有 retry-in 提示時的
 
 const PER_MIN = /per[ _]?minute|PerMinute|per[ _]?second|retry in \d/i;
 const PER_DAY = /per[ _]?day|PerDay/i;
-const BILLING = /billing|exceeded your current quota/i;
+const BILLING = /billing|exceeded your current quota|spending cap|spend cap/i;   // 1.23.0：Google 專案的每月花費上限（monthly spending cap）重試也沒用
 /** 'day'：每日或帳單（不重試）；'minute'：每分鐘（等冷卻）；'other'：看不出來的 429；''：不是 429 類 */
 export function rateKind(msg) {
   const m = String(msg || '');

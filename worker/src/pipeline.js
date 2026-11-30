@@ -11,7 +11,7 @@ import { startIngest, ingestStatus } from './orig-audio.js';
 import { segSecFor, estimateTokens, bodyChars } from '../../js/gemini-tier.js';
 import { planSegments, fillTemplate, storedDuration, looksBroken, clock, SEG_MAX_SEC } from './orig-pipeline.js';
 import { buildBody, parseJSONLoose, finishRaw, coreClean, coreCorrect, corePara } from '../../js/stages-core.js';
-import { textOrder, isQuotaError, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, openaiRequest, openaiText, deepseekRequest, deepseekText, textOnly, DEFAULT_GROQ_TEXT_MODEL, DEFAULT_OPENAI_TEXT_MODEL, DEFAULT_DEEPSEEK_MODEL } from '../../js/ai-chain.js';
+import { textOrder, isQuotaError, isGeminiQuotaMsg, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, openaiRequest, openaiText, deepseekRequest, deepseekText, textOnly, DEFAULT_GROQ_TEXT_MODEL, DEFAULT_OPENAI_TEXT_MODEL, DEFAULT_DEEPSEEK_MODEL } from '../../js/ai-chain.js';
 import { maxTriesFor, retryDelayMs, isRateLimitMsg } from './retry.js';
 import { MIN_AUTO_SEC, normalizePiece, judgeFinish, notifyText, translateNotifyText } from './pipeline-notify.js';
 import { autoQuoteStep, quoteProgress } from './quote-auto.js';
@@ -209,12 +209,16 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
   const file = await env.DB.prepare('SELECT * FROM meeting_files WHERE meeting_id = ? AND id = ?').bind(meeting.id, String(o.fileId)).first();
   if (!file || file.kind !== 'audio') return err('找不到雲端原檔', 404);
   // 真的切段（管理後台開了才用）：這個檔能不能由後端直接無損切成小段？不能（WebM、分段式 MP4、影片…）就照舊走整檔路線
+  // 1.23.0：使用者在畫面上選「改用 OpenAI 接著做」（Gemini 額度用完時）→ engine: 'openai'，這一次不管後台開關都用 OpenAI 切段辨識，
+  // 而且只用 OpenAI（forced，不再退回 Gemini）；交通會議也照使用者的選擇（畫面上已說明 OpenAI 不分辨發言者）。
+  const want = o.engine === 'openai' ? 'openai' : '';
   let seg = null, probe = null;
-  if (conf.segMode && conf.segMode !== 'off' && env.FILES) {
+  if ((want || (conf.segMode && conf.segMode !== 'off')) && env.FILES) {
     try { probe = await probeAudio(r2Source(env, file.r2_key, Number(file.size) || 0)); } catch { probe = null; }
     // 交通會議要分辨發言者，專用語音模型做不到，所以一律用 Gemini 聽這一小段
-    if (probe && probe.sliceable) seg = { engine: b.type === 'meeting' || conf.segMode === 'gemini' ? 'gemini' : 'openai', kind: probe.kind };
+    if (probe && probe.sliceable) seg = want ? { engine: want, kind: probe.kind, forced: true } : { engine: b.type === 'meeting' || conf.segMode === 'gemini' ? 'gemini' : 'openai', kind: probe.kind };
   }
+  if (want && !seg) return err(`這個錄音檔的格式不能由後端切成小段（${String((probe && probe.why) || '讀不到檔頭').slice(0, 80)}），所以沒辦法改用 OpenAI 辨識。請等 Gemini 額度恢復後再按「再試一次」。`, 400, { code: 'no_seg' });
   // 長度：後端自己從 R2 讀檔頭；讀不到才用前台量到的
   const server = env.FILES ? ((await storedDuration(env, file)) || (seg ? probe.duration : 0)) : 0;
   const client = Number(o.duration) || 0;
@@ -445,8 +449,11 @@ async function runPipelineStep(env, id, deps) {
   const usesOrig = r => { if (!segOn) return true; try { return !!JSON.parse(r.data || '{}')._noseg; } catch { return false; } };
   // 這一段接下來用哪一家聽：照設定的順序，試過的不再試，沒有金鑰的跳過（交通會議只用 Gemini）
   const segProvider = async d => {
-    const first = (spec.live || spec.orig.seg).engine;
-    for (const prov of (spec.type === 'meeting' ? ['gemini'] : [first, altEngine(first)])) {
+    const sg = spec.live || (spec.orig && spec.orig.seg);
+    if (!sg) return '';   // Gemini 額度用完而自動改用 OpenAI 的段落（_qfb）：不換第二家
+    const first = sg.engine;
+    // forced＝使用者自己選的（Gemini 額度用完時改用 OpenAI）：只用這一家
+    for (const prov of (sg.forced ? [first] : spec.type === 'meeting' ? ['gemini'] : [first, altEngine(first)])) {
       if ((d._segTried || []).includes(prov)) continue;
       if (await deps.getKey(env, prov).catch(() => '')) return prov;
     }
@@ -497,6 +504,7 @@ async function runPipelineStep(env, id, deps) {
               await saveChunk(env, id, r.i, { raw_job: jid, raw_mode: 'seg', data: d });
               waiting = true; continue;
             }
+            if (spec.orig.seg.forced) return stop('管理者還沒有設定 OpenAI 金鑰，沒辦法改用 OpenAI 辨識。');
             d._noseg = 1;   // 沒有可用的辨識金鑰：這一段改走整檔路線
             await saveChunk(env, id, r.i, { data: d });
           }
@@ -537,9 +545,22 @@ async function runPipelineStep(env, id, deps) {
         failMsg = '後端辨識卡住了';
       } else { waiting = true; continue; }
 
-      if (r.raw_mode === 'seg') {
+      if (r.raw_mode === 'seg' && d._qfb) {
+        // Gemini 額度用完、自動改用 OpenAI 的段落：不再退回 Gemini（退回也是額度不足）
         const ch = spec.chunks.find(x => x.i === r.i) || {};
         const why = text == null ? failMsg : looksBroken(text, ch.dur);
+        if (text == null) {
+          if (/金鑰|額度/.test(failMsg)) return stop('Gemini 額度已用完，自動改用 OpenAI 也不行：' + failMsg.slice(0, 200));
+          if (/^切段失敗/.test(failMsg)) return stop('Gemini 額度已用完；這個錄音檔不能由後端切成小段，沒辦法自動改用 OpenAI（' + failMsg.slice(0, 120) + '）。請等 Gemini 額度恢復後再試。');
+          await saveChunk(env, id, r.i, { stage: 'error', error: '逐字辨識失敗（Gemini 額度用完，改用 OpenAI 也沒有成功）：' + failMsg.slice(0, 240) });
+          continue;
+        }
+        if (why) d.flags = { ...(d.flags || {}), ['raw' + r.i]: `這一段改用 OpenAI 辨識後${why}，請在網頁上聽一下這段` };
+      } else if (r.raw_mode === 'seg') {
+        const ch = spec.chunks.find(x => x.i === r.i) || {};
+        const why = text == null ? failMsg : looksBroken(text, ch.dur);
+        // 使用者選了只用 OpenAI：金鑰或額度問題換段也沒用，停下來說清楚
+        if (text == null && spec.orig && spec.orig.seg && spec.orig.seg.forced && /金鑰|額度/.test(failMsg)) return stop(failMsg);
         if (why) {
           // 失敗或結果異常：換另一家再聽一次；兩家都失敗（或這個檔根本切不了）就退回原本的整檔路線
           const next = text == null && /^切段失敗/.test(failMsg) ? '' : await segProvider(d);
@@ -566,6 +587,16 @@ async function runPipelineStep(env, id, deps) {
         if (why && text != null) d.flags = { ...(d.flags || {}), ['raw' + r.i]: `這一段重聽後仍${why}，請在網頁上聽一下這段` };
       }
       if (text == null) {
+        // 1.23.0：整檔路線的 Gemini 額度用完（例如 Google 的每月花費上限）→ 有 OpenAI 金鑰就這一段自動改用 OpenAI 切段辨識，
+        // 不必整條停下來。交通會議不自動換（OpenAI 不分辨發言者），停下來讓使用者在畫面上自己選。
+        if (r.raw_mode === 'orig' && isGeminiQuotaMsg(failMsg) && !d._qfb && !(d._segTried || []).includes('openai') && spec.type !== 'meeting' && env.FILES && await deps.getKey(env, 'openai').catch(() => '')) {
+          const ch = spec.chunks.find(x => x.i === r.i) || {};
+          const jid = await createJob(env, pl.user_id, { ...segJobSpec(spec, ch, 'openai', c), label: `${pl.label}：${Math.round((ch.start || 0) / 60)} 分起（改用 OpenAI）` });
+          d._qfb = 1; delete d._kicked;
+          d.flags = { ...(d.flags || {}), ['raw' + r.i]: 'Gemini 額度已用完，這一段已自動改用 OpenAI（gpt-transcribe）辨識' };
+          await saveChunk(env, id, r.i, { raw_job: jid, raw_mode: 'seg', data: d });
+          waiting = true; continue;
+        }
         if (/金鑰|額度/.test(failMsg)) return stop(failMsg);
         if (r.raw_mode === 'tx' && rs.llm) {
           // 專用辨識失敗：這一段改用 Gemini 聽寫（和前台一樣）
@@ -579,7 +610,7 @@ async function runPipelineStep(env, id, deps) {
         await saveChunk(env, id, r.i, { stage: 'error', error: '逐字辨識失敗：' + failMsg.slice(0, 300) });
         continue;
       }
-      delete d._kicked; delete d._retried; delete d._noclip; delete d._segTried; delete d._noseg;
+      delete d._kicked; delete d._retried; delete d._noclip; delete d._segTried; delete d._noseg; delete d._qfb;
       d._rawText = text;
       await saveChunk(env, id, r.i, { stage: 'rawwait', data: d });
     }

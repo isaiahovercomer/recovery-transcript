@@ -715,6 +715,8 @@ body:has(.recbar):has(.update-banner) .pdock { bottom: calc(200px + var(--safe-b
 .warnbox { margin: 12px 0; padding: 12px 14px; border-radius: 12px; background: var(--warn-bg); color: #7A4A12; border-left: 4px solid #D9A466; }
 .warnbox p { margin: 6px 0; font-size: 14.5px; line-height: 1.6; }
 .warnbox.danger { background: #FCECEA; color: #7A241C; border-left-color: var(--danger); }
+.warnbox .quota-help { margin: 10px 0 8px; padding-top: 8px; border-top: 1px solid rgba(122, 36, 28, .18); }
+.warnbox .quota-help .btn { margin-top: 4px; }
 .hint.okline { color: var(--ok); margin: 8px 0; }
 /* 第 1 步的收合區（黑板照片、分享設定） */
 details.fold { margin: 14px 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--card); }

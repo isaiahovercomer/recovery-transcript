@@ -662,8 +662,9 @@ export { pieceInfo, MIN_AUTO_SEC };
 /**
  * 新流程：雲端原檔一條龍。只送一次「範本」給後端，不上傳錄音；後端自己讀實際長度、切時間區段、交給 AI、做完用 LINE 通知。
  * only：只重做這幾段（例如逐字稿是空的那一段）；其他還沒做完的段落若已有逐字稿，帶過去從去贅字接著做。
+ * engine：'openai'＝這一次的逐字辨識改用 OpenAI（gpt-transcribe），Gemini 額度用完時由使用者選（0.30.31）。
  */
-export async function startOrigPipeline(p, { only = null, auto = false } = {}) {
+export async function startOrigPipeline(p, { only = null, auto = false, engine = '' } = {}) {
   const src = cloudSourceOf(p);
   if (!src) throw new Error('找不到雲端原檔，請先在第 1 步上傳錄音');
   const a = p.audio;
@@ -680,7 +681,7 @@ export async function startOrigPipeline(p, { only = null, auto = false } = {}) {
   const enhance = !!a.enhance;
   const base = slotBase(p, (chunks || a.chunks).map(c => c.i));   // 0.30.28：交辦當下各段的樣子，取回時用來分辨「使用者後來有沒有改過」
   const r = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, cfg: coreCfg(p),
-    orig: { ...src, duration: a.duration, enhance, segSec: chunkSecFor(p, settings.get(), true), llm: origTemplate(p, { enhance }), ...(chunks ? { chunks, piece: pieceInfo(p) } : {}), ...(auto ? { auto: true } : {}) } });
+    orig: { ...src, duration: a.duration, enhance, segSec: chunkSecFor(p, settings.get(), true), llm: origTemplate(p, { enhance }), ...(chunks ? { chunks, piece: pieceInfo(p) } : {}), ...(auto ? { auto: true } : {}), ...(engine === 'openai' ? { engine: 'openai' } : {}) } });
   if (fresh && Array.isArray(r.chunks) && r.chunks.length) {
     // 時間區段以後端讀到的實際長度為準
     a.chunks = r.chunks.map(c => ({ i: c.i, start: c.start, dur: c.dur, overlap: c.overlap || 0 }));

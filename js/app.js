@@ -45,6 +45,7 @@ import { searchQuoteSites, applyCandidate, slimCandidates, sourceLine, searchAll
 import { startRecording, recording, unfinished, discardRecording, assemble, supported as recSupported, isIOS } from './recorder.js';
 import { dfnClearCheckpoints } from './dfn.js';
 import { exportBasename, withExt, extractMessageNo } from './filenames.js';
+import { stoppedByGeminiQuota, geminiQuotaHelp } from './model-fallback.js';
 import { finiteDuration, deleteWebRecording, audioComesFromRecording } from './rec-file.js';
 import { pipelineEtaSec, etaText } from './eta-progress.js';
 import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint, waitForNetwork, isTransientNetError, cancelledError } from './net-resume.js';
@@ -1801,7 +1802,8 @@ function tabAudio(body, mode = 'audio') {
         onServer ? null : completeBox(),
         failedLast ? h('div.warnbox.danger', { role: 'alert' }, h('b', null, '上次沒有做完'), h('p', null, L.error || '原因不明'),
           L.failed && L.failed.length ? h('p', null, L.failed.map(f => `第 ${f.i + 1} 段：${f.error}`).join('；')) : null,
-          h('button.btn.sm.primary', { type: 'button', onclick: () => startCloud() }, '再試一次')) : null,
+          stoppedByGeminiQuota(L) ? quotaHelpBox() : null,
+          h('button.btn.sm' + (stoppedByGeminiQuota(L) && settings.get().openaiKey ? '' : '.primary'), { type: 'button', onclick: () => startCloud() }, '再試一次')) : null,
         cloudBtn, h('div.pp'),
         onServer ? serverBox() : (failedLast ? null : lastServerNote()),
         count('correct') ? quoteEntryRow(p, openQuotes) : null,
@@ -1974,15 +1976,25 @@ function tabAudio(body, mode = 'audio') {
       if (ok) poll();
     }
   }
-  /** 新流程：錄音已在雲端，只送一次範本給後端（不上傳錄音）；only＝只重做這幾段 */
-  async function startCloud(only = null) {
+  /** Gemini 額度用完而停下：說明＋改用其他辨識模型接著做（0.30.31；已做好的段落不重做） */
+  function quotaHelpBox() {
+    const help = geminiQuotaHelp({ type: p.type, hasOpenai: !!settings.get().openaiKey });
+    return h('div.quota-help', null,
+      h('b', null, help.title),
+      ...help.lines.map(t => h('p', null, t)),
+      ...help.choices.map(c => h('div', null,
+        h('button.btn.sm.primary', { type: 'button', onclick: () => startCloud(null, { engine: c.engine }) }, c.label),
+        h('p.hint', null, c.note))));
+  }
+  /** 新流程：錄音已在雲端，只送一次範本給後端（不上傳錄音）；only＝只重做這幾段；engine＝這次改用的辨識模型（'openai'） */
+  async function startCloud(only = null, { engine = '' } = {}) {
     if (p.pipeline) { toast('後端已經在處理了，請看下面的進度'); return; }
     if (!await canRun()) return;
     const btn = stagesBox.querySelector('.btn.big');
     try {
-      const r = btn ? await withBusy(btn, '正在交給後端…', () => startOrigPipeline(p, { only }), { rethrow: true }) : await startOrigPipeline(p, { only });
-      trace('交給後端處理（雲端原檔）' + (only ? '：重做第 ' + only.map(i => i + 1).join('、') + ' 段' : ''));
-      if (r) toast('已交給後端：可以離開這頁或關掉螢幕，做完會用 LINE 通知你');
+      const r = btn ? await withBusy(btn, '正在交給後端…', () => startOrigPipeline(p, { only, engine }), { rethrow: true }) : await startOrigPipeline(p, { only, engine });
+      trace('交給後端處理（雲端原檔）' + (only ? '：重做第 ' + only.map(i => i + 1).join('、') + ' 段' : '') + (engine === 'openai' ? '：改用 OpenAI 辨識' : ''));
+      if (r) toast(engine === 'openai' ? '已改用 OpenAI 交給後端接著做：已做好的段落不會重做，做完會用 LINE 通知你' : '已交給後端：可以離開這頁或關掉螢幕，做完會用 LINE 通知你');
       else toast('每一段都已經完成了');
     } catch (e) {
       console.error(e);
@@ -3477,6 +3489,7 @@ const HELP = `
 <h3>OpenAI 語音辨識（gpt-transcribe）</h3>
 <p>管理者也可以在後台把逐字辨識改用 OpenAI 的 gpt-transcribe（付費、依錄音長度計費），中文準確度高，輸出會轉成繁體並套用「藉著」用字。它同樣不能分辨發言者，交通會議會自動改用 Gemini；一段超過約 23 分鐘或 25MB 時，請把設定裏的「每段長度」調短。OpenAI 額度不足時會停下來說明，其他失敗會自動改用 Gemini 聽寫。</p>
 <h3>辨識順序、Grok 與 Gemini 限速</h3>
+<p>錄音在雲端、由後端辨識時，若 Gemini 額度用完（例如 Google 的每月花費上限）：一般信息會自動把沒做完的段落改用 OpenAI 的 gpt-transcribe 辨識（需要管理者設定 OpenAI 金鑰）；交通會議或自動換不了時，畫面上會出現「改用 OpenAI 接著做」，已經做好的段落不會重做。</p>
 <p>逐字辨識失敗時依序換：OpenAI、Grok（xAI，可分辨發言者，交通會議也能用）、Gemini。文字工作（校正、翻譯、標註…）依序用 Claude、OpenAI、DeepSeek、Gemini，某一家額度不足、太忙或出錯就自動換下一家。</p>
 <p>Gemini Tier 1 每分鐘只能送 10000 個輸入 token（音檔約每秒 32 個），所以交給 Gemini 的錄音會自動切成每段最長 3.5 分鐘，段與段錯開時間送出；碰到 Google 的冷卻，畫面會顯示「等待 Google 冷卻 42 秒後自動繼續（第 3/12 段）」倒數，時間到自動往下做，不用手動重按。管理者升級到 Tier 2 後，可在後台「Gemini 方案」改選 Tier 2，每段回到最長 10 分鐘、不事先限速。</p>
 <h3>書報原文搜尋</h3>

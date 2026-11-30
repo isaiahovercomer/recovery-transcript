@@ -32,6 +32,17 @@ export function isQuotaError(provider, status, message) {
   if (provider === 'groq') return status === 429 || /rate limit|quota|tokens per day|TPD|RPD/i.test(m);
   return false;
 }
+/**
+ * 這段錯誤訊息是不是「Gemini 的額度／花費上限用完」（重試也沒用，要換別家或等額度恢復）。
+ * 後端停下流程時寫的、背景工作記的、前台顯示的都用這一支判斷（前後端共用）。
+ * 每分鐘上限（retry in Ns）不算；這個網站自己的月上限也不算。
+ */
+export function isGeminiQuotaMsg(message) {
+  const m = String(message || '');
+  if (!/Gemini/i.test(m) || /本月的總額度已用完/.test(m)) return false;
+  if (/額度已用完|額度不足|spending cap|spend cap|RESOURCE_EXHAUSTED|exceeded your current quota|billing/i.test(m)) return !/per[ _]?minute|retry in \d/i.test(m) || /per[ _]?day|spending cap|spend cap|額度已用完/i.test(m);
+  return false;
+}
 export class QuotaError extends Error {
   constructor(provider, message) { super(`${PROVIDER_ZH[provider] || provider} 額度不足：${String(message || '').slice(0, 200)}`); this.quota = true; this.provider = provider; }
 }

@@ -1,3 +1,33 @@
+# 交接報告（2026-11-30 中午，前台 0.30.31／後端 1.23.0）——Gemini 額度用完時，逐字辨識改用 OpenAI 接著做
+
+分支 `fix/model-fallback-0.30.31`（從 main b228e56 開）。**後端與前台都要部署，先後端再前台**（新後端配舊前台＝自動備援已生效，只是畫面沒有「改用 OpenAI」按鈕；新前台配舊後端＝按鈕送的 `engine` 會被忽略，照舊用 Gemini）。無 migration、無新 secret、**沒有改任何設定或開關**。
+
+## 為什麼有這一版
+
+- 2026-11-30 上午「2026 感恩節特會 第六篇」（mp3，約 2 小時 6 分，36 段）逐字辨識停下：`Gemini 額度已用完（每日上限或帳單問題，重試也沒用）：Gemini 429：Your project has exceeded its monthly spending cap`。是 **Google AI Studio 專案的每月花費上限**用完，不是程式壞掉。從 11/28 起有 95 個 Gemini 聽寫工作是這個錯。
+- 後台的「逐字辨識用」雖然選了 OpenAI（`engine: openai`），但那只管舊路線（裝置上切段）；**雲端原檔一條龍的整檔路線只會用 Gemini**，OpenAI 只有在「真的切段」（`segMode`，現在是 off）時才會用到。所以 Gemini 一用完，畫面上沒有任何地方可以換。
+- 金鑰（D1 `settings`，只看名稱）：Gemini、OpenAI、Claude、DeepSeek 都有，每日自我檢查 OpenAI 金鑰是「ok」。Groq、xAI 沒有設定。Worker secret 只有 `MASTER_KEY`（金鑰是加密存在 D1 的）。
+
+## 改了什麼
+
+1. **自動備援（後端 1.23.0，`worker/src/pipeline.js`）**：整檔路線某一段的 Gemini 聽寫因額度用完失敗（`isGeminiQuotaMsg()`，`js/ai-chain.js`，前後端共用）→ 有 OpenAI 金鑰、錄音檔能切段時，**這一段自動改用 OpenAI gpt-transcribe 切段辨識**（沿用「真的切段」的 `segJobSpec()`／`runSegJob()`），不再整條停下。段落旗標寫「Gemini 額度已用完，這一段已自動改用 OpenAI（gpt-transcribe）辨識」。
+   - 交通會議不自動換（OpenAI 不分辨發言者），照舊停下讓使用者自己選。
+   - 改用 OpenAI 也失敗：金鑰或額度問題 → 停下並寫明「自動改用 OpenAI 也不行：…」；檔案切不了 → 停下說明；其他錯誤 → 這一段標失敗。不會在兩家之間來回。
+   - 去贅字／校正／分段本來就照文字工作順序（Claude → OpenAI → DeepSeek → Gemini）自動換家，不受影響。
+2. **使用者選擇（前台 0.30.31）**：上次因 Gemini 額度停下時，「上次沒有做完」的框裏多一段說明（`js/model-fallback.js`）與按鈕「改用 OpenAI 接著做」（後端有 OpenAI 金鑰才出現；交通會議會註明不分辨發言者）。按下去送 `orig.engine = 'openai'`：後端這一次**不管「真的切段」開關、只用 OpenAI 切段辨識**（`seg.forced`，不退回 Gemini）。**已做好的段落不重做**（`startOrigPipeline()` 原本就只交沒做完的段落，已有逐字稿的從去贅字接著做）。沒有 OpenAI 金鑰時改寫「請管理者在管理後台設定 OpenAI 金鑰」。檔案格式切不了 → 直接回 400（`code: no_seg`）說清楚，不開流程。
+3. **每月花費上限算「重試也沒用」**（`worker/src/retry.js`）：訊息裏有 `spending cap`／`spend cap` 也歸為 day，不會在背景空等 8 次。（這次 Google 的訊息帶了 billing 連結，所以本來就是馬上停；這裏是保險。）
+4. 說明頁加一段；版本：後端 1.23.0、前台 0.30.31（5 處）；`sw.js` 快取清單加 `js/model-fallback.js`。
+
+## 驗證
+
+- `cd worker && npm test`：**726 個全過**（上一版 719；新增 7 個，`model-fallback.test.mjs`；另改 2 個版本號測試）。
+- 新測試用假的 Gemini（聽寫一律回每月花費上限、文字照常）與假的 OpenAI：自動備援整條做完；OpenAI 額度不足時停下並說明、只試一次；沒有 OpenAI 金鑰照舊停下；交通會議不自動換、選「改用 OpenAI」後只辨識沒做完的段落、不再碰 Gemini 語音；WebM 選 OpenAI 回 `no_seg`；沒有 OpenAI 金鑰選 OpenAI 停下說要設定。
+- **沒有測到的**：真的 OpenAI、真的畫面點按（只測了產生說明的純函式）。整檔路線的段落最長 10 分鐘（Tier 1 為 3.5 分鐘），一般 mp3／m4a 遠低於 OpenAI 的 25MB；WAV 長段可能超過，會標成這一段失敗。
+
+## 給負責部署的（Grok Bot）
+
+這是 Grok Bot 自己做的修正，**部署要先問 Isaiah**。順序：測試 → 確認沒有在跑的流程 → `wrangler deploy`（後端）→ Pages 部署前台 → 驗收 → fast-forward 合併 → DEPLOY-LOG。
+
 # 交接報告（2026-11-30 上午，前台 0.30.30／後端 1.22.0）——後端翻譯做完，譯文直接寫進聚會
 
 分支 `claude/translate-into-meeting-1.22.0`（從 main 27bad52 開）。**後端與前台都要部署，先後端再前台**（新後端配舊前台＝和以前一樣，譯文靠原來的瀏覽器取回；新前台配舊後端也一樣）。無 migration、無新 secret、無新設定，**沒有新的資料表或欄位**——聚會的譯文那一欄（`meeting_work.translation_json`）裏多存三個短欄位；流程開始時各段譯文的樣子記在 `pipelines.spec` 的 `tbase`。
