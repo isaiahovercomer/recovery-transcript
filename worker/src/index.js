@@ -16,7 +16,7 @@ import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, sc
 import { sweepSelfCheck, handleAdminSelfCheck, lastSelfCheck } from './selfcheck.js';
 import { proxyTranscribe, STT_NEW } from './openai-stt.js';
 
-export const VERSION = '1.21.0';
+export const VERSION = '1.22.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';

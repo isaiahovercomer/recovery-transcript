@@ -12,6 +12,9 @@ import { splitTranslateUnits, splitInHalf, translateGlossary, translateUnitLimit
 import { planTranslate, estTokens, checkTranslated, truncatedError, classifyAiError, backoffMs, MIN_SPLIT_CHARS, MAX_WAIT_MS } from '../../js/ai-limits.js';
 import { finishTranslationText, prepTranslateSrc } from '../../js/translate-finish.js';
 import { corpusStatus } from '../../js/text.js';
+import { plainSecondPersonYou } from '../../js/merge-source.js';
+import { canEditContent } from './meetings.js';
+import { absorbTranslationUnits, captureTranslationBase } from './work.js';
 
 const now = () => Date.now();
 const rid = (n = 12) => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -65,9 +68,18 @@ export async function startTranslatePipeline(env, user, b, cfg) {
   }
   if (total > TRANSLATE_LIMITS.totalChars) return err('要翻譯的文字太長（超過 60 萬字）', 413);
   const id = 'p' + rid(12), tt = now();
+  // 1.22.0：這條流程是哪一場聚會的——前台有帶、這個人改得了那場、也帶了這份翻譯的切法（meta）才記。
+  // 做完要把譯文寫進那場聚會；tbase＝現在聚會裏同一份翻譯各段的樣子，結束時用來分辨使用者有沒有手改過。
+  const meta = cleanMeta(t.meta);
+  let meetingId = '';
+  if (meta && /^[\w-]{1,64}$/.test(String(b.meetingId || ''))) {
+    const mt = await env.DB.prepare('SELECT * FROM meetings WHERE id = ?').bind(String(b.meetingId)).first();
+    if (mt && canEditContent(user, mt)) meetingId = mt.id;
+  }
   const spec = {
     type: 'translate', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80), ...(b._inLine ? { inLine: true } : {}),
-    translate: { dir, outline: String(t.outline || '').slice(0, 20000), ...(t.wording === false ? { wording: false } : {}), ...(cleanMeta(t.meta) ? { meta: cleanMeta(t.meta) } : {}) },   // wording：使用者關掉「職事用字」時前台會帶 false（收尾時用）
+    ...(meetingId ? { meetingId, tbase: await captureTranslationBase(env, meetingId, { dir, total: meta.total, unitSigs: meta.unitSigs }, units.map(u => u.i | 0)) } : {}),
+    translate: { dir, outline: String(t.outline || '').slice(0, 20000), ...(t.wording === false ? { wording: false } : {}), ...(meta ? { meta } : {}) },   // wording：使用者關掉「職事用字」時前台會帶 false（收尾時用）
     cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: false, glossary: [] },
     chunks: [],
   };
@@ -90,6 +102,40 @@ export async function finishOnBackend(src, out, dir, wording = true) {
     const fin = await finishTranslationText(prepTranslateSrc(src), String(out || '').trim(), dir, { wording });
     return corpusStatus().fails === before ? fin : '';
   } catch { return ''; }
+}
+
+/**
+ * 翻譯流程結束（翻完、部分翻完、出錯停下）：把翻好的各段寫進這場聚會的譯文（1.22.0；規則見 work.js 的 absorbTranslationUnits）。
+ * 只寫「收尾好」的譯文（fin：經文已換成另一語言的恢復本）。當時語料讀不到、沒收尾成的段落，這裏再收尾一次；
+ * 還是不行就不寫那一段（不把經文沒換的半成品放進聚會），那一段照舊由原來的瀏覽器取回時收尾。
+ * 回傳 null（這條流程不知道是哪一場，或那場已經不在）或 { changed, kept, wrote, same, missed: [沒收尾成的段], skipped, inMeeting }。
+ * inMeeting＝這條流程翻好的每一段都已經在聚會裏了（這次寫的、本來就一樣的、或使用者自己改過而保留的）。
+ * 這一步失敗不影響收尾與通知：pipeline_chunks 裏的結果照舊保留 7 天，原來那個瀏覽器照舊取得回來。
+ */
+export async function absorbTranslate(env, pl, spec) {
+  const mid = spec && /^[\w-]{1,64}$/.test(String(spec.meetingId || '')) ? String(spec.meetingId) : '';
+  const t = spec && spec.translate;
+  if (!mid || !t || !t.meta) return null;
+  try {
+    const m = await env.DB.prepare('SELECT id FROM meetings WHERE id = ?').bind(mid).first();
+    if (!m) return null;
+    const { results } = await env.DB.prepare("SELECT i, data FROM pipeline_chunks WHERE pid = ? AND stage = 'done' ORDER BY i").bind(pl.id).all();
+    const units = [], missed = [];
+    for (const r of results || []) {
+      let d; try { d = JSON.parse(r.data || '{}'); } catch { continue; }
+      if (!String(d.out || '').trim()) continue;
+      let fin = typeof d.fin === 'string' ? d.fin : '';
+      if (!fin.trim() && d.src) {   // 當時沒收尾成：現在再試一次，成了就存回這一段（原來的瀏覽器取回時拿到的也是同一份）
+        fin = await finishOnBackend(d.src, d.out, t.dir, t.wording !== false);
+        if (fin) { const { src: _src, ...rest } = d; await env.DB.prepare('UPDATE pipeline_chunks SET data = ?, updated_at = ? WHERE pid = ? AND i = ?').bind(JSON.stringify({ ...rest, fin }), now(), pl.id, r.i).run(); }
+      }
+      if (!fin.trim()) { missed.push(r.i); continue; }
+      units.push({ i: r.i, text: plainSecondPersonYou(fin) });   // 和前台寫入一段譯文時同一個處理（js/translate-units.js 的 writeTranslationUnit）
+    }
+    const out = await absorbTranslationUnits(env, mid, units, { job: { dir: t.dir, total: t.meta.total, unitSigs: t.meta.unitSigs, sourceHash: t.meta.sourceHash, maxChars: t.meta.maxChars }, base: spec.tbase && typeof spec.tbase === 'object' ? spec.tbase : null });
+    if (out.changed) await env.DB.prepare('UPDATE meetings SET updated_at = ? WHERE id = ?').bind(out.updatedAt, mid).run();
+    return { ...out, missed, inMeeting: !out.skipped && !missed.length && (out.wrote + out.same + out.kept.length) > 0 };
+  } catch { return null; }
 }
 
 /** GET 的翻譯專屬欄位：每個單位的進度（不把原文回傳，只回譯文與進度） */
@@ -141,8 +187,10 @@ export async function runTranslateStep(env, pl, spec, { deps, conf, makeAI, save
     const kind = !badIdx.length ? 'complete' : okRows.length ? 'warn' : 'fail';
     const firstErr = (rows.find(r => badIdx.includes(r.i)) || {}).error || '原因不明';
     const msg = badIdx.length ? `有 ${badIdx.length} 段沒有翻完（第 ${badIdx.map(i => i + 1).join('、')} 段）：${String(firstErr).slice(0, 200)}。已翻好的 ${okRows.length} 段都已保留。` : null;
+    // 先把譯文寫進聚會，再發通知：收到 LINE 時，不管用哪個瀏覽器開都已經看得到（和逐字稿流程同一個順序）
+    const tr = okRows.length ? await absorbTranslate(env, pl, spec) : null;
     await env.DB.prepare('UPDATE pipelines SET status = ?, error = ?, updated_at = ?, finished_at = ? WHERE id = ?').bind(badIdx.length ? 'error' : 'done', msg, now(), now(), id).run();
-    await notify(env, pl, spec, { kind, badIdx, n: rows.length });
+    await notify(env, pl, spec, { kind, badIdx, n: rows.length, tr });
     return {};
   }
   const d = JSON.parse(todo.data || '{}');
@@ -167,7 +215,8 @@ export async function runTranslateStep(env, pl, spec, { deps, conf, makeAI, save
     if (!d.todo.length) {
       const out = d.done.join('\n\n');
       const fin = await finishOnBackend(d.src, out, dir, spec.translate.wording !== false);
-      await saveChunk(env, id, todo.i, { stage: 'done', data: { out, ...(fin ? { fin } : {}), ...(d.aiNote ? { aiNote: d.aiNote } : {}), ...(d.provider ? { provider: d.provider } : {}) }, error: null, attempts: 0, retry_at: 0 });
+      // 沒收尾成（語料讀不到）：原文留着，流程結束要寫進聚會時再收尾一次（absorbTranslate）
+      await saveChunk(env, id, todo.i, { stage: 'done', data: { out, ...(fin ? { fin } : { src: d.src }), ...(d.aiNote ? { aiNote: d.aiNote } : {}), ...(d.provider ? { provider: d.provider } : {}) }, error: null, attempts: 0, retry_at: 0 });
       return { retryIn: plan.gapMs };
     }
     await saveChunk(env, id, todo.i, { data: d, error: null, attempts: 0, retry_at: 0 });

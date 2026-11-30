@@ -2635,7 +2635,8 @@ function tabAudio(body, mode = 'audio') {
       const s0 = settings.get();
       let r;
       try {
-        r = await pipelineApi.start(buildRemoteRequest({ name: p.name, type: p.type, localId: p.id, dir: dir.value, units: cleaned, haveIdx, models: s0.models, wording: s0.wording !== false, outline: (p.outline && p.outline.text) || '',
+        // meetingId：這場聚會已經連到後端、而且文字是由這台同步的，後端翻完就直接把譯文寫進這場聚會（換瀏覽器或裝置也看得到）
+        r = await pipelineApi.start(buildRemoteRequest({ name: p.name, type: p.type, localId: p.id, dir: dir.value, units: cleaned, haveIdx, models: s0.models, wording: s0.wording !== false, outline: (p.outline && p.outline.text) || '', meetingId: canSyncWork(p) ? p.serverId : '',
           meta: { sourceHash: textSig(src), unitSigs: units.map(u => textSig(u)), maxChars: (p.translation && p.translation.maxChars) || 0 } }));
       } catch (e) {
         if (e && e.status === 401) return false;

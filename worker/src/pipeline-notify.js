@@ -78,12 +78,18 @@ export function notifyText({ kind, label, spec, n, badIdx = [], error = '', swit
   return `✅ 逐字稿完成：${label}\n${len}，每一段都有逐字稿，去贅字、校正、分段都做好了。${sw}${quoteSummaryLine(quote)}\n打開網頁就會自動取回：\n${link}`;
 }
 
-/** 翻譯完成／部分失敗／停止的 LINE 文字（寫法和逐字稿通知一致；每條流程只發一封） */
-export function translateNotifyText({ kind, label, n, badIdx = [], error = '', switched = [], link = '', dir = '' }) {
+/**
+ * 翻譯完成／部分失敗／停止的 LINE 文字（寫法和逐字稿通知一致；每條流程只發一封）。
+ * inMeeting（1.22.0）＝譯文已經寫進這場聚會：不必回到原來的瀏覽器，換一個瀏覽器或裝置登入也看得到。
+ * keptUnits＝處理期間使用者自己改過、沒有被這次結果換掉的段。
+ */
+export function translateNotifyText({ kind, label, n, badIdx = [], error = '', switched = [], link = '', dir = '', inMeeting = false, keptUnits = [] }) {
   const d = dir === 'zh2en' ? '中文 → 英文' : dir === 'en2zh' ? '英文 → 中文' : '';
-  const sw = switched.length ? `\n（${switched.join('、')} 額度不足或太忙，已自動改用下一家 AI）` : '';
-  if (kind === 'stop') return `⚠ 翻譯處理停止：${label}\n原因：${error}\n已翻好的段落都有保留，處理好後打開網頁按「繼續翻譯」會從沒翻的段落接著做。\n${link}`;
+  const sw = (switched.length ? `\n（${switched.join('、')} 額度不足或太忙，已自動改用下一家 AI）` : '')
+    + (keptUnits.length ? `\n✏ 譯文第 ${segList(keptUnits)} 段你在處理期間自己改過，已保留你的修改，沒有換成這次的結果。` : '');
+  const open = inMeeting ? '譯文已經存進這場聚會，換瀏覽器或裝置登入也看得到' : '打開網頁就會自動取回';
+  if (kind === 'stop') return `⚠ 翻譯處理停止：${label}\n原因：${error}\n已翻好的段落都有保留${inMeeting ? '（已經存進這場聚會）' : ''}，處理好後打開網頁按「繼續翻譯」會從沒翻的段落接著做。${sw}\n${link}`;
   if (kind === 'fail') return `⚠ 翻譯沒有做成：${label}\n${d ? d + '；' : ''}${n} 段都沒有成功，可以打開網頁重做。${sw}\n${link}`;
-  if (kind === 'warn') return `⚠ 翻譯大部分做好了：${label}\n${d ? d + '；' : ''}第 ${segList(badIdx)} 段沒有成功（可在網頁按「繼續翻譯」只補這幾段），其餘都有譯文。${sw}\n打開網頁就會自動取回：\n${link}`;
-  return `✅ 翻譯完成：${label}\n${d ? d + '；' : ''}共 ${n} 段，每一段都有譯文，已逐段檢查過。${sw}\n打開網頁就會自動取回（經文會換成另一語言的恢復本；書報引文請另行核對）：\n${link}`;
+  if (kind === 'warn') return `⚠ 翻譯大部分做好了：${label}\n${d ? d + '；' : ''}第 ${segList(badIdx)} 段沒有成功（可在網頁按「繼續翻譯」只補這幾段），其餘都有譯文。${sw}\n${open}：\n${link}`;
+  return `✅ 翻譯完成：${label}\n${d ? d + '；' : ''}共 ${n} 段，每一段都有譯文，已逐段檢查過。${sw}\n${open}（經文${inMeeting ? '已' : '會'}換成另一語言的恢復本；書報引文請另行核對）：\n${link}`;
 }

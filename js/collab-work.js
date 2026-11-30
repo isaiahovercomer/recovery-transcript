@@ -2,7 +2,7 @@
 // 0.30.25 起私密聚會也同步（以前只有公開協作的才同步）：文字不再只存在這台瀏覽器，換裝置登入就載得回來。
 import { debounce } from './autosave.js';
 import { isTransientNetError } from './net-resume.js';
-import { mergeWork3, cellHashes } from './work-merge.js';
+import { mergeWork3, cellHashes, adoptTranslation } from './work-merge.js';
 
 const STAGE_KEYS = ['raw', 'clean', 'correct', 'para', 'quote', 'final'];
 
@@ -182,7 +182,8 @@ export function applyWorkToProject(p, work) {
     if ('withVerses' in work.outline) p.outline.withVerses = !!work.outline.withVerses;
   }
   if (work.stages) p.stages = work.stages;
-  if (work.translation) p.translation = work.translation;
+  // 0.30.30：後端那一份沒有的本機欄位（這台正在跟的後端翻譯流程、原稿指紋）在同一份翻譯時留着，不然取回會接不上、譯文會被當成過時
+  if (work.translation) p.translation = adoptTranslation(p.translation, work.translation);
   if (work.merge) {
     p.merge = p.merge || { overrides: {} };
     if (work.merge.overrides) p.merge.overrides = work.merge.overrides;

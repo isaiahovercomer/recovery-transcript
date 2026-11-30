@@ -81,10 +81,16 @@ test('有記下雲端每一格的指紋時：後端把欄位洗掉一些也不�
   assert.equal(withHash.ok, true);
   assert.equal(withHash.merged.translation.chunks[0], 'Hello, world');
   assert.equal(withHash.merged.minutes, '後端這邊改了記錄');
-  // 沒有指紋（舊資料）：保守起見當成兩邊都改了譯文 → 衝突，交給人選（和以前一樣，不會弄丟東西）
+  // 沒有指紋（舊資料）：只能當成兩邊都改了譯文。0.30.29 以前這裏直接算衝突、請人選；
+  // 0.30.30 起同一份翻譯會一段一段比——後端那一段其實沒變，所以留這台改的，這台多的欄位也在
   const noHash = mergeWork3({ local, base: sentLocal, remote: remoteNow });
-  assert.equal(noHash.ok, false);
-  assert.deepEqual(noHash.conflicts, ['translation']);
+  assert.equal(noHash.ok, true);
+  assert.equal(noHash.merged.translation.chunks[0], 'Hello, world');
+  assert.deepEqual(noHash.merged.translation.remote, { id: 'p123' });
+  // 真的兩邊把同一段改得不一樣：照舊是衝突
+  const clash = mergeWork3({ local, base: sentLocal, remote: packRemoteWork(server({ translation: { dir: 'zh2en', chunks: ['Hi there'], stale: false, status: '', total: 1, pasted: false }, minutes: '記錄' }, 2)) });
+  assert.equal(clash.ok, false);
+  assert.deepEqual(clash.conflicts, ['translation']);
 });
 
 test('tryMergeRemote：合併後聚會物件是兩邊合起來的內容，而且還算「有修改」（要把這台多的傳上去）', () => {

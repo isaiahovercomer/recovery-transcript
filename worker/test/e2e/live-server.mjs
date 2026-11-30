@@ -36,6 +36,12 @@ globalThis.fetch = async (url, init = {}) => {
       if (part.inline_data) { log.inline.push({ mime: part.inline_data.mime_type }); return reply(long('G' + log.inline.length)); }
       const sys = (b.systemInstruction && b.systemInstruction.parts[0].text) || '';
       log.text++;
+      if (sys.includes('主恢復職事文字的譯者')) {   // 翻譯：回一段長度相稱的假英文（TRANS_DELAY_MS：每一次故意慢一點，才來得及在翻完之前關掉瀏覽器）
+        log.trans = (log.trans || 0) + 1;
+        const n = log.trans;
+        if (Number(process.env.TRANS_DELAY_MS) > 0) await new Promise(r => setTimeout(r, Number(process.env.TRANS_DELAY_MS)));
+        return reply(part.text.split(/\n\s*\n/).map((para, k) => `Translated ${n}.${k}: ` + 'The Lord Jesus is the embodiment of the divine economy. '.repeat(Math.ceil(para.length / 20) + 1).trim()).join('\n\n'));
+      }
       if (sys.includes('"starts"')) return reply('{"starts":[2]}');
       if (sys.includes('"edits"')) return reply('{"edits":[]}');
       if (sys.includes('"verses"')) return reply('{"verses":[],"hymns":[],"books":[]}');
@@ -126,18 +132,20 @@ http.createServer(async (req, res) => {
     const q = new URL(req.url, 'http://x').searchParams;
     if (q.get('down') != null) apiDown = q.get('down') === '1';
     let plRows = []; try { plRows = db.prepare('SELECT id, status, n, error, notify, spec FROM pipelines').all(); } catch { plRows = []; }
-    const pls = plRows.map(r => ({ id: r.id, status: r.status, n: r.n, error: r.error, notify: r.notify, live: JSON.parse(r.spec).live ? { ...JSON.parse(r.spec).live, llm: undefined } : null, orig: !!JSON.parse(r.spec).orig, chunks: JSON.parse(r.spec).chunks }));
+    const pls = plRows.map(r => ({ id: r.id, status: r.status, n: r.n, error: r.error, notify: r.notify, translate: !!JSON.parse(r.spec).translate, meetingId: JSON.parse(r.spec).meetingId || '', live: JSON.parse(r.spec).live ? { ...JSON.parse(r.spec).live, llm: undefined } : null, orig: !!JSON.parse(r.spec).orig, chunks: JSON.parse(r.spec).chunks }));
     let rows = []; try { rows = db.prepare('SELECT pid, i, stage, raw_mode, error, length(data) AS len FROM pipeline_chunks ORDER BY pid, i').all(); } catch { rows = []; }
     const files = db.prepare('SELECT id, kind, name, mime, size, duration FROM meeting_files').all();
+    let work = []; try { work = db.prepare('SELECT meeting_id, rev, translation_json FROM meeting_work').all().map(w => ({ id: w.meeting_id, rev: w.rev, translation: w.translation_json ? JSON.parse(w.translation_json) : null })); } catch { work = []; }
     for (const [k, v] of r2m) if (k.startsWith('live/')) writeFileSync(path.join(OUT, k.replace(/\//g, '_')), v.bytes);
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
-    return res.end(JSON.stringify({ pls, rows, files, r2: [...r2m].map(([k, v]) => [k, v.bytes.length, v.type]), log: { openai: log.openai, inline: log.inline, text: log.text } }));
+    return res.end(JSON.stringify({ pls, rows, files, work, r2: [...r2m].map(([k, v]) => [k, v.bytes.length, v.type]), log: { openai: log.openai, inline: log.inline, text: log.text, trans: log.trans || 0, workPush: log.workPush || [] } }));
   }
   if (apiDown && req.method !== 'OPTIONS') { req.socket.destroy(); return; }   // 模擬「連得上網路但後端不通」
   try {
     const headers = new Headers(); for (const [k, v] of Object.entries(req.headers)) if (v != null) headers.set(k, Array.isArray(v) ? v.join(',') : v);
     const r = await worker.default.fetch(new Request('http://localhost:8788' + req.url, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : body }), env, ctx);
     const out = Buffer.from(await r.arrayBuffer());
+    if (req.method === 'POST' && /^\/meetings\/[\w-]+\/work/.test(req.url)) (log.workPush = log.workPush || []).push(r.status);   // 文字同步每一次上傳的結果（409＝剛好和另一份存檔撞在一起）
     const h = {}; r.headers.forEach((v, k) => { h[k] = v; });
     res.writeHead(r.status, h); res.end(out);
   } catch (e) { console.error('api error', req.method, req.url, e); res.writeHead(500, { 'content-type': 'application/json', 'access-control-allow-origin': 'http://localhost:8787' }); res.end(JSON.stringify({ error: { message: String(e && e.message || e) } })); }

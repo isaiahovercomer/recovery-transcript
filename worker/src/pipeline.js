@@ -16,7 +16,7 @@ import { maxTriesFor, retryDelayMs, isRateLimitMsg } from './retry.js';
 import { MIN_AUTO_SEC, normalizePiece, judgeFinish, notifyText, translateNotifyText } from './pipeline-notify.js';
 import { autoQuoteStep, quoteProgress } from './quote-auto.js';
 import { isTruncatedFinish, truncatedError, classifyAiError, waitFromHeaders } from '../../js/ai-limits.js';
-import { startTranslatePipeline, runTranslateStep, viewTranslate, listTranslatePipelines } from './translate-run.js';
+import { startTranslatePipeline, runTranslateStep, viewTranslate, listTranslatePipelines, absorbTranslate } from './translate-run.js';
 import { probeAudio } from '../../js/audio-slice.js';
 import { SEG_SEC, SEG_OVERLAP, SEG_STAGGER_MS, r2Source, segJobSpec, altEngine } from './seg-audio.js';
 import { startLivePipeline, handleLive, liveJobSpec, removeLiveObjects } from './live.js';
@@ -51,8 +51,9 @@ export function specMeetingId(spec) {
  * 這一步失敗不影響收尾與通知——pipeline_chunks 裏的結果還在，原來那個瀏覽器照舊取得回來。
  */
 export async function absorbPipeline(env, pl, spec) {
+  if (spec && spec.translate) return absorbTranslate(env, pl, spec);   // 翻譯流程：寫進譯文那一欄（1.22.0）
   const mid = specMeetingId(spec);
-  if (!mid || (spec && spec.translate)) return null;
+  if (!mid) return null;
   try {
     const m = await env.DB.prepare('SELECT id FROM meetings WHERE id = ?').bind(mid).first();
     if (!m) return null;
@@ -410,8 +411,9 @@ export async function runPipeline(env, id, deps) {
       const fails = (Number(pl.fails) || 0) + 1;
       if (fails >= 3) {
         await env.DB.prepare("UPDATE pipelines SET status = 'error', error = ?, fails = ?, updated_at = ?, finished_at = ? WHERE id = ?").bind('後端處理出錯：' + msg, fails, now(), now(), id).run();
-        try { await absorbPipeline(env, pl, JSON.parse(pl.spec)); } catch { /* 已做好的段落還在流程裏，不影響 */ }
-        try { await notify(env, pl, JSON.parse(pl.spec), { kind: 'stop', error: '後端處理出錯：' + msg }); } catch { /* 通知失敗不影響 */ }
+        let ab = null;
+        try { ab = await absorbPipeline(env, pl, JSON.parse(pl.spec)); } catch { /* 已做好的段落還在流程裏，不影響 */ }
+        try { await notify(env, pl, JSON.parse(pl.spec), { kind: 'stop', error: '後端處理出錯：' + msg, tr: ab }); } catch { /* 通知失敗不影響 */ }
         return {};
       }
       await env.DB.prepare('UPDATE pipelines SET fails = ?, error = ?, updated_at = ? WHERE id = ?').bind(fails, '暫時出錯，稍後自動重試：' + msg, now(), id).run();
@@ -427,8 +429,8 @@ async function runPipelineStep(env, id, deps) {
   const spec = JSON.parse(pl.spec);
   const stop = async msg => {
     await env.DB.prepare("UPDATE pipelines SET status = 'error', error = ?, updated_at = ?, finished_at = ? WHERE id = ?").bind(msg, now(), now(), id).run();
-    await absorbPipeline(env, pl, spec);   // 停下來之前已經做好的段落先寫進聚會
-    await notify(env, pl, spec, { kind: 'stop', error: msg });
+    const ab = await absorbPipeline(env, pl, spec);   // 停下來之前已經做好的段落先寫進聚會
+    await notify(env, pl, spec, { kind: 'stop', error: msg, tr: ab });
     return {};
   };
   const c = await deps.getConfig(env);
@@ -654,7 +656,7 @@ async function runPipelineStep(env, id, deps) {
 }
 
 /** 做完用 LINE 通知（用 LINE 登入過的人才有；官方帳號要先加好友） */
-async function notify(env, pl, spec, { kind = 'complete', badIdx = [], n = pl.n, error = '', quote = null, keptSegs = [] } = {}) {
+async function notify(env, pl, spec, { kind = 'complete', badIdx = [], n = pl.n, error = '', quote = null, keptSegs = [], tr = null } = {}) {
   // 每條流程只通知一次：先搶到「通知權」（notify 還是空的才搶得到），搶不到代表已經通知過
   const claim = await env.DB.prepare("UPDATE pipelines SET notify = ? WHERE id = ? AND notify IS NULL").bind(JSON.stringify({ pending: true, kind, at: now() }), pl.id).run();
   if (claim && claim.meta && claim.meta.changes === 0) return;
@@ -676,7 +678,7 @@ async function notify(env, pl, spec, { kind = 'complete', badIdx = [], n = pl.n,
     else {
       const link = notifyLink(env, spec);
       const text = spec && spec.translate
-        ? translateNotifyText({ kind, label: pl.label, n, badIdx, error, switched, link, dir: spec.translate.dir })   // 後端翻譯：寫法和逐字稿通知一致
+        ? translateNotifyText({ kind, label: pl.label, n, badIdx, error, switched, link, dir: spec.translate.dir, inMeeting: !!(tr && tr.inMeeting), keptUnits: (tr && tr.kept) || [] })   // 後端翻譯：寫法和逐字稿通知一致
         : notifyText({ kind, label: pl.label, spec, n, badIdx, error, switched, link, quote, keptSegs });
       res = await pushLine(env, idn.sub, text);
     }

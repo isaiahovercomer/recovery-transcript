@@ -1,6 +1,6 @@
 // 公開協作的綱要、逐字稿與合併／標註結果。完整稿存在 meeting_work；列表只附帶精簡步驟進度，不下發全文。
 import { err, json } from './http.js';
-import { slotSig, canOverwriteSlot } from '../../js/work-sig.js';
+import { slotSig, canOverwriteSlot, sameTranslationJob, translationHasText } from '../../js/work-sig.js';
 
 export const WORK_LIMITS = {
   outline: 200000,
@@ -70,7 +70,7 @@ function cleanTranslation(v) {
   const text = chunks.join('');
   if (text.length > WORK_LIMITS.translation) return { error: '譯文超過大小上限' };
   if (!chunks.length && !v.dir && !v.status) return null;
-  return {
+  const out = {
     dir: clip(v.dir, 20),
     chunks,
     stale: !!v.stale,
@@ -78,6 +78,14 @@ function cleanTranslation(v) {
     total: Number.isFinite(Number(v.total)) ? Number(v.total) : chunks.length,
     pasted: !!v.pasted,
   };
+  // 1.22.0：這份譯文是照哪一份原稿、怎麼切的也一起存。以前只存譯文本身，載到另一台裝置就分不出
+  // 「原稿後來有沒有改過」（一律顯示成可能過時），沒翻完的也不一定接得上。都是短字串，不算進譯文的大小上限。
+  const hash = clip(v.sourceHash || v.sourceSig, 80);
+  if (hash) out.sourceHash = hash;
+  if (Array.isArray(v.unitSigs) && v.unitSigs.length) out.unitSigs = v.unitSigs.slice(0, 200).map(x => clip(x, 80));
+  const mc = Number(v.maxChars);
+  if (Number.isFinite(mc) && mc > 0) out.maxChars = Math.min(100000, Math.floor(mc));
+  return out;
 }
 function cleanRuns(runs) {
   if (!Array.isArray(runs)) return [];
@@ -398,6 +406,74 @@ export async function absorbPipelineRows(env, meetingId, rows, { mergeQuotes, ba
     }
   }
   return { changed: false, rev: 0, skipped: '一直有人同時在存', kept: [] };
+}
+
+/**
+ * 翻譯流程建立當下，這場聚會裏「同一份翻譯」各單位現在的樣子（指紋；空的不記）。
+ * job＝{ dir, total, unitSigs }（這條流程翻的是哪一份）。聚會裏現在放的不是同一份翻譯，或讀不到 → 空的（等於「只寫進空的格子」）。
+ */
+export async function captureTranslationBase(env, meetingId, job, idxs = null) {
+  const base = {};
+  try {
+    const tr = (await loadWork(env, meetingId)).translation;
+    if (!translationHasText(tr) || !sameTranslationJob(tr, job)) return base;
+    const want = idxs ? new Set(idxs.map(i => i | 0)) : null;
+    tr.chunks.forEach((x, i) => { if (want && !want.has(i)) return; const h = slotSig(x); if (h) base[i] = h; });
+  } catch { /* 讀不到就當成都是空的 */ }
+  return base;
+}
+
+/**
+ * 後端翻譯流程的結果直接寫進聚會（1.22.0；逐字稿是 1.20.0 的 absorbPipelineRows）。
+ * 以前譯文只暫存在 pipeline_chunks 7 天，要靠「當初那個瀏覽器」開着或回來才取得到；現在流程一結束就併進 meeting_work 的譯文。
+ * units＝[{ i, text }]：已經收尾好（經文換成恢復本）的譯文，i 是翻譯單位的編號；空白的不寫。
+ * job＝{ dir, total, unitSigs, sourceHash, maxChars }：這條流程翻的是哪一份原稿、怎麼切的。
+ * 規則：
+ *  - 聚會裏已經有譯文、而且不是同一份翻譯（方向或切法不同、或是使用者自己貼上的）→ 整份不寫（skipped: 'other'）。
+ *  - 同一份（或聚會裏還沒有譯文）→ 一段一段寫：那一段是空的、或還是流程建立當下的樣子（base）才寫；
+ *    其餘＝流程開始之後有人改過那一段（或原來的瀏覽器已經自己取回、存上來了），保留，記在 kept。
+ *  - 只動譯文這一欄；綱要、逐字稿、合併、標註、會議記錄都不碰。內容沒有不同就不寫（版本不動）。
+ * 回傳 { changed, rev, updatedAt, kept: [i], wrote, same, skipped }。
+ */
+export async function absorbTranslationUnits(env, meetingId, units, { job, base = null, now = Date.now() } = {}) {
+  const total = Number(job && job.total) | 0;
+  const list = (units || []).filter(u => u && Number.isInteger(u.i) && u.i >= 0 && u.i < 200 && String(u.text || '').trim()).map(u => ({ i: u.i, text: clip(u.text, 40000) }));   // 和存檔時同一個長度上限，下次比對才會一樣
+  if (!job || !job.dir || total <= 0 || total > 200) return { changed: false, rev: 0, kept: [], wrote: 0, same: 0, skipped: '流程沒有帶這份翻譯的切法' };
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const cur = await loadWork(env, meetingId);
+    const had = translationHasText(cur.translation);
+    if (had && !sameTranslationJob(cur.translation, { dir: job.dir, total, unitSigs: job.unitSigs })) return { changed: false, rev: cur.rev, kept: [], wrote: 0, same: 0, skipped: 'other' };
+    const tr = had ? { ...cur.translation, chunks: cur.translation.chunks.slice() } : { dir: job.dir, chunks: [], stale: false, status: 'partial', total, pasted: false };
+    const kept = [];
+    let wrote = 0, same = 0;
+    for (const u of list) {
+      if (u.i >= total) continue;
+      while (tr.chunks.length < u.i) tr.chunks.push('');
+      const was = tr.chunks[u.i];
+      if (was === u.text) { same++; continue; }
+      if (!canOverwriteSlot(was, { base: base ? base[u.i] : '' })) { kept.push(u.i); continue; }
+      tr.chunks[u.i] = u.text; wrote++;
+    }
+    if (!wrote) return { changed: false, rev: cur.rev, kept, wrote, same };
+    let filled = 0;
+    for (let i = 0; i < total; i++) if (String(tr.chunks[i] == null ? '' : tr.chunks[i]).trim()) filled++;
+    tr.total = total;
+    tr.status = filled >= total ? 'done' : 'partial';
+    tr.stale = false;   // 和前台取回時一樣：寫進新的譯文＝這份譯文對應流程開始時的那份原稿（原稿之後又改過，前台會用指紋比出來）
+    if (job.sourceHash) tr.sourceHash = String(job.sourceHash);
+    if (Array.isArray(job.unitSigs) && job.unitSigs.length === total) tr.unitSigs = job.unitSigs.slice();
+    if (Number(job.maxChars) > 0) tr.maxChars = Number(job.maxChars);
+    const input = { ...cur, translation: tr };
+    const next = sanitizeWork(input);
+    if (next.error) return { changed: false, rev: cur.rev, kept, wrote: 0, same, skipped: next.error };
+    try {
+      const out = await saveWork(env, meetingId, input, { now, expectRev: cur.rev });
+      return { changed: true, rev: out.work.rev, updatedAt: out.work.updatedAt, kept, wrote, same };
+    } catch (e) {
+      if (!e || e.code !== 'work_raced') throw e;   // 剛好有人同時存了一次：重讀再併一次
+    }
+  }
+  return { changed: false, rev: 0, kept: [], wrote: 0, same: 0, skipped: '一直有人同時在存' };
 }
 
 export async function deleteWork(env, ids) {

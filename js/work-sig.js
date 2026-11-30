@@ -50,3 +50,29 @@ export function takeServerSlot(p, pl, st, i, text) {
   p.stages[st][i] = text;
   return 'set';
 }
+
+/* ---------- 譯文（0.30.30／後端 1.22.0：後端翻完直接寫進聚會） ---------- */
+/** 譯文共有幾個翻譯單位（舊資料沒記 total 就用段數） */
+export function translationTotal(t) {
+  const n = Number(t && t.total);
+  return n > 0 ? n : (t && Array.isArray(t.chunks) ? t.chunks.length : 0);
+}
+/** 這份譯文有沒有任何一段文字 */
+export function translationHasText(t) {
+  return !!(t && Array.isArray(t.chunks) && t.chunks.some(x => String(x == null ? '' : x).trim()));
+}
+/**
+ * 兩份譯文是不是「同一份翻譯」：方向一樣、切成的單位數一樣、都（不）是自行貼上的；兩邊都記了各單位原文的指紋時還要逐一相同。
+ * 是同一份，第 i 段指的才是同一段原文，才可以一段一段合、一段一段寫；不是就整份當成一格。
+ */
+export function sameTranslationJob(a, b) {
+  if (!a || !b) return false;
+  if (String(a.dir || '') !== String(b.dir || '')) return false;
+  if (!!a.pasted !== !!b.pasted) return false;
+  const n = translationTotal(a);
+  if (!n || n !== translationTotal(b)) return false;
+  const ua = Array.isArray(a.unitSigs) && a.unitSigs.length ? a.unitSigs : null;
+  const ub = Array.isArray(b.unitSigs) && b.unitSigs.length ? b.unitSigs : null;
+  if (ua && ub && (ua.length !== ub.length || ua.some((x, i) => x !== ub[i]))) return false;
+  return true;
+}
