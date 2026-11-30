@@ -1,5 +1,5 @@
-// 純前端產生 PDF：先把文稿排成頁面，再以內嵌、子集化的中文字型寫出可選取文字。
-// 舊的 JPEG 整頁點陣路徑仍保留（buildPdfFromJpegPages），供測試對照；正式下載走文字 PDF。
+// 排版函式（layoutDocument 等）與檔名規則，供測試與 typography 對照。
+// 實際「PDF」按鈕改走瀏覽器列印／「儲存為 PDF」（js/export.js），不再內嵌或下載字型。
 import { safeFileStem } from './filenames.js';
 import { VERSE_COLOR } from './verse-color.js';
 import { pointLabelIndent } from './point-label.js';
@@ -547,9 +547,4 @@ export function buildPdfFromJpegPages(jpegs, { pageWidthPt, pageHeightPt, imgWid
 
 export function pdfFilename(name) {
   return safeFileStem(name, '未命名', 80) + '.pdf';
-}
-
-export async function createPdfBlob(blocks, opts = {}, onProgress) {
-  const { createTextPdfBlob } = await import('./pdf-text.js');
-  return createTextPdfBlob(blocks, opts, onProgress);
 }

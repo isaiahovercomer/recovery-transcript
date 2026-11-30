@@ -352,15 +352,40 @@ textarea.doc-edit { display: block; width: 100%; box-sizing: border-box; min-hei
 
 /* 列印（另存 PDF） */
 #print-root { display: none; }
+@page { size: A4; margin: 20mm 27mm; }
+/* Chrome／Edge 多半不理會 @bottom-center；頁碼改看列印視窗的頁首頁尾。支援的引擎會印出頁碼。 */
+@page {
+  @bottom-center {
+    content: counter(page);
+    font-family: "新細明體", "PMingLiU", serif;
+    font-size: 9pt;
+    color: #333;
+  }
+}
 @media print {
   body.printing > *:not(#print-root) { display: none !important; }
   body.printing #print-root { display: block; }
   body.printing { background: #fff; }
-  #print-root .doc { font-size: 12pt; line-height: 1.37; }
+  #print-root .doc {
+    font-size: 12pt;
+    line-height: 1.37;
+    font-family: "新細明體", "PMingLiU", "MingLiU", "Noto Serif TC", "Noto Serif CJK TC", "Source Han Serif TC", "Songti TC", serif;
+    color: #000;
+  }
+  #print-root .d-subject,
+  #print-root .d-msgno,
+  #print-root .d-msgtitle,
+  #print-root .d-pt.l1 {
+    font-family: "標楷體", "DFKai-SB", "BiauKai", "Kaiti TC", "STKaiti", "新細明體", "PMingLiU", serif;
+  }
   #print-root .d-subject { font-size: 18pt; } #print-root .d-msgno, #print-root .d-msgtitle { font-size: 15.7pt; }
   #print-root .d-doctitle { font-size: 14pt; } #print-root .d-reading { font-size: 10.9pt; }
-  #print-root .d-pt, #print-root .d-p { break-inside: avoid-page; }
+  #print-root .d-verses { font-size: 10.56pt; color: #c00000; }
+  /* 正文必須可跨頁。Chrome 對長段落使用 break-inside:avoid-page 時，會把同一段同時印在兩頁。 */
+  #print-root .d-p, #print-root .d-quote { break-inside: auto; widows: 2; orphans: 2; }
+  #print-root .d-pt, #print-root .d-verses, #print-root .d-table, #print-root .d-fig { break-inside: avoid-page; }
   #print-root .d-pt { break-after: avoid-page; }
+  #print-root .d-fig img { max-width: 100%; max-height: 62vh; height: auto; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 

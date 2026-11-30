@@ -1,10 +1,10 @@
-// 匯出：TXT、Word（.docx）、PDF（內嵌文字，直接下載 .pdf）、列印、複製（含格式）、分享
+// 匯出：TXT、Word（.docx）、PDF（瀏覽器「儲存為 PDF」，用系統字型）、列印、複製（含格式）、分享
 import { blocksToText, blocksToHtml, suppliedBlocks } from './doc.js';
 import { settings } from './store.js';
 import { toast, withBusy } from './ui.js';
 import { publishBlocks } from './publish.js';
 import { safeFileStem } from './filenames.js';
-import { createPdfBlob, pdfFilename, EXPORT_ACTION_LABELS } from './pdf-export.js';
+import { EXPORT_ACTION_LABELS } from './pdf-export.js';
 import { prepareExportBlocks, docxRFonts } from './export-prep.js';
 import { pointLabelIndent, pointLabelGap } from './point-label.js';
 
@@ -161,41 +161,62 @@ export async function exportDocx(blocks, name, opts = {}) {
   } catch (e) { toast('Word 匯出失敗：' + e.message, 'err'); return false; }
 }
 
-/* ---------- PDF：內嵌可選取文字，直接下載 .pdf（不開列印視窗） ---------- */
-export async function exportPdf(blocks, name, opts = {}) {
-  const s = settings.get();
-  const filename = pdfFilename(name);
-  const onProgress = opts.onProgress;
-  try {
-    const blob = await createPdfBlob(prepareExportBlocks(suppliedBlocks(blocks)), {
-      paper: s.paper, narrow: !!opts.narrow, fontBody: s.fontBody, title: name,
-      pdfMode: opts.pdfMode || s.pdfMode || 'sharp',
-    }, onProgress);
-    await downloadOrShare(blob, filename, { mime: 'application/pdf', toastMsg: `已產生 PDF：${filename}` });
-    return true;
-  } catch (e) {
-    console.error(e);
-    toast('無法在此裝置直接產生 PDF，請改按「列印」。' + (e && e.message ? `（${e.message}）` : ''), 'err');
-    return false;
-  }
+/* ---------- 列印／PDF：同一套排版，開啟系統列印視窗；PDF 請在視窗裏選「儲存為 PDF」 ---------- */
+export const PDF_PRINT_HINT = '請在列印視窗選擇「儲存為 PDF」。iPhone 請用分享再存到「檔案」；Android 請選「下載 PDF」。';
+export const PRINT_HINT = '即將開啟列印預覽（連接印表機時使用）';
+
+function quoteFam(name) {
+  const n = String(name || '').replace(/["']/g, '').trim();
+  return n ? `"${n}"` : '';
 }
 
-/* ---------- 列印：開啟系統列印預覽 ---------- */
-export function exportPrint(blocks, name, { narrow = false } = {}) {
+/** 列印／另存 PDF 時的建議檔名（不含副檔名，也不加「信息重點標註」等後綴）。 */
+export function printDocumentTitle(name) {
+  return safe(name);
+}
+
+/** 紙張、邊界，以及列印專用的系統中文字型（內文新細明體、標題標楷體）。 */
+export function buildPrintPageStyle({ paper = 'A4', narrow = false, fontBody = '新細明體', fontTitle = '標楷體' } = {}) {
+  const size = paper === 'Letter' ? 'letter' : 'A4';
+  const margin = narrow ? '12.7mm' : '20mm 27mm 20mm 27mm';
+  const body = quoteFam(fontBody) || '"新細明體"';
+  const title = quoteFam(fontTitle) || '"標楷體"';
+  const serif = '"新細明體", "PMingLiU", "MingLiU", "Noto Serif TC", "Noto Serif CJK TC", "Source Han Serif TC", "Songti TC", serif';
+  const kai = '"標楷體", "DFKai-SB", "BiauKai", "Kaiti TC", "STKaiti", ' + serif;
+  return `@page { size: ${size}; margin: ${margin}; }
+#print-root .doc { font-family: ${body}, ${serif}; }
+#print-root .d-subject, #print-root .d-msgno, #print-root .d-msgtitle, #print-root .d-pt.l1 {
+  font-family: ${title}, ${kai};
+}`;
+}
+
+export function openPrintView(blocks, name, { narrow = false, hint = PRINT_HINT } = {}) {
   const s = settings.get();
   let root = document.getElementById('print-root');
   if (!root) { root = document.createElement('div'); root.id = 'print-root'; document.body.appendChild(root); }
   root.innerHTML = `<div class="doc ${narrow ? 'narrow' : ''}">${blocksToHtml(prepareExportBlocks(blocks))}</div>`;
   let st = document.getElementById('print-page');
   if (!st) { st = document.createElement('style'); st.id = 'print-page'; document.head.appendChild(st); }
-  const m = narrow ? '12.7mm' : '20mm 27mm 20mm 27mm';
-  st.textContent = `@page { size: ${s.paper === 'Letter' ? 'letter' : 'A4'}; margin: ${m}; }`;
-  const old = document.title; document.title = safe(name);
+  st.textContent = buildPrintPageStyle({
+    paper: s.paper, narrow: !!narrow, fontBody: s.fontBody, fontTitle: s.fontTitle,
+  });
+  const old = document.title;
+  document.title = printDocumentTitle(name);
   document.body.classList.add('printing');
   const done = () => { document.body.classList.remove('printing'); document.title = old; removeEventListener('afterprint', done); };
   addEventListener('afterprint', done);
-  toast('即將開啟列印預覽（連接印表機時使用）');
+  if (hint) toast(hint);
   return new Promise(res => setTimeout(() => { window.print(); setTimeout(done, 1500); res(); }, 60));
+}
+
+/** PDF：開啟列印視窗，請使用者選「儲存為 PDF」（用瀏覽器／裝置既有的中文字型，不另下載字型）。 */
+export function exportPdf(blocks, name, opts = {}) {
+  return openPrintView(blocks, name, { narrow: !!opts.narrow, hint: PDF_PRINT_HINT });
+}
+
+/** 列印：同一套排版，提示改為連接印表機。 */
+export function exportPrint(blocks, name, { narrow = false } = {}) {
+  return openPrintView(blocks, name, { narrow, hint: PRINT_HINT });
 }
 
 /* ---------- 複製（純文字＋含顏色的 HTML，貼到 Word 會保留顏色） ---------- */
@@ -239,7 +260,7 @@ function exportActions(getBlocks, getName, opts = {}) {
   return [
     [L[0], '正在產生文字檔…', () => exportTxt(getBlocks(), getName())],
     [L[1], '正在產生 Word…', () => exportDocx(getBlocks(), getName(), opts)],
-    [L[2], '正在產生 PDF…', ctl => exportPdf(getBlocks(), getName(), { ...opts, onProgress: ctl && ctl.label })],
+    [L[2], '正在準備 PDF…', () => exportPdf(getBlocks(), getName(), opts)],
     [L[3], '正在準備列印…', () => exportPrint(getBlocks(), getName(), opts)],
     [L[4], '正在複製…', () => copyBlocks(getBlocks())],
     [L[5], '正在準備分享…', ctl => shareBlocks(getBlocks(), getName(), { ...opts, busy: ctl })],

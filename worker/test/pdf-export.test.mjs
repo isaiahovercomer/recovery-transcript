@@ -33,7 +33,8 @@ test('匯出按鈕拆成 PDF 與列印，沒有舊的「列印或另存 PDF」',
   const pub = readFileSync(join(root, 'js/public.js'), 'utf8');
   assert.match(pub, /['"]PDF['"]/);
   assert.match(pub, /['"]列印['"]/);
-  assert.match(readFileSync(join(root, 'js/app.js'), 'utf8'), /直接下載 \.pdf/);
+  assert.match(readFileSync(join(root, 'js/app.js'), 'utf8'), /儲存為 PDF/);
+  assert.match(readFileSync(join(root, 'js/export.js'), 'utf8'), /儲存為 PDF/);
 });
 
 test('檔名以 .pdf 結尾', () => {

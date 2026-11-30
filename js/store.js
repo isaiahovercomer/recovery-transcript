@@ -33,7 +33,7 @@ const DEFAULTS = {
   wording: true,
   autoQuotes: true,               // 逐字稿做完後自動核對宣讀的書報（吻合度高的直接採用出版原文）
   matchThreshold: 70,
-  pdfMode: 'sharp',              // 僅影響 PDF 文末附圖：sharp（較清晰）| lite（較小）
+  pdfMode: 'sharp',              // 舊欄位，0.30.35 起 PDF 改走瀏覽器列印，介面已不再顯示
   keepReadingLine: true,
   vocabExtra: '',
   colors: { outline: '#000000', verse: VERSE_COLOR, transcript: '#1F3A68' },

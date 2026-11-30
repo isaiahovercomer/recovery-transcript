@@ -130,7 +130,7 @@ export async function viewPublicRead(el, id, { standalone = false } = {}) {
         h('button.xbtn.xbtn-file', { type: 'button', onclick: async ev => {
           const btn = ev.currentTarget;
           btn.disabled = true;
-          const old = btn.textContent; btn.textContent = '正在產生 PDF…';
+          const old = btn.textContent; btn.textContent = '正在準備 PDF…';
           try { await exportPdf(blocks, exportBasename({ name: page && page.title, type: page && page.kind === 'minutes' ? 'meeting' : 'message' }, page && page.kind === 'minutes' ? 'minutes' : 'transcript')); }
           finally { btn.disabled = false; btn.textContent = old; }
         } }, 'PDF'),
