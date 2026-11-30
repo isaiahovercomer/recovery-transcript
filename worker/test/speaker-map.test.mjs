@@ -10,3 +10,24 @@ test('extracts clipped samples from latest stage and counts all speech', () => {
 test('legacy mapping, normalization and line budget', () => { assert.match(fullText({...p,speakers:{spk_1:'王弟兄'}}),/@王弟兄：二/); const s=segmentSpeakers(p); const rows=normalizeMapping({speakers:[{seg:2,spk:'spk_1',name:' 李 ',confidence:'unexpected',why:'简'},{seg:9,spk:'spk_1',name:'忽略'}]},s,{roster:['李弟兄'],toTrad:x=>x.replace('简','簡')}); assert.equal(rows[2].name,'李弟兄'); assert.equal(rows[2].confidence,'low'); assert.equal(rows[2].why,'簡'); const input=speakerInput([{i:0,spk:'a',lines:['a'.repeat(100),'more']},{i:0,spk:'b',lines:['b'.repeat(100),'more']}],{maxChars:80}); assert.ok(input.length<=80); assert.match(input,/@a/); assert.match(input,/@b/); });
 test('names unify, unique labels replace and hints are limited', () => { const u=unifyNames([{i:0,spk:'a',name:'Ａ 弟兄'},{i:1,spk:'b',name:'A弟兄'}]); assert.equal(u.summary.people.length,1); assert.equal(u.summary.people[0].segments,2); const r=minutesReplacements([{spk:'spk_1',name:'甲'}],{}); assert.deepEqual(r.replacements,[['spk_1','甲']]); assert.equal(applyToMinutes('@spk_1 spk_10',r.replacements),'甲 spk_10'); const result=mergeHints({},Array.from({length:50},(_,i)=>({name:'人'+i,topics:Array.from({length:10},(_,n)=>String(n).repeat(50)),cues:[]})),Array.from({length:50},(_,i)=>({name:'人'+i}))); assert.equal(result.speakerHints.length,40); assert.equal(result.speakerHints[0].topics.length,8); assert.equal(result.speakerHints[0].topics[0].length,40); });
 test('prompt and integration contracts', async () => { const {readFileSync} = await import('node:fs'); const read = f => readFileSync(new URL('../../'+f, import.meta.url),'utf8'); const prompt=speakerPrompt({}); for (const phrase of ['同一人','不可編造','seg 從 1','"speakers"','"hints"']) assert.ok(prompt.includes(phrase)); assert.match(read('js/app.js'),/speakerEditor\(p/); for (const f of ['js/speaker-map.js','js/speaker-ui.js']) { assert.ok(read('sw.js').includes(f)); assert.doesNotMatch(read(f),/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\u2020]/u); } for (const f of ['version.json','js/version.js','sw.js','index.html','page.html']) assert.ok(read(f).includes('0.34.0')); assert.match(read('worker/src/index.js'),/VERSION = '1\.26\.0'/); });
+
+test('發言者提示：列出名單與過去提示、說明每段標記各自獨立、只輸出 JSON；沒有名單時說明只能靠稱呼', () => {
+  const s = speakerPrompt({ roster: ['陳弟兄｜北區｜主席', { name: '林弟兄', unit: '南區', role: '訓練中心' }], hints: [{ name: '林弟兄', topics: ['高峰訓練'], cues: ['自稱我是林弟兄'] }], templateName: '北區照顧者交通' });
+  for (const k of ['「北區照顧者交通」', '陳弟兄｜北區｜主席', '林弟兄｜南區｜訓練中心', '林弟兄：常報告 高峰訓練；自稱我是林弟兄', '同一個標記在不同段可能是不同的人', '不可編造名字', 'seg 從 1 開始', '只輸出 JSON']) assert.ok(s.includes(k), k);
+  assert.ok(speakerPrompt({}).includes('沒有名單'));
+  assert.doesNotMatch(s, /[\u{1F300}-\u{1FAFF}\u2600-\u27BF\u271D\u2020]/u);
+});
+
+test('前台接線：import 在檔頭說明之後；額度用完在畫面內停下、不跳第二個視窗；保留舊的全部一起改', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = f => readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
+  const app = read('js/app.js');
+  assert.ok(app.startsWith('// 主恢復信息'));
+  assert.match(app, /全部段落一起改（舊方式）/);
+  const ui = read('js/speaker-ui.js');
+  assert.match(ui, /isQuotaStop\(e\)\) \{ stop\.textContent/);
+  assert.match(ui, /canStartAi\(currentUser\(\)\)/);
+  assert.match(ui, /記在範本裏，下次認得更準/);
+  assert.match(read('js/audio.js'), /out\.push\(applySegmentSpeakers\(p, i, t\)\.trim\(\)\)/);
+  assert.match(read('js/filenames.js'), /stem = \(title \|\| ''\) \+ '會議記錄'/);
+});

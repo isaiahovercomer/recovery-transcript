@@ -1,4 +1,3 @@
-import { speakerEditor } from './speaker-ui.js';
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
 import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, progressDock, fmtElapsed, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn, textFieldTools, setNetBanner, clearStaleOfflineBanner, errorSetsOfflineBanner, autosizeTextarea } from './ui.js';
 import { settings, projects, blobs, onProjectSave, syncQueue } from './store.js';
@@ -38,6 +37,7 @@ import { addPhoto, removePhoto, movePhoto, photoBlocks } from './photos.js';
 import { openSample } from './samples.js';
 import { templatePicker, applyTemplate, templateFor, templateHint } from './template-ui.js';
 import { viewTemplates } from './templates-page.js';
+import { speakerEditor } from './speaker-ui.js';   // 0.34.0：發言者名單對應（每段 spk 對應到名字）
 import { learnCard, examplesForGeneration } from './template-learn.js';   // 0.33.0：讓範本學習（定稿範例、比對初稿學規則）
 import { pickExamples } from './template-examples.js';
 import { preloadFromMeeting, PRELOAD_KEY } from './template-builder-logic.js';

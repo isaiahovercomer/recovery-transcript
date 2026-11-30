@@ -1,3 +1,4 @@
+// 「認出發言者」（0.34.0）：第 2 步交通會議的發言者對應表；AI 建議、人工確認後套用到逐字稿與會議記錄，並可記在範本裏當下次的提示。
 import { h, toast, modal, withBusy } from './ui.js';
 import { api, currentUser } from './auth.js';
 import { settings } from './store.js';
@@ -12,13 +13,13 @@ export function speakerEditor(p, { save, refresh, legacy }) {
   const snap = templateFor(p), body = snap?.body || {}, roster = body.roster || [];
   const names = roster.map(r => typeof r === 'string' ? r.split(/[｜|]/)[0].trim() : r?.name).filter(Boolean);
   let rows = [], hints = [], template = null;
-  const review = h('div.spk-review'), option = h('div');
+  const review = h('div.spk-review'), option = h('div'), stop = h('p.err.spk-stop', { role: 'status', hidden: true });
   const box = h('details.corr', {open: segments.some(s => !nameFor(p,s.i,s.spk))}, h('summary', null, '認出發言者'));
   const draw = () => {
     const unified = unifyNames(rows); rows = unified.rows;
     const listId = 'spk-names';
     const available = [...new Set([...names, ...rows.map(r => r.name).filter(Boolean), ...Object.values(p.speakers || {}).filter(Boolean)])];
-    const summary = h('p.hint', null, `認出 ${unified.summary.people.length} 位弟兄，${unified.summary.unknown} 個標記還不確定`);
+    const summary = h('p.hint', null, `認出 ${unified.summary.people.length} 位，${unified.summary.unknown} 個標記還沒有名字`);
     const table = h('div.spk-table', null, rows.map((row, index) => {
       const sample = segments.find(s => s.i === row.i && s.spk === row.spk)?.lines[0] || '';
       const input = h('input.inp.sm', {value:row.name, list:listId, placeholder:'輸入名字', oninput: ev => { rows[index].name = ev.target.value; }});
@@ -35,23 +36,24 @@ export function speakerEditor(p, { save, refresh, legacy }) {
         p.speakers = mappingToSpeakers(rows, p.speakers || {});
         if (p.minutes) p.minutes = applyToMinutes(p.minutes, result.replacements);
         await save(); toast('已套用發言者名稱');
-        if (result.ambiguous.length && p.minutes) await modal('部分標記未更改', `以下標記對應多個名字，會議記錄保留原樣：${result.ambiguous.join('、')}`);
+        // 先把提示記進範本、重畫畫面，再告知未改的標記（提示視窗不擋後續動作）
         if (template?.editable && option.querySelector('input')?.checked) {
-          try { const d = await api('/templates/' + encodeURIComponent(template.id), {method:'PUT', body:{body:mergeHints(template.body, hints, rows), rev:template.rev, note:'記下發言者提示'}}); applyTemplate(p,d.template); clearTemplateCache(); await save(); }
+          try { const d = await api('/templates/' + encodeURIComponent(template.id), {method:'PUT', body:{body:mergeHints(template.body, hints, rows), rev:template.rev, note:'記下發言者提示'}}); template = d.template; applyTemplate(p,d.template); clearTemplateCache(); await save(); }
           catch(e) { toast('範本提示儲存失敗：' + e.message, 'err'); }
         }
         refresh();
+        if (result.ambiguous.length && p.minutes) modal('部分標記未更改', `以下標記在不同段落對應不同的人，會議記錄裏保留原樣，請自行改：${result.ambiguous.join('、')}`);
       }}, '套用到逐字稿和會議記錄'));
   };
   box.append(h('div.row.wrap', null,
     h('button.btn.sm', {type:'button', onclick: async ev => {
       const gate = canStartAi(currentUser()); if (gate) return modal('不能使用 AI', gate);
-      await withBusy(ev.currentTarget, '正在辨認…', async () => { try {
+      stop.hidden = true; await withBusy(ev.currentTarget, '正在辨認…', async () => { try {
         await loadOpenCC(); const {data} = await generateJSON([{text:speakerInput(segments)}], {system:speakerPrompt({roster,hints:body.speakerHints,templateName:snap?.name}), model:settings.get().models.analyze, thinking:'low'});
         rows = normalizeMapping(data, segments, {roster,toTrad:normalizeChinese}); hints = (Array.isArray(data?.hints) ? data.hints : []).map(x => ({name:normalizeChinese(String(x.name || '')).trim(),topics:(Array.isArray(x.topics) ? x.topics : []).map(v => normalizeChinese(String(v))),cues:(Array.isArray(x.cues) ? x.cues : []).map(v => normalizeChinese(String(v)))})); draw();
-      } catch(e) { if (isQuotaStop(e)) { await modal('本月額度已用完', 'AI 已停止，不會自動重試。請聯絡管理者。'); return; } throw e; } }, {err:'辨認失敗：'});
+      } catch(e) { if (isQuotaStop(e)) { stop.textContent = 'AI 額度已用完（花費上限），已經停止，不會自動重試。可以先按「手動對應」自己填。'; stop.hidden = false; return; } throw e; } }, {err:'辨認失敗：'});
     }}, '由 AI 認出發言者'),
-    h('button.btn.sm', {type:'button', onclick: () => { rows = segments.map(s => ({i:s.i,spk:s.spk,name:nameFor(p,s.i,s.spk),confidence:'low',why:''})); hints = []; draw(); }}, '手動對應')), review, legacy);
+    h('button.btn.sm', {type:'button', onclick: () => { rows = segments.map(s => ({i:s.i,spk:s.spk,name:nameFor(p,s.i,s.spk),confidence:'low',why:''})); hints = []; draw(); }}, '手動對應')), stop, h('small.hint', null, '每段的 spk 標記各自獨立，同一位在不同段可能是不同標記；AI 依稱呼、報告主題和前後段推測，請核對後再套用。不使用聲紋。'), review, legacy);
   if (snap) api('/templates/' + encodeURIComponent(snap.id)).then(d => { template = d.template; if (template.editable) option.replaceChildren(h('label', null, h('input', {type:'checkbox',checked:true}), ' 記在範本裏，下次認得更準')); }).catch(() => {});
   return box;
 }

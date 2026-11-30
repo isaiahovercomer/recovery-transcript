@@ -1232,3 +1232,4 @@ html:has(body.doc-editing) { scroll-padding-bottom: calc(96px + var(--safe-b)); 
   .spk-row { grid-template-columns: 1fr; gap: .3em; }
   .spk-row [data-label]::before { content: attr(data-label) '：'; font-weight: bold; }
 }
+.spk-stop { color: #8a2424; }

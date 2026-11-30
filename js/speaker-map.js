@@ -1,4 +1,4 @@
-// Per-segment speaker identification and template hints.
+// 發言者名單對應（0.34.0）：Gemini 每段各自標 spk_1、spk_2…，跨段不一致；這裏把每段的標記對應到名字（存在 p.speakers 的「段#標記」鍵），並把確認過的對應記成範本提示。不用聲紋。純函式，前台與測試共用。
 const label = /^@([^：:\n]{1,20})[：:]/;
 const rosterName = r => typeof r === 'string' ? r.split(/[｜|]/)[0].trim() : String(r?.name || '').trim();
 export function segmentSpeakers(p) {
@@ -21,7 +21,27 @@ export function segmentSpeakers(p) {
 export const nameFor = (p, i, spk) => p.speakers?.[`${i}#${spk}`] || p.speakers?.[spk] || '';
 export function applySegmentSpeakers(p, i, text) { return String(text).replace(/^@([^：:\n]{1,20})[：:]/gm, (m, spk) => { const name = nameFor(p, i, spk); return name ? `@${name}：` : m; }); }
 export function speakerPrompt({ roster = [], hints = [], templateName = '' } = {}) {
-  return `你是交通會議發言者辨識助手。辨認每一段的每個標記；段落編號 seg 從 1 開始。同一人的每段都必須使用相同名字。根據逐字稿中的稱呼，例如「請陳弟兄報告」「我是李弟兄」「謝謝王弟兄」，比較報告主題與名單中平常負責的事、提示，以及相鄰段落的延續性。不確定時名字留空且信心低。不可編造名單以外且逐字稿未說出的名字，弟兄或姊妹稱呼照原文。範本：${templateName}\n名單：${JSON.stringify(roster)}\n提示：${JSON.stringify(hints)}\n只輸出 JSON：{"speakers":[{"seg":1,"spk":"spk_1","name":"陳弟兄","confidence":"high|medium|low","why":"short reason"}],"hints":[{"name":"陳弟兄","topics":["訓練中心"],"cues":["主席稱呼他陳弟兄"]}]}`;
+  const people = (Array.isArray(roster) ? roster : []).map(r => typeof r === 'string' ? r : [r?.name, r?.unit, r?.role].filter(Boolean).join('｜')).filter(Boolean);
+  const hintLines = (Array.isArray(hints) ? hints : []).filter(x => x && x.name).map(x => `${x.name}：${[...(x.topics || []).map(t => '常報告 ' + t), ...(x.cues || [])].join('；')}`);
+  return `你是召會事奉交通的記錄弟兄，要認出一場交通會議${templateName ? `（「${templateName}」）` : ''}逐字稿裏每個發言者是誰。
+逐字稿切成好幾段（每段約 5 分鐘），語音辨識在每一段各自用 spk_1、spk_2… 標記發言者，同一個標記在不同段可能是不同的人。
+
+【判斷依據】
+1. 稱呼：例如「請陳弟兄報告」「我是李弟兄」「謝謝王弟兄」「陳弟兄剛才說」；被點名報告的人，通常就是接著發言的標記。
+2. 報告的主題：對照下面名單上每個人常負責的事和過去的提示。
+3. 前後段的接續：上一段最後在說話的人，下一段開頭常是同一人；口氣與話題延續。
+
+【規則】
+1. 同一人在每一段都要用完全相同的名字寫法。
+2. 不可編造名字：只能用名單上的名字，或逐字稿裏明確說出的稱呼；名字照原文的「弟兄」「姊妹」寫法。
+3. 認不出來就把 name 留空、confidence 寫 low；只有稱呼或主題明確時才寫 high。
+4. 每一段的每個標記都要回一筆；seg 從 1 開始。
+5. 繁體中文；不要使用表情符號或圖示。
+
+【常出席的人】（稱呼｜所屬｜常負責的事）
+${people.length ? people.join('\n') : '（沒有名單，只能依逐字稿裏的稱呼判斷）'}
+${hintLines.length ? `\n【過去確認過的提示】\n${hintLines.join('\n')}\n` : ''}
+只輸出 JSON：{"speakers":[{"seg":1,"spk":"spk_1","name":"陳弟兄","confidence":"high|medium|low","why":"一句話理由"}],"hints":[{"name":"陳弟兄","topics":["訓練中心"],"cues":["主席稱呼他陳弟兄"]}]}`;
 }
 export function speakerInput(segments, { maxChars = 40000 } = {}) {
   const items = segments.map(s => ({...s, lines: [...s.lines]}));
