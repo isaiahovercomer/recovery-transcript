@@ -1,5 +1,5 @@
-// 純前端產生標準 PDF 1.4：以系統字型在離屏 Canvas 逐頁繪製，再把 JPEG 頁圖寫入 PDF。
-// 不依賴外部 CDN，可離線運作。記憶體只佔 1 頁 canvas。
+// 純前端產生 PDF：先把文稿排成頁面，再以內嵌、子集化的中文字型寫出可選取文字。
+// 舊的 JPEG 整頁點陣路徑仍保留（buildPdfFromJpegPages），供測試對照；正式下載走文字 PDF。
 import { safeFileStem } from './filenames.js';
 import { VERSE_COLOR } from './verse-color.js';
 import { pointLabelIndent } from './point-label.js';
@@ -195,7 +195,7 @@ export function wrapStyledRuns(runs, { firstWidth, laterWidth, measure } = {}) {
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
         const piece = gs.slice(i, i + mid).join('');
-        const pw = meas(piece, style.font);
+        const pw = meas(piece, style.font, style);
         if (pw <= room || (!line.length && mid === 1)) { fit = mid; lo = mid + 1; }
         else hi = mid - 1;
       }
@@ -203,14 +203,14 @@ export function wrapStyledRuns(runs, { firstWidth, laterWidth, measure } = {}) {
       // 若下一行會以逗號、分號開頭，把這些標點留在本行
       while (i + fit < gs.length && NO_LINE_START.test(gs[i + fit])) fit++;
       const piece = gs.slice(i, i + fit).join('');
-      emit(style, piece, meas(piece, style.font));
+      emit(style, piece, meas(piece, style.font, style));
       i += fit;
       if (i < gs.length) flush();
     }
   };
   const addToken = (style, token) => {
     if (!token) return;
-    const w = meas(token, style.font);
+    const w = meas(token, style.font, style);
     const limit = maxW();
     const many = graphemes(token).length > 1;
     // 禁則：行首標點（，。；）留在本行；若後面還有正文，再另行折排
@@ -219,14 +219,14 @@ export function wrapStyledRuns(runs, { firstWidth, laterWidth, measure } = {}) {
       let n = 0;
       while (n < gs.length && NO_LINE_START.test(gs[n])) n++;
       const lead = gs.slice(0, n).join('');
-      emit(style, lead, meas(lead, style.font));
+      emit(style, lead, meas(lead, style.font, style));
       const rest = gs.slice(n).join('');
       if (rest) {
-        if (lineW + meas(rest, style.font) > maxW() && graphemes(rest).length > 1) placeLong(style, rest);
+        if (lineW + meas(rest, style.font, style) > maxW() && graphemes(rest).length > 1) placeLong(style, rest);
         else {
-          if (line.length && lineW + meas(rest, style.font) > maxW()) flush();
-          if (meas(rest, style.font) > maxW() && graphemes(rest).length > 1) placeLong(style, rest);
-          else emit(style, rest, meas(rest, style.font));
+          if (line.length && lineW + meas(rest, style.font, style) > maxW()) flush();
+          if (meas(rest, style.font, style) > maxW() && graphemes(rest).length > 1) placeLong(style, rest);
+          else emit(style, rest, meas(rest, style.font, style));
         }
       }
       return;
@@ -289,6 +289,7 @@ function styledRuns(b, st, measure) {
       t: String(r.t || ''),
       font,
       size: st.size,
+      kind: st.kind,
       color: r.color || st.color || '#000000',
       bg: r.bg || '',
       bold: !!(r.bold || st.bold),
@@ -343,7 +344,7 @@ export function layoutDocument(blocks, { paper = 'A4', narrow = false, fontBody 
     const lh = lineHeight(st.size);
     lines.forEach((segs, i) => {
       const xi = x + (i === 0 ? firstIndent : 0);
-      const withW = segs.map(p => ({ ...p, w: p.w || meas(p.t, p.font) }));
+      const withW = segs.map(p => ({ ...p, w: p.w || meas(p.t, p.font, p) }));
       emitLine(withW, xi, lh, st.align);
     });
     if (!lines.length) { ensure(lh); y += lh * 0.2; }
@@ -366,7 +367,7 @@ export function layoutDocument(blocks, { paper = 'A4', narrow = false, fontBody 
       if (cap) {
         const st = { size: 10, kind: 'serif', align: 'center', fontBody };
         const font = fontCss(10, { fontBody });
-        emitLine([{ t: cap, font, size: 10, color: '#333', w: meas(cap, font) }], 0, lineHeight(10), 'center');
+        emitLine([{ t: cap, font, size: 10, kind: 'serif', color: '#333', w: meas(cap, font, { size: 10, kind: 'serif' }) }], 0, lineHeight(10), 'center');
       }
       addGap(6);
       continue;
@@ -403,7 +404,7 @@ export function layoutDocument(blocks, { paper = 'A4', narrow = false, fontBody 
 
     const st = blockStyle(b, fontBody);
     addGap(st.before || 0);
-    const runs = styledRuns(b, st, meas).map(p => ({ ...p, w: meas(p.t, p.font) }));
+    const runs = styledRuns(b, st, meas).map(p => ({ ...p, w: meas(p.t, p.font, p) }));
 
     if (b.k === 'point') {
       const em = st.size;
@@ -413,7 +414,7 @@ export function layoutDocument(blocks, { paper = 'A4', narrow = false, fontBody 
       const xText = lay.left * em;
       const label = String(b.label || '');
       const labFont = fontCss(st.size, { bold: st.bold, kind: st.kind, fontBody });
-      const labW = meas(label, labFont);
+      const labW = meas(label, labFont, { size: st.size, bold: st.bold, kind: st.kind });
       const textWidth = Math.max(8, contentW - xText);
       const lines = wrapStyledRuns(runs, { firstWidth: textWidth, laterWidth: textWidth, measure: meas });
       const lh = lineHeight(st.size);
@@ -427,10 +428,10 @@ export function layoutDocument(blocks, { paper = 'A4', narrow = false, fontBody 
       lines.forEach((segs, i) => {
         if (!canKeep) ensure(lh);
         const parts = [];
-        if (i === 0 && label) parts.push({ t: label, font: labFont, size: st.size, color: '#000', bold: st.bold, x: xLabel, w: labW });
+        if (i === 0 && label) parts.push({ t: label, font: labFont, size: st.size, kind: st.kind, color: '#000', bold: st.bold, x: xLabel, w: labW });
         let cx = xText;
         for (const p of segs) {
-          const w = p.w || meas(p.t, p.font);
+          const w = p.w || meas(p.t, p.font, p);
           parts.push({ ...p, x: cx, w });
           cx += w;
         }
@@ -548,219 +549,7 @@ export function pdfFilename(name) {
   return safeFileStem(name, '未命名', 80) + '.pdf';
 }
 
-function makeCanvas(w, h) {
-  if (typeof document !== 'undefined' && document.createElement) {
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    return c;
-  }
-  if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
-  return null;
-}
-
-async function canvasJpeg(cv, quality) {
-  if (cv.toBlob) {
-    const blob = await new Promise((res, rej) => cv.toBlob(b => b ? res(b) : rej(new Error('toBlob 失敗')), 'image/jpeg', quality));
-    return new Uint8Array(await blob.arrayBuffer());
-  }
-  if (cv.convertToBlob) {
-    const blob = await cv.convertToBlob({ type: 'image/jpeg', quality });
-    return new Uint8Array(await blob.arrayBuffer());
-  }
-  if (cv.toDataURL) {
-    const url = cv.toDataURL('image/jpeg', quality);
-    const bin = atob(url.split(',')[1] || '');
-    const u = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
-    return u;
-  }
-  throw new Error('這個環境不能把畫面轉成圖片');
-}
-
-async function loadImage(item) {
-  try {
-    if (item.bytes && typeof createImageBitmap === 'function') {
-      const blob = new Blob([item.bytes], { type: 'image/jpeg' });
-      return await createImageBitmap(blob);
-    }
-    if (item.src && typeof Image !== 'undefined') {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = item.src; });
-      return img;
-    }
-  } catch { /* 照片載入失敗就略過圖，仍輸出說明 */ }
-  return null;
-}
-
-function fillRound(ctx, x, y, w, h, color) {
-  if (!color || w <= 0 || h <= 0) return;
-  ctx.fillStyle = color;
-  ctx.fillRect(x, y, w, h);
-}
-
-/**
- * 在瀏覽器把排版結果逐頁畫到 canvas，再組成 PDF Blob。
- * onProgress(text) 用於忙碌提示，例如「正在產生 PDF（第 2/10 頁）…」。
- */
-function canvas2d(cv, { measure = false } = {}) {
-  return cv.getContext('2d', measure ? { willReadFrequently: true } : { alpha: false });
-}
-
 export async function createPdfBlob(blocks, opts = {}, onProgress) {
-  if (typeof document !== 'undefined' && document.fonts && document.fonts.status !== 'loaded') {
-    await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]);
-  }
-  const measureCtxCanvas = makeCanvas(8, 8);
-  if (!measureCtxCanvas) throw new Error('這個裝置沒有畫布，無法直接產生 PDF');
-  const mctx = canvas2d(measureCtxCanvas, { measure: true });
-  if (!mctx) throw new Error('無法建立繪圖環境');
-  resolveExportFonts(mctx, opts.fontBody);
-  const mcache = new Map();
-  let lastMFont = '';
-  const measure = (text, font) => {
-    const t = String(text || '');
-    const k = font + '\0' + t;
-    let w = mcache.get(k);
-    if (w != null) return w;
-    if (lastMFont !== font) { mctx.font = font; lastMFont = font; }
-    w = mctx.measureText(t).width;
-    if (mcache.size < 20000) mcache.set(k, w);
-    return w;
-  };
-  let laid;
-  try {
-  laid = layoutDocument(blocks, { ...opts, measure });
-  const total = laid.pages.length;
-  const pdfMode = resolvePdfMode(opts.pdfMode || opts.mode);
-  let params = pdfRenderParams(total, { mode: pdfMode });
-  let scale = params.scale;
-  let cw = Math.max(1, Math.round(laid.paper.w * scale));
-  let ch = Math.max(1, Math.round(laid.paper.h * scale));
-
-  const makePage = () => {
-    const canvas = makeCanvas(cw, ch);
-    if (!canvas) throw new Error('無法建立頁面畫布');
-    const ctx = canvas2d(canvas);
-    if (!ctx) throw new Error('無法建立繪圖環境');
-    return { canvas, ctx };
-  };
-  let draw = makePage();
-
-  const jpegs = [];
-  let probed = false;
-  const { l: ml, t: mt } = laid.margins;
-
-  const resizeCanvas = (next) => {
-    params = next;
-    scale = params.scale;
-    cw = Math.max(1, Math.round(laid.paper.w * scale));
-    ch = Math.max(1, Math.round(laid.paper.h * scale));
-    draw = makePage();
-  };
-
-  const paintPage = (ctx, i) => {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, cw, ch);
-    ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    ctx.textBaseline = 'alphabetic';
-    const ox = ml, oy = mt;
-    let lastFont = '';
-    const useFont = (f) => { if (f !== lastFont) { ctx.font = f; lastFont = f; } };
-    for (const it of laid.pages[i]) {
-      if (it.type === 'line') {
-        const base = oy + it.y + it.h * 0.8;
-        for (const p of it.parts) {
-          if (p.bg) fillRound(ctx, ox + p.x, oy + it.y + it.h * 0.08, p.w, it.h * 0.92, p.bg);
-          useFont(p.font);
-          ctx.fillStyle = p.color || '#000';
-          ctx.fillText(p.t, ox + p.x, base);
-          if (p.u) {
-            ctx.strokeStyle = p.color || '#000';
-            ctx.lineWidth = 0.6;
-            ctx.beginPath();
-            ctx.moveTo(ox + p.x, base + 1);
-            ctx.lineTo(ox + p.x + p.w, base + 1);
-            ctx.stroke();
-          }
-        }
-      } else if (it.type === 'table-row') {
-        const x0 = ox, y0 = oy + it.y;
-        if (it.head) {
-          ctx.fillStyle = '#ededed';
-          ctx.fillRect(x0, y0, it.colW * it.cols, it.h);
-        }
-        ctx.strokeStyle = '#999';
-        ctx.lineWidth = 0.6;
-        for (let c = 0; c <= it.cols; c++) {
-          ctx.beginPath(); ctx.moveTo(x0 + c * it.colW, y0); ctx.lineTo(x0 + c * it.colW, y0 + it.h); ctx.stroke();
-        }
-        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 + it.colW * it.cols, y0); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(x0, y0 + it.h); ctx.lineTo(x0 + it.colW * it.cols, y0 + it.h); ctx.stroke();
-        it.cells.forEach((lines, c) => {
-          const lh = lineHeight(it.size);
-          lines.forEach((segs, li) => {
-            let cx = x0 + c * it.colW + it.pad;
-            const base = y0 + it.pad + (li + 0.8) * lh;
-            for (const p of segs) {
-              useFont(p.font);
-              ctx.fillStyle = p.color || '#000';
-              ctx.fillText(p.t, cx, base);
-              cx += p.w || measure(p.t, p.font);
-            }
-          });
-        });
-      }
-      // images are drawn in the async pass below if present
-    }
-    const num = String(i + 1);
-    const foot = fontCss(9, { fontBody: opts.fontBody });
-    useFont(foot);
-    ctx.fillStyle = '#555';
-    const nw = measure(num, foot);
-    ctx.fillText(num, laid.paper.w / 2 - nw / 2, laid.paper.h - laid.margins.b * 0.45);
-  };
-
-  const pageHasImage = i => laid.pages[i].some(it => it.type === 'image');
-  const paintImages = async (ctx, i) => {
-    if (!pageHasImage(i)) return;
-    const ox = ml, oy = mt;
-    for (const it of laid.pages[i]) {
-      if (it.type !== 'image') continue;
-      const img = await loadImage(it);
-      if (img) ctx.drawImage(img, ox + it.x, oy + it.y, it.w, it.h);
-      if (img && img.close) try { img.close(); } catch { /* ImageBitmap */ }
-    }
-  };
-
-  for (let i = 0; i < total; i++) {
-    if (onProgress) onProgress(`正在產生 PDF（第 ${i + 1}/${total} 頁）…`);
-    paintPage(draw.ctx, i);
-    await paintImages(draw.ctx, i);
-    const jpeg = await canvasJpeg(draw.canvas, params.quality);
-    if (i === 0 && total > 1 && !probed) {
-      probed = true;
-      const adjusted = pdfRenderParams(total, { mode: pdfMode, sampleBytes: jpeg.byteLength, sampleDpi: params.dpi, sampleQuality: params.quality });
-      if (adjusted.dpi !== params.dpi || adjusted.quality !== params.quality) {
-        if (adjusted.dpi !== params.dpi) resizeCanvas(adjusted);
-        else params = adjusted;
-        i = -1;
-        continue;
-      }
-    }
-    jpegs.push(jpeg);
-  }
-
-  const bytes = buildPdfFromJpegPages(jpegs, {
-    pageWidthPt: laid.paper.w,
-    pageHeightPt: laid.paper.h,
-    imgWidth: cw,
-    imgHeight: ch,
-    title: opts.title || '',
-  });
-  return new Blob([bytes], { type: 'application/pdf' });
-  } finally {
-    clearResolvedExportFonts();
-  }
+  const { createTextPdfBlob } = await import('./pdf-text.js');
+  return createTextPdfBlob(blocks, opts, onProgress);
 }

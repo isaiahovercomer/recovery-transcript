@@ -1,4 +1,4 @@
-// 匯出：TXT、Word（.docx）、PDF（直接產生 .pdf 下載）、列印、複製（含格式）、分享
+// 匯出：TXT、Word（.docx）、PDF（內嵌文字，直接下載 .pdf）、列印、複製（含格式）、分享
 import { blocksToText, blocksToHtml, suppliedBlocks } from './doc.js';
 import { settings } from './store.js';
 import { toast, withBusy } from './ui.js';
@@ -161,7 +161,7 @@ export async function exportDocx(blocks, name, opts = {}) {
   } catch (e) { toast('Word 匯出失敗：' + e.message, 'err'); return false; }
 }
 
-/* ---------- PDF：純前端逐頁繪製，直接下載 .pdf（不開列印視窗） ---------- */
+/* ---------- PDF：內嵌可選取文字，直接下載 .pdf（不開列印視窗） ---------- */
 export async function exportPdf(blocks, name, opts = {}) {
   const s = settings.get();
   const filename = pdfFilename(name);
