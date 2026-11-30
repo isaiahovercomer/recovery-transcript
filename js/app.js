@@ -36,6 +36,8 @@ const PAGE_SPLIT = 3;
 import { addPhoto, removePhoto, movePhoto, photoBlocks } from './photos.js';
 import { openSample } from './samples.js';
 import { templatePicker, applyTemplate, templateFor, templateHint } from './template-ui.js';
+import { viewTemplates } from './templates-page.js';
+import { preloadFromMeeting, PRELOAD_KEY } from './template-builder-logic.js';
 import { quoteEngine, revertBadQuoteChunks, finishRemoteUnit, prepTranslateSrc } from './audio.js';
 import { buildRemoteRequest, newRemoteDone, remoteState, remoteStatusText, remoteFinalText, pickRemoteToAdopt, REMOTE_POLL_MS } from './translate-remote.js';
 import { textSig } from './merge-source.js';
@@ -152,6 +154,7 @@ async function route() {
     if (a === 'settings') return viewSettings();
     if (a === 'help') return viewHelp();
     if (a === 'tools') return viewToolsHub(b);
+    if (a === 'templates') { current = null; return await viewTemplates(main(), b); }
     if (a === 'c' && b) return await viewCollab(decodeURIComponent(b), main());
     if (a === 'p' && b) {
       if (!current || current.id !== b) current = await projects.get(b);
@@ -3359,7 +3362,14 @@ function tabMinutes(body) {
       toast(t ? `已套用「${t.name}」範本` : '已改回通用交通會議');
       route();
     } });
-    return h('div.tpl-row', null, h('label.fld.wide', null, h('span', null, '會議記錄範本'), pick), hint);
+    // 0.32.0：用這場的歸納總結當樣本，帶到「會議範本」頁建立新範本
+    const fromThis = h('button.btn.sm', { type: 'button', id: 'tpl-from-meeting', onclick: async () => {
+      if (!String(p.minutes || '').trim()) return toast('這場還沒有歸納總結：請先按下面的「產生歸納總結」，或在會議範本頁貼上記錄', 'err');
+      try { sessionStorage.setItem(PRELOAD_KEY, JSON.stringify(preloadFromMeeting(p, fullText))); } catch {}
+      location.hash = '#/templates/new';
+    } }, '用這場的記錄建立新範本');
+    return h('div.tpl-row', null, h('label.fld.wide', null, h('span', null, '會議記錄範本'), pick), hint,
+      h('div.row.wrap', null, fromThis, h('a.btn.sm', { href: '#/templates' }, '管理會議範本')));
   }
   const go = async ev => {
     if (!fullText(p)) return toast('還沒有逐字稿', 'err');

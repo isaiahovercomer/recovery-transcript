@@ -1,5 +1,6 @@
 // 所有給模型的指示集中在這裏，方便日後調整
 import { minutesTemplatePrompt } from './template-prompt.js';
+import { templateGenPrompt } from './template-schema.js';
 // 譯文要貼近對照綱目的用字：綱目語言與譯文語言一致時才附上（en2zh 附中文綱目；zh2en 附英文綱目）
 export const OUTLINE_GUIDE_MAX = 6000;
 export function outlineGuide(dir, outline) {
@@ -24,6 +25,8 @@ export function outlineNumberingRule(dir) {
 }
 
 export const P = {
+  // 0.32.0：由樣本歸納會議記錄範本（js/template-schema.js）
+  template: templateGenPrompt,
   ocr: `你是水流職事站（Living Stream Ministry）特會與訓練綱目的排版校對員。請把附上的綱要（PDF 或照片，可能有多頁）逐字辨識成結構化資料。
 規則：
 1. 逐字照錄，不可改寫、不可補字、不可摘要；看不清楚的字用〔?〕標出。

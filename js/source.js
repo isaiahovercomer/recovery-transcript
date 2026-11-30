@@ -92,7 +92,7 @@ export async function ocrOutlineFile(file) {
   return data;
 }
 
-async function textFromPdf(file, { prefer, onProgress }) {
+export async function textFromPdf(file, { prefer, onProgress }) {
   await loadOpenCC();   // 這裏面會做簡繁轉換
   let extracted = null;
   try { extracted = await extractPdfText(file, (v, t) => onProgress && onProgress(0.35 + v * 0.25, t)); }

@@ -1,3 +1,15 @@
+# 交接報告（2026-12-01，前台 0.32.0／後端 1.25.0 不變）——會議記錄範本第 2 階段：建立範本的頁面
+
+分支 `feat/meeting-templates-p2`（從 main 1a2cfa9 開）。**沒有 migration、Worker 不用重新部署**：第 1 階段的端點（`/templates` 的建立、修改＝新版本、share/unshare/archive）就夠用。`js/prompts.js` 多了 `P.template`（Worker 會一起打包，但 Worker 不會呼叫它），所以只部署 Pages。
+
+- 導覽列新增「會議範本」（手機顯示「範本」），路由 `#/templates`（清單）、`#/templates/new`（建立）、`#/templates/:id`（修改；官方或別人共用的只能查看，可「複製成我的」）。畫面在 `js/templates-page.js`。
+- 清單分「我的範本／共用範本／官方範本」，標示共用狀態；可以編輯、申請共用（撤回、取消共用）、複製成我的、刪除自己的（先確認；後端是封存 archive，資料還在 D1，已套用的會議不受影響）。
+- 樣本來源：貼上文字、PDF（`textFromPdf`，掃描頁會走既有的辨識）、Word .docx（`docxText`；.doc 跳提醒另存）、網址（`/ingest/url`）、我的會議（歸納總結，沒有就用逐字稿）。最多 8 份，每份給 AI 2.4 萬字、合計 9 萬字。
+- 「由 AI 產生範本」：`generateJSON`＋`P.template`（`js/template-schema.js` 的 `templateGenPrompt`），走既有的文字 AI 順序與備援；開始前用 `canStartAi` 擋未核准與本月額度停用，額度用完（`isQuotaStop`）就停下說明，不自動重試。AI 結果用 `normalizeTemplateDraft` 整理成第 1 階段的 body：表頭 key 依標籤補正、清單去重、長度上限、簡轉繁＋職事用字（借著→藉着），規則存在 `learnedRules: [{text, from:[樣本號碼], by}]`，欄位出處在 `evidence`，樣本名稱在 `sources`（不存原文）。
+- 試產：用表單目前的範本跑 `P.minutes`，來源可選樣本那場的逐字稿、我的會議逐字稿、樣本本身或貼上的逐字稿，只取前 6000 字，結果和原記錄並排比對，不存進任何會議。
+- 第 5 步「會議資料」卡片：「用這場的記錄建立新範本」（sessionStorage `rt.tplPreload` 帶過去）與「管理會議範本」。
+- 建立頁的草稿（樣本與表單）存在 sessionStorage，換頁回來還在；儲存後清掉。
+
 # 交接報告（2026-12-01，前台 0.31.0／後端 1.25.0）——會議記錄範本第 1 階段
 
 分支 `feat/meeting-templates-p1`（從 main 8f26098 開）。**有 migration**：`worker/migrations/0009_minute_templates.sql`，只新增 `minute_templates`、`minute_template_revs` 兩張表和索引，不動既有的表。部署順序：先在正式 D1 跑 migration，再部署 Worker，最後部署 Pages。
