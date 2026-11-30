@@ -19,8 +19,17 @@
 3. **翻譯提示（`js/prompts.js`）**：`outlineGuide()` 加「翻譯要跟著綱目的點走，每一層（含 a、b、c）講者念到哪一點就用綱目那一點的原句」；新 `outlineNumberingRule(dir)`：英→中把 point a／sub-point a／little a 譯成「第一分點」…；中→英把「第一分點」譯成 point lowercase a（寫 lowercase 免得和中點 point A 混）。中文綱目譯英文時仍不附綱目全文，但附編號規則。
 4. 說明頁的口說編號那一條補上「第一分點」。版本：後端 1.24.0、前台 0.30.32（5 處）。
 
+## 追加（同一版）：綱目點是經文時對經文內容、合併預覽色塊、改起點往上／往下一段
+
+5. **經文整塊本身是候選起點（`js/align.js`）**：原本對齊一律跳過「~ 」「> 」整塊，綱目點本身就是經文（a「百姓阿…」—詩六二8）時反而找不到。現在 `scoreCtx()` 對整塊只看內容（`blockScore()`）：綱目點以「」『』開頭（`pointIsQuoted()`）相似度 ≥ 0.55 就算，一般的點要 ≥ 0.75；最高 0.95，低於口說編號 0.98，講者有說「第一分點」時仍以那一句為準。DP、`preferBetterStarts`、`placeRemainingStarts`、`candidates()` 都不再跳過整塊（取代第一次提交的「整塊前一句加分」）。畫面上的例子沒說編號也是 a、b、c 各 95%。
+6. **合併預覽色塊（新檔 `js/merge-highlight.js`，已列入 `sw.js`）**：點左邊對齊結果的一點 → 右邊這一點的標題與底下段落標底色＋左邊線（`.al-hl`／`.al-hl-pt`），左邊該列也標出（`.al-cur`，可用 Tab＋Enter）。
+7. **改起點**：視窗改成靠左（寬螢幕）／靠下（手機）、背景變淡，看得到右邊預覽；滑過、點選或用鍵盤選到候選 → 右邊那一段標金色框（`.al-hl-pick`）並捲過去；新增「指定段落」＋「往上一段」「往下一段」，只在前後點之間的段落開頭與經文整塊之間移動，即時標出，按「確定」才寫入手動起點。
+8. CSS 全部加在 `css/app.css` 最後、只用新 class（`fix/merge-panels-align` 同時在改兩欄版面，避免衝突）。
+
 ## 驗證
 
+- 截圖（本機靜態伺服器＋假資料，Chrome 1280 與 390）：`/workspace/outline-letter-shots/`。
+- 新測試 `worker/test/merge-highlight.test.mjs`（7 項）。
 - 新測試 `worker/test/outline-letter-points.test.mjs`（6 項，用這次畫面的文字做的）：改前 4 項失敗，改後全過；全部測試見部署紀錄。
 - 已知限制：沒有在真的網頁上按過；舊聚會的合併若已存對齊結果，要在第 4 步按「重新對齊」才會套用。英文 `point a`／`sub-point a` 仍照舊算中點（大小寫不分），只有 `lowercase a`／`little a` 算第四層。
 

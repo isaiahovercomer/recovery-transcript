@@ -17,6 +17,7 @@ import { STAGES, STAGE_FN, latestText, latestStage, fullText, prepareAudio, appl
   canServerPipeline, startServerPipeline, pullServerPipeline, stopServerPipeline, quoteBookName, stageNote, audioDuration, attachOriginalAudio } from './audio.js';
 import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig } from './merge.js';
 import { mergeHitSummary } from './merge-hits.js';
+import { mergeHighlighter, stepperInit, stepStop } from './merge-highlight.js';
 import { stepsOf, stepDone, stepUnlocked, resumeStep } from './steps.js';
 import { stageDoneCount, hasStageText } from './stages-core.js';
 import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText,
@@ -2959,6 +2960,7 @@ async function tabMerge(body) {
   const srcHost = h('div.merge-src-host');
   const mergeProg = h('div');
   let last = null;
+  const hl = mergeHighlighter(preview, () => last && last.units);
   const orig = () => fullText(p);
   const hasTrans = hasTranslation(p);
   const lead = h('p.lead.sm', null, '');
@@ -2997,7 +2999,7 @@ async function tabMerge(body) {
         h('li', null, '講者只要念到編號就直接對上，不看文字像不像：大點（壹貳叁肆、羅馬數字、第N大點、first main point）、中點（國字一二三、第N中點）、小點（1 2 3、第N小點、point one）、a b c 這一層（第一分點、第二小分點、分點三、lowercase a；a＝第一分點）。編號會依上下文歸給「目前這個大點」底下的點。講者先說「第一分點」再念經文、或沒說編號但接著念的經文就是那一點引的經節，a、b、c 也會插在那裏。'),
         h('li', null, '沒念編號時，比的是「內容詞大致相同」：同義改寫、翻譯用字不同都可以，不必逐字一樣；綱目上的經節出處（歌二8＝Song 2:8）對得上會加分。'),
         h('li', null, '順序一定由前往後。自動對齊不會再標成「未念到」：每一點都放在前後已定點之間；沒有高比例符合時，就放在這個範圍內最相近的段落開頭（不切斷段落）。信心較低會顯示較低百分比，請檢查。若確定沒有念到，按「改起點」選「這點沒有念到」。'),
-        h('li', null, '「改起點」只列出上一個點起點之後、下一個點起點之前的句子（含你手動指定的起點）。'),
+        h('li', null, '「改起點」只列出上一個點起點之後、下一個點起點之前的句子（含你手動指定的起點）。滑過或選一個候選，右邊預覽會標出那一段；也可以按「往上一段」「往下一段」一段一段挑，再按「確定」。點左邊任一點，右邊會標出它目前對到的段落。'),
         h('li', null, '對齊後，把目前選用的原稿或翻譯稿，從那一句開始放到該點之下，直到念出下一點。'),
         h('li', null, '翻譯時若已上傳綱目，譯文會參照綱目的用字，講者念綱目的句子盡量與綱目一致，對齊也更準。'),
         h('li', null, '已做翻譯時，會依綱要與譯文的語言自動預設來源，也可隨時改回原稿；這場聚會會記住你的選擇。對齊結果會立刻暫存，重開或離開後回來會自動還原，不必重新對齊。'),
@@ -3030,7 +3032,15 @@ async function tabMerge(body) {
       const pt = last.points[a.j];
       const ok = a.unit >= 0;
       const weak = ok && (a.weak || a.score < 0.5);
-      return h('div.al' + (ok ? '' : '.miss'), { onclick: ev => { if (ev.target.closest('button')) return; scrollToMergePoint(preview, pt); } },
+      // 點左邊一點：右邊捲過去，並把這一點目前對到的段落標上色塊（0.30.32）
+      const pick = ev => {
+        if (ev.target.closest('button')) return;
+        for (const el of report.querySelectorAll('.al-cur')) el.classList.remove('al-cur');
+        ev.currentTarget.classList.add('al-cur');
+        hl.showPoint(a.j);
+        scrollToMergePoint(preview, pt);
+      };
+      return h('div.al' + (ok ? '' : '.miss'), { onclick: pick, tabindex: '0', onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(ev); } } },
         h('span.al-lab', { style: { paddingLeft: (pt.level - 1) * 10 + 'px' } }, pt.label),
         h('span.al-txt', null, pt.text.slice(0, 26) + (pt.text.length > 26 ? '…' : '')),
         h('span.chip' + (ok ? (weak ? '.warn' : '.ok') : ''), null, ok ? `${Math.round(a.score * 100)}%${a.manual ? '・手動' : ''}` : '未念到'),
@@ -3081,11 +3091,54 @@ async function tabMerge(body) {
       if (!ok) return;
     }
     const cands = candidates(last.points[j], last.units, 8, { alignment: last.alignment, index: j });
+    // 滑過、點選或用鍵盤選到一個候選：右邊合併預覽標出那一段（0.30.32）
+    hl.showPoint(j);
+    const preview1 = u => { if (!hl.showUnit(u)) hl.clearPick(); };
+    const hover = u => ({ onmouseenter: () => preview1(u), onfocusin: () => preview1(u) });
+    const radio = (value, extra) => h('input', { type: 'radio', name: 'c', value, ...(extra || {}) });
+    const unitText = u => { const x = last.units[u]; return x ? String(x.t || '').slice(0, 60) : ''; };
+    // 往上一段／往下一段：在前後點之間一段一段移動起點
+    const st = stepperInit(last.alignment, j, last.units);
+    const stepRadio = radio(String(st.cur));
+    const stepPos = h('span.pick-step-pos');
+    const stepTxt = h('div.pick-step-txt', { 'aria-live': 'polite' });
+    const upBtn = h('button.btn.sm', { type: 'button' }, '往上一段');
+    const downBtn = h('button.btn.sm', { type: 'button' }, '往下一段');
+    const paintStep = (show = true) => {
+      stepRadio.value = String(st.cur);
+      const k = st.stops.indexOf(st.cur);
+      stepPos.textContent = st.stops.length ? `範圍內第 ${k + 1} 段／共 ${st.stops.length} 段` : '範圍內沒有可選的段落';
+      stepTxt.textContent = unitText(st.cur) || '（這裏沒有逐字稿）';
+      upBtn.disabled = !st.stops.length || st.cur <= st.stops[0];
+      downBtn.disabled = !st.stops.length || st.cur >= st.stops[st.stops.length - 1];
+      if (show) preview1(st.cur);
+    };
+    const step = dir => { st.cur = stepStop(st.stops, st.cur, dir); stepRadio.checked = true; paintStep(); };
+    upBtn.onclick = () => step(-1);
+    downBtn.onclick = () => step(1);
+    const stepper = h('div.pick-step', null,
+      h('label.cand', { onfocusin: () => paintStep() }, stepRadio, ' 指定段落：', stepPos),
+      stepTxt,
+      h('div.row.wrap.pick-step-btns', null, upBtn, downBtn));
+    stepper.addEventListener('mouseenter', () => preview1(st.cur));
+    paintStep(false);
     const sel = h('div.cands', null,
-      h('label.cand', null, h('input', { type: 'radio', name: 'c', value: 'auto', checked: true }), ' 自動判斷'),
-      h('label.cand', null, h('input', { type: 'radio', name: 'c', value: '-1' }), ' 這點沒有念到（不放逐字稿）'),
-      cands.map(c => h('label.cand', null, h('input', { type: 'radio', name: 'c', value: c.i }), ` ${Math.round(c.score * 100)}%　${c.t.slice(0, 60)}`)));
-    const r = await modal(`「${last.points[j].label}」從哪一句開始？`, sel, [['取消', null], ['確定', 'ok', 'primary']]);
+      h('label.cand', { onmouseenter: () => hl.clearPick() }, radio('auto', { checked: true }), ' 自動判斷'),
+      h('label.cand', { onmouseenter: () => hl.clearPick() }, radio('-1'), ' 這點沒有念到（不放逐字稿）'),
+      stepper,
+      cands.map(c => h('label.cand', hover(c.i), radio(c.i), ` ${Math.round(c.score * 100)}%　${c.t.slice(0, 60)}`)));
+    sel.addEventListener('change', ev => {
+      const v = ev.target && ev.target.value;
+      if (ev.target === stepRadio) paintStep();
+      else if (v != null && +v >= 0) preview1(+v);
+      else hl.clearPick();
+    });
+    let r;
+    try {
+      r = await modal(`「${last.points[j].label}」從哪一句開始？`, sel, [['取消', null], ['確定', 'ok', 'primary']], { cls: 'pick-start' });
+    } finally {
+      hl.clearPick();
+    }
     if (r !== 'ok') return;
     const v = sel.querySelector('input:checked').value;
     const ov = overridesForMerge(p, orig());
