@@ -1,3 +1,18 @@
+# 部署紀錄：v0.34.0／後端 1.26.0（會議記錄範本第 3、4 階段：持續學習、認出發言者；含 D1 migration 0010）
+
+日期：2026-12-01 07:0x～07:1x（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t24s4：共用範本的範例別人也會用到但看不到原文；「存成範例」每次都確認；「記在範本裏」預設打勾；新聚會存檔競態下一輪再修；第 3、4 階段一起部署）。
+
+- 分支：`feat/meeting-templates-p4`（疊在 `feat/meeting-templates-p3` 上）；部署 commit：`88bdc03`（對 origin/main af89a4b 超前 7、落後 0）
+- 內容：第 3 階段——定稿存成範例（全文，含健康與私事；每次確認）、比對 AI 初稿與定稿提出規則（勾選才寫入範本）、名單與詞彙建議、產生記要時取 1～3 份最相近的範例、範本頁「定稿範例」（釘選／刪除）與「版本紀錄」（看內容、退回這一版）。共用／官方範本給別人用時：`GET /templates/:id/examples` 只回份數（hidden），前台送 `[[RT_EXAMPLES:tpl-…]]` 記號，Worker 在 AI 轉送前換成範例段落，原文不回給使用者。第 4 階段——逐字稿「認出發言者」：每段 spk 對應名字（AI 建議或手動）、確認表格、套用到逐字稿與會議記錄（多人共用的標記保留原樣並提示）、「記在範本裏，下次認得更準」（預設打勾）。不使用聲紋。
+- 測試：`cd worker && npm ci && npm test` → tests 804、pass 804、fail 0
+- 部署前：D1 沒有 running 的流程（pipelines 0 筆；jobs 只有 done 293、error 155，唯讀查詢）
+- D1 migration：`npx wrangler d1 execute recovery-transcript --remote --file migrations/0010_minute_examples.sql` 成功；之後有 minute_examples、idx_mx_tpl、idx_mx_meeting；minute_examples 0 筆。只新增，不動舊表。
+- 後端：`npx wrangler deploy` → Version ID `09ad8639-68f2-4066-a9ce-0aa0b08dce71`（上一版 1.25.0 為 d1404e80-82bd-43be-966d-4e538c0b4324）；/health＝1.26.0；未登入 `/templates/x/examples` 回 401
+- 前台：`npx wrangler pages deploy /tmp/rt-pages-034 --project-name recovery-transcript --branch production --commit-dirty=true`（tar 產生，排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，vendor/ 保留；從 worker/ 目錄執行）；deployment：https://eaea7fee.recovery-transcript.pages.dev
+- 驗收（加 cache-busting）：version.json、js/version.js、sw.js 都是 0.34.0；js/speaker-ui.js、speaker-map.js、template-learn.js、template-examples.js、template-prompt.js 都 200 且是新版。未登入 Playwright（電腦、手機）：頁尾 v0.34.0；交通會議範例的會議記錄步驟正常；逐字稿步驟有「認出發言者」；範本頁說明要登入；page.html、admin.html 開得起來；沒有 console 錯誤、沒有 4xx/5xx。登入後的流程（存成範例、學規則、認出發言者、共用範本由後端放範例）只在本機（wrangler dev＋本機 D1＋假 AI）與單元測試驗過，正式站未用真帳號實測。
+- 已知、沒改（下一輪）：本機聚會第一次在後端建一列（拿到 serverId）的那幾秒，背景同步存的是另一份物件，可能蓋掉畫面上剛存的修改。
+- 退回方式：Pages 改回 0.32.0 的部署 5303cb30；Worker `npx wrangler rollback d1404e80-82bd-43be-966d-4e538c0b4324`（1.25.0）；minute_examples 表留著無害。
+
 # 部署紀錄：v0.32.0（會議記錄範本第 2 階段：會議範本頁；後端維持 1.25.0，無 D1 migration）
 
 日期：2026-12-01 01:2x（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t23s10：「把範本第二階段部署成 0.32.0」；「藉着」規則維持不變）。
