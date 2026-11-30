@@ -1,3 +1,20 @@
+# 部署紀錄：v0.30.33／後端 1.24.0
+
+日期：2026-11-30 18:4x（Asia/Taipei，UTC+8）。Grok Bot 做的修正，Isaiah 核准後部署（card t16s3）：綱目 a、b、c 對齊與版面修正一起出。
+
+- 分支：`deploy/0.30.33-outline-layout`（`claude/outline-letter-points` 的 3 個 commit ＋ cherry-pick `fix/merge-panels-align` 的 cbffbe9，版本字串衝突改成 0.30.33）；部署 commit：`017a10de8ca830e0b3d3c87b4dd894434deb8ab6`（對 origin/main e46389f 超前 4、落後 0）
+- 內容：綱目 a、b、c 對上「第一分點／第二分點」；綱目點是經文時以念出來的經文整塊為起點；翻譯提示跟著綱目的點走；第 4 步點綱目點時右邊預覽標色塊、改起點預覽候選與「往上一段／往下一段」；第 4 步兩欄標題與內容框上下緣對齊（細節見 HANDOFF.md 最上面一節）
+- 測試：`cd worker && npm ci && npm test` → tests 742、pass 742、fail 0
+- 本機檢查（靜態伺服器＋假資料，Chrome 1280／390）：寬螢幕兩欄內容框上緣、下緣、高度、標題列差距都是 0；a、b、c 沒說編號也各 95%；色塊與往上／往下一段正常；pageerror 0。截圖在 /workspace/outline-letter-shots/
+- 部署前：D1 沒有 running 的流程（唯讀查詢：pipelines 0 筆、pipeline_chunks 0 筆）
+- 後端：在 worker/ 跑 `npx wrangler deploy`；Worker version id `3929c7f6-e027-4732-bdf3-4b872e940388`；/health＝1.24.0（無 migration、無新 secret）
+- 前台：`npx wrangler pages deploy /tmp/rt-static-0.30.33 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄含 vendor/；從 worker/ 目錄執行）；deployment：https://09bd93b3.recovery-transcript.pages.dev
+- 驗收（加 cache-busting）：version.json＝0.30.33；首頁與 page 頁尾 v0.30.33；sw.js VERSION＝0.30.33 且快取清單有 js/merge-highlight.js；js/version.js＝0.30.33；js/merge-highlight.js 200；js/align.js 有「分點」；js/prompts.js 有「第一分點」；js/app.js 有 hl.showPoint；css 有 .al-hl-pick 與 .split-pane；js/model-fallback.js 200 且有「改用 OpenAI」；登入被擋提示仍在；/health＝1.24.0
+- 合併：fast-forward 進 main（此紀錄另以文件 commit 推上 main）
+- 未動：D1 settings、「真的切段」「邊錄邊傳」開關、其他分支；未對線上聚會做寫入測試
+
+---
+
 # 部署紀錄：v0.30.31／後端 1.23.0
 
 日期：2026-11-30 12:1x（Asia/Taipei，UTC+8）。Grok Bot 自己做的修正，Isaiah 核准後部署（card t13s2）。
