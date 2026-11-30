@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseOutline } from '../../js/doc.js';
 import { transcriptUnits, assembleMergedBlocks, snapAlignmentStarts } from '../../js/merge-bounds.js';
-import { align, parseSpokenAnchors } from '../../js/align.js';
+import { align, candidates, parseSpokenAnchors, pointIsQuoted } from '../../js/align.js';
 import { P, outlineGuide } from '../../js/prompts.js';
 
 const OUTLINE = `肆　我們要過信靠的日子
@@ -72,10 +72,29 @@ test('講者說「第N分點」：a、b、c 標題插在那一句，各接自己
   assertLettersBeforeOwnVerse(blocks);
 });
 
-test('沒說「第N分點」：靠緊接經文的內容對上 a、b、c', () => {
-  const { al, blocks } = run(SPEECH(false));
-  for (const r of al.slice(2, 5)) assert.ok(r.score >= 0.7 && !r.weak, JSON.stringify(r));
+test('沒說「第N分點」：綱目點本身是經文，直接對上念出來的經文整塊（高信心）', () => {
+  const { al, units, blocks } = run(SPEECH(false));
+  for (const r of al.slice(2, 5)) {
+    assert.ok(r.score >= 0.9 && !r.weak, JSON.stringify(r));
+    assert.ok(units[r.unit].block, `起點應該是經文整塊本身：${units[r.unit].t.slice(0, 12)}`);
+  }
   assertLettersBeforeOwnVerse(blocks);
+});
+
+test('經文整塊只在內容像的時候當起點：不相干的點不會被搬到經文前面', () => {
+  const ob = parseOutline(`壹　召會是基督的身體\n一　我們要在身體裏配搭`);
+  const points = ob.filter(b => b.k === 'point').map(b => ({ text: b.runs.map(r => r.t).join(''), level: b.level, label: b.label }));
+  const units = transcriptUnits(`召會是基督的身體，這是第一件事。\n\n~ 信靠耶和華的人，好像錫安山，永遠存在，總不動搖。（詩一二五1）\n\n我們要在身體裏配搭，不是單獨。`);
+  const al = align(points, units, { threshold: 0.7 });
+  assert.equal(al[0].unit, 0);
+  assert.equal(al[1].unit, 2);
+  assert.equal(candidates(points[1], units, 3).find(c => c.i === 1).score, 0);
+});
+
+test('pointIsQuoted：綱目點是經文引號開頭才算', () => {
+  assert.ok(pointIsQuoted('「百姓阿，你們當時時信靠祂」—詩六二8。'));
+  assert.ok(pointIsQuoted('『信靠耶和華的人』—詩一二五1'));
+  assert.ok(!pointIsQuoted('信靠主的生活是不可少的—詩六二8。'));
 });
 
 test('逐字稿完整：合併後講者的話一句都沒少', () => {

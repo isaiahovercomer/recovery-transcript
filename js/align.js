@@ -340,11 +340,13 @@ function unitContext(units) {
 
 function pointInfo(pt) {
   const core = pointCore(pt && pt.text);
-  return { pt, core, feats: contentFeatures(core), refs: extractAnyRefs((pt && pt.text) || ''), key: pointOrdinal(pt) };
+  return { pt, core, feats: contentFeatures(core), refs: extractAnyRefs((pt && pt.text) || ''), key: pointOrdinal(pt), quoted: pointIsQuoted(pt && pt.text) };
 }
 
 function scoreCtx(uc, pi, u, fence = uc.n, uncapped = false) {
   const units = uc.units;
+  // 經文／引文整塊：只看內容像不像（綱目點本身就是經文時，講者念的這一段就是它的起點）
+  if (units[u] && units[u].block) return blockScore(uc, pi, u);
   const need = pi.core.length * 1.4 + 4;
   const win = [];
   let len = 0, w = '';
@@ -376,10 +378,6 @@ function scoreCtx(uc, pi, u, fence = uc.n, uncapped = false) {
     const refOnly = text >= 0.12 ? Math.min(0.72, 0.48 + text * 0.35) : 0.52;
     sc = Math.max(sc, refOnly);
   }
-  // 緊接在後的經文／引文整塊就是這一點引的經文（例如 a「百姓阿，你們當時時信靠祂…」—詩六二8）：
-  // 本句當這一點的起點。分數低於口說編號，讓唸「第一分點」的那一句優先。
-  const nb = blockSimilarity(uc, pi, u, fence);
-  if (nb > 0) sc = Math.max(sc, nb);
   const key = pi.key;
   if (key && uc.anchors[u].some(a => a.level === key.level && a.n === key.n)) {
     // 口說編號只看本句，避免前一句因視窗加分而搶走真正唸編號的那一句
@@ -390,18 +388,28 @@ function scoreCtx(uc, pi, u, fence = uc.n, uncapped = false) {
   return sc;
 }
 
-/** 本句之後緊接的經文／引文整塊與綱要點內容的相似度換算成分數（0＝沒有或不像） */
-export const BLOCK_FOLLOW_MAX = 0.9;
-function blockSimilarity(uc, pi, u, fence = uc.n) {
-  const b = u + 1;
-  if (b >= uc.n || b >= fence || !uc.blocks.has(b)) return 0;
-  if (uc.units[u] && uc.units[u].block) return 0;
-  const blk = uc.blocks.get(b);
+/** 綱要點本身是經文或引文：開頭是「」『』引號，或整點幾乎只剩引號裏的話與出處 */
+export function pointIsQuoted(text) {
+  const t = String(text || '').trim();
+  return /^[「『"“]/.test(t) || /^[\s　]*[「『"“][^」』"”]+[」』"”][\s　]*[─—–-]/.test(t);
+}
+
+/** 經文／引文整塊當起點的分數上限：低於口說編號（0.98），講者先說「第一分點」再念經文時以那一句為準 */
+export const BLOCK_START_MAX = 0.95;
+
+/**
+ * 經文／引文整塊與綱要點內容的相似度換算成分數（0＝不像）。
+ * 綱要點本身是經文（a「百姓阿，你們當時時信靠祂…」—詩六二8）時門檻 0.55；一般的點要更像（0.75）才放在整塊前面。
+ */
+function blockScore(uc, pi, u) {
+  const blk = uc.blocks.get(u);
+  if (!blk || !pi.feats.bi.size) return 0;
   const cov = fuzzyCoverage(pi.feats, [blk.feats], uc.weightOf);
   const sim = Math.max(cov.score, containment(pi.core, blk.t));
-  const refHit = pi.refs.length && refsOverlap(pi.refs, blk.refs);
-  if (sim >= 0.6) return Math.min(BLOCK_FOLLOW_MAX, 0.55 + sim * 0.35 + (refHit ? 0.05 : 0));
-  if (refHit && sim >= 0.25) return 0.6;
+  const refHit = !!(pi.refs.length && refsOverlap(pi.refs, blk.refs));
+  const quoted = pi.quoted;
+  if (sim >= (quoted ? 0.55 : 0.75)) return Math.min(BLOCK_START_MAX, (quoted ? 0.62 : 0.5) + sim * 0.3 + (refHit ? 0.05 : 0));
+  if (quoted && refHit && sim >= 0.3) return 0.6;
   return 0;
 }
 
@@ -420,12 +428,12 @@ function candidateStarts(uc, pi) {
     if (key && (uc.anchors[i].some(a => a.level === key.level && a.n === key.n) || uc.loose[i].includes(key.n))) mark[i] = 1;
     else if (pi.refs.length && refsOverlap(pi.refs, uc.refs[i])) mark[i] = 1;
   }
-  // 緊接經文／引文整塊的前一句（整塊內容像這一點）
+  // 經文／引文整塊本身也是候選起點（內容或出處碰得到這一點）
   for (const [b, blk] of uc.blocks) {
-    if (b < 1 || mark[b - 1]) continue;
+    if (mark[b]) continue;
     let hit = pi.refs.length && refsOverlap(pi.refs, blk.refs);
     if (!hit) for (const g of pi.feats.bi) if (blk.feats.bi.has(g)) { hit = true; break; }
-    if (hit) mark[b - 1] = 1;
+    if (hit) mark[b] = 1;
   }
   const starts = [];
   let next = -1;           // 往後（含自己）最近的標記
@@ -457,7 +465,7 @@ export function align(points, units, { threshold = 0.7, overrides = {} } = {}) {
       if (u >= 0 && u < N) cand.push({ j, u, s: scoreCtx(uc, pi, u), v: 100, manual: true });
     } else if (pi.feats.bi.size || pi.key || pi.refs.length) {
       for (const u of candidateStarts(uc, pi)) {
-        if (units[u] && units[u].block) continue;
+        if (units[u] && units[u].block && !uc.blocks.has(u)) continue;
         const s = scoreCtx(uc, pi, u);
         if (s >= thr) cand.push({ j, u, s, v: s * s });
       }
@@ -559,7 +567,6 @@ function preferBetterStarts(uc, points, res, overrides, highBar) {
     const u0 = res[j].unit;
     let best = u0, bs = scoreCtx(uc, pi, u0, hi, true);
     for (let u = lo; u < hi; u++) {
-      if (uc.units[u] && uc.units[u].block) continue;
       const s = scoreCtx(uc, pi, u, hi, true);
       if (s > bs + 0.05) { bs = s; best = u; }
     }
@@ -583,7 +590,6 @@ function placeRemainingStarts(uc, points, res, overrides, highBar) {
     const pi = pointInfo(points[j]);
     let best = -1, bs = -1;
     for (let u = lo; u < hi; u++) {
-      if (uc.units[u] && uc.units[u].block) continue;
       const s = scoreCtx(uc, pi, u, hi, true);
       if (s > bs) { bs = s; best = u; }
     }
@@ -616,7 +622,7 @@ export function candidates(point, units, n = 8, opts = {}) {
   const out = [];
   for (let i = lo; i < hi; i++) {
     const u = list[i];
-    out.push({ i, t: (u && u.t) || '', score: !u || u.block ? 0 : scoreCtx(uc, pi, i, hi) });
+    out.push({ i, t: (u && u.t) || '', score: !u ? 0 : scoreCtx(uc, pi, i, hi) });
   }
   return out.sort((a, b) => b.score - a.score || a.i - b.i).slice(0, n);
 }
