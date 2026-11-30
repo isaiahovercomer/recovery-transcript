@@ -1,3 +1,19 @@
+# 部署紀錄：v0.30.34／後端 1.24.0 不變
+
+日期：2026-11-30 22:3x（Asia/Taipei，UTC+8）。Grok Bot 做的修正，Isaiah 核准後部署（card t17u：「把文字 PDF 部署成 0.30.34」）。只部署 Pages，Worker 未改、未重佈。
+
+- 分支：`fix/pdf-text-export`；部署 commit：`684711df19a876a03bbd046cf58d8e2ca43672e9`（對 origin/main c11dd63 超前 1、落後 0）
+- 內容：PDF 下載改為內嵌、子集化的思源宋體（Noto Serif TC）文字 PDF，可選取、可搜尋；不再把整頁畫成 JPEG。排版（標題、壹／一／1／a、經文紅、螢光底、頁碼、表格、附圖）與檔名規則不變；PDF 與列印仍分開。pdf-lib 與字型第一次匯出才載入。設定「畫質」改為只影響文末附圖。
+- 測試：`cd worker && npm ci && npm test` → tests 748、pass 748、fail 0
+- 部署前：D1 沒有 running 的流程（唯讀查詢：`SELECT id, label, updated_at FROM pipelines WHERE status = 'running'`，0 筆）
+- 後端：未部署（相對 main 只新增測試與字型 fixture，`worker/src` 未改）；/health 仍為 1.24.0
+- 前台：`npx wrangler pages deploy /tmp/rt-static-0.30.34 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，含 vendor/；從 worker/ 目錄執行）；deployment：https://d2b7c50b.recovery-transcript.pages.dev
+- 驗收（加 cache-busting）：version.json＝0.30.34；首頁與 page 頁尾 v0.30.34；sw.js VERSION＝0.30.34 且快取清單有 js/pdf-text.js；js/version.js＝0.30.34；js/pdf-text.js、js/pdf-export.js、vendor/pdf-lib/pdf-lib.min.js、vendor/pdf-lib/fontkit.umd.min.js 皆 200；js/model-fallback.js 200 且有「改用 OpenAI 接著做」；js/merge-highlight.js 200；登入被擋提示仍在；/health＝1.24.0
+- 合併：fast-forward 進 main（此紀錄另以文件 commit 推上 main）
+- 未動：Worker、D1 settings、「真的切段」「邊錄邊傳」開關、其他分支；未對線上聚會做寫入測試
+
+---
+
 # 部署紀錄：v0.30.33／後端 1.24.0
 
 日期：2026-11-30 18:4x（Asia/Taipei，UTC+8）。Grok Bot 做的修正，Isaiah 核准後部署（card t16s3）：綱目 a、b、c 對齊與版面修正一起出。
