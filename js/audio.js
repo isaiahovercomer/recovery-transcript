@@ -1,5 +1,6 @@
 // 錄音處理：本機壓縮切段（ffmpeg.wasm）→ 上傳 → 逐字 → 去贅字 → 語料校正 → 分段 → 書報核對 → 翻譯
 import { pieceInfo, MIN_AUTO_SEC } from './piece.js';
+import { applySegmentSpeakers } from './speaker-map.js';
 import { buildQuoteChunk, quoteChunkIntact, mergeServerQuotes } from './quote-auto.js';
 import { settings, projects, blobs } from './store.js';
 import { fetchBlobWithProgress } from './ui.js';
@@ -47,7 +48,7 @@ export function fullText(p, stage) {
   const n = p.audio ? p.audio.chunks.length : 0; const out = [];
   for (let i = 0; i < n; i++) {
     const t = stage ? (p.stages[stage] || [])[i] : latestText(p, i);
-    if (t) out.push(t.trim());
+    if (t) out.push(applySegmentSpeakers(p, i, t).trim());
   }
   return applySpeakers(p, out.join('\n\n'));
 }

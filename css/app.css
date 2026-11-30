@@ -1219,3 +1219,16 @@ html:has(body.doc-editing) { scroll-padding-bottom: calc(96px + var(--safe-b)); 
 .learn-item { display: flex; gap: .5rem; align-items: flex-start; }
 .learn-item small { display: block; color: var(--muted, #666); }
 .learn-stop { color: #8a2424; }
+
+.spk-head, .spk-row { display: grid; grid-template-columns: 5em 5em minmax(8em, 2fr) minmax(8em, 1fr) 4em; gap: .6em; align-items: center; padding: .45em; }
+.spk-head { font-size: .85em; }
+.spk-row { border-top: 1px solid #ddd; }
+.spk-low { background: #fff9db; }
+.spk-row small { overflow-wrap: anywhere; }
+.spk-row input { width: 100%; }
+.spk-review > button { margin-top: .7em; }
+@media (max-width: 700px) {
+  .spk-head { display: none; }
+  .spk-row { grid-template-columns: 1fr; gap: .3em; }
+  .spk-row [data-label]::before { content: attr(data-label) '：'; font-weight: bold; }
+}

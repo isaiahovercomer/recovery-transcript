@@ -1,3 +1,4 @@
+import { speakerEditor } from './speaker-ui.js';
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
 import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, progressDock, fmtElapsed, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn, textFieldTools, setNetBanner, clearStaleOfflineBanner, errorSetsOfflineBanner, autosizeTextarea } from './ui.js';
 import { settings, projects, blobs, onProjectSave, syncQueue } from './store.js';
@@ -2282,12 +2283,13 @@ function tabAudio(body, mode = 'audio') {
   function speakersEditor() {
     const ids = [...new Set((fullText({ ...p, speakers: {} }).match(/^@([^：:\n]{1,20})[：:]/gm) || []).map(x => x.slice(1, -1)))];
     if (!ids.length) return null;
-    return h('details.corr', null, h('summary', null, '發言者名稱（把 spk_1 改成真實稱呼）'),
+    const legacy = h('details.corr', null, h('summary', null, '全部段落一起改（舊方式）'),
       h('div.spk', null, ids.map(id => {
         const inp = h('input.inp.sm', { value: (p.speakers || {})[id] || '', placeholder: '例：王弟兄' });
         bindAutosave(inp, { write: v => { p.speakers = { ...(p.speakers || {}), [id]: v.trim() }; }, save, delay: 700 });
         return h('label.fld.inline', null, h('span', null, id), inp);
       })));
+    return speakerEditor(p, { save, refresh: switchViewer, legacy });
   }
 
   /* ---- 書報引用核對 ---- */

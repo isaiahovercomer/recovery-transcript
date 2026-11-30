@@ -1,4 +1,4 @@
-// 0.33.0：會議記錄範本第 2 階段（建立範本的頁面、由 AI 依樣本產生範本）
+// 0.34.0：會議記錄範本第 2 階段（建立範本的頁面、由 AI 依樣本產生範本）
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -180,7 +180,7 @@ test('範本頁邏輯：共用狀態、樣本類型、AI 前的檢查（含本�
   assert.equal(PRELOAD_KEY, 'rt.tplPreload');
 });
 
-test('前台：導覽列有「會議範本」、路由、第 5 步入口、sw 快取、.doc 提醒、刪除要確認、AI 用 analyze 模型；版本 0.33.0、Worker 不變', () => {
+test('前台：導覽列有「會議範本」、路由、第 5 步入口、sw 快取、.doc 提醒、刪除要確認、AI 用 analyze 模型；版本 0.34.0、Worker 不變', () => {
   const idx = read('index.html');
   assert.match(idx, /<a href="#\/templates"><span class="nav-full">會議範本<\/span><span class="nav-short">範本<\/span><\/a>/);
   const app = read('js/app.js');
@@ -204,7 +204,7 @@ test('前台：導覽列有「會議範本」、路由、第 5 步入口、sw �
   }
   assert.match(read('js/source.js'), /export async function textFromPdf\(/);
   assert.match(read('js/filenames.js'), /stem = \(title \|\| ''\) \+ '會議記錄'/);
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.33.0'), f);
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.34.0'), f);
   assert.equal(VERSION, '1.26.0');
 });
 
