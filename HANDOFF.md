@@ -1,4 +1,6 @@
-# 交接報告（2026-11-30 傍晚，前台 0.30.32／後端 1.24.0）——綱目 a、b、c 對上「第一分點／第二分點」，翻譯跟著綱目的點走
+# 交接報告（2026-11-30 傍晚，前台 0.30.33／後端 1.24.0）——綱目 a、b、c 對上「第一分點／第二分點」，翻譯跟著綱目的點走；第 4 步兩欄上下緣對齊
+
+**合併部署：** 分支 `claude/outline-letter-points`（原本標 0.30.32）與 `fix/merge-panels-align`（cbffbe9，第 4 步對齊結果與合併預覽的標題與內容框上下緣對齊）一起出成前台 0.30.33。版面那一支只改 CSS 與 `js/app.js` 的兩欄外框（`.split-pane`、`.split-slot`），和這裏的色塊 class 不衝突。
 
 分支 `claude/outline-letter-points`（從 main e46389f 開）。無 migration、無新 secret、沒有改任何設定或開關。後端只因為共用的 `js/prompts.js`（翻譯提示）打包進 Worker 才升版；前後端先後順序不拘。
 

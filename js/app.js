@@ -2939,7 +2939,8 @@ async function tabMerge(body) {
   th.oninput = () => thv.textContent = th.value + '%';
   th.onchange = () => { settings.set({ matchThreshold: +th.value }); };
   const report = h('div.report'); const preview = h('div.doc.paper.narrow');
-  const editNotice = h('div');
+  const previewPane = h('div.split-pane', null, preview);
+  const editNotice = h('div.split-slot');
   const editBar = docEditor({
     preview,
     getBlocks: () => (last && last.blocks) || [],
@@ -2985,8 +2986,8 @@ async function tabMerge(body) {
     stepCard('合併綱要與逐字稿', '',
       lead, srcHost, startBtn, mergeProg),
     h('div.split', null,
-      h('div.col.narrowcol', null, h('div.colhead', null, h('b', null, '對齊結果')), report),
-      h('div.col', null, h('div.colhead', null, h('b', null, '合併預覽'), editBar.el), editNotice, preview)),
+      h('div.col.narrowcol', null, h('div.colhead', null, h('b', null, '對齊結果')), h('div.split-slot'), report),
+      h('div.col', null, h('div.colhead', null, h('b', null, '合併預覽'), editBar.el), editNotice, previewPane)),
     h('details.adv-tune', null,
       h('summary', null, '進階微調'),
       h('div.row.wrap', null, h('span', null, '比對門檻（越低越寬鬆）'), th, thv,
