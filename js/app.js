@@ -3410,7 +3410,7 @@ function tabMinutes(body) {
       h('button.btn.primary.big', { type: 'button', onclick: go }, p.minutes ? '重新產生' : '📝 產生歸納總結'), prog,
       p.minutesExamplesUsed ? h('p.hint', null, `這次參考 ${p.minutesExamplesUsed} 份過去的定稿範例`) : null,
       h('div.xlabel', null, '匯出'), exportBar(() => withPhotos(toBlocks()), () => exportBasename(p, 'summary'), { pubStatus: pubStatusLabel(p) })),
-    templateFor(p) && String(p.minutes || '').trim() ? stepCard('讓範本學習', '', learnCard(p, { save, onTemplateChanged: route })) : null,
+    templateFor(p) && String(p.minutes || '').trim() ? stepCard('讓範本學習', '定稿後按「存成範例」，之後用這個範本產生記要時會參考最像的 1～3 份；也可以比對 AI 初稿和定稿，把你一貫的修改寫成範本規則（勾選才寫入，範本頁的版本紀錄可以退回）。', learnCard(p, { save, onTemplateChanged: route })) : null,
     h('h3.sec', null, '排版預覽'), preview,
     h('details.card.helpbox', null, h('summary', null, h('b', null, '修改文字（改完會自動更新預覽與匯出）')),
       h('div.row.wrap', null, h('p.hint', null, '「## 」開頭是小標；行首全形空白代表層級；表格的欄用「｜」分開。'), clearMin), ta),

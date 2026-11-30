@@ -1218,3 +1218,4 @@ html:has(body.doc-editing) { scroll-padding-bottom: calc(96px + var(--safe-b)); 
 .learn-card, .learn-group { display: grid; gap: .5rem; }
 .learn-item { display: flex; gap: .5rem; align-items: flex-start; }
 .learn-item small { display: block; color: var(--muted, #666); }
+.learn-stop { color: #8a2424; }
