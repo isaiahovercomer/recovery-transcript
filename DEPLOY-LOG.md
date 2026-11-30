@@ -1,3 +1,19 @@
+# 部署紀錄：v0.30.31／後端 1.23.0
+
+日期：2026-11-30 12:1x（Asia/Taipei，UTC+8）。Grok Bot 自己做的修正，Isaiah 核准後部署（card t13s2）。
+
+- 分支：`fix/model-fallback-0.30.31`；部署 commit：`d1e2440acb917cf01f72fd99e6dc3630a8f1d1df`（對 origin/main b228e56 超前 1、落後 0）
+- 內容：Gemini 額度用完（每月花費上限）時，逐字辨識自動改用 OpenAI gpt-transcribe，畫面上也可選「改用 OpenAI 接著做」，已做好的段落不重做（細節見 HANDOFF.md 最上面一節）
+- 測試：`cd worker && npm ci && npm test` → tests 726、pass 726、fail 0
+- 部署前：D1 沒有 running 的流程（唯讀查詢）
+- 後端：在 worker/ 跑 `npx wrangler deploy`；Worker version id `9ac16ed5-d68f-490d-87be-6311358bfb4c`；/health＝1.23.0（無 migration、無新 secret）
+- 前台：`npx wrangler pages deploy /tmp/rt-static-0.30.31 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄含 vendor/；從 worker/ 目錄執行）；deployment：https://e041314f.recovery-transcript.pages.dev
+- 驗收（加 cache-busting）：version.json＝0.30.31；首頁與 page 頁尾 v0.30.31；sw.js VERSION＝0.30.31 且快取清單有 js/model-fallback.js；js/version.js＝0.30.31；線上 js/model-fallback.js 200 且有「改用 OpenAI 接著做」；js/app.js 有 quotaHelpBox；0.30.26 的登入被擋提示仍在；/health＝1.23.0
+- 合併：fast-forward 進 main（此紀錄另以文件 commit 推上 main）
+- 未動：D1 settings、「真的切段」「邊錄邊傳」開關、其他分支；未對線上聚會做寫入測試
+
+---
+
 # 部署紀錄：v0.30.30／後端 1.22.0
 
 日期：2026-11-30 08:3x（Asia/Taipei，UTC+8）。依 webhook 指令（Isaiah 的常設授權）部署。
