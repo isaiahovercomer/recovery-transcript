@@ -1,0 +1,210 @@
+// 會議記錄範本（Worker 1.25.0）
+// - 所有核准使用者可以建立自己的範本（own）；要讓別人也能選，先申請共用，管理者核准後才出現在別人的清單（shared＋approved）
+// - 官方範本（official）由管理者維護；內建的種子範本（js/template-seed.js）在第一次查清單時寫進 D1
+// - 共用範本被建立者修改後，要重新送管理者核准（管理者自己改的不用）
+import { err, json } from './http.js';
+import { OFFICIAL_SEEDS } from '../../js/template-seed.js';
+
+export const TEMPLATE_LIMITS = { name: 80, category: 40, description: 500, note: 300, body: 64 * 1024, perUser: 100 };
+const ID = /^tpl-[a-z0-9-]{4,64}$/;
+const rid = () => 'tpl-' + [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
+const now = () => Date.now();
+const clip = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+
+function needApproved(user) {
+  if (!user) return err('請先登入', 401, { code: 'login' });
+  if (user.status !== 'approved') return err(user.status === 'disabled' ? '你的帳號已被停用' : '等待管理者核准後才能使用', 403, { code: user.status });
+  return null;
+}
+async function readJson(req) { try { return await req.json(); } catch { return {}; } }
+const isAdmin = user => !!user && user.role === 'admin';
+
+/** 別人看得到（可以選）的範本 */
+export function canUseTemplate(user, row) {
+  if (!user || user.status !== 'approved' || !row || row.status !== 'active') return isAdmin(user) && !!row;
+  if (row.owner_id === user.id || isAdmin(user)) return true;
+  return row.scope === 'official' || (row.scope === 'shared' && row.share_status === 'approved');
+}
+/** 可以修改內容：自己的（官方範本除外）或管理者 */
+export function canEditTemplate(user, row) {
+  if (!user || user.status !== 'approved' || !row) return false;
+  if (isAdmin(user)) return true;
+  return row.owner_id === user.id && row.scope !== 'official';
+}
+
+function parseBody(s) { try { const o = JSON.parse(s || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } }
+export function presentTemplate(row, user) {
+  return {
+    id: row.id, name: row.name, category: row.category, description: row.description,
+    scope: row.scope, shareStatus: row.share_status, shareNote: row.share_note, status: row.status,
+    rev: row.rev, body: parseBody(row.body_json),
+    owner: { id: row.owner_id, name: row.owner_name || (row.owner_id === 'system' ? '系統' : '') },
+    mine: !!user && row.owner_id === user.id,
+    editable: canEditTemplate(user, row),
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
+/** 檢查使用者送來的範本內容；回 { fields } 或 { error } */
+export function sanitizeTemplate(b, { partial = false } = {}) {
+  const out = {};
+  if (!partial || 'name' in b) {
+    const name = clip(b.name, TEMPLATE_LIMITS.name + 1);
+    if (!name) return { error: '請填範本名稱' };
+    if (name.length > TEMPLATE_LIMITS.name) return { error: `範本名稱最多 ${TEMPLATE_LIMITS.name} 字` };
+    out.name = name;
+  }
+  if (!partial || 'category' in b) out.category = clip(b.category, TEMPLATE_LIMITS.category);
+  if (!partial || 'description' in b) out.description = clip(b.description, TEMPLATE_LIMITS.description);
+  if (!partial || 'body' in b) {
+    const body = b.body == null ? {} : b.body;
+    if (typeof body !== 'object' || Array.isArray(body)) return { error: '範本內容格式不對' };
+    const s = JSON.stringify(body);
+    if (s.length > TEMPLATE_LIMITS.body) return { error: '範本內容超過大小上限（64KB）' };
+    out.body_json = s;
+  }
+  return { fields: out };
+}
+
+let seeded = false;
+/** 把內建的官方範本寫進 D1（沒有就新增；種子改版而且沒被管理者改過才更新） */
+export async function ensureSeeds(env, { force = false } = {}) {
+  if (seeded && !force) return;
+  for (const s of OFFICIAL_SEEDS) {
+    const row = await env.DB.prepare('SELECT id, rev, updated_by FROM minute_templates WHERE id = ?').bind(s.id).first();
+    const body = JSON.stringify(s.body);
+    const t = now();
+    if (!row) {
+      await env.DB.batch([
+        env.DB.prepare(`INSERT OR IGNORE INTO minute_templates (id, owner_id, scope, share_status, status, name, category, description, body_json, rev, created_at, updated_at, updated_by)
+          VALUES (?, 'system', 'official', 'approved', 'active', ?, ?, ?, ?, ?, ?, ?, 'system')`).bind(s.id, s.name, s.category, s.description, body, s.rev, t, t),
+        env.DB.prepare(`INSERT OR IGNORE INTO minute_template_revs (template_id, rev, name, body_json, note, created_by, created_at) VALUES (?, ?, ?, ?, '內建種子', 'system', ?)`).bind(s.id, s.rev, s.name, body, t),
+      ]);
+    } else if (row.updated_by === 'system' && Number(row.rev) < s.rev) {
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE minute_templates SET name = ?, category = ?, description = ?, body_json = ?, rev = ?, updated_at = ? WHERE id = ?`).bind(s.name, s.category, s.description, body, s.rev, t, s.id),
+        env.DB.prepare(`INSERT OR IGNORE INTO minute_template_revs (template_id, rev, name, body_json, note, created_by, created_at) VALUES (?, ?, ?, ?, '內建種子更新', 'system', ?)`).bind(s.id, s.rev, s.name, body, t),
+      ]);
+    }
+  }
+  seeded = true;
+}
+export function resetSeedFlag() { seeded = false; }
+
+const SELECT = `SELECT t.*, u.name AS owner_name FROM minute_templates t LEFT JOIN users u ON u.id = t.owner_id`;
+async function getRow(env, id) {
+  if (!ID.test(String(id || ''))) return null;
+  return env.DB.prepare(`${SELECT} WHERE t.id = ?`).bind(id).first();
+}
+const ORDER = `ORDER BY CASE t.scope WHEN 'official' THEN 0 WHEN 'own' THEN 1 ELSE 2 END, t.updated_at DESC`;
+
+async function writeRev(env, row, fields, user, note, extra = {}) {
+  const rev = Number(row.rev || 1) + 1;
+  const t = now();
+  const sets = { ...fields, ...extra, rev, updated_at: t, updated_by: user.id };
+  const cols = Object.keys(sets);
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE minute_templates SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE id = ?`).bind(...cols.map(c => sets[c]), row.id),
+    env.DB.prepare(`INSERT OR REPLACE INTO minute_template_revs (template_id, rev, name, body_json, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .bind(row.id, rev, sets.name ?? row.name, sets.body_json ?? row.body_json, clip(note, TEMPLATE_LIMITS.note), user.id, t),
+  ]);
+}
+
+/** /templates、/templates/:id、/templates/:id/share|unshare|archive */
+export async function handleTemplates(req, env, user) {
+  const path = new URL(req.url).pathname;
+  if (path !== '/templates' && !path.startsWith('/templates/')) return null;
+  const denied = needApproved(user);
+  if (denied) return denied;
+  await ensureSeeds(env);
+  const bits = path.split('/').filter(Boolean);
+
+  if (bits.length === 1 && req.method === 'GET') {
+    const { results } = await env.DB.prepare(`${SELECT} WHERE t.status = 'active' AND (t.owner_id = ? OR t.scope = 'official' OR (t.scope = 'shared' AND t.share_status = 'approved')) ${ORDER} LIMIT 300`).bind(user.id).all();
+    return json({ templates: (results || []).map(r => presentTemplate(r, user)) });
+  }
+  if (bits.length === 1 && req.method === 'POST') {
+    const b = await readJson(req);
+    const s = sanitizeTemplate(b);
+    if (s.error) return err(s.error);
+    const official = b.scope === 'official';
+    if (official && !isAdmin(user)) return err('只有管理者可以建立官方範本', 403);
+    const { n } = await env.DB.prepare(`SELECT COUNT(*) AS n FROM minute_templates WHERE owner_id = ? AND status = 'active'`).bind(user.id).first();
+    if (!official && n >= TEMPLATE_LIMITS.perUser) return err(`每人最多 ${TEMPLATE_LIMITS.perUser} 個範本`);
+    const id = rid(), t = now(), f = s.fields;
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO minute_templates (id, owner_id, scope, share_status, status, name, category, description, body_json, rev, created_at, updated_at, updated_by)
+        VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, 1, ?, ?, ?)`).bind(id, user.id, official ? 'official' : 'own', official ? 'approved' : 'none', f.name, f.category, f.description, f.body_json, t, t, user.id),
+      env.DB.prepare(`INSERT INTO minute_template_revs (template_id, rev, name, body_json, note, created_by, created_at) VALUES (?, 1, ?, ?, '建立', ?, ?)`).bind(id, f.name, f.body_json, user.id, t),
+    ]);
+    return json({ template: presentTemplate(await getRow(env, id), user) });
+  }
+
+  const row = bits.length >= 2 ? await getRow(env, bits[1]) : null;
+  if (!row || !canUseTemplate(user, row)) return err('找不到這個範本', 404);
+
+  if (bits.length === 2 && req.method === 'GET') return json({ template: presentTemplate(row, user) });
+  if (bits.length === 2 && req.method === 'PUT') {
+    if (!canEditTemplate(user, row)) return err('只有建立者或管理者可以修改這個範本', 403);
+    const b = await readJson(req);
+    const s = sanitizeTemplate(b, { partial: true });
+    if (s.error) return err(s.error);
+    if (!Object.keys(s.fields).length) return err('沒有要修改的內容');
+    if (Number.isInteger(b.rev) && b.rev !== Number(row.rev)) return err('這個範本已經被別人改過，請重新整理後再改', 409, { code: 'conflict' });
+    // 共用範本被建立者（非管理者）修改：要重新核准，核准前別人看不到新版
+    const extra = row.scope === 'shared' && !isAdmin(user) ? { share_status: 'pending', share_note: '' } : {};
+    await writeRev(env, row, s.fields, user, b.note || '修改', extra);
+    return json({ template: presentTemplate(await getRow(env, row.id), user) });
+  }
+  if (bits.length === 3 && req.method === 'POST') {
+    const act = bits[2];
+    const b = await readJson(req);
+    if (act === 'share') {
+      if (row.owner_id !== user.id && !isAdmin(user)) return err('只有建立者可以申請共用', 403);
+      if (row.scope === 'official') return err('官方範本本來就給所有人使用');
+      const auto = isAdmin(user);
+      await env.DB.prepare(`UPDATE minute_templates SET scope = 'shared', share_status = ?, share_note = ?, reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ?`)
+        .bind(auto ? 'approved' : 'pending', clip(b.note, TEMPLATE_LIMITS.note), auto ? user.id : '', auto ? now() : 0, now(), row.id).run();
+      return json({ template: presentTemplate(await getRow(env, row.id), user) });
+    }
+    if (act === 'unshare') {
+      if (row.owner_id !== user.id && !isAdmin(user)) return err('只有建立者或管理者可以取消共用', 403);
+      if (row.scope === 'official') return err('官方範本不能取消共用');
+      await env.DB.prepare(`UPDATE minute_templates SET scope = 'own', share_status = 'none', updated_at = ? WHERE id = ?`).bind(now(), row.id).run();
+      return json({ template: presentTemplate(await getRow(env, row.id), user) });
+    }
+    if (act === 'archive') {
+      if (!canEditTemplate(user, row)) return err('只有建立者或管理者可以封存這個範本', 403);
+      await env.DB.prepare(`UPDATE minute_templates SET status = 'archived', updated_at = ?, updated_by = ? WHERE id = ?`).bind(now(), user.id, row.id).run();
+      return json({ ok: true });
+    }
+  }
+  return err('找不到', 404);
+}
+
+/** /admin/templates（列出等待核准的共用申請）、/admin/templates/:id/review（核准或退回） */
+export async function handleAdminTemplates(req, env, user) {
+  const url = new URL(req.url);
+  const path = url.pathname;
+  if (path !== '/admin/templates' && !path.startsWith('/admin/templates/')) return null;
+  if (!isAdmin(user)) return err('只有管理者可以使用', 403);
+  await ensureSeeds(env);
+  const bits = path.split('/').filter(Boolean);
+  if (bits.length === 2 && req.method === 'GET') {
+    const st = url.searchParams.get('status') || 'pending';
+    const where = st === 'all' ? `t.status = 'active'` : `t.scope = 'shared' AND t.share_status = 'pending' AND t.status = 'active'`;
+    const { results } = await env.DB.prepare(`${SELECT} WHERE ${where} ${ORDER} LIMIT 300`).all();
+    return json({ templates: (results || []).map(r => presentTemplate(r, user)) });
+  }
+  if (bits.length === 4 && bits[3] === 'review' && req.method === 'POST') {
+    const row = await getRow(env, bits[2]);
+    if (!row) return err('找不到這個範本', 404);
+    if (row.scope !== 'shared' || row.share_status !== 'pending') return err('這個範本沒有在等待核准');
+    const b = await readJson(req);
+    const ok = !!b.approve;
+    await env.DB.prepare(`UPDATE minute_templates SET scope = ?, share_status = ?, share_note = ?, reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ?`)
+      .bind(ok ? 'shared' : 'own', ok ? 'approved' : 'rejected', clip(b.note, TEMPLATE_LIMITS.note), user.id, now(), now(), row.id).run();
+    return json({ template: presentTemplate(await getRow(env, row.id), user) });
+  }
+  return err('找不到', 404);
+}

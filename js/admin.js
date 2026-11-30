@@ -6,7 +6,7 @@ import { VERSION as APP_VERSION } from './version.js';
 import { labTotalText, labLangText, labZeroNote } from './lab-view.js';
 import { selfCheckSummary, selfCheckRows, selfCheckNotifyText } from './selfcheck-view.js';
 
-const ADMIN_VERSION = '1.7.1';
+const ADMIN_VERSION = '1.8.0';
 const $main = () => document.getElementById('main');
 let S = null; // 後端狀態
 
@@ -51,7 +51,7 @@ function render() {
     h('p.hint', null, '這裏的金鑰與模型會套用到所有使用者；前台不需要貼金鑰、也不能選模型。金鑰加密存在後端，這頁只顯示末 4 碼。'),
     ...(pending ? [h('div.notice.warn', null, `有 ${pending} 位使用者等待核准。`, h('a', { href: '#settings', onclick: e => { e.preventDefault(); const u = document.getElementById('users'); if (u) { u.scrollIntoView({ behavior: 'smooth', block: 'start' }); u.classList.add('flash'); setTimeout(() => u.classList.remove('flash'), 1600); } } }, '前往 →'))] : []),
     ...(S.selfcheck && S.selfcheck.bad ? [h('div.notice.warn', null, `每日自我檢查：${S.selfcheck.bad} 項壞了。`, h('a', { href: '#settings', onclick: e => { e.preventDefault(); const c = document.getElementById('selfcheck'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, '看是哪幾項'))] : []),
-    keysCard(), selfCheckCard(), quotaCard(), modelsCard(), labCard(), vocabCard(), notifyCard(), usersCard(), pricesCard());
+    keysCard(), selfCheckCard(), quotaCard(), modelsCard(), labCard(), vocabCard(), templatesCard(), notifyCard(), usersCard(), pricesCard());
   document.getElementById('ver').textContent = `前台 v${APP_VERSION}・後台 v${ADMIN_VERSION}・伺服器 v${S.version}`;
 }
 
@@ -244,6 +244,37 @@ function vocabCard() {
     h('p.hint', null, '語音辨識與用字校正時會優先參考這些詞：地方召會、會所、人名、地名、書名、特會名稱等容易聽錯的詞。系統已內建約 980 個職事常用詞（取自歷年特會綱目、講臺信息與晨興聖言），這裏不必重複。順序越前面越優先；詞太多時，辨識引擎只會用前面幾百個。'),
     ta, info,
     h('button.btn.primary', { type: 'button', onclick: e => post('/admin/config', { sharedVocab: ta.value }, '共用詞彙已儲存', e.currentTarget) }, '儲存共用詞彙'));
+}
+
+/* ---------- 會議記錄範本：共用申請（1.8.0／後端 1.25.0） ---------- */
+function templatesCard() {
+  const box = h('div', null, loadingEl('正在讀取…'));
+  const card = h('div.card', { id: 'tpl-review' }, h('h2.sec.m0', null, '會議記錄範本：共用申請'),
+    h('p.hint', null, '使用者建立的範本預設只有自己能選。申請共用、經你核准後，所有核准的使用者都能在「交通會議」選到。建立者之後再修改，要重新核准。'), box);
+  const draw = async () => {
+    let list;
+    try { list = (await api('/admin/templates?status=pending')).templates || []; }
+    catch (e) { box.replaceChildren(h('p.hint', null, /找不到|404/.test(e.message) ? `這個功能要等後端更新到 v1.25.0 才能使用（目前伺服器 v${S.version}）。` : '讀不到範本：' + e.message)); return; }
+    if (!list.length) { box.replaceChildren(h('p.hint', null, '目前沒有等待核准的共用申請。')); return; }
+    box.replaceChildren(...list.map(t => {
+      const review = async (approve, btn) => {
+        let note = '';
+        if (!approve) { note = (prompt('退回的原因（會給建立者看，可空白）：') || '').trim(); }
+        try { await withBusy(btn, approve ? '正在核准…' : '正在退回…', () => api(`/admin/templates/${encodeURIComponent(t.id)}/review`, { method: 'POST', body: { approve, note } }), { rethrow: true }); toast(approve ? `已核准「${t.name}」共用` : `已退回「${t.name}」`); draw(); }
+        catch (e) { toast('沒有完成：' + e.message, 'err'); }
+      };
+      return h('div.tpl-pending', null,
+        h('div', null, h('b', null, t.name), t.category ? h('span.muted', null, `・${t.category}`) : null, h('span.muted', null, `・建立者：${(t.owner && t.owner.name) || '未知'}・第 ${t.rev} 版`)),
+        t.description ? h('p.hint', null, t.description) : null,
+        t.shareNote ? h('p.hint', null, '申請說明：' + t.shareNote) : null,
+        h('details', null, h('summary', null, '看範本內容'), h('pre.tpl-body', null, JSON.stringify(t.body, null, 2))),
+        h('div.row.wrap', null,
+          h('button.btn.primary.sm', { type: 'button', onclick: e => review(true, e.currentTarget) }, '核准共用'),
+          h('button.btn.sm', { type: 'button', onclick: e => review(false, e.currentTarget) }, '退回')));
+    }));
+  };
+  draw();
+  return card;
 }
 
 /* ---------- 審核通知 ---------- */

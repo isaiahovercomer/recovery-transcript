@@ -8,6 +8,7 @@ import { isQuotaError } from './ai-chain.js';
 import { segSecFor, estimateTokens, bodyChars } from './gemini-tier.js';
 import { submitJob, getJob, retryJob, deleteJob, jobText, jobWaitSec, waitText, pipelineApi } from './jobs.js';
 import { P } from './prompts.js';
+import { templateFor } from './template-prompt.js';
 import { CORPUS_TERMS } from './vocab.js';
 import { analyzeAudio, detectSilences, chooseCuts, chunkBounds, dedupeHead, DEFAULT_CHUNK_MIN } from './dsp.js';
 import { filterAsrGlossary, detectTranscriptAnomaly, sanitizeTranscript, auditRawChunks } from './transcript-guard.js';
@@ -995,7 +996,7 @@ export async function makeMinutes(p, { onProvider } = {}) {
   await loadOpenCC();   // 這裏面會做簡繁轉換
   const src = fullText(p).trim();
   if (!src) throw new Error('還沒有可以整理的逐字稿');
-  const { text } = await generate([{ text: src }], { system: P.minutes(meetingInfo(p)), model: settings.get().models.analyze, thinking: 'medium', onProvider });
+  const { text } = await generate([{ text: src }], { system: P.minutes(meetingInfo(p), templateFor(p)), model: settings.get().models.analyze, thinking: 'medium', onProvider });
   const out = normalizeChinese((text || '').trim(), { wording: settings.get().wording }).trim();
   if (!out) throw new Error('AI 沒有回傳歸納總結，請再試一次');
   p.minutes = out;

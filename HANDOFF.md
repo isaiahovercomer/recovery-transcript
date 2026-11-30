@@ -1,3 +1,15 @@
+# 交接報告（2026-12-01，前台 0.31.0／後端 1.25.0）——會議記錄範本第 1 階段
+
+分支 `feat/meeting-templates-p1`（從 main 8f26098 開）。**有 migration**：`worker/migrations/0009_minute_templates.sql`，只新增 `minute_templates`、`minute_template_revs` 兩張表和索引，不動既有的表。部署順序：先在正式 D1 跑 migration，再部署 Worker，最後部署 Pages。
+
+- 範圍：own（只有建立者）、shared（建立者申請，管理者在後台「會議記錄範本：共用申請」核准後所有核准使用者可選；建立者再修改要重新核准）、official（管理者維護）。
+- API：`GET/POST /templates`、`GET/PUT /templates/:id`（PUT 可帶 rev 防止覆蓋別人的修改）、`POST /templates/:id/share|unshare|archive`、`GET /admin/templates?status=pending`、`POST /admin/templates/:id/review`。
+- 官方種子「台灣福音工作照顧者交通」在 `js/template-seed.js`，前後端共用；後端第一次被查清單時寫進 D1（`ensureSeeds`，INSERT OR IGNORE）。種子改版要把 rev 加一，只有沒被管理者改過的才會自動更新。
+- 前台：首頁類型選「交通會議」才出現「會議記錄範本」選單，預設「通用交通會議」；第 5 步「會議資料」卡片最上面可以換。選的範本存在 `p.meeting.templateId`，內容快照存在 `p.meeting.templateSnap`（`p.meeting` 和以前一樣只存在這台裝置）。
+- `P.minutes(info, tpl)`：沒有範本時輸出和 0.30.36 逐字相同，`worker/test/minute-templates.test.mjs` 用 `test/fixtures/minutes-prompt-0.30.36.json` 鎖住；有範本時走 `js/template-prompt.js`。
+- 還沒有範本建立頁（第 2 階段）。目前一般使用者只能用 API 建自己的範本。
+- 本機 `wrangler dev` 注意：本機 workerd 不接受 `src/index.js` 額外 export 的 `VERSION` 等常數（production 部署不受影響）。本機測試時用一個只 re-export `default` 和 `JobRunner` 的暫時入口檔，不要 commit。
+
 # 交接報告（2026-11-30 傍晚，前台 0.30.33／後端 1.24.0）——綱目 a、b、c 對上「第一分點／第二分點」，翻譯跟著綱目的點走；第 4 步兩欄上下緣對齊
 
 **合併部署：** 分支 `claude/outline-letter-points`（原本標 0.30.32）與 `fix/merge-panels-align`（cbffbe9，第 4 步對齊結果與合併預覽的標題與內容框上下緣對齊）一起出成前台 0.30.33。版面那一支只改 CSS 與 `js/app.js` 的兩欄外框（`.split-pane`、`.split-slot`），和這裏的色塊 class 不衝突。

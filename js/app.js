@@ -35,6 +35,7 @@ import { pdfPageCount } from './pdftext.js';
 const PAGE_SPLIT = 3;
 import { addPhoto, removePhoto, movePhoto, photoBlocks } from './photos.js';
 import { openSample } from './samples.js';
+import { templatePicker, applyTemplate, templateFor, templateHint } from './template-ui.js';
 import { quoteEngine, revertBadQuoteChunks, finishRemoteUnit, prepTranslateSrc } from './audio.js';
 import { buildRemoteRequest, newRemoteDone, remoteState, remoteStatusText, remoteFinalText, pickRemoteToAdopt, REMOTE_POLL_MS } from './translate-remote.js';
 import { textSig } from './merge-source.js';
@@ -334,6 +335,13 @@ async function viewHome() {
   const name = h('input.inp', { placeholder: '例：2026 感恩節特會 第一篇' });
   const date = h('input.inp', { type: 'date', value: todayLocal() });
   const type = h('select.inp', null, h('option', { value: 'message' }, '聚會信息（一位講者）'), h('option', { value: 'meeting' }, '交通會議（多人發言）'));
+  // 0.31.0：選「交通會議」後可選會議記錄範本，預設「通用交通會議」（和以前一樣）
+  let homeTpl = null;
+  const tplHint = h('small.hint.tpl-hint', null, templateHint(null));
+  const tplField = h('label.fld.tpl-field', { hidden: true }, h('span', null, '會議記錄範本'),
+    templatePicker({ onChange: t => { homeTpl = t; tplHint.textContent = templateHint(t); } }), tplHint);
+  type.addEventListener('change', () => { tplField.hidden = type.value !== 'meeting'; });
+  const withTpl = p => (p.type === 'meeting' && homeTpl ? applyTemplate(p, homeTpl) : p);
   const homeFileId = nextFileInputId('home-audio');
   const file = h('input.file-inv', { type: 'file', accept: AUDIO_ACCEPT, id: homeFileId, onchange: () => {
     const f = file.files[0];
@@ -347,7 +355,7 @@ async function viewHome() {
       return;
     }
     if (f && homeHeldFile === f) homeHeldFile = null;
-    const p = await projects.create({ name: name.value.trim() || (f ? f.name.replace(/\.[^.]+$/, '') : '未命名聚會'), date: date.value, type: type.value });
+    const p = withTpl(await projects.create({ name: name.value.trim() || (f ? f.name.replace(/\.[^.]+$/, '') : '未命名聚會'), date: date.value, type: type.value }));
     await projects.save(p);
     if (f) window.__pendingAudio = f;
     location.hash = `#/p/${p.id}/audio`;
@@ -357,7 +365,7 @@ async function viewHome() {
     if (recording()) { toast('已經在錄音中，按畫面下方的「結束並處理」'); return; }
     if (!await requireApprovedUser()) return;
     const hm = new Date().toTimeString().slice(0, 5);
-    const p = await projects.create({ name: name.value.trim() || `錄音 ${date.value} ${hm}`, date: date.value, type: type.value });
+    const p = withTpl(await projects.create({ name: name.value.trim() || `錄音 ${date.value} ${hm}`, date: date.value, type: type.value }));
     await projects.save(p);
     if (await recordInto(p)) location.hash = `#/p/${p.id}/audio`;
     else {
@@ -386,7 +394,8 @@ async function viewHome() {
       h('div.startgrid', null,
         h('label.fld', null, h('span', null, '名稱'), name),
         h('label.fld', null, h('span', null, '日期'), date),
-        h('label.fld', null, h('span', null, '類型'), type)),
+        h('label.fld', null, h('span', null, '類型'), type),
+        tplField),
       h('div.row.wrap', null,
         h('label.btn.primary.big', { htmlFor: homeFileId, 'data-pick': 'home-audio' }, file, '🎧 選擇錄音檔'),
         recSupported() ? h('button.btn.big.recbtn', { type: 'button', onclick: startRec }, '🎙 直接錄音') : null),
@@ -3340,6 +3349,18 @@ function tabMinutes(body) {
     bindAutosave(i, { write: v => { p.meeting[key] = v.trim(); }, save, delay: 700 });
     return h('label.fld' + (wide ? '.wide' : ''), null, h('span', null, label), i);
   };
+  // 0.31.0：會議記錄範本（換範本只影響之後按「產生」的結果，已產生的記要不會自動改）
+  function tplRow() {
+    const cur = templateFor(p);
+    const hint = h('small.hint.tpl-hint', null, templateHint(cur));
+    const pick = templatePicker({ value: (p.meeting && p.meeting.templateId) || '', onChange: async t => {
+      applyTemplate(p, t);
+      await save();
+      toast(t ? `已套用「${t.name}」範本` : '已改回通用交通會議');
+      route();
+    } });
+    return h('div.tpl-row', null, h('label.fld.wide', null, h('span', null, '會議記錄範本'), pick), hint);
+  }
   const go = async ev => {
     if (!fullText(p)) return toast('還沒有逐字稿', 'err');
     if (!await canRun()) return;
@@ -3363,6 +3384,7 @@ function tabMinutes(body) {
   if (!fullText(p)) return body.append(needStep('還沒有逐字稿。請先完成第 2 步。', 'transcript'));
   body.append(
     stepCard('會議資料', '已知的先填，標頭會直接用；沒填的會從逐字稿判斷。日期用這場聚會的日期，會自動加上星期。貼上預定議程的話，會照議程的架構與標題填入記要，沒交通到的點標「未交通」。',
+      tplRow(),
       h('div.mtgrid', null,
         f('name', '會議名稱', '例：照顧者事奉交通'), f('time', '時間', '例：09:30～12:30'), f('place', '地點', '例：中調、信基大樓五樓'),
         f('chair', '主席', '可空白'), f('recorder', '記錄', '例：○○大區 ○○○'),

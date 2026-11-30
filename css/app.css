@@ -1172,3 +1172,12 @@ html:has(body.doc-editing) { scroll-padding-bottom: calc(96px + var(--safe-b)); 
   label.tog { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; }
   label.tog input[type=checkbox] { width: 22px; height: 22px; flex: none; }
 }
+
+/* 0.31.0：會議記錄範本選單 */
+.tpl-field[hidden] { display: none !important; }
+.startgrid .tpl-field { grid-column: 1 / -1; }
+.tpl-field .tpl-hint, .tpl-row .tpl-hint { display: block; margin-top: 4px; }
+.tpl-row { margin-bottom: 12px; }
+.tpl-row .fld { max-width: 520px; }
+.tpl-pending { border-top: 1px solid var(--line, #ddd); padding: 10px 0; }
+.tpl-pending .tpl-body { max-height: 260px; overflow: auto; font-size: 12px; white-space: pre-wrap; }

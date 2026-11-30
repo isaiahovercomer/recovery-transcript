@@ -15,8 +15,9 @@ import { handleAdminLab, runLab, sweepLab } from './lab.js';
 import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice, sendAdminNotice, pushLine, adminUrl } from './notify.js';
 import { sweepSelfCheck, handleAdminSelfCheck, lastSelfCheck } from './selfcheck.js';
 import { proxyTranscribe, STT_NEW } from './openai-stt.js';
+import { handleTemplates, handleAdminTemplates } from './templates.js';
 
-export const VERSION = '1.24.0';
+export const VERSION = '1.25.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -500,6 +501,8 @@ export async function handle(req, env, ctx) {
   if (pageWrite) return pageWrite;
   const meetingRes = await handleMeetings(req, env, user);
   if (meetingRes) return meetingRes;
+  const templateRes = await handleTemplates(req, env, user);   // 1.25.0：會議記錄範本
+  if (templateRes) return templateRes;
   if (path === '/quote-search' && req.method === 'POST') return handleQuoteSearch(req, env, user);
   if (path === '/ingest/url' && req.method === 'POST') {
     if (user.status !== 'approved') return err(user.status === 'disabled' ? '你的帳號已被停用' : '等待管理者核准後才能使用', 403, { code: user.status });
@@ -514,6 +517,8 @@ export async function handle(req, env, ctx) {
     if (pageAdmin) return pageAdmin;
     const meetingAdmin = await handleAdminMeetings(req, env, url);
     if (meetingAdmin) return meetingAdmin;
+    const templateAdmin = await handleAdminTemplates(req, env, user);
+    if (templateAdmin) return templateAdmin;
     const b = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
     if (path === '/admin/notify' && req.method === 'POST') {
       try { await saveNotifySettings(env, b); return json(await adminState(env, url)); }
