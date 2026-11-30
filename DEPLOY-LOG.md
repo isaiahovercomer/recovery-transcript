@@ -1,3 +1,20 @@
+# 部署紀錄：v0.30.36／後端 1.24.0 不變
+
+日期：2026-11-30 23:4x（Asia/Taipei，UTC+8）。Grok Bot 做的全站檢查修正，Isaiah 核准後部署（card 回答：「把全站修正部署成 0.30.36」）。只部署 Pages，Worker 未改、未重佈。
+
+- 分支：`fix/audit-1130`；部署 commit：`54d20a24dbcecd55a254c2b1f1dd143c119782c9`（對 origin/main 3713378 超前 1、落後 0）
+- 內容：第 4 步「改起點」金色色塊修好（預覽對應時排除總題、篇題、讀經、附列經文，第一句前不限範圍；一打開就標出目前起點）；手機「改起點」改成貼底抽屜，看得到預覽色塊；範例不再出現紅色「嚴重重複迴圈」誤報，只是字數偏少改為黃色提示；公開協作連結未登入時有「前往登入」，登入後回到原連結（新增 js/login-return.js）；對齊結果手動指定顯示「手動指定」；所有對話框可按 Esc 關閉；編輯時捲動不被底部編輯列蓋住；工具頁綱要名稱留空時檔名用「總題」；觸控螢幕小按鈕放大到 40～44px；第 5 步說明配合「開始分析／重新分析」；沒有系統分享選單時不放「分享」；未登入時選的錄音檔記在首頁（不再誤帶到別場）；電腦不顯示「安裝到手機主畫面」；Google 登入只初始化一次；啟動時清掉 MODELS 快取裏 0.30.34 留下的思源宋體與 pdf-lib。翻譯稿檔名「（翻譯）」保留。
+- 測試：`cd worker && npm ci && npm test` → tests 759、pass 759、fail 0
+- 部署前：D1 沒有 running 的流程（唯讀查詢：`SELECT id, label, updated_at FROM pipelines WHERE status = 'running'`，0 筆）
+- 後端：未部署（`worker/src` 相對 main 無變更）；/health 仍為 1.24.0
+- 前台：`npx wrangler pages deploy /tmp/rt-static-0.30.36 --project-name recovery-transcript --branch production --commit-dirty=true`（靜態目錄由 git archive 產生，排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，含 vendor/；從 worker/ 目錄執行）；deployment：https://3317aea1.recovery-transcript.pages.dev
+- 驗收（加 cache-busting）：version.json＝0.30.36；首頁與 page 頁尾 v0.30.36；sw.js VERSION＝0.30.36（快取清單有 js/login-return.js，有 LEGACY_PDF_ASSETS 清除）；js/version.js＝0.30.36；js/merge-highlight.js 有 head 類別；js/ui.js 有 Escape；js/collab.js 有「前往登入」；js/login-return.js 200；js/model-fallback.js 有「改用 OpenAI 接著做」；js/export.js 為瀏覽器列印 PDF；登入被擋提示仍在；/health＝1.24.0
+- 線上 Playwright（範例，1280x800 與 390x844）：改起點打開、選候選、往下一段時金色色塊都在畫面內、未被視窗蓋住；Esc 關閉；「手動指定」；範例無紅色警告；工具頁檔名「測試特會 第一篇信息綱目附經文.docx」；pageerror 0。截圖 /workspace/site-audit-1130/fixed/live-*.png
+- 合併：fast-forward 進 main（此紀錄另以文件 commit 推上 main）
+- 未動：Worker、D1 settings、其他分支；未對線上聚會做寫入測試
+
+---
+
 # 部署紀錄：v0.30.35／後端 1.24.0 不變
 
 日期：2026-11-30 23:08（Asia/Taipei，UTC+8）。Grok Bot 做的修正，Isaiah 核准後部署（card 回答：「把瀏覽器存成 PDF 部署成 0.30.35」）。只部署 Pages，Worker 未改、未重佈。
