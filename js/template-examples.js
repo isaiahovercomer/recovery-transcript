@@ -10,6 +10,14 @@ export function similarity(a, b) {
   const union = new Set([...x, ...y]);
   return union.size ? [...x].filter(v => y.has(v)).length / union.size : 0;
 }
+/** 共用範本的範例由後端放進提示詞：前台只送這個記號，後端換成範例全文（別人讀不到原文） */
+export const EXAMPLES_MARKER_RE = /\[\[RT_EXAMPLES:(tpl-[a-z0-9-]{4,64})\]\]/g;
+export const examplesMarker = id => `[[RT_EXAMPLES:${id}]]`;
+/** 提示詞裏的【過去的定稿範例】一段（前台與後端共用，兩邊一字不差） */
+export function examplesSection(examples) {
+  if (!Array.isArray(examples) || !examples.length) return '';
+  return '【過去的定稿範例】（只學格式、用字與記錄的詳細程度，不要抄裏面的內容；這次的內容一律以逐字稿為準）\n' + examples.map((e, i) => `--- 範例 ${i + 1}：${e.title || ''}${e.meetDate ? '（' + e.meetDate + '）' : ''} ---\n${e.text}`).join('\n\n');
+}
 export function pickExamples(examples, transcript, { sections = [], max = 3, budget = 12000, perExample = 6000 } = {}) {
   let left = Math.max(0, budget);
   return (Array.isArray(examples) ? examples : []).map(e => ({ ...e, score: similarity(transcript, e.text) + 0.05 * sections.filter(s => { const title = typeof s === 'string' ? s : s?.title; return title && String(e.text || '').includes(title); }).length }))

@@ -15,7 +15,7 @@ import { handleAdminLab, runLab, sweepLab } from './lab.js';
 import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice, sendAdminNotice, pushLine, adminUrl } from './notify.js';
 import { sweepSelfCheck, handleAdminSelfCheck, lastSelfCheck } from './selfcheck.js';
 import { proxyTranscribe, STT_NEW } from './openai-stt.js';
-import { handleTemplates, handleAdminTemplates } from './templates.js';
+import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
 
 export const VERSION = '1.26.0';
 
@@ -600,6 +600,16 @@ export async function handle(req, env, ctx) {
   if (user.status !== 'approved') return err(user.status === 'disabled' ? '你的帳號已被停用' : '等待管理者核准後才能使用', 403, { code: user.status });
   const c = await getConfig(env);
   if (c.cap > 0 && await monthCost(env) >= c.cap) return err('本月的總額度已用完，請聯絡管理者。', 402, { code: 'quota' });
+  // 共用範本的定稿範例：前台只送記號，這裏換成範例全文再轉給 AI（1.26.0）
+  //（只看 4 MB 以下的 JSON 文字請求；其他請求原封不動轉送）
+  const len = Number(req.headers.get('content-length') || 0);
+  if (req.method === 'POST' && path !== '/gupload' && /json/i.test(req.headers.get('content-type') || '') && len < 4 * 1024 * 1024) {
+    const raw = await req.clone().text();
+    if (raw.includes('[[RT_EXAMPLES:')) {
+      const hh = new Headers(req.headers); hh.delete('content-length');
+      req = new Request(req.url, { method: 'POST', headers: hh, body: await injectTemplateExamples(env, user, raw) });
+    }
+  }
   if (path.startsWith('/gemini/') || path === '/gupload') return proxyGemini(env, req, user, path, url, ctx);
   if (path.startsWith('/groq/')) return proxyGroq(env, req, user, path);
   if (path.startsWith('/openai/')) return proxyOpenai(env, req, user, path);

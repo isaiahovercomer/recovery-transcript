@@ -11,7 +11,9 @@ test('範例依釘選與相似度排列並限制字數', () => {
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { handle } from '../src/index.js';
-import { resetSeedFlag } from '../src/templates.js';
+import { resetSeedFlag, injectTemplateExamples } from '../src/templates.js';
+import { encrypt, setSetting } from '../src/secrets.js';
+import { examplesMarker, examplesSection } from '../../js/template-examples.js';
 import { P } from '../../js/prompts.js';
 const root = new URL('../../', import.meta.url);
 const read = f => readFileSync(new URL(f, root), 'utf8');
@@ -124,7 +126,7 @@ test('學規則提示：說明 0 到 5 條、通則不是事實、健康私事�
 
 test('前台接線：產生記要前取範例、讓範本學習卡片、範本頁的範例與版本紀錄', () => {
   const app = read('js/app.js');
-  assert.match(app, /pickExamples\(await examplesForGeneration\(p\), fullText\(p\)/);
+  assert.match(app, /await examplesForGeneration\(p\)/); assert.match(app, /pickExamples\(ex\.list \|\| \[\], fullText\(p\)/);
   assert.match(app, /stepCard\('讓範本學習'/);
   assert.ok(app.indexOf("from './template-learn.js'") > app.indexOf('// 主恢復信息'), 'import 放在檔頭說明之後');
   const pg = read('js/templates-page.js');
@@ -134,4 +136,53 @@ test('前台接線：產生記要前取範例、讓範本學習卡片、範本�
   for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.34.0'), f);
   assert.match(read('worker/src/index.js'), /VERSION = '1\.26\.0'/);
   assert.match(read('js/filenames.js'), /stem = \(title \|\| ''\) \+ '會議記錄'/);
+});
+
+test('共用範本的範例：別人拿不到原文，只拿到份數；產生記錄時由後端把範例放進提示詞', async () => {
+  const { db, env, call } = setup();
+  const created = await call('/templates', { as: 'alice', method: 'POST', body: { name: '共用測試', body: { standingSections: ['訓練中心'] } } });
+  const id = created.data.template.id, base = '/templates/' + id;
+  await call(base + '/examples', { as: 'alice', method: 'POST', body: { meetingId: 'm1', title: '十一月', text: '壹、訓練中心\n　一、某弟兄身體不適請代禱（私密）' } });
+  // 還沒共用：bob 完全看不到，記號也換成空的
+  assert.equal((await call(base + '/examples', { as: 'bob' })).status, 404);
+  const bobUser = { id: 'bob', status: 'approved', role: 'user' };
+  let out = JSON.parse(await injectTemplateExamples(env, bobUser, JSON.stringify({ system: '規則' + examplesMarker(id), messages: [{ role: 'user', content: '訓練中心報告' }] })));
+  assert.equal(out.system, '規則');
+  // 核准共用後：bob 只拿到份數，沒有任何原文
+  db.prepare("UPDATE minute_templates SET scope = 'shared', share_status = 'approved' WHERE id = ?").run(id);
+  const r = await call(base + '/examples', { as: 'bob' });
+  assert.equal(r.status, 200); assert.equal(r.data.hidden, true); assert.equal(r.data.count, 1); assert.deepEqual(r.data.examples, []);
+  assert.doesNotMatch(JSON.stringify(r.data), /代禱|訓練中心/);
+  const exId = (await call(base + '/examples', { as: 'alice' })).data.examples[0].id;
+  assert.equal((await call(base + '/examples', { as: 'bob', method: 'POST', body: { text: '亂寫' } })).status, 404);
+  assert.equal((await call(base + '/examples/' + exId + '/pin', { as: 'bob', method: 'POST', body: { pinned: true } })).status, 404);
+  assert.equal((await call(base + '/examples/' + exId, { as: 'bob', method: 'DELETE' })).status, 404);
+  // 後端換記號：和前台自己組的段落一字不差
+  out = JSON.parse(await injectTemplateExamples(env, bobUser, JSON.stringify({ system: '規則' + examplesMarker(id), messages: [{ role: 'user', content: '訓練中心報告' }] })));
+  assert.equal(out.system, '規則' + examplesSection([{ title: '十一月', meetDate: '', text: '壹、訓練中心\n　一、某弟兄身體不適請代禱（私密）' }]));
+  assert.equal(out.messages[0].content, '訓練中心報告');
+  // 沒有記號：原樣不動；壞掉的 JSON：只拿掉記號
+  assert.equal(await injectTemplateExamples(env, bobUser, '{"a":1}'), '{"a":1}');
+  assert.equal(await injectTemplateExamples(env, bobUser, 'x' + examplesMarker(id)), 'x');
+  // 走 /claude 轉送：送到 Claude 的請求已經換成範例，回給 bob 的只有 AI 回覆
+  await setSetting(env, 'key:anthropic', await encrypt(env, 'sk-test'));
+  const realFetch = globalThis.fetch; let sent = null;
+  globalThis.fetch = async (u, init) => { if (String(u).includes('anthropic.com')) { sent = String(init.body); return new Response(JSON.stringify({ model: 'claude-x', content: [{ type: 'text', text: '好' }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200, headers: { 'content-type': 'application/json' } }); } return realFetch(u, init); };
+  try {
+    const res = await call('/claude/v1/messages', { as: 'bob', method: 'POST', body: { model: 'claude-x', max_tokens: 10, system: '規則' + examplesMarker(id), messages: [{ role: 'user', content: '訓練中心報告' }] } });
+    assert.equal(res.status, 200);
+    assert.ok(sent && sent.includes('代禱') && !sent.includes('[[RT_EXAMPLES:'));
+    assert.doesNotMatch(JSON.stringify(res.data), /代禱/);
+  } finally { globalThis.fetch = realFetch; }
+});
+test('前台：別人的共用範本只送記號；存成範例每次都確認；記在範本預設打勾', () => {
+  const learn = read('js/template-learn.js'), app = read('js/app.js'), spk = read('js/speaker-ui.js');
+  assert.match(learn, /d\.hidden\) return d\.count > 0 \? \{ marker: examplesMarker\(tpl\.id\)/);
+  assert.match(learn, /if \(!await confirmBox\('存成範例？'/);
+  assert.doesNotMatch(learn, /不再詢問|不要再問|下次不再/);
+  assert.match(app, /ex\.marker \|\| pickExamples/);
+  assert.match(spk, /checked:true}\), ' 記在範本裏，下次認得更準'/);
+  const info = { title: '記要', date: '今日' }, tpl = { name: '範本', body: {} };
+  assert.ok(P.minutes(info, tpl, examplesMarker('tpl-abcd1234')).endsWith('\n\n[[RT_EXAMPLES:tpl-abcd1234]]'));
+  assert.equal(P.minutes(info), P.minutes(info, null, examplesMarker('tpl-abcd1234')));
 });

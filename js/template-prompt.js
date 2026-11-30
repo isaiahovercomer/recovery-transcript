@@ -1,5 +1,6 @@
 // 套用會議記錄範本時的「歸納總結」提示（0.31.0）。純函式，不碰畫面，前台與測試共用。
 // 不套範本（通用交通會議）時不走這裏，P.minutes 仍輸出與 0.30.36 一字不差的提示。
+import { examplesSection } from './template-examples.js';
 
 const APPX = {
   待辦事項總表: '每行：負責人｜事項｜期限（依期限先後排列）',
@@ -81,7 +82,7 @@ ${headLines.join('\n')}
 ${appendices.length ? `
 本文之後依序加上${appendices.length}個附錄（每個附錄標題用「## 」開頭；沒有內容就寫「（無）」）：
 ${appx}
-` : ''}${footer ? `\n最後一行：${footer}` : ''}${info.agenda ? '\n\n【預定議程】（照這個架構填入，標題用議程原文，編號改成上面規定的格式）\n' + info.agenda : ''}${Array.isArray(examples) && examples.length ? '\n\n【過去的定稿範例】（只學格式、用字與記錄的詳細程度，不要抄裏面的內容；這次的內容一律以逐字稿為準）\n' + examples.map((e, i) => `--- 範例 ${i + 1}：${e.title || ''}${e.meetDate ? '（' + e.meetDate + '）' : ''} ---\n${e.text}`).join('\n\n') : ''}`;
+` : ''}${footer ? `\n最後一行：${footer}` : ''}${info.agenda ? '\n\n【預定議程】（照這個架構填入，標題用議程原文，編號改成上面規定的格式）\n' + info.agenda : ''}${typeof examples === 'string' && examples ? '\n\n' + examples : examplesSection(examples) ? '\n\n' + examplesSection(examples) : ''}`;
 }
 
 /** 這場會議目前套用的範本（給 P.minutes 用）；通用交通會議（或資料不完整）回 null */

@@ -4,6 +4,7 @@
 // - 共用範本被建立者修改後，要重新送管理者核准（管理者自己改的不用）
 import { err, json } from './http.js';
 import { OFFICIAL_SEEDS } from '../../js/template-seed.js';
+import { pickExamples, examplesSection, EXAMPLES_MARKER_RE } from '../../js/template-examples.js';
 
 export const TEMPLATE_LIMITS = { name: 80, category: 40, description: 500, note: 300, body: 64 * 1024, perUser: 100 };
 const ID = /^tpl-[a-z0-9-]{4,64}$/;
@@ -143,9 +144,16 @@ export async function handleTemplates(req, env, user) {
   const row = bits.length >= 2 ? await getRow(env, bits[1]) : null;
   if (!row || !canUseTemplate(user, row)) return err('找不到這個範本', 404);
 
-  // 範例全文僅擁有者與管理者可見，因此只有他們的 AI 產生流程能使用這些範例。
+  // 範例全文只有擁有者與管理者看得到；其他可以用這個範本的人（共用、官方）只拿到份數，
+  // 產生記錄時由後端把範例放進提示詞（injectTemplateExamples），原文不會回給他們。
   if (bits[2] === 'examples') {
-    if (!canEditTemplate(user, row)) return err('找不到', 404);
+    if (!canEditTemplate(user, row)) {
+      if (bits.length === 3 && req.method === 'GET') {
+        const c = await env.DB.prepare('SELECT COUNT(*) AS n FROM minute_examples WHERE template_id = ?').bind(row.id).first();
+        return json({ examples: [], hidden: true, count: Number(c && c.n) || 0 });
+      }
+      return err('找不到', 404);
+    }
     const present = x => ({ id:x.id, meetingId:x.meeting_id, source:x.source, title:x.title, meetDate:x.meet_date, text:x.text, chars:x.text.length, pinned:!!x.pinned, createdAt:x.created_at, updatedAt:x.updated_at });
     if (bits.length === 3 && req.method === 'GET') {
       const { results } = await env.DB.prepare('SELECT * FROM minute_examples WHERE template_id = ? ORDER BY updated_at DESC LIMIT 50').bind(row.id).all();
@@ -252,4 +260,40 @@ export async function handleAdminTemplates(req, env, user) {
     return json({ template: presentTemplate(await getRow(env, row.id), user) });
   }
   return err('找不到', 404);
+}
+
+
+/** 把 AI 轉送請求裏的 [[RT_EXAMPLES:tpl-…]] 換成這個範本的定稿範例（最多 3 份、合計 1.2 萬字）。
+ *  只在使用者能用這個範本時才放；不能用或沒有範例就換成空字串。body 是 JSON 文字；回傳新的 JSON 文字（沒有記號就原樣回傳）。 */
+export async function injectTemplateExamples(env, user, bodyText) {
+  const text = String(bodyText || '');
+  if (!text.includes('[[RT_EXAMPLES:')) return text;
+  let data;
+  try { data = JSON.parse(text); } catch { return text.replace(EXAMPLES_MARKER_RE, ''); }
+  const strings = [];
+  const walk = v => { if (typeof v === 'string') strings.push(v); else if (v && typeof v === 'object') for (const k in v) walk(v[k]); };
+  walk(data);
+  const ids = [...new Set(strings.flatMap(x => [...x.matchAll(EXAMPLES_MARKER_RE)].map(m => m[1])))].slice(0, 1);
+  const query = strings.join('\n').replace(EXAMPLES_MARKER_RE, '');
+  const sections = {};
+  for (const id of ids) {
+    let out = '';
+    try {
+      const row = await getRow(env, id);
+      if (row && canUseTemplate(user, row)) {
+        const { results } = await env.DB.prepare('SELECT id, title, meet_date, text, pinned, updated_at FROM minute_examples WHERE template_id = ? ORDER BY updated_at DESC LIMIT 50').bind(row.id).all();
+        const list = (results || []).map(x => ({ id: x.id, title: x.title, meetDate: x.meet_date, text: x.text, pinned: !!x.pinned, updatedAt: x.updated_at }));
+        const body = parseBody(row.body_json);
+        out = examplesSection(pickExamples(list, query, { sections: Array.isArray(body.standingSections) ? body.standingSections : [] }));
+      }
+    } catch { out = ''; }
+    sections[id] = out;
+  }
+  const swap = v => {
+    if (typeof v === 'string') return v.replace(EXAMPLES_MARKER_RE, (_, id) => sections[id] || '');
+    if (Array.isArray(v)) return v.map(swap);
+    if (v && typeof v === 'object') { const o = {}; for (const k in v) o[k] = swap(v[k]); return o; }
+    return v;
+  };
+  return JSON.stringify(swap(data));
 }

@@ -3387,8 +3387,10 @@ function tabMinutes(body) {
         const label = () => `正在用 ${who} 整理歸納總結（長的會議約 1～3 分鐘）…`;
         pr.startEta({ index: 1, total: 1, chars: fullText(p).length, kind: 'minutes', textFn: label });
         const tpl = templateFor(p);
-        const examples = tpl ? pickExamples(await examplesForGeneration(p), fullText(p), { sections: tpl.body.standingSections || [] }) : [];
-        p.minutesExamplesUsed = examples.length;
+        const ex = tpl ? await examplesForGeneration(p) : { list: [] };
+        const examples = ex.marker || pickExamples(ex.list || [], fullText(p), { sections: tpl ? tpl.body.standingSections || [] : [] });
+        p.minutesExamplesUsed = ex.marker ? Math.min(3, ex.count) : examples.length;
+        p.minutesExamplesHidden = !!ex.marker;
         await makeMinutes(p, { examples, onProvider: w => { who = w || who; ctl.label(`正在用 ${who} 整理…`); } });
         pr.stopEta();
         ta.value = p.minutes; await save(); drawMin();
@@ -3410,7 +3412,7 @@ function tabMinutes(body) {
         f('agenda', '預定議程（選填，貼上純文字）', '例：\n壹 訓練中心\n貳 壯年班\n叁 感恩節特會豫備\n肆 2027國際華語特會豫備\n伍 其他', true, 8))),
     stepCard('產生歸納總結', '用最簡要的文字整理所有該記錄的項目：照會議進行順序分 壹、一、1.、a. 各層；決定的事標【決議】、交辦的事標【待辦：負責人／期限】；長篇交通保留較完整的段落。最後附待辦事項總表、重要日程、下次會議、數字摘要。逐字稿本身不會被改動。',
       h('button.btn.primary.big', { type: 'button', onclick: go }, p.minutes ? '重新產生' : '📝 產生歸納總結'), prog,
-      p.minutesExamplesUsed ? h('p.hint', null, `這次參考 ${p.minutesExamplesUsed} 份過去的定稿範例`) : null,
+      p.minutesExamplesUsed ? h('p.hint', null, p.minutesExamplesHidden ? `這次參考範本裏最多 ${p.minutesExamplesUsed} 份過去的定稿範例（由範本擁有者提供，原文不公開）` : `這次參考 ${p.minutesExamplesUsed} 份過去的定稿範例`) : null,
       h('div.xlabel', null, '匯出'), exportBar(() => withPhotos(toBlocks()), () => exportBasename(p, 'summary'), { pubStatus: pubStatusLabel(p) })),
     templateFor(p) && String(p.minutes || '').trim() ? stepCard('讓範本學習', '定稿後按「存成範例」，之後用這個範本產生記要時會參考最像的 1～3 份；也可以比對 AI 初稿和定稿，把你一貫的修改寫成範本規則（勾選才寫入，範本頁的版本紀錄可以退回）。', learnCard(p, { save, onTemplateChanged: route })) : null,
     h('h3.sec', null, '排版預覽'), preview,
