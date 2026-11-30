@@ -155,6 +155,13 @@ const RULES = [
   { level: 3, re: new RegExp(String.raw`\bsub-?points?${SP}(${ARABIC}|${EN_CARD}|${EN_ORD})\b`, 'gi') },
   { level: 3, re: new RegExp(String.raw`\bpoints?${SP}(${ARABIC}|${EN_CARD}|${EN_ORD})\b`, 'gi') },
 
+  // 第四層（level 4）「第一分點／第二小分點／分點三」：講者念 a、b、c 這一層時多半說「第N分點」（a＝第一分點）。
+  // 一定要有「第」或放在「分點」後面，避免「十分點出」「部分點」被當成編號（0.30.32）
+  { level: 4, re: new RegExp(String.raw`第${SP}(${NUM})${SP}${GE}小?${SP}[分份]${SP}點`, 'g') },
+  { level: 4, re: new RegExp(String.raw`(?<![部十百千萬万一二三四五六七八九\d])(${ZH_PLAIN})${SP}小${SP}[分份]${SP}點`, 'g') },
+  { level: 4, re: new RegExp(String.raw`(?<![部大充十百千萬万])小?${SP}[分份]${SP}點${SP}[之的]?${SP}(${ZH_PLAIN}|${ARABIC})(?=[\s　，,。.：:；;、！!？?」』]|$)`, 'g') },
+  { letter: true, level: 4, re: new RegExp(String.raw`(?<![A-Za-z])([a-z])${SP}小?${SP}[分份]${SP}點`, 'gi') },
+  { letter: true, level: 4, re: new RegExp(String.raw`(?<![部大充十百千萬万])小?${SP}[分份]${SP}點${SP}[之的]?${SP}([a-z])(?=[\s　，,。.：:；;、！!？?」』]|$)`, 'gi') },
   // 第四層（level 4）小寫字母
   { letter: true, level: 4, re: new RegExp(String.raw`小寫${SP}[的]?${SP}([a-z])`, 'gi') },
   { letter: true, level: 4, re: new RegExp(String.raw`小寫${SP}字母${SP}[的]?${SP}([a-z])`, 'gi') },
@@ -306,10 +313,15 @@ function unitContext(units) {
   const hit = _unitCtx.get(units);
   if (hit && hit.sig === sig) return hit;
   const feats = new Array(n), anchors = new Array(n), loose = new Array(n), refs = new Array(n);
-  const df = new Map(), index = new Map();
+  const df = new Map(), index = new Map(), blocks = new Map();
   for (let i = 0; i < n; i++) {
     const u = units[i];
-    if (!u || u.block) { feats[i] = EMPTY_FEATURES; anchors[i] = []; loose[i] = []; refs[i] = []; continue; }
+    if (!u || u.block) {
+      feats[i] = EMPTY_FEATURES; anchors[i] = []; loose[i] = []; refs[i] = [];
+      // 經文／引文整塊不當起點，但內容可以幫前一句：綱目點引的經文就是講者接著念的這一段（0.30.32）
+      if (u && u.t) blocks.set(i, { feats: contentFeatures(u.t), refs: extractAnyRefs(u.t), t: u.t });
+      continue;
+    }
     const t = u.t || '';
     feats[i] = contentFeatures(t);
     anchors[i] = parseSpokenAnchors(t);
@@ -321,7 +333,7 @@ function unitContext(units) {
     }
     for (const c of feats[i].uni) df.set(c, (df.get(c) || 0) + 1);
   }
-  const ctx = { units, n, sig, feats, anchors, loose, refs, df, index, weightOf: (g, isUni) => featureWeight(df.get(g) || 0, n, isUni) };
+  const ctx = { units, n, sig, feats, anchors, loose, refs, df, index, blocks, weightOf: (g, isUni) => featureWeight(df.get(g) || 0, n, isUni) };
   _unitCtx.set(units, ctx);
   return ctx;
 }
@@ -364,6 +376,10 @@ function scoreCtx(uc, pi, u, fence = uc.n, uncapped = false) {
     const refOnly = text >= 0.12 ? Math.min(0.72, 0.48 + text * 0.35) : 0.52;
     sc = Math.max(sc, refOnly);
   }
+  // 緊接在後的經文／引文整塊就是這一點引的經文（例如 a「百姓阿，你們當時時信靠祂…」—詩六二8）：
+  // 本句當這一點的起點。分數低於口說編號，讓唸「第一分點」的那一句優先。
+  const nb = blockSimilarity(uc, pi, u, fence);
+  if (nb > 0) sc = Math.max(sc, nb);
   const key = pi.key;
   if (key && uc.anchors[u].some(a => a.level === key.level && a.n === key.n)) {
     // 口說編號只看本句，避免前一句因視窗加分而搶走真正唸編號的那一句
@@ -372,6 +388,21 @@ function scoreCtx(uc, pi, u, fence = uc.n, uncapped = false) {
     sc = Math.max(sc, text >= 0.15 ? Math.min(0.95, 0.65 + text * 0.5) : LOOSE_ONLY_SCORE);
   }
   return sc;
+}
+
+/** 本句之後緊接的經文／引文整塊與綱要點內容的相似度換算成分數（0＝沒有或不像） */
+export const BLOCK_FOLLOW_MAX = 0.9;
+function blockSimilarity(uc, pi, u, fence = uc.n) {
+  const b = u + 1;
+  if (b >= uc.n || b >= fence || !uc.blocks.has(b)) return 0;
+  if (uc.units[u] && uc.units[u].block) return 0;
+  const blk = uc.blocks.get(b);
+  const cov = fuzzyCoverage(pi.feats, [blk.feats], uc.weightOf);
+  const sim = Math.max(cov.score, containment(pi.core, blk.t));
+  const refHit = pi.refs.length && refsOverlap(pi.refs, blk.refs);
+  if (sim >= 0.6) return Math.min(BLOCK_FOLLOW_MAX, 0.55 + sim * 0.35 + (refHit ? 0.05 : 0));
+  if (refHit && sim >= 0.25) return 0.6;
+  return 0;
 }
 
 export function scoreAt(pt, units, u, fence = units.length) {
@@ -388,6 +419,13 @@ function candidateStarts(uc, pi) {
     if (mark[i]) continue;
     if (key && (uc.anchors[i].some(a => a.level === key.level && a.n === key.n) || uc.loose[i].includes(key.n))) mark[i] = 1;
     else if (pi.refs.length && refsOverlap(pi.refs, uc.refs[i])) mark[i] = 1;
+  }
+  // 緊接經文／引文整塊的前一句（整塊內容像這一點）
+  for (const [b, blk] of uc.blocks) {
+    if (b < 1 || mark[b - 1]) continue;
+    let hit = pi.refs.length && refsOverlap(pi.refs, blk.refs);
+    if (!hit) for (const g of pi.feats.bi) if (blk.feats.bi.has(g)) { hit = true; break; }
+    if (hit) mark[b - 1] = 1;
   }
   const starts = [];
   let next = -1;           // 往後（含自己）最近的標記

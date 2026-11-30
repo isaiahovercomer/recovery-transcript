@@ -7,9 +7,19 @@ export function outlineGuide(dir, outline) {
   const cjk = (t.match(/[\u3400-\u9fff]/g) || []).length;
   const latin = (t.match(/[A-Za-z]/g) || []).length;
   const zhOutline = cjk > latin;
-  if ((dir === 'zh2en') === zhOutline) return '';
+  const numbering = outlineNumberingRule(dir);
+  // 綱目語言和譯文不同：不附綱目全文（逐字引用沒有意義），只要求編號照層級譯（0.30.32）
+  if ((dir === 'zh2en') === zhOutline) return `8. ${numbering}\n`;
   const body = t.length > OUTLINE_GUIDE_MAX ? t.slice(0, OUTLINE_GUIDE_MAX) + '\n…（以下略）' : t;
-  return `8. 下面是這篇信息的正式綱目（${zhOutline ? '中文' : '英文'}）。講者念到綱目的點、經文出處、專有名詞時，譯文的用字與譯名請跟綱目一致：綱目的句子逐字引用，不要另外改寫成不同的說法；講者念編號（first main point、second sub-point、Roman numeral II…）時，照意思譯成「第一大點」「第二中點」「第三小點」「羅馬數字二」，不要省略也不要改成符號；其餘照原意翻譯，不要把綱目的內容硬加進原文沒說的地方。\n【綱目】\n${body}\n【綱目結束】\n`;
+  return `8. 下面是這篇信息的正式綱目（${zhOutline ? '中文' : '英文'}）。翻譯要跟著綱目的點走：講者念到綱目的點、經文出處、專有名詞時，譯文的用字與譯名請跟綱目一致，綱目的句子逐字引用，不要另外改寫成不同的說法；每一層（含 a、b、c 這一層）都一樣，講者念到哪一點，就用綱目那一點的原句。${numbering}其餘照原意翻譯，不要把綱目的內容硬加進原文沒說的地方。\n【綱目】\n${body}\n【綱目結束】\n`;
+}
+
+/** 講者念綱目編號時的譯法（含第四層 a、b、c＝「第一分點」「第二分點」） */
+export function outlineNumberingRule(dir) {
+  if (dir === 'zh2en') {
+    return '講者念綱目編號時照層級譯，不要省略也不要改成符號：「第一大點」譯 Roman numeral I／the first main point，「第一中點」譯 point A，「第一小點」譯 point 1，「第一分點」「第一小分點」（a、b、c 這一層，a＝第一分點）譯 point lowercase a，「第二分點」譯 point lowercase b，依此類推（要寫出 lowercase，免得和中點的 point A 混在一起）。';
+  }
+  return '講者念綱目編號（first main point、Roman numeral II、point A、point 1、point a…）時，照層級譯成「第一大點」「羅馬數字二」「第一中點」「第一小點」；a、b、c 這一層（point a、sub-point a、little a）譯成「第一分點」「第二分點」「第三分點」（a＝第一分點、b＝第二分點），不要省略也不要改成符號。';
 }
 
 export const P = {
