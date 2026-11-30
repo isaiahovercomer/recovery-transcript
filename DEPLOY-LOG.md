@@ -1,3 +1,18 @@
+# 部署紀錄：v0.31.0／後端 1.25.0（會議記錄範本第 1 階段，含 D1 migration 0009）
+
+日期：2026-12-01 00:5x（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card 回答：「把範本第一階段部署成 1.25.0／0.31.0，包含新增資料表」）。
+
+- 分支：`feat/meeting-templates-p1`；部署 commit：`c93e61b`（對 origin/main 8f26098 超前 1、落後 0）
+- 內容：會議記錄範本。D1 新表 minute_templates、minute_template_revs；API `/templates`（自己的範本建立、修改、申請共用、取消共用、封存）與 `/admin/templates`（管理者核准或退回共用）；官方範本「台灣福音工作照顧者交通」（js/template-seed.js，第一次有人查清單時寫進 D1）；首頁選「交通會議」出現範本選單，預設「通用交通會議」；第 5 步「會議資料」可換範本；管理後台 1.8.0 有「會議記錄範本：共用申請」卡片。通用交通會議的提示與 0.30.36 逐字相同（測試鎖住）。prompts.js 註解「台島」改「台灣」。
+- 測試：`cd worker && npm ci && npm test` → tests 771、pass 771、fail 0
+- 部署前：D1 沒有 running 的流程（0 筆）；minute_* 表不存在
+- D1 migration：`npx wrangler d1 execute recovery-transcript --remote --file migrations/0009_minute_templates.sql` 成功；之後有 minute_templates、minute_template_revs、idx_mt_owner、idx_mt_scope；既有 15 張表的列數前後相同（users 5、identities 6、sessions 17、settings 12、usage 1304、meetings 8、meeting_work 5、meeting_files 11、meeting_uploads 0、public_pages 1、jobs 448、pipelines 0、pipeline_chunks 0、gemini_files 7、lab_runs 4）
+- 後端：`npx wrangler deploy` → Version ID `d1404e80-82bd-43be-966d-4e538c0b4324`（上一版 1.24.0 為 3929c7f6-e027-4732-bdf3-4b872e940388）；/health＝1.25.0
+- 前台：`npx wrangler pages deploy /tmp/rt-pages-031 --project-name recovery-transcript --branch production --commit-dirty=true`（tar 產生，排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，vendor/ 內的 README.md 保留；從 worker/ 目錄執行）；deployment：https://dbe717e2.recovery-transcript.pages.dev
+- 驗收（加 cache-busting）：version.json、js/version.js、sw.js、首頁與 page 頁尾都是 0.31.0；js/template-seed.js、template-prompt.js、template-ui.js 都 200；prompts.js 無「台島」；`/templates`、`/admin/templates` 未登入回 401；換模型（改用 OpenAI 接著做）、合併色塊、瀏覽器存成 PDF、前往登入、手動指定都還在
+- 線上 Playwright（未登入，1280x860 與 390x844）：選交通會議出現「通用交通會議」「台灣福音工作照顧者交通（官方）」；範例第 5 步預設通用交通會議；pageerror 0。截圖 /workspace/meeting-templates-design/p1-shots/live-*.png
+- 官方範本寫進 D1 的時機：第一位登入的核准使用者查範本清單時（INSERT OR IGNORE）；部署當下 minute_templates 為 0 列
+
 # 部署紀錄：v0.30.36／後端 1.24.0 不變
 
 日期：2026-11-30 23:4x（Asia/Taipei，UTC+8）。Grok Bot 做的全站檢查修正，Isaiah 核准後部署（card 回答：「把全站修正部署成 0.30.36」）。只部署 Pages，Worker 未改、未重佈。
