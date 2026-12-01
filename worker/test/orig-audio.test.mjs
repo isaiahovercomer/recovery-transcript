@@ -73,7 +73,7 @@ function user(db, { id, name, status = 'approved', role = 'user', token }) {
   db.prepare('INSERT INTO users (id, name, picture, status, role, note, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, name, '', status, role, '', now, now);
   db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(token, id, now + 864e5);
 }
-const MP = 5 * 1024 * 1024;
+const MP = 8 * 1024 * 1024;   // 1.28.0：片段大小要跟後端給的 partSize 一致（以前測試用 5MB 也收）
 const sha = u => createHash('sha256').update(Buffer.from(u)).digest('hex');
 function m4a(n) { const u = new Uint8Array(n); u.set([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20]); for (let i = 12; i < n; i++) u[i] = (i * 7) & 0xff; return u; }
 
@@ -85,13 +85,13 @@ async function meetingAndUpload(env, data, { token = 'owner-token', name = '現�
 }
 
 test('版本與續傳：GET 回報已收到的片段，只補缺的；完成後核對 SHA-256', async () => {
-  assert.equal(VERSION, '1.27.0');
+  assert.equal(VERSION, '1.28.0');
   const db = fresh(); const env = envOf(db);
   user(db, { id: 'o', name: '建立者', token: 'owner-token' });
   const data = m4a(MP + 1000);
   const { id, up, partSize } = await meetingAndUpload(env, data);
   assert.equal(partSize, 8 * 1024 * 1024);
-  // 只送第 1 片（5MB，後面還有一片）
+  // 只送第 1 片（8MB，後面還有一片）
   const p1 = await read(await handle(req(`/meetings/${id}/uploads/${up}?part=1`, { method: 'PUT', token: 'owner-token', raw: data.slice(0, MP) }), env));
   assert.equal(p1.status, 200);
   const q = await read(await handle(req(`/meetings/${id}/uploads/${up}`, { token: 'owner-token' }), env));

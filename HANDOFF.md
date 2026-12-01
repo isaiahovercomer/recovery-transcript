@@ -1,3 +1,15 @@
+# 交接報告（2026-12-01，前台 0.36.0／後端 1.28.0，尚未部署）——第 3 輪修正
+
+分支 `fix/round3-1201`（從 main 4873fb0 開）。**不需要 migration**。部署步驟見 `/workspace/site-audit-1201/round3/DEPLOY-0.36.0.md`（先 Worker 再 Pages）。截圖與 Playwright 結果在 `/workspace/site-audit-1201/round3/`，Codex 複查在 `/workspace/site-audit-1201/codex/R3.out.md`。
+
+- **分段上傳**（`worker/src/meetings.js`）：`expectedPartSize()` 依宣告大小算每段應有大小，片段編號超出或大小不符回 400（`part_size`）；每人同時進行中的分段上傳最多 6 個（先清掉自己 12 小時前的舊上傳；檢查與新增在同一句 SQL）；片段清單用 CAS（`WHERE parts = ?`，最多重試 8 次）更新，同時送多段不互相蓋掉。
+- **離線佇列**（`js/offline-sync.js`、`js/store.js` syncQueue）：每筆有 `gen`；送完只刪／只更新 gen 沒變的（`removeIf`／`putIf`，同一個 IndexedDB 交易），處理中又排進來或別的分頁排的都留著，寫回後重讀，有新的就再排一輪；`navigator.locks`（`rt-sync-queue`）讓同一時間只有一個分頁在送。
+- **多分頁刪除**：`localStorage` 每場一個鍵 `rt.del.<id>`（60 天、最多 300 筆）；刪除前後各寫一次；`projects.save` 遇到「已刪除且資料庫沒有這筆」就拒存（code `deleted`）；別的分頁收到 storage 事件：正在看那場就回首頁並提示，在首頁就重畫。
+- **逐字稿完成**（`js/steps.js`）：每段分段文字都要有字才算完成；前面三步都真的跑過且都是空的（本來就沒聲音）仍算完成；清空後上方步驟列立即更新（`refreshStepbar(p, 'transcript')`）。
+- **桌機小按鈕**：`a.back`、步驟清單與對齊清單的 `button.link`（重做、改起點）至少 32px 高、`.qopt .qhelp` 32px（`@media (pointer: fine), (hover: hover)`）。行文中的文字連結（工具頁、記錄頁「錄音」、「現場較吵雜時…」）維持原樣。
+- Worker 預設價目表加 `deepseek-flash`（in 0.3、out 1.2；D1 已經有同樣的值）。
+- 沒改（待決定）：同一片段同時重送時 ETag 可能記成舊的（既有問題，Codex R3 #2）；清空某段後，逐字稿頁裏「分段 2/2」的計數要重新整理才會變。
+
 # 交接報告（2026-12-01，前台 0.35.0／後端 1.27.0）——全站檢查修正＋Isaiah 的五項決定
 
 分支 `fix/audit-1201`（從 main 6664f9d 開）。D1 migration 0011（只加欄位）。檢查紀錄、截圖、Codex 報告在 `/workspace/site-audit-1201/`（FINDINGS.md）。
@@ -15,7 +27,7 @@
 - **不使用綱要，直接標註逐字稿**：`p.noOutline`；`js/steps.js` 在沒有綱要且逐字稿完成時把第 3、4 步算完成；第 3 步與第 4 步的「還沒有綱要」處有按鈕；之後貼了綱要就回到對齊流程。這個設定不會同步給協作者（只在本機）。
 - 公開頁列印：維持現狀。
 
-## 下一輪（Isaiah 決定這輪不做）
+## 下一輪（Isaiah 決定這輪不做）——0.36.0 已處理
 - 分段上傳的容量上限與同時上傳時的分段狀態（Codex C5／C9）。
 - 離線佇列重新排入、多分頁刪除（A4／A5）。
 - 清空某段逐字稿後步驟仍顯示完成（D2）。

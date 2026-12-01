@@ -1237,3 +1237,11 @@ html:has(body.doc-editing) { scroll-padding-bottom: calc(96px + var(--safe-b)); 
 .share-ex { margin: 8px 0 12px; padding: 10px 12px; border: 1px solid var(--line, #ddd); border-radius: 8px; }
 .share-ex input[type=checkbox] { width: 20px; height: 20px; margin-top: 2px; flex: none; }
 .no-outline p { margin: 0 0 8px; }
+
+/* 0.36.0：桌機也把小按鈕放大到至少 32px 高（手機另有 40～44px 的規則）。行文中的文字連結維持原樣 */
+@media (pointer: fine), (hover: hover) {
+  a.back { display: inline-flex; align-items: center; min-height: 32px; padding: 0 6px; margin-left: -6px; border-radius: 6px; }
+  a.back:hover { background: var(--hover, rgba(0, 0, 0, .04)); }
+  .report .al button.link, .steps .step button.link, .al button.link { min-height: 32px; min-width: 40px; padding: 0 8px; border-radius: 6px; }
+  .qopt .qhelp { width: 32px; height: 32px; line-height: 30px; font-size: 14px; }
+}

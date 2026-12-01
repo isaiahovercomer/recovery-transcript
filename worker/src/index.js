@@ -19,7 +19,7 @@ import { priceFor } from './pricing.js';
 import { wantsStream, withStreamUsage, teeAndBill } from './stream-usage.js';
 import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
 
-export const VERSION = '1.27.0';
+export const VERSION = '1.28.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -65,6 +65,7 @@ const DEFAULT_CONFIG = {
     'gpt-6.2-astra': { in: 8, out: 40 },   // OpenAI 文字模型（估計值）
     'gpt-6.2-sol': { in: 2, out: 10 },
     'deepseek-chat': { in: 0.3, out: 1.2 },   // DeepSeek 文字備援（估計值）
+    'deepseek-flash': { in: 0.3, out: 1.2 },  // DeepSeek 實際回報的模型名（官方價：輸入未命中快取 0.3、輸出 1.2 USD／百萬 token）
     'grok-voice-transcribe-2.0': { in: 0, out: 0 },   // xAI 語音辨識按錄音時間計價，這裡只記次數與時間，不估費用
   },
 };

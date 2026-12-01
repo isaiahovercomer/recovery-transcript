@@ -15,7 +15,16 @@ export const LIMITS = {
   partMax: 10 * 1024 * 1024,
   partMin: 5 * 1024 * 1024,
   maxFiles: 300,
+  activeUploads: 6,                     // 1.28.0：每人同時進行中的分段上傳上限（超過先清掉自己 12 小時前的舊上傳）
+  staleUploadMs: 12 * 3600 * 1000,
 };
+
+/** 1.28.0：第 n 段應有的大小（宣告的總大小切成 part 大小，最後一段是餘數）；n 超出範圍回 0 */
+export function expectedPartSize(size, partSize, n) {
+  const total = Math.max(1, Math.ceil(size / partSize));
+  if (!Number.isInteger(n) || n < 1 || n > total) return 0;
+  return n < total ? partSize : size - partSize * (total - 1);
+}
 const AUDIO_EXT = new Set(['mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus', 'flac', 'webm', 'mp4', 'wma', 'amr', '3gp', 'mpeg']);
 const PHOTO_EXT = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif']);
 const AUDIO_MIME = new Set(['audio/mpeg', 'audio/mp3', 'audio/mp4', 'audio/x-m4a', 'audio/m4a', 'audio/wav', 'audio/x-wav', 'audio/wave', 'audio/aac', 'audio/ogg', 'audio/webm', 'audio/flac', 'audio/x-flac', 'audio/opus', 'video/mp4', 'video/webm', 'video/quicktime', 'audio/3gpp', 'video/3gpp', 'application/ogg']);
@@ -114,6 +123,18 @@ export function normalizeUpload({ kind, name, mime }) {
   if (m === 'application/octet-stream' && !ext) return { error: '無法判斷檔案類型' };
   if (k === 'audio' && m === 'application/octet-stream' && !AUDIO_EXT.has(ext)) return { error: '不支援的錄音格式' };
   return { kind: k, name: safe, mime: m === 'application/octet-stream' ? (k === 'audio' ? 'audio/mpeg' : 'image/jpeg') : m };
+}
+
+/** 1.28.0：這個人還能不能再開一個分段上傳；太多時先中止自己超過 12 小時的舊上傳 */
+async function roomForUpload(env, userId) {
+  const count = async () => Number(((await first(env, 'SELECT COUNT(*) AS n FROM meeting_uploads WHERE uploader_id = ?', userId)) || {}).n || 0);
+  if (await count() < LIMITS.activeUploads) return true;
+  const { results } = await env.DB.prepare('SELECT id, r2_key, r2_upload_id FROM meeting_uploads WHERE uploader_id = ? AND created_at < ? ORDER BY created_at').bind(userId, ts() - LIMITS.staleUploadMs).all();
+  for (const u of results || []) {
+    try { await env.FILES.resumeMultipartUpload(u.r2_key, u.r2_upload_id).abort(); } catch { /* 已中止 */ }
+    await env.DB.prepare('DELETE FROM meeting_uploads WHERE id = ?').bind(u.id).run();
+  }
+  return await count() < LIMITS.activeUploads;
 }
 
 export function validatePartSizes(parts) {
@@ -611,13 +632,20 @@ export async function handleMeetings(req, env, user) {
     const size = Number(b.size);
     const max = spec.kind === 'photo' ? LIMITS.photo : LIMITS.audio;
     if (!Number.isFinite(size) || size <= 0 || size > max) return err('檔案大小超過上限', 413);
+    // 1.28.0：限制每人同時進行中的上傳；超過時先中止自己 12 小時前留下的舊上傳，還是太多才拒絕
+    if (!await roomForUpload(env, user.id)) return err('同時進行中的上傳太多，請等前面的上傳完成，或稍後再試', 429, { code: 'too_many_uploads' });
     const uploadRowId = rid(16);
     const key = `m/${id}/${uploadRowId}`;
     const mp = await env.FILES.createMultipartUpload(key, { httpMetadata: { contentType: spec.mime } });
-    await env.DB.prepare(`INSERT INTO meeting_uploads (id, meeting_id, kind, name, mime, size, r2_key, r2_upload_id, uploader_id, uploader_name, parts, head_ok, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 0, ?)`).bind(
-      uploadRowId, id, spec.kind, spec.name, spec.mime, size, key, mp.uploadId, user.id, textOf(user.name, 80), ts(),
+    // 1.28.0：數量檢查與新增寫在同一句 SQL，同時開好幾個上傳也不會超過上限
+    const ins = await env.DB.prepare(`INSERT INTO meeting_uploads (id, meeting_id, kind, name, mime, size, r2_key, r2_upload_id, uploader_id, uploader_name, parts, head_ok, created_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 0, ? WHERE (SELECT COUNT(*) FROM meeting_uploads WHERE uploader_id = ?) < ?`).bind(
+      uploadRowId, id, spec.kind, spec.name, spec.mime, size, key, mp.uploadId, user.id, textOf(user.name, 80), ts(), user.id, LIMITS.activeUploads,
     ).run();
+    if (!(ins && ins.meta && ins.meta.changes)) {
+      try { await env.FILES.resumeMultipartUpload(key, mp.uploadId).abort(); } catch { /* 已中止 */ }
+      return err('同時進行中的上傳太多，請等前面的上傳完成，或稍後再試', 429, { code: 'too_many_uploads' });
+    }
     return json({ uploadId: uploadRowId, partSize: LIMITS.part }, 201);
   }
 
@@ -642,20 +670,35 @@ export async function handleMeetings(req, env, user) {
     if (req.method === 'PUT') {
       const partNumber = Number(url.searchParams.get('part'));
       if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000) return err('片段編號不正確');
+      // 1.28.0：片段編號與大小要符合開始上傳時宣告的總大小（以前可以送 1 萬段、每段 10MB，完成時才檢查總和）
+      const want = expectedPartSize(Number(up.size), LIMITS.part, partNumber);
+      if (!want) return err('片段編號超出這個檔案的大小');
       const read = await readCapped(req, LIMITS.partMax);
       if (read.error) return read.error;
+      if (read.bytes.byteLength !== want) return err('片段大小與檔案不符，請重新上傳', 400, { code: 'part_size' });
       if (partNumber === 1) {
         const sniff = sniffKind(read.bytes);
         if (!acceptBytes(up.kind, sniff)) return err('檔案內容與類型不符');
       }
       const part = await mp().uploadPart(partNumber, read.bytes);
-      let list = [];
-      try { list = JSON.parse(up.parts || '[]'); } catch { list = []; }
-      list = list.filter(p => p.partNumber !== partNumber);
-      list.push({ partNumber, etag: part.etag, size: read.bytes.byteLength });
-      await env.DB.prepare('UPDATE meeting_uploads SET parts = ?, head_ok = ? WHERE id = ?').bind(
-        JSON.stringify(list), partNumber === 1 ? 1 : up.head_ok, up.id,
-      ).run();
+      // 1.28.0：同時送好幾段時，各自讀到同一份清單再整份寫回，會蓋掉別段（續傳／完成就失敗）。
+      // 改成「清單沒被別人改過才寫入」，被改過就重讀再合併；head_ok 只會從 0 變 1，不會被別段改回 0
+      const entry = { partNumber, etag: part.etag, size: read.bytes.byteLength };
+      let cur = up.parts || '[]', saved = false;
+      for (let i = 0; i < 8 && !saved; i++) {
+        let list = [];
+        try { list = JSON.parse(cur); } catch { list = []; }
+        list = list.filter(p => p.partNumber !== partNumber);
+        list.push(entry);
+        const r = await env.DB.prepare('UPDATE meeting_uploads SET parts = ?, head_ok = MAX(head_ok, ?) WHERE id = ? AND parts = ?').bind(
+          JSON.stringify(list), partNumber === 1 ? 1 : 0, up.id, cur,
+        ).run();
+        if ((r.meta && r.meta.changes) > 0) { saved = true; break; }
+        const again = await first(env, 'SELECT parts FROM meeting_uploads WHERE id = ?', up.id);
+        if (!again) return err('這次上傳已經取消', 409);
+        cur = again.parts || '[]';
+      }
+      if (!saved) return err('同時上傳的片段太多，請再試一次', 503);
       return json({ partNumber, size: read.bytes.byteLength });
     }
     if (bits.length === 5 && bits[4] === 'complete' && req.method === 'POST') {

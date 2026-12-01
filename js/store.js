@@ -110,6 +110,40 @@ async function tx(store, mode, fn) {
   });
 }
 
+/** 同一個交易裏做好幾步：fn(store, done)；交易完成後回傳 done(value) 給的值 */
+async function txSteps(store, fn) {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const t = d.transaction(store, 'readwrite'); const s = t.objectStore(store);
+    let out;
+    fn(s, v => { out = v; });
+    t.oncomplete = () => res(out);
+    t.onerror = () => rej(isStorageQuotaError(t.error) ? storageError(t.error) : t.error);
+    t.onabort = () => rej(t.error || new Error('佇列寫入中止'));
+  });
+}
+
+/* 0.36.0：刪除紀錄（localStorage，所有分頁共用、同步讀得到）。每場一個鍵（rt.del.<id>），
+   兩個分頁同時刪不同聚會也不會互相蓋掉；只留 60 天、最多 300 筆 */
+export const DELETED_KEY = 'rt.del.';
+const hasLS = () => typeof localStorage !== 'undefined' && localStorage;
+export function isDeletedId(id) {
+  try { return !!(hasLS() && id && localStorage.getItem(DELETED_KEY + id)); } catch { return false; }
+}
+export function markDeleted(id, now = Date.now()) {
+  if (!hasLS() || !id) return;
+  try { localStorage.setItem(DELETED_KEY + id, String(now)); } catch { /* 存不下就算了 */ }
+  try {
+    const all = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(DELETED_KEY)) all.push([k, Number(localStorage.getItem(k)) || 0]);
+    }
+    all.sort((x, y) => y[1] - x[1]);
+    all.forEach(([k, t], n) => { if (n >= 300 || now - t >= 60 * 864e5) localStorage.removeItem(k); });
+  } catch { /* 清不掉就算了 */ }
+}
+
 const afterSaveHooks = [];
 /** 本機存檔成功後的輕量回呼（例如公開協作同步）。不可丟例外擋住存檔。 */
 export function onProjectSave(fn) { if (typeof fn === 'function') afterSaveHooks.push(fn); }
@@ -148,12 +182,17 @@ export const projects = {
       const g = s.get(p.id);
       g.onsuccess = () => {
         const cur = g.result || null;
+        // 0.36.0：別的分頁已經刪掉這場（留有刪除紀錄）：不要用手上這份舊物件把它存回來
+        if (!cur && isDeletedId(p.id)) { out = { deleted: true }; try { t.abort(); } catch {} return; }
         out = resolveSave(p, cur, cur ? baseHashes(p.id, p.localRev) : null);
         s.put(out.record);
       };
       t.oncomplete = () => res(out);
       t.onerror = () => rej(isStorageQuotaError(t.error) ? storageError(t.error) : t.error);
-      t.onabort = () => rej(isStorageQuotaError(t.error) ? storageError(t.error) : (t.error || new Error('存檔中止')));
+      t.onabort = () => {
+        if (out && out.deleted) return rej(Object.assign(new Error('這場聚會已經在別的分頁或視窗刪除了，沒有再存回來。'), { code: 'deleted' }));
+        rej(isStorageQuotaError(t.error) ? storageError(t.error) : (t.error || new Error('存檔中止')));
+      };
     });
     const rec = result.record;
     // 手上的物件變成最新：版本號、時間，以及從目前那份帶進來的欄位
@@ -165,7 +204,9 @@ export const projects = {
   },
   async remove(id) {
     const p = await this.get(id);
+    markDeleted(id);   // 0.36.0：先記下刪除，別的分頁晚到的存檔就不會把它存回來
     await tx('projects', 'readwrite', s => s.delete(id));
+    markDeleted(id, Date.now() + 1);   // 刪完再寫一次：別的分頁會再收到通知，這時清單裏已經沒有它
     for (const k of (p && p.blobKeys) || []) await blobs.remove(k);
     if (p && p.recording) await blobs.remove(p.recording.key); // 網頁錄的原始錄音
     for (const ph of (p && p.photos) || []) await blobs.remove(ph.key); // 黑板、圖表照片
@@ -201,4 +242,30 @@ export const syncQueue = {
   list() { return tx('syncQueue', 'readonly', s => s.getAll()).then(a => a || []); },
   put(item) { return tx('syncQueue', 'readwrite', s => s.put(item)); },
   remove(id) { return tx('syncQueue', 'readwrite', s => s.delete(id)); },
+  // 0.36.0：以下三個都在同一個交易裏先讀再寫，好幾個分頁同時動佇列也不會互相刪掉
+  /** 依 key 合併：已有同 key 未完成的就更新內容與 gen（保留原本的 id、順序），沒有就新增；回傳存下的那筆 */
+  upsert(item) {
+    return txSteps('syncQueue', (s, done) => {
+      const all = s.getAll();
+      all.onsuccess = () => {
+        const prev = (all.result || []).find(x => x.key === item.key && x.status !== 'done');
+        const rec = prev ? { ...prev, payload: item.payload, gen: item.gen, updatedAt: item.updatedAt || item.createdAt || Date.now(), status: 'pending', lastError: '' } : item;
+        s.put(rec); done(rec);
+      };
+    });
+  },
+  /** 只有 gen 沒變才刪（送完這一筆的期間沒有人更新它） */
+  removeIf(id, gen) {
+    return txSteps('syncQueue', (s, done) => {
+      const g = s.get(id);
+      g.onsuccess = () => { const cur = g.result; if (cur && cur.gen === gen) { s.delete(id); done(true); } else done(false); };
+    });
+  },
+  /** 只有 gen 沒變才寫入（更新重試次數、狀態） */
+  putIf(item, gen) {
+    return txSteps('syncQueue', (s, done) => {
+      const g = s.get(item.id);
+      g.onsuccess = () => { const cur = g.result; if (cur && cur.gen === gen) { s.put(item); done(true); } else done(false); };
+    });
+  },
 };

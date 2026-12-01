@@ -6,6 +6,7 @@ export const TYPE_ORDER = { share: 0, filedel: 0.5, audio: 1, photo: 2, work: 3,
 
 let seq = 0;
 export function resetQueueSeq() { seq = 0; }
+const newGen = now => 'g' + Number(now || Date.now()).toString(36) + '-' + (++seq) + '-' + Math.random().toString(36).slice(2, 7);
 
 export function queueKey({ type, projectId, entityKey = '' } = {}) {
   return [type, projectId, entityKey].filter(x => x != null && x !== '').join(':');
@@ -15,6 +16,8 @@ export function makeQueueItem({ type, projectId, entityKey = '', payload = {}, n
   const key = queueKey({ type, projectId, entityKey });
   return {
     id: id || ('q' + now.toString(36) + '-' + (++seq)),
+    // 0.36.0：每次排進來（含同一 key 的更新）都換一個 gen；送完只刪 gen 沒變的那筆，處理中又排進來的新內容不會被刪掉
+    gen: newGen(now),
     key, type, projectId, entityKey: entityKey || '',
     payload: payload || {},
     createdAt: now, updatedAt: now,
@@ -34,6 +37,7 @@ export function upsertQueue(items, incoming) {
   list[i] = {
     ...prev,
     payload: incoming.payload,
+    gen: incoming.gen || newGen(),
     updatedAt: incoming.updatedAt || incoming.createdAt || Date.now(),
     status: 'pending',
     lastError: '',
@@ -180,15 +184,31 @@ export function getMemoryQueue() { return memory.slice(); }
 export function setMemoryQueue(items) { memory = items ? items.slice() : []; }
 export function isFlushing() { return flushing; }
 
-async function persistAll(next) {
-  memory = next;
+/**
+ * 0.36.0：把這一輪的結果寫回，只動「這一輪處理過、而且 gen 沒變」的項目：
+ *   送完的 → 刪掉；狀態改了（retry／held／failed）→ 更新。
+ * 以前是整個佇列對齊（列出全部、刪掉這一輪結果裏沒有的），會刪掉別的分頁或處理中剛排進來的項目。
+ * store 有 removeIf／putIf（IndexedDB 在同一個交易裏比對）就用它；沒有就先讀再比對。
+ */
+async function reconcile(processed, r) {
   const store = hooks.store;
-  if (!store) return;
-  if (store.replaceAll) { await store.replaceAll(next); return; }
-  const prev = (await store.list()) || [];
-  const ids = new Set(next.map(x => x.id));
-  for (const old of prev) if (!ids.has(old.id) && store.remove) await store.remove(old.id);
-  if (store.put) for (const x of next) await store.put(x);
+  if (!store) { memory = r.items.slice(); return; }
+  const genOf = new Map(processed.map(x => [x.id, x.gen]));
+  const doneIds = new Set((r.done || []).map(x => x.id));
+  const stored = store.removeIf && store.putIf ? null : new Map(((await store.list()) || []).map(x => [x.id, x]));
+  const same = x => !stored || (stored.has(x.id) && stored.get(x.id).gen === genOf.get(x.id));
+  for (const id of doneIds) {
+    const gen = genOf.get(id);
+    if (store.removeIf) await store.removeIf(id, gen);
+    else if (same({ id }) && store.remove) await store.remove(id);
+  }
+  const before = new Map(processed.map(x => [x.id, x]));
+  for (const x of r.items) {
+    const b = before.get(x.id);
+    if (!b || (b.status === x.status && b.attempts === x.attempts && b.lastError === x.lastError)) continue;
+    if (store.putIf) await store.putIf(x, genOf.get(x.id));
+    else if (same(x) && store.put) await store.put(x);
+  }
 }
 
 export async function loadQueue() {
@@ -199,8 +219,12 @@ export async function loadQueue() {
 export async function enqueueSync(partial) {
   const item = makeQueueItem({ ...partial, now: hooks.now ? hooks.now() : Date.now() });
   memory = upsertQueue(memory, item);
-  const saved = memory.find(x => x.key === item.key);
-  if (hooks.store && hooks.store.put && saved) await hooks.store.put(saved);
+  let saved = memory.find(x => x.key === item.key);
+  // 0.36.0：store 有 upsert 時在同一個交易裏依 key 合併（別的分頁剛排的同一 key 也算），存回來的才是準的
+  if (hooks.store && hooks.store.upsert) {
+    const s2 = await hooks.store.upsert(item);
+    if (s2) { saved = s2; memory = memory.filter(x => x.key !== s2.key || x.id === s2.id).map(x => (x.key === s2.key ? s2 : x)); if (!memory.some(x => x.id === s2.id)) memory.push(s2); }
+  } else if (hooks.store && hooks.store.put && saved) await hooks.store.put(saved);
   if (hooks.onChange) try { hooks.onChange(memory); } catch { /* 畫面更新失敗不擋佇列 */ }
   if (isNowOnline()) scheduleFlush(0);
   return saved;
@@ -217,13 +241,30 @@ export function scheduleFlush(delay = 0) {
   timer = setTimeout(() => { flushSyncQueue().catch(() => {}); }, Math.max(0, delay));
 }
 
+/** 0.36.0：好幾個分頁同時開著時，同一時間只有一個分頁在送佇列（Web Locks；不支援的瀏覽器照舊各自送，靠 gen 比對保住新項目） */
+function withQueueLock(fn) {
+  const locks = typeof navigator !== 'undefined' && navigator.locks;
+  if (!locks || typeof locks.request !== 'function') return fn();
+  return locks.request('rt-sync-queue', { ifAvailable: true }, lock => (lock ? fn() : { items: memory, action: 'busy' }));
+}
+
 export async function flushSyncQueue() {
   if (flushing) return { items: memory, action: 'busy' };
   if (!isNowOnline()) return { items: memory, action: 'offline' };
   flushing = true;
   try {
+    const r = await withQueueLock(flushOnce);
+    if (r && r.action === 'busy') scheduleFlush(5000);   // 別的分頁正在送：等一下再看
+    return r;
+  } finally {
+    flushing = false;
+  }
+}
+
+async function flushOnce() {
+  {
     await loadQueue();
-    const startIds = new Set(memory.map(x => x.id));
+    const processed = memory.map(x => ({ ...x }));
     const r = await processAll(memory, {
       isOnline: isNowOnline,
       isNetError: hooks.isNetError || (e => isTransientNetError(e, { online: isNowOnline() })),
@@ -231,15 +272,17 @@ export async function flushSyncQueue() {
       run: hooks.run,
       now: hooks.now,
     });
-    // 處理期間新排進來的項目（例如剛選好錄音要續傳）不能被這一輪的結果蓋掉
-    const added = memory.filter(x => !startIds.has(x.id) && !r.items.some(y => y.key === x.key));
-    if (added.length) { r.items = r.items.concat(added); scheduleFlush(300); }
-    await persistAll(r.items);
+    await reconcile(processed, r);
+    // 寫回後重新讀一次：處理期間新排進來或被更新的項目（gen 不同）都還在，排下一輪
+    const genOf = new Map(processed.map(x => [x.id, x.gen]));
+    if (hooks.store && hooks.store.list) memory = (await hooks.store.list()) || [];
+    else memory = r.items.slice();
+    const fresh = memory.some(x => !genOf.has(x.id) || genOf.get(x.id) !== x.gen);
+    r.items = memory.slice();
+    if (fresh) scheduleFlush(300);
     if (hooks.onChange) try { hooks.onChange(r.items, r); } catch { /* 畫面更新失敗不擋佇列 */ }
     if (r.last && r.last.action === 'retry') scheduleFlush(r.last.waitMs || retryDelay(1));
     return r;
-  } finally {
-    flushing = false;
   }
 }
 

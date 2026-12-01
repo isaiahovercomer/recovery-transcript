@@ -1,6 +1,6 @@
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
 import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, progressDock, fmtElapsed, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn, textFieldTools, setNetBanner, clearStaleOfflineBanner, errorSetsOfflineBanner, autosizeTextarea } from './ui.js';
-import { settings, projects, blobs, onProjectSave, syncQueue } from './store.js';
+import { settings, projects, blobs, onProjectSave, syncQueue, DELETED_KEY, isDeletedId } from './store.js';
 import { generateJSON, uploadFile, buildBody, parseJSONLoose, currentTextProvider, currentTextProviderInfo } from './gemini.js';
 import { submitJob, getJob, retryJob, deleteJob, jobText, waitText, pipelineApi } from './jobs.js';
 import { P } from './prompts.js';
@@ -198,6 +198,16 @@ async function route() {
   }
 }
 addEventListener('hashchange', route);
+// 0.36.0：別的分頁刪了聚會：正在看的那場關掉回到清單；在清單就重畫（以前留著舊畫面，再存檔會把它存回來）
+addEventListener('storage', e => {
+  if (!e.key || !e.key.startsWith(DELETED_KEY)) return;
+  if (current && isDeletedId(current.id)) {
+    const name = current.name;
+    detachAllDrafts(); current = null;
+    toast(`「${name || '這場聚會'}」已在別的分頁或視窗刪除`);
+    if ((location.hash || '#/') !== '#/') location.hash = '#/'; else route();
+  } else if ((location.hash || '#/') === '#/' || location.hash === '') route();
+});
 const save = () => current && projects.save(current);
 
 /**
@@ -2265,7 +2275,7 @@ function tabAudio(body, mode = 'audio') {
     const ta = h('textarea.editor.tall', { value: text, spellcheck: false });
     const clearTa = textFieldTools({
       getValue: () => ta.value,
-      setValue: async v => { ta.value = v; p.stages[stage] = p.stages[stage] || []; p.stages[stage][chunkIndex] = v; markTranslationStale(p); await save(); },
+      setValue: async v => { ta.value = v; p.stages[stage] = p.stages[stage] || []; p.stages[stage][chunkIndex] = v; markTranslationStale(p); await save(); refreshStepbar(p, 'transcript'); },
       focus: () => ta.focus(),
       copyLabel: '複製本段',
       copiedLabel: '已複製本段',
@@ -2275,7 +2285,7 @@ function tabAudio(body, mode = 'audio') {
     viewerDraft = bindAutosave(ta, {
       write: v => { p.stages[stage] = p.stages[stage] || []; p.stages[stage][chunkIndex] = v; markTranslationStale(p); },
       save, delay: 700,
-      onSaved: () => { clearTa && clearTa.sync(); },
+      onSaved: () => { clearTa && clearTa.sync(); refreshStepbar(p, 'transcript'); },
     });
     ta.addEventListener('input', () => clearTa && clearTa.sync());
     const flag = p.flags && p.flags[vStage + vChunk];
