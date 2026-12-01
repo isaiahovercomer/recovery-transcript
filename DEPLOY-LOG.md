@@ -1,3 +1,16 @@
+# 部署紀錄：v0.35.0／後端 1.27.0（全站檢查修正＋共用時也參考範例、串流用量、轉錄秒數、未知模型價格、不使用綱要；含 D1 migration 0011）
+
+日期：2026-12-01 18:1x～18:2x（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t25s3：範本加「共用時也參考範例」預設關；串流讀用量記帳；轉錄秒數由後端判斷；加「不使用綱要，直接標註逐字稿」；公開頁列印維持；未知模型用最貴價估；「先做完上面的選擇，再一起部署」）。
+
+- 分支：`fix/audit-1201`；部署 commit：`c913f53`（對 origin/main 6664f9d 超前 8、落後 0）
+- 內容：新聚會剛連上後端那幾秒的存檔競爭（js/save-merge.js 欄位三方合併）；範本同時存回 409、審核綁定看過的版本、版本紀錄只給編輯者、協作者存檔不改公開設定、自動上傳綁定檢查過的版本、合併帳號搬範本與工作、待核准管理者不能進後台、發言者對應上限 2000；記錄產生中的修改不被蓋掉、存檔失敗不丟內容、發言者對應未填完不替換、範本草稿與發言者提示保留、長檔名保留種類、網址匯入套範本、Word 元件可重試、公開搜尋順序、對話框焦點、「核對並修改記錄」按鈕。新功能：範本「共用時也參考範例」（預設關）、串流用量記帳、OpenAI 轉錄秒數由後端讀錄音、未知模型以最貴文字模型價估、「不使用綱要，直接標註逐字稿」。細節見 HANDOFF.md 與 /workspace/site-audit-1201/FINDINGS.md。
+- 測試：`cd worker && npm ci && npm test` → pass 833、fail 0
+- 部署前：D1 沒有 running 的流程（唯讀查詢：pipelines running 0、jobs running/queued/pending 0）；minute_templates 0 筆、minute_examples 0 筆
+- D1 migration：`npx wrangler d1 execute recovery-transcript --remote --file migrations/0011_template_share_examples.sql` 成功；pragma_table_info 確認 share_examples INTEGER NOT NULL DEFAULT 0。只加欄位，不動舊資料。
+- 後端：`npx wrangler deploy` → Version ID `e233de56-6e03-4fa5-b3a9-963ba0deb845`（上一版 1.26.0 為 09ad8639-68f2-4066-a9ce-0aa0b08dce71）；/health＝1.27.0；未登入 `/templates/x/revs` 回 401
+- 前台：`npx wrangler pages deploy /tmp/rt-static-0.35.0 --project-name recovery-transcript --branch production --commit-dirty=true`（tar 產生，排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，vendor/ 保留）；deployment：https://8a87fc57.recovery-transcript.pages.dev（上一版 eaea7fee）
+- 驗收（加 cache-busting）：version.json、js/version.js、sw.js、首頁頁尾都是 0.35.0；js/save-merge.js、steps.js、templates-page.js 200 且是新版。未登入 Playwright（電腦、手機）：範例聚會各步驟正常、沒有 console 錯誤、沒有頁面錯誤。登入後的流程（範本開關、不使用綱要、存檔競爭、記錄產生）只在本機（wrangler dev＋本機 D1＋假 AI）與單元測試驗過；串流記帳與轉錄秒數只有單元測試，正式站未用真帳號實測。
+
 # 部署紀錄：v0.34.0／後端 1.26.0（會議記錄範本第 3、4 階段：持續學習、認出發言者；含 D1 migration 0010）
 
 日期：2026-12-01 07:0x～07:1x（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t24s4：共用範本的範例別人也會用到但看不到原文；「存成範例」每次都確認；「記在範本裏」預設打勾；新聚會存檔競態下一輪再修；第 3、4 階段一起部署）。
