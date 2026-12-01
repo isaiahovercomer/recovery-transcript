@@ -1,6 +1,6 @@
 # 部署紀錄：v0.38.1／後端 1.29.1（孫學暐聚會「不見了」修正：頁面裏登入／綁定／合併帳號後也補回「我的聚會」、舊連結用後端 localId 找回、合併帳號時 gemini_files 一併搬移；不需要 migration）
 
-日期：2026-12-01 22:24～22:31（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t31s426）。
+日期：2026-12-01 22:24～22:28（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t31s426）。
 
 - 原因：孫學暐 12/01 21:58 在新瀏覽器用 Google 全新登入（建了新帳號 a5d74bed…），再綁定 LINE，舊帳號 d436b53f… 併入新帳號。後端資料全部在（3 場聚會、逐字稿、用量、工作），但前台只在開頁時補回「我的聚會」一次，頁面裏登入或綁定後不補；連結只有本機代號時也找不回。診斷與備份見 /workspace/site-audit-1201/restore-ezra/。D1 資料未改動（可選的 gemini_files 整理 SQL 未核准、未執行）。
 - 分支：`fix/ezra-restore-0381`；部署 commit：`ee81105`（對 origin/main e957b81 超前 1、落後 0）
