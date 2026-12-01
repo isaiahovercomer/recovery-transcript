@@ -42,7 +42,8 @@ export function speakerEditor(p, { save, refresh, legacy }) {
           catch(e) { toast('範本提示儲存失敗：' + e.message, 'err'); }
         }
         refresh();
-        if (result.ambiguous.length && p.minutes) modal('部分標記未更改', `以下標記在不同段落對應不同的人，會議記錄裏保留原樣，請自行改：${result.ambiguous.join('、')}`);
+        const keep = [...result.ambiguous.map(x => `${x}（不同段落是不同的人）`), ...(result.unresolved || []).map(x => `${x}（有段落還沒填名字）`)];
+        if (keep.length && p.minutes) modal('部分標記未更改', `以下標記在會議記錄裏保留原樣，請核對後自行改：${keep.join('、')}`);
       }}, '套用到逐字稿和會議記錄'));
   };
   box.append(h('div.row.wrap', null,

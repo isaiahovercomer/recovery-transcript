@@ -19,7 +19,10 @@ export async function listTemplates({ force = false } = {}) {
     for (const s of seedList()) if (!got.some(t => t.id === s.id)) got.unshift(s);
     cache = got; cacheAt = Date.now();
     return got;
-  } catch { return cache || seedList(); }
+  } catch (e) {
+    // 0.34.1：連不上時仍回傳內建／上次的清單，但標記 stale，範本頁會說明「清單可能不完整」，不讓人以為自己的範本不見了
+    const out = (cache || seedList()).slice(); out.stale = true; out.error = e; return out;
+  }
 }
 export function clearTemplateCache() { cache = null; cacheAt = 0; }
 

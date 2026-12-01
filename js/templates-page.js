@@ -65,6 +65,8 @@ export async function viewTemplates(el, sub) {
       h('p', null, '範本決定 AI 怎麼把交通會議的逐字稿整理成記要：表頭、常設議題、用字、附錄與各種寫法。開新的交通會議時可以選用。'),
       h('div.row.wrap', null, h('a.btn.primary', { href: '#/templates/new', id: 'tpl-new' }, '建立新範本')),
       h('small.hint', null, '自己建立的範本只有自己看得到；要給所有人用，按「申請共用」，管理者核准後才會出現在別人的清單。')),
+    list.stale ? h('div.notice.warn', { role: 'status' }, h('p.m0', null, '暫時連不上後端，下面只列出內建的官方範本' + (list.length > OFFICIAL_SEEDS.length ? '和上次載入的清單' : '') + '，你的範本沒有不見。'),
+      h('button.btn.sm', { type: 'button', onclick: () => viewTemplates(el) }, '重新載入')) : null,
     section('我的範本', mine, '還沒有自己的範本。可以按「建立新範本」，或把下面的範本「複製成我的」再修改。'),
     section('共用範本', shared, '目前沒有別人共用的範本。'),
     section('官方範本', official, '沒有官方範本。'));
@@ -108,6 +110,9 @@ async function viewBuilder(el, id) {
   }
   const editable = !tpl || !!tpl.editable;
   let saved = null; try { saved = JSON.parse(sessionStorage.getItem(draftKey(id)) || 'null'); } catch {}
+  // 0.34.1：草稿記下當時是第幾版；範本在別處已經改成新版時，不拿舊草稿去蓋新版（樣本保留，表單改用最新版）
+  let staleDraft = false;
+  if (saved && saved.draft && tpl && Number(saved.baseRev || 0) && Number(saved.baseRev) !== Number(tpl.rev)) { staleDraft = Number(saved.baseRev); saved = { samples: saved.samples }; }
   const state = {
     samples: saved && Array.isArray(saved.samples) ? saved.samples : [],
     draft: saved && saved.draft ? saved.draft : tpl ? { name: tpl.name, category: tpl.category, description: tpl.description, body: tpl.body || {} } : null,
@@ -121,7 +126,9 @@ async function viewBuilder(el, id) {
       if (pre && pre.text && !state.samples.some(s => s.text === pre.text)) state.samples.push({ label: pre.label || '這場會議的記錄', kind: 'meeting', text: String(pre.text), transcript: String(pre.transcript || '') });
     } catch {}
   }
-  const keep = () => { try { sessionStorage.setItem(draftKey(id), JSON.stringify({ samples: state.samples, draft: state.draft ? collect() : null })); } catch {} };
+  // 0.34.1：直接在空白表單填的內容也記下來（以前沒有用 AI 產生過就不記，換頁回來就不見）
+  if (staleDraft) setTimeout(() => toast(`這個範本已經更新到第 ${tpl.rev} 版；你先前在第 ${staleDraft} 版沒存的修改已捨棄，表單改用最新版（樣本還在）。`), 300);
+  const keep = () => { try { sessionStorage.setItem(draftKey(id), JSON.stringify({ samples: state.samples, draft: collect() || null, baseRev: tpl ? tpl.rev : 0 })); } catch {} };
 
   /* 樣本 */
   const sampleList = h('div.tpl-samples');
@@ -304,7 +311,7 @@ async function viewBuilder(el, id) {
       standingSections: linesToList(F.sections.value), mustCapture: linesToList(F.must.value), glossary: linesToList(F.glossary.value),
       numberStyle: F.numberStyle.value, longFellowship: F.longF.checked, recordPersonal: F.personal.checked,
       appendices, footer: F.footer.value, roster: linesToList(F.roster.value), learnedRules: F.rules.map(r => ({ ...r, from: parseFrom(r.from) })),
-      extraRules: F.extra.value, evidence: b0.evidence || {}, sources: b0.sources,
+      extraRules: F.extra.value, evidence: b0.evidence || {}, sources: b0.sources, speakerHints: b0.speakerHints,
     };
     const { template } = normalizeTemplateDraft(raw, { toTrad: s => normalizeChinese(s) });
     if (!String(F.name.value).trim()) template.name = '';

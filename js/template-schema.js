@@ -86,7 +86,8 @@ export function normalizeTemplateDraft(raw, { nSamples = DRAFT_LIMITS.samples, t
     const text = str(typeof x === 'string' ? x : x && x.text, L.rule, f);
     if (!text || learnedRules.some(y => y.text === text)) continue;
     const from = parseFrom(x && typeof x === 'object' ? (x.from ?? x.source ?? x.samples) : '', nSamples);
-    learnedRules.push({ text, from, by: x && x.by === 'user' ? 'user' : 'ai' });
+    // 0.34.1：保留「從定稿學到的」（learned）來源，不再一律改成 ai
+    learnedRules.push({ text, from, by: x && (x.by === 'user' || x.by === 'learned') ? x.by : 'ai' });
     if (learnedRules.length >= L.rules) break;
   }
   if (learnedRules.some(x => x.by === 'ai' && !x.from.length)) warnings.push('有些規則沒有註明出自哪一份樣本，請核對後再存。');
@@ -115,6 +116,14 @@ export function normalizeTemplateDraft(raw, { nSamples = DRAFT_LIMITS.samples, t
     extraRules: str(src.extraRules, L.text, f),
     evidence,
   };
+  // 0.34.1：「認出發言者」記下的提示要跟着範本走（以前在範本頁按儲存就被清掉）
+  if (Array.isArray(src.speakerHints)) {
+    body.speakerHints = src.speakerHints.filter(x => x && String(x.name || '').trim()).slice(0, 40).map(x => ({
+      name: String(x.name).trim().slice(0, 40),
+      topics: (Array.isArray(x.topics) ? x.topics : []).map(t => String(t || '').trim().slice(0, 40)).filter(Boolean).slice(0, 8),
+      cues: (Array.isArray(x.cues) ? x.cues : []).map(t => String(t || '').trim().slice(0, 40)).filter(Boolean).slice(0, 8),
+    }));
+  }
   if (Array.isArray(sources)) body.sources = sources.slice(0, L.samples).map((s, i) => ({ n: i + 1, label: str(s.label, 120, x => x) || `樣本 ${i + 1}`, kind: String(s.kind || 'text').slice(0, 20), chars: Number(s.chars || (s.text || '').length) || 0 }));
   else if (Array.isArray(src.sources)) body.sources = src.sources.slice(0, L.samples);
   return {

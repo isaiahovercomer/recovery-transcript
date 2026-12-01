@@ -32,6 +32,8 @@ export function learnCard(p, { save, onTemplateChanged } = {}) {
       stopMsg ? h('p.err.learn-stop', { role: 'status' }, stopMsg) : null, group('建議規則', rules, 'rules'), group('加進常出席名單', roster, 'roster'), group('加進範本詞彙', glossary, 'glossary'),
       h('button.btn.sm', {type:'button', disabled:!rules.length && !roster.length && !glossary.length, onclick: async () => { const chosen = Object.fromEntries(Object.entries(selected).map(([k,v]) => [k,v.filter(x => x.cb.checked).map(x => x.item)])); const n = chosen.rules.length + chosen.roster.length + chosen.glossary.length; if (!n) return toast('請先勾選要加入的項目', 'err'); try { const body = applyLearning(tpl.body, {...chosen, label:p.date || ''}); const d = await api('/templates/' + encodeURIComponent(tpl.id), {method:'PUT', body:{body, rev:tpl.rev, note:`從定稿學到 ${chosen.rules.length} 條規則，加入 ${chosen.roster.length} 個名單和 ${chosen.glossary.length} 個詞彙`}}); applyTemplate(p,d.template); clearTemplateCache(); await save(); toast(`已存成第 ${d.template.rev} 版`); onTemplateChanged(); } catch(e) { toast(e.message, 'err'); } }}, '把勾選的寫進範本'));
   };
+  // 0.34.1：記錄改過後由呼叫端叫 refresh()，「比對初稿」按鈕與名單建議跟着更新（以前要重開頁面才會亮）
+  box.refresh = () => { if (tpl) draw(); };
   const snap = templateFor(p);
   api('/templates/' + encodeURIComponent(snap.id)).then(d => {tpl=d.template; draw();}).catch(e => box.replaceChildren(h('p.hint', null, '無法讀取範本：' + e.message)));
   return box;

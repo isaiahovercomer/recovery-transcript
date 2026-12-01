@@ -9,12 +9,19 @@ import { canSystemShare } from './flow-ui.js';
 import { prepareExportBlocks, docxRFonts } from './export-prep.js';
 import { pointLabelIndent, pointLabelGap } from './point-label.js';
 
+// 0.34.1：同一個檔案只載一次、大家等同一個 promise；載入失敗就把那個 <script> 拿掉、忘掉 promise，
+// 下次再按就會重新載（以前失敗後頁面上留着壞掉的 <script>，之後每次都當成已經載好，Word 匯出要重新整理才會好）
+const SCRIPT_LOADS = new Map();
 function loadScript(src) {
-  return new Promise((res, rej) => {
-    if (document.querySelector(`script[src="${src}"]`)) return res();
-    const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('載入失敗：' + src));
+  if (SCRIPT_LOADS.has(src)) return SCRIPT_LOADS.get(src);
+  const pr = new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = src;
+    s.onload = res;
+    s.onerror = () => { s.remove(); SCRIPT_LOADS.delete(src); rej(new Error('Word 匯出元件載入失敗，請確認網路後再按一次')); };
     document.head.appendChild(s);
   });
+  SCRIPT_LOADS.set(src, pr);
+  return pr;
 }
 
 function isIOS() {
@@ -54,8 +61,9 @@ export async function exportTxt(blocks, name) {
 
 /* ---------- Word ---------- */
 export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
-  await loadScript('vendor/docx.iife.js');
+  if (!window.docx) await loadScript('vendor/docx.iife.js');
   const D = window.docx;
+  if (!D) { SCRIPT_LOADS.delete('vendor/docx.iife.js'); throw new Error('Word 匯出元件沒有載好，請重新整理頁面後再試'); }
   const s = settings.get();
   blocks = prepareExportBlocks(blocks);
   const CH = 240; // 12pt 一個中文字＝240 twips

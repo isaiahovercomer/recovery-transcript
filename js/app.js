@@ -122,15 +122,21 @@ async function resolveUnsavedEdit() {
   if (!activeEditor || !activeEditor.isEditing()) return true;
   const r = await modal(UNSAVED_EDIT_TITLE, h('p', null, UNSAVED_EDIT_BODY),
     [['取消', 'stay'], ['放棄修改', 'discard'], ['儲存並繼續', 'save', 'primary']]);
-  if (r === 'save') { await activeEditor.save(); return true; }
+  if (r === 'save') return (await activeEditor.save()) !== false; // 0.34.1：存不進去就留在原畫面
   if (r === 'discard') { activeEditor.cancel(); return true; }
   return false;
 }
 
 async function route() {
-  await flushAllDrafts();
+  const flushed = await flushAllDrafts();
   try { await flushWorkPushes(); } catch { /* 離線略過 */ }
   const intended = location.hash || '#/';
+  // 0.34.1：剛打的字存不進這台裝置（例如空間不足）時，先問再離開；以前照樣換頁，文字框和自動存檔都被拆掉
+  if (!flushed && intended !== lastHash) {
+    history.replaceState(null, '', lastHash);
+    if (!await confirmBox('剛才的修改沒有存進這台裝置', '存檔失敗（可能是裝置空間不足）。現在離開這一頁，沒存進去的字會不見。建議先按「取消」留在這裏，把內容複製起來或先匯出，再試一次。', '仍要離開', { danger: true })) return;
+    lastHash = intended; location.hash = intended; return;
+  }
   if (activeEditor && activeEditor.isEditing() && intended !== lastHash) {
     history.replaceState(null, '', lastHash);
     const ok = await resolveUnsavedEdit();
@@ -417,6 +423,7 @@ async function viewHome() {
           try {
             const r = await importUrlInto({
               url, prefer: 'auto', share: { mode: 'private' }, name: name.value.trim(), date: date.value, type: type.value,
+              prepare: withTpl, // 0.34.1：從網址開始也套用首頁選好的會議範本
               onProgress: (v, t) => pr.set(v, t),
             });
             if (r.cancelled) { pr.remove(); return; }
@@ -649,11 +656,18 @@ function docEditor({ preview, getBlocks, onSave, emptyMsg }) {
     if (!ta) return;
     const blocks = applyEditedMarkup(getBlocks() || [], ta.value);
     if (!blocks.length) return toast('沒有可儲存的內容。', 'err');
-    await withBusy(btn || bar.querySelector('.primary'), '正在儲存…', async () => {
-      await onSave(blocks);
-    });
+    // 0.34.1：存檔失敗時留在編輯畫面（以前照樣關掉編輯框、顯示「已儲存」，改的內容就不見了）
+    let ok = false;
+    try {
+      await withBusy(btn || bar.querySelector('.primary'), '正在儲存…', async () => { await onSave(blocks); ok = true; }, { rethrow: true });
+    } catch (e) {
+      toast('儲存失敗，修改還在編輯框裏，請再按一次「儲存」：' + friendlyErrorMessage(e), 'err');
+      return false;
+    }
+    if (!ok) return false;
     cancel();
     toast('已儲存修改');
+    return true;
   }
   function cancel() {
     editing = false;
@@ -3346,10 +3360,16 @@ function tabMinutes(body) {
   });
   ta.addEventListener('input', () => { if (clearMin.sync) clearMin.sync(); });
   const preview = h('div.doc.paper.narrow');
-  const drawMin = () => { paintBlocks(preview, ta.value.trim() ? minutesBlocks(ta.value) : [], '<p class="hint">（產生後會在這裏照記要格式排版）</p>'); };
+  const minEditBtn = h('button.btn.sm', { type: 'button', id: 'min-edit-open', hidden: !String(p.minutes || '').trim(), onclick: () => {
+    const box = minEditBtn.closest('#main') && document.querySelector('#main details.min-edit');
+    if (!box) return;
+    box.open = true; try { ta.focus({ preventScroll: true }); } catch {} box.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  } }, '核對並修改記錄');
+  const drawMin = () => { minEditBtn.hidden = !ta.value.trim(); paintBlocks(preview, ta.value.trim() ? minutesBlocks(ta.value) : [], '<p class="hint">（產生後會在這裏照記要格式排版）</p>'); };
   let tmr = 0;
   ta.addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(drawMin, 400); });
-  bindAutosave(ta, { write: v => { p.minutes = v; }, save: async () => { await save(); drawMin(); }, delay: 700 });
+  let learnEl = null;
+  bindAutosave(ta, { write: v => { p.minutes = v; }, save: async () => { await save(); drawMin(); if (learnEl && learnEl.refresh) learnEl.refresh(); }, delay: 700 });
   const prog = h('div');
   const f = (key, label, ph, wide, rows = 2) => {
     const i = h(wide ? 'textarea.inp' : 'input.inp', { value: p.meeting[key] || '', placeholder: ph, rows: wide ? rows : undefined });
@@ -3391,8 +3411,18 @@ function tabMinutes(body) {
         const examples = ex.marker || pickExamples(ex.list || [], fullText(p), { sections: tpl ? tpl.body.standingSections || [] : [] });
         p.minutesExamplesUsed = ex.marker ? Math.min(3, ex.count) : examples.length;
         p.minutesExamplesHidden = !!ex.marker;
-        await makeMinutes(p, { examples, onProvider: w => { who = w || who; ctl.label(`正在用 ${who} 整理…`); } });
+        // 0.34.1：整理期間記錄先設成唯讀；萬一還是改過了（例如別的分頁），回來時先問，不直接蓋掉
+        const before = ta.value;
+        ta.readOnly = true;
+        let out;
+        try { out = await makeMinutes(p, { examples, apply: false, onProvider: w => { who = w || who; ctl.label(`正在用 ${who} 整理…`); } }); }
+        finally { ta.readOnly = false; }
         pr.stopEta();
+        const edited = (p.minutes || '') !== before || ta.value !== before;
+        if (edited && !await confirmBox('要用新的初稿取代嗎？', 'AI 已經整理好新的歸納總結，但你在整理期間改過目前的記錄。取代的話，你剛才的修改會不見；保留的話，新的初稿不會放進來。', '用新的初稿取代')) {
+          p.minutesDraft = out; await save(); pr.done('已保留你的修改（新的初稿沒有放進來）'); return;
+        }
+        p.minutes = out; p.minutesDraft = out;
         ta.value = p.minutes; await save(); drawMin();
         pr.done('完成，請核對後再發布');
         if (templateFor(p)) route();
@@ -3402,6 +3432,8 @@ function tabMinutes(body) {
   };
   const toBlocks = () => minutesBlocks(ta.value);
   if (!fullText(p)) return body.append(needStep('還沒有逐字稿。請先完成第 2 步。', 'transcript'));
+  const minEditBox = h('details.card.helpbox.min-edit', null, h('summary', null, h('b', null, '修改文字（改完會自動更新預覽與匯出）')),
+    h('div.row.wrap', null, h('p.hint', null, '「## 」開頭是小標；行首全形空白代表層級；表格的欄用「｜」分開。'), clearMin), ta);
   body.append(
     stepCard('會議資料', '已知的先填，標頭會直接用；沒填的會從逐字稿判斷。日期用這場聚會的日期，會自動加上星期。貼上預定議程的話，會照議程的架構與標題填入記要，沒交通到的點標「未交通」。',
       tplRow(),
@@ -3414,10 +3446,11 @@ function tabMinutes(body) {
       h('button.btn.primary.big', { type: 'button', onclick: go }, p.minutes ? '重新產生' : '📝 產生歸納總結'), prog,
       p.minutesExamplesUsed ? h('p.hint', null, p.minutesExamplesHidden ? `這次參考範本裏最多 ${p.minutesExamplesUsed} 份過去的定稿範例（由範本擁有者提供，原文不公開）` : `這次參考 ${p.minutesExamplesUsed} 份過去的定稿範例`) : null,
       h('div.xlabel', null, '匯出'), exportBar(() => withPhotos(toBlocks()), () => exportBasename(p, 'summary'), { pubStatus: pubStatusLabel(p) })),
-    templateFor(p) && String(p.minutes || '').trim() ? stepCard('讓範本學習', '定稿後按「存成範例」，之後用這個範本產生記要時會參考最像的 1～3 份；也可以比對 AI 初稿和定稿，把你一貫的修改寫成範本規則（勾選才寫入，範本頁的版本紀錄可以退回）。', learnCard(p, { save, onTemplateChanged: route })) : null,
-    h('h3.sec', null, '排版預覽'), preview,
-    h('details.card.helpbox', null, h('summary', null, h('b', null, '修改文字（改完會自動更新預覽與匯出）')),
-      h('div.row.wrap', null, h('p.hint', null, '「## 」開頭是小標；行首全形空白代表層級；表格的欄用「｜」分開。'), clearMin), ta),
+    templateFor(p) && String(p.minutes || '').trim() ? stepCard('讓範本學習', '定稿後按「存成範例」，之後用這個範本產生記要時會參考最像的 1～3 份；也可以比對 AI 初稿和定稿，把你一貫的修改寫成範本規則（勾選才寫入，範本頁的版本紀錄可以退回）。', (learnEl = learnCard(p, { save, onTemplateChanged: route }))) : null,
+    // 0.34.1：預覽標題旁直接放「核對並修改記錄」，不用找到最下面收起來的「修改文字」
+    h('div.row.wrap.sechead', null, h('h3.sec', null, '排版預覽'), minEditBtn),
+    preview,
+    minEditBox,
     p.sample ? null : collabSection(p));
   drawMin();
 }

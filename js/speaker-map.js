@@ -18,7 +18,8 @@ export function segmentSpeakers(p) {
   }
   return out;
 }
-export const nameFor = (p, i, spk) => p.speakers?.[`${i}#${spk}`] || p.speakers?.[spk] || '';
+// 0.34.1：這一段明確清空（存成空字串）時，不再退回舊的全域對應（以前清空後匯出仍寫舊名字）
+export const nameFor = (p, i, spk) => { const sp = p.speakers || {}, k = `${i}#${spk}`; return Object.prototype.hasOwnProperty.call(sp, k) ? (sp[k] || '') : (sp[spk] || ''); };
 export function applySegmentSpeakers(p, i, text) { return String(text).replace(/^@([^：:\n]{1,20})[：:]/gm, (m, spk) => { const name = nameFor(p, i, spk); return name ? `@${name}：` : m; }); }
 export function speakerPrompt({ roster = [], hints = [], templateName = '' } = {}) {
   const people = (Array.isArray(roster) ? roster : []).map(r => typeof r === 'string' ? r : [r?.name, r?.unit, r?.role].filter(Boolean).join('｜')).filter(Boolean);
@@ -56,7 +57,17 @@ export function normalizeMapping(raw, segments, { roster = [], toTrad = x => x }
   return segments.map(s => { const x = entries.find(r => Number(r.seg) === s.i + 1 && r.spk === s.spk) || {}; let name = toTrad(String(x.name || '')).trim().slice(0,20); if (name && !/(弟兄|姊妹)$/.test(name)) name = roster.map(rosterName).find(n => n === name + '弟兄' || n === name + '姊妹') || name; return {i:s.i, spk:s.spk, name, confidence:['high','medium','low'].includes(x.confidence) ? x.confidence : 'low', why:toTrad(String(x.why || '')).trim()}; });
 }
 export function unifyNames(rows) { const names = new Map(), people = new Map(); let unknown = 0; const result = rows.map(r => { const key = String(r.name || '').normalize('NFKC').replace(/\s/g,''); if (!key) { unknown++; return {...r, name:''}; } if (!names.has(key)) names.set(key, r.name.trim()); const name = names.get(key); if (!people.has(name)) people.set(name,new Set()); people.get(name).add(r.i); return {...r,name}; }); return {rows:result, summary:{people:[...people].map(([name,s]) => ({name,segments:s.size})),unknown}}; }
-export function mappingToSpeakers(rows, existing = {}) { const result = {...existing}; for (const r of rows) { const key = `${r.i}#${r.spk}`; if (r.name?.trim()) result[key] = r.name.trim(); else delete result[key]; } return result; }
-export function minutesReplacements(rows, existingSpeakers = {}) { const names = new Map(); const add = (spk,name) => { if (!name) return; if (!names.has(spk)) names.set(spk,new Set()); names.get(spk).add(name); }; for (const [k,v] of Object.entries(existingSpeakers || {})) if (!k.includes('#')) add(k,v); for (const r of rows) add(r.spk,r.name); const replacements = [], ambiguous = []; for (const [spk,set] of names) if (set.size === 1) replacements.push([spk,[...set][0]]); else ambiguous.push(spk); return {replacements,ambiguous}; }
+export function mappingToSpeakers(rows, existing = {}) { const result = {...existing}; for (const r of rows) { const key = `${r.i}#${r.spk}`; if (r.name?.trim()) result[key] = r.name.trim(); else if (result[r.spk]) result[key] = ''; else delete result[key]; } return result; }
+/** 會議記錄裏的 spk 標記要換成誰。0.34.1：表格裏這個標記只要有一段沒填名字，就不換（以前會把沒認出來的那段也算成同一人）。
+ *  舊的全域對應只用在表格裏沒有出現的標記。回傳 ambiguous（對應到不同人）與 unresolved（有段落沒填名字）。 */
+export function minutesReplacements(rows, existingSpeakers = {}) {
+  const names = new Map(), unresolved = new Set(), inRows = new Set();
+  const add = (spk, name) => { if (!names.has(spk)) names.set(spk, new Set()); names.get(spk).add(name); };
+  for (const r of rows) { inRows.add(r.spk); const name = String(r.name || '').trim(); if (name) add(r.spk, name); else unresolved.add(r.spk); }
+  for (const [k, v] of Object.entries(existingSpeakers || {})) if (!k.includes('#') && v && !inRows.has(k)) add(k, v);
+  const replacements = [], ambiguous = [];
+  for (const [spk, set] of names) { if (unresolved.has(spk)) continue; if (set.size === 1) replacements.push([spk, [...set][0]]); else ambiguous.push(spk); }
+  return { replacements, ambiguous, unresolved: [...unresolved].filter(spk => names.has(spk)) };
+}
 export function applyToMinutes(minutes, replacements) { let text = String(minutes || ''); for (const [spk,name] of replacements) { const escaped = spk.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'); text = text.replace(new RegExp(`(?<![\\w])@?${escaped}(?![\\w])`,'g'), () => name); } return text; }
 export function mergeHints(body = {}, hints = [], rows = []) { const allowed = new Set(rows.map(r => r.name).filter(Boolean)); const map = new Map(); for (const h of [...(Array.isArray(body.speakerHints) ? body.speakerHints : []), ...(Array.isArray(hints) ? hints : []).filter(h => allowed.has(h?.name))]) { const name = String(h?.name || '').trim().slice(0,40); if (!name) continue; if (!map.has(name)) { if (map.size >= 40) continue; map.set(name,{name,topics:[],cues:[]}); } const dest = map.get(name); for (const key of ['topics','cues']) for (const item of Array.isArray(h[key]) ? h[key] : []) { const s = String(item || '').trim().slice(0,40); if (s && !dest[key].includes(s) && dest[key].length < 8) dest[key].push(s); } } return {...body,speakerHints:[...map.values()]}; }

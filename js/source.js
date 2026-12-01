@@ -164,7 +164,7 @@ export function shareOf(p) {
   return { mode: 'private', alsoCollab: false };
 }
 
-export async function createProjectsFromPieces(pieces, { current, target, share, name, date, type, meta, onProgress }) {
+export async function createProjectsFromPieces(pieces, { current, target, share, name, date, type, meta, onProgress, prepare }) {
   const made = [];
   const empty = current && target === 'outline' ? !(current.outline && current.outline.text.trim()) : current && target === 'transcript' ? !current.audio : false;
   for (let i = 0; i < pieces.length; i++) {
@@ -184,6 +184,7 @@ export async function createProjectsFromPieces(pieces, { current, target, share,
       p.outline.text = piece.text;
       p.outline.lang = 'zh';
     }
+    if (!useCurrent && typeof prepare === 'function') prepare(p);
     await projects.save(p);
     const chosen = share || shareOf(current);
     await applyShareMode(p, chosen);
@@ -194,7 +195,7 @@ export async function createProjectsFromPieces(pieces, { current, target, share,
 }
 
 /** 載入網址。回傳 { cancelled, many, count, opened, target }。 */
-export async function importUrlInto({ url, prefer = 'auto', current = null, share = null, name = '', date = '', type = 'message', onProgress, onDistributeOutline } = {}) {
+export async function importUrlInto({ url, prefer = 'auto', current = null, share = null, name = '', date = '', type = 'message', onProgress, onDistributeOutline, prepare } = {}) {
   await loadOpenCC();   // 這裏面會做簡繁轉換
   if (!url) { toast('請貼上網址', 'err'); return { cancelled: true }; }
   if (!await requireUser()) return { cancelled: true };
@@ -219,6 +220,8 @@ export async function importUrlInto({ url, prefer = 'auto', current = null, shar
   }
   if (!text.trim()) throw new Error('沒有取得可載入的文字');
   if (target === 'auto') target = looksLikeOutline(text) ? 'outline' : 'transcript';
+  // 0.34.1：交通會議沒有綱要這一步，載入的內容一律放進逐字稿（以前可能被當成綱要，放進去就找不到）
+  if (type === 'meeting' || (current && current.type === 'meeting')) target = 'transcript';
   let pieces = (outline && piecesFromOutline(outline)) || splitMessages(text) || await maybeAiSplit(text, onProgress);
   if (!pieces || pieces.length < 2) pieces = [{ title: got.title || name || '', text, chars: text.length, page: 0, line: 0 }];
   if (pieces.length > 1) {
@@ -231,7 +234,7 @@ export async function importUrlInto({ url, prefer = 'auto', current = null, shar
       const choice = await confirmSplit(pieces);
       if (!choice) return { cancelled: true };
       if (choice === 'many') {
-        const made = await createProjectsFromPieces(pieces, { current, target, share, name, date, type, meta, onProgress });
+        const made = await createProjectsFromPieces(pieces, { current, target, share, name, date, type, meta, onProgress, prepare });
         toast('已建立 ' + made.length + ' 場聚會');
         return { many: true, count: made.length, opened: made[0], target };
       }
@@ -239,6 +242,7 @@ export async function importUrlInto({ url, prefer = 'auto', current = null, shar
     }
   }
   const host = current || await projects.create({ name: pieces[0].title || name || got.title || '未命名聚會', date: date || todayLocal(), type });
+  if (!current && typeof prepare === 'function') prepare(host);
   if (target === 'transcript') {
     if (host.audio && Object.keys(host.stages || {}).length && host.audio.mode !== 'text') {
       if (!await modal('換掉目前的逐字稿？', '從網址載入會取代這場聚會目前的逐字稿。', [['取消', false], ['取代', true, 'primary']])) return { cancelled: true };

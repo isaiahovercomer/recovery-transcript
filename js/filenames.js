@@ -132,7 +132,18 @@ function withMsg(title, msg, tail) {
 export function exportBasename(p, kind = 'transcript') {
   const meeting = p && p.type === 'meeting';
   // 0.30.36：沒有名稱的綱要（工具頁「生成綱目附經文」名稱留空）改用綱要的「總題」
-  const title = gatheringName(p) || (!meeting && (kind === 'outline' || kind === 'outlineVerses') ? outlineSubject(outlineText(p)) : '');
+  const fullTitle = gatheringName(p) || (!meeting && (kind === 'outline' || kind === 'outlineVerses') ? outlineSubject(outlineText(p)) : '');
+  // 0.34.1：檔名最長 80 字。名稱太長時只縮短名稱，篇數、「信息逐字稿／會議記錄」與日期一定留着
+  //（以前整串截到 80 字，後面的種類和日期會被切掉，不同種類的檔案變成同一個名字）
+  const fb = meeting ? '會議記錄' : (kind === 'recording' ? '錄音' : '信息逐字稿');
+  const full = buildStem(p, kind, fullTitle, meeting);
+  const over = [...safeFileStem(full, fb, 10000)].length - 80;
+  if (over <= 0 || !fullTitle) return safeFileStem(full, fb);
+  const short = [...fullTitle].slice(0, Math.max(1, [...fullTitle].length - over)).join('').trim();
+  return safeFileStem(buildStem(p, kind, short, meeting), fb);
+}
+
+function buildStem(p, kind, title, meeting) {
   const msg = meeting ? null : messageMeta(p);
   const date = p && /^\d{4}-\d{2}-\d{2}$/.test(p.date || '') ? p.date : '';
 
@@ -156,7 +167,7 @@ export function exportBasename(p, kind = 'transcript') {
   }
 
   if (kind === 'recording' && date && !stem.includes(date)) stem = stem + ' ' + date;
-  return safeFileStem(stem, meeting ? '會議記錄' : (kind === 'recording' ? '錄音' : '信息逐字稿'));
+  return stem;
 }
 
 /** 檔名加上副檔名（副檔名不要點以外的雜訊） */

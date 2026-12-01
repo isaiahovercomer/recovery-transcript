@@ -97,8 +97,9 @@ export function bindAutosave(el, { write, save, delay = DEFAULT_DELAY, onSaved, 
   return handle;
 }
 
+/** 把所有文字框立刻存檔。0.34.1：回傳 true＝都存好了；false＝有一個存不進去（呼叫端可以先留在原畫面） */
 export function flushAllDrafts() {
-  return Promise.all([...LIVE].map(h => Promise.resolve(h.flush()).catch(() => {})));
+  return Promise.all([...LIVE].map(h => Promise.resolve(h.flush()).then(() => true, () => false))).then(r => r.every(Boolean));
 }
 
 export function detachAllDrafts() {

@@ -50,7 +50,9 @@ export function fullText(p, stage) {
     const t = stage ? (p.stages[stage] || [])[i] : latestText(p, i);
     if (t) out.push(applySegmentSpeakers(p, i, t).trim());
   }
-  return applySpeakers(p, out.join('\n\n'));
+  // 0.34.1：每段已經各自換好（沒有這段的對應時，applySegmentSpeakers 會退回全域對應）；不再整篇再套一次全域對應，
+  // 否則某段明確清空的名字又會被換回舊名字
+  return out.join('\n\n');
 }
 export function applySpeakers(p, text) {
   const map = p.speakers || {};
@@ -993,15 +995,16 @@ export function meetingInfo(p) {
   const date = d && !isNaN(d) ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}（${WEEK[d.getDay()]}）` : '（從逐字稿判斷）';
   return { date, title: `${date.startsWith('（') ? '' : date}${m.name || p.name || '事奉交通'}記要`, time: m.time, place: m.place, chair: m.chair, recorder: m.recorder, attend: m.attend, absent: m.absent, agenda: (m.agenda || '').trim() };
 }
-export async function makeMinutes(p, { onProvider, examples } = {}) {
+export async function makeMinutes(p, { onProvider, examples, apply = true } = {}) {
   await loadOpenCC();   // 這裏面會做簡繁轉換
   const src = fullText(p).trim();
   if (!src) throw new Error('還沒有可以整理的逐字稿');
   const { text } = await generate([{ text: src }], { system: P.minutes(meetingInfo(p), templateFor(p), examples), model: settings.get().models.analyze, thinking: 'medium', onProvider });
   const out = normalizeChinese((text || '').trim(), { wording: settings.get().wording }).trim();
   if (!out) throw new Error('AI 沒有回傳歸納總結，請再試一次');
-  p.minutes = out;
-  p.minutesDraft = out;
+  // apply=false：只回傳結果，由呼叫端決定要不要蓋掉（0.34.1：整理期間使用者改過記錄時先問）
+  if (apply) { p.minutes = out; p.minutesDraft = out; }
+  return out;
 }
 
 export const STAGE_VERB = { raw: '逐字辨識', clean: '去贅字', correct: '校正', para: '分段' };

@@ -69,13 +69,17 @@ export async function viewPublicList(el) {
   const input = h('input.inp', { placeholder: '搜尋標題、日期或內容', value: '' });
   const host = h('div');
   const filters = h('div.kindbar');
+  let seq = 0;
   async function load() {
+    const my = ++seq; // 0.34.1：較早送出的搜尋晚回來時不蓋掉新的結果
     host.replaceChildren(loadingEl(q ? '正在搜尋…' : '正在載入公開列表…'));
     try {
       const data = await getJson('/public/pages?kind=' + encodeURIComponent(kind) + '&q=' + encodeURIComponent(q));
+      if (my !== seq) return;
       const pages = data.pages || [];
       host.replaceChildren(pages.length ? h('div.plist', null, pages.map(card)) : h('p.hint', null, q ? '沒有符合的公開頁面。' : '目前還沒有公開的聚會信息或會議記錄。'));
     } catch (e) {
+      if (my !== seq) return;
       host.replaceChildren(h('div.notice.warn', null, '公開列表暫時讀不到：' + e.message));
     }
   }

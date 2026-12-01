@@ -218,21 +218,37 @@ export function autosizeTextarea(ta) {
   }
 }
 
+let MODAL_SEQ = 0;
 // opts.cls：加在外框與視窗上的 class（例如 'alert' 會比一般視窗更前面、上緣有醒目色條）
 export function modal(title, body, buttons = [['關閉', null]], opts = {}) {
   return new Promise(res => {
+    // 0.34.1：視窗有名字（讀螢幕軟體會念標題）、Tab 不會跑到背後的頁面、關掉後游標回到原本按的按鈕
+    const opener = typeof document !== 'undefined' ? document.activeElement : null;
+    const hid = 'mdl-' + (++MODAL_SEQ);
     const back = h('div.modal-back' + (opts.cls ? '.' + opts.cls : ''));
-    const box = h('div.modal' + (opts.cls ? '.' + opts.cls : ''), { role: 'dialog', 'aria-modal': 'true' },
-      h('h3', null, title), typeof body === 'string' ? h('div.modal-body', { html: body }) : h('div.modal-body', null, body),
+    const box = h('div.modal' + (opts.cls ? '.' + opts.cls : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': hid },
+      h('h3', { id: hid }, title), typeof body === 'string' ? h('div.modal-body', { html: body }) : h('div.modal-body', null, body),
       h('div.modal-btns', null, buttons.map(([label, val, cls]) => h('button.btn' + (cls ? '.' + cls : ''), { type: 'button', onclick: () => close(val) }, label))));
     // 0.30.36：按 Esc 關閉（等同按背景或「取消」）；疊了好幾層時只關最上面那層
     const onKey = e => {
-      if (e.key !== 'Escape' || e.isComposing) return;
       const all = document.querySelectorAll('.modal-back');
       if (all[all.length - 1] !== back) return;
+      if (e.key === 'Tab') {
+        const items = [...box.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')].filter(x => !x.disabled && !x.hidden && x.offsetParent !== null);
+        if (!items.length) return;
+        const first = items[0], last = items[items.length - 1];
+        if (!box.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+        else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        return;
+      }
+      if (e.key !== 'Escape' || e.isComposing) return;
       e.preventDefault(); close(null);
     };
-    function close(val) { document.removeEventListener('keydown', onKey); back.remove(); res(val); }
+    function close(val) {
+      document.removeEventListener('keydown', onKey); back.remove(); res(val);
+      try { if (opener && opener.isConnected && typeof opener.focus === 'function') opener.focus({ preventScroll: true }); } catch {}
+    }
     back.appendChild(box); back.addEventListener('click', e => { if (e.target === back) close(null); });
     document.addEventListener('keydown', onKey);
     document.body.appendChild(back);
