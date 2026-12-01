@@ -1,3 +1,17 @@
+# 部署紀錄：v0.37.0／後端 1.28.1（去贅字 Claude temperature 錯誤、範本不可同名、版本紀錄看完整內容、「發佈」、完整度即時更新、管理頁頁尾、人工記錄；含第 4 輪 0.36.1 的 UI 修正；不需要 migration）
+
+日期：2026-12-01 20:29～20:33（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t27s356 五項決定、t28u 去贅字 temperature 錯誤、t28s362 加人工記錄；「做完上面的選擇後部署」）。
+
+- 分支：`fix/ui-round4`；部署 commit：`efd8376`（對 origin/main 3175805 超前 2、落後 0）
+- 內容：Claude 5 代以後不送 temperature（前台與後端流程共用 `claudeAcceptsTemperature`；`/claude` 轉送依模型拿掉、被以 temperature 拒絕時拿掉重送；後端流程同樣重送）；範本建立／改名不能跟自己其他範本同名（409 duplicate_name，既有同名不動，複製自動加「（複本 N）」）；版本紀錄「看內容」列出退回會還原的全部內容；記要結尾「發佈」（官方種子 rev 2）；逐字稿頁完整度檢查即時更新；管理頁頁尾「管理頁 v1.8.0」；交通會議第 3 步「人工記錄」（貼上或 .txt／.docx，產生歸納總結時一起參考、事實以人工記錄為準，可存成範例）；第 4 輪 UI 修正（0.36.1 內容）
+- 測試：`cd worker && npm ci && npm test` → tests 869、pass 869、fail 0
+- 部署前：D1 唯讀查詢——pipelines 0 筆、jobs 只有 done 324／error 171、meeting_uploads 0 筆
+- D1 migration：無
+- 後端：`npx wrangler deploy`（20:29）→ Version ID `479d63c7-75b0-4fc5-83b3-f544841b46e0`（上一版 1.28.0 為 3b4b70d1-5173-448b-9c2a-be174a62ee89）；/health＝1.28.1；未登入 /templates 回 401
+- 前台：`npx wrangler pages deploy /tmp/rt-static-0370 --project-name recovery-transcript --branch production --commit-dirty=true`（20:30；tar 產生，排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，vendor/ 保留）→ https://f6571071.recovery-transcript.pages.dev（上一版 6af975eb）
+- 驗收（加 cache-busting）：version.json、js/version.js、sw.js、首頁與公開頁頁尾都是 0.37.0；manual-notes.js、template-copy.js 200；admin.js、ai-chain.js、app.js、template-seed.js 是新版。未登入 Playwright（電腦、手機 390）：交通會議逐字稿清空／補回時完整度檢查即時變、第 3 步有人工記錄且存得住、範本／設定／說明／工具／管理頁正常，管理頁頁尾「前台 v0.37.0・管理頁 v1.8.0」，沒有 pageerror 或 console error
+- 回復方式：`npx wrangler rollback 3b4b70d1-5173-448b-9c2a-be174a62ee89`；Pages 在 dashboard 把 6af975eb 設回 production
+
 # 部署紀錄：v0.36.0／後端 1.28.0（第 3 輪修正：分段上傳上限、離線佇列、多分頁刪除、逐字稿未完成時後續步驟上鎖、桌機小按鈕、deepseek-flash 預設價；不需要 migration）
 
 日期：2026-12-01 18:49～18:52（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t26s339：同一片段同時重送維持現狀；第 2 步沒完成時後面步驟一律上鎖、不打勾；之後部署 0.36.0／1.28.0）。
