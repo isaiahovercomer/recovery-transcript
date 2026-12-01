@@ -3827,7 +3827,7 @@ async function runQueuedItem(item, project) {
   if (!project && item.type !== 'meta') throw new Error('找不到聚會');
   if (item.type === 'share') {
     const mode = (item.payload && item.payload.mode) || 'collab';
-    const ok = await applyShareMode(project, { mode });
+    const ok = await applyShareMode(project, { mode, fromQueue: true }); // 0.38.0：重送時一定再送一次（不看本機已改過的 collab）
     if (ok === false) throw new Error('無法套用分享方式');
     return;
   }

@@ -236,3 +236,18 @@ test('人工記錄存成範例：和定稿各存一份，不會互相蓋掉（�
   const list = (await call(base, { as: 'alice' })).data.examples;
   assert.deepEqual(list.map(x => x.source).sort(), ['final', 'manual']);
 });
+
+test('1.29.0 退回舊版：還原的名稱跟自己另一個範本同名就擋下（409 duplicate_name）；另一個改名後可以退回', async () => {
+  const { call } = setup();
+  const mk = name => call('/templates', { as: 'alice', method: 'POST', body: { name, category: '交通會議', body: {} } });
+  const a = (await mk('甲區交通')).data.template;
+  assert.equal((await call('/templates/' + a.id, { as: 'alice', method: 'PUT', body: { name: '乙區交通', rev: 1 } })).status, 200);
+  const b = (await mk('甲區交通')).data.template;
+  const revert = () => call('/templates/' + a.id + '/revert', { as: 'alice', method: 'POST', body: { rev: 1, currentRev: 2 } });
+  let r = await revert();
+  assert.equal(r.status, 409); assert.equal(r.data.error.code, 'duplicate_name');
+  assert.match(r.data.error.message, /第 1 版的名稱是「甲區交通」，你已經有另一個範本叫這個名稱，所以不能退回這一版/);
+  assert.equal((await call('/templates/' + b.id, { as: 'alice', method: 'PUT', body: { name: '丙區交通', rev: 1 } })).status, 200);
+  r = await revert();
+  assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.template.name, '甲區交通');
+});

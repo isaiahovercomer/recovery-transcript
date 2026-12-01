@@ -214,6 +214,10 @@ export async function handleTemplates(req, env, user) {
     if (Number.isInteger(b.currentRev) && b.currentRev !== Number(row.rev)) return err('這個範本已經被別人改過，請重新整理後再改', 409, {code:'conflict'});
     const old = await env.DB.prepare('SELECT * FROM minute_template_revs WHERE template_id = ? AND rev = ?').bind(row.id, Number(b.rev)).first();
     if (!old) return err('找不到版本', 404);
+    // 1.29.0：退回會連名稱一起還原；舊名稱跟自己另一個使用中的範本同名就擋下（建立、改名本來就擋）
+    if (normName(old.name) !== normName(row.name) && await nameTaken(env, row.owner_id, old.name, row.id)) {
+      return err(`第 ${old.rev} 版的名稱是「${String(old.name).trim()}」，你已經有另一個範本叫這個名稱，所以不能退回這一版。請先把另一個範本改名或封存，再退回。`, 409, { code: 'duplicate_name' });
+    }
     const extra = row.scope === 'shared' && !isAdmin(user) ? { share_status:'pending', share_note:'' } : {};
     if (!await writeRev(env, row, {name:old.name, body_json:old.body_json}, user, `退回第 ${old.rev} 版`, extra)) return err(CONFLICT_MSG, 409, {code:'conflict'});
     return json({template:presentTemplate(await getRow(env, row.id), user)});

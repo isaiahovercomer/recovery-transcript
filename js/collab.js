@@ -13,7 +13,7 @@ import { linkOrCreateLocal, planCollabHydrate, applyCollabHydrate, summarizeHydr
 import { pushProjectWork, autoSyncAuthReason, kickAutoSyncLinkedWork, linkLocalMeetingsForBackup, shouldHoldWorkPush, isWorkDirty, applyWorkToProject, ensureTextOnlyAudio } from './collab-work.js';
 import {
   unsyncedItems, listLocalShareables, formatItemList, cloudStatus,
-  shouldPromptCloudSync, publishConfirmText, privateConfirmText,
+  shouldPromptCloudSync, publishConfirmText, privateConfirmText, privateConfirmLabel, privateDoneText,
   skipCloudPrompt, setCloudPromptOpen, setCloudSyncError,
   reminderText, conflictText, syncToCloud, syncResultText,
   hasLocalAudio, localWorkUploadIssue,
@@ -190,18 +190,37 @@ export async function unpublishPage(p) {
   await projects.save(p);
 }
 /** mode: private | collab | web。web 可另開 alsoCollab。 */
-export async function applyShareMode(p, { mode = 'private', alsoCollab = false } = {}) {
+// 0.38.0：fromQueue＝離線時排進佇列、恢復連線後重送。以前離線改回私密時本機先把 collab 改成 false，
+// 重送時看到 collab 已經是 false 就跳過，雲端一直維持公開；網頁也在下架失敗時被本機標成「沒發佈」。
+// 現在：重送一律再送一次私密；網頁只有後端真的下架後才把 webPublished 改成 false；連不上時回 'queued'（真值），由呼叫端說明。
+const queueApprovedUser = () => { const u = currentUser(); return !!(u && u.status === 'approved'); };
+export async function applyShareMode(p, { mode = 'private', alsoCollab = false, fromQueue = false } = {}) {
   if (mode === 'private') {
-    if ((p.serverId || p.collab || p.webPublished) && !await requireCollabUser()) return false;
-    if (p.serverId && isOwnerOrAdmin(p, currentUser()) && p.collab) await syncPublic(p, false);
-    if (p.serverId && p.webPublished) await unpublishPage(p);
+    if (p.serverId || p.collab || p.webPublished) {
+      if (fromQueue ? !queueApprovedUser() : !await requireCollabUser()) return false;
+    }
+    const queuePrivate = async () => {
+      if (fromQueue) throw new Error('目前連不上伺服器，稍後會再試'); // 佇列重送中：交給佇列照常重試，不另排一筆
+      p.collab = false; p.webIntent = false;
+      await projects.save(p);
+      await enqueueSync({ type: 'share', projectId: p.id, payload: { mode: 'private' } });
+      return 'queued';
+    };
+    if (p.serverId && isOwnerOrAdmin(p, currentUser()) && (p.collab || fromQueue)) {
+      const m = await syncPublic(p, false);
+      if (m === null && p.serverId) return queuePrivate(); // syncPublic 已排進佇列；webPublished 保持原樣
+    }
+    if (p.serverId && p.webPublished) {
+      try { await unpublishPage(p); }
+      catch (e) { if (isTransientNetError(e)) return queuePrivate(); throw e; }
+    }
     p.collab = false;
     p.webPublished = false;
     p.webIntent = false;
     await projects.save(p);
     return true;
   }
-  if (!await requireCollabUser()) return false;
+  if (fromQueue ? !queueApprovedUser() : !await requireCollabUser()) return false;
   if (mode === 'collab') {
     await syncPublic(p, true);
     if (p.webPublished) await unpublishPage(p);
@@ -542,7 +561,7 @@ export function projectCollabCard(p) {
   const apply = async btn => {
     const next = share.get();
     if (next.mode === 'private' && (p.collab || p.webPublished)) {
-      const ok = await modal('改為只給自己參看', privateConfirmText(), [['返回', false], ['只給自己', true, 'primary']]);
+      const ok = await modal('改為只給自己參看', privateConfirmText(p), [['返回', false], [privateConfirmLabel(p), true, 'primary']]);
       if (!ok) return false;
     } else if ((next.mode === 'collab' || (next.mode === 'web' && next.alsoCollab)) && !p.collab) {
       if (!await requireCollabUser()) return false;
@@ -553,11 +572,12 @@ export function projectCollabCard(p) {
       if (!ok) return false;
     }
     try {
+      const hadWeb = !!p.webPublished;
       const ok = btn ? await withBusy(btn, '正在套用分享方式…', () => applyShareMode(p, next), { rethrow: true }) : await applyShareMode(p, next);
       if (!ok) return false;
       if (p.collab && p.serverId) await runCloudSyncFromUi(p, { btn });
       else {
-        toast('已更新分享方式');
+        toast(next.mode === 'private' ? privateDoneText(ok, hadWeb) : '已更新分享方式');
         window.dispatchEvent(new HashChangeEvent('hashchange'));
       }
       return true;
@@ -962,12 +982,13 @@ export async function makePublicFromUi(p) {
 }
 
 export async function makePrivateFromUi(p, btn) {
-  const ok = await modal('改為只給自己參看？', privateConfirmText(), [['取消', false], ['只給自己', true, 'primary']]);
+  const ok = await modal('改為只給自己參看？', privateConfirmText(p), [['取消', false], [privateConfirmLabel(p), true, 'primary']]);
   if (!ok) return false;
   try {
+    const hadWeb = !!p.webPublished;
     const done = await withBusy(btn, '正在改為只給自己…', () => applyShareMode(p, { mode: 'private' }), { rethrow: true });
     if (done === false) return false;
-    toast('已改為只給自己參看。雲端上的錄音、照片與稿件仍保留給你和管理者。');
+    toast(privateDoneText(done, hadWeb));
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     return true;
   } catch (e) {
