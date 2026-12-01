@@ -1,3 +1,16 @@
+# 部署紀錄：v0.36.0／後端 1.28.0（第 3 輪修正：分段上傳上限、離線佇列、多分頁刪除、逐字稿未完成時後續步驟上鎖、桌機小按鈕、deepseek-flash 預設價；不需要 migration）
+
+日期：2026-12-01 18:49～18:52（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t26s339：同一片段同時重送維持現狀；第 2 步沒完成時後面步驟一律上鎖、不打勾；之後部署 0.36.0／1.28.0）。
+
+- 分支：`fix/round3-1201`；部署 commit：`b8f0f7b`（對 origin/main 4873fb0 超前 2、落後 0）
+- 內容：分段上傳片段編號與大小要符合宣告大小、每人同時進行中的上傳最多 6 個（檢查與新增同一句 SQL，先清 12 小時前的舊上傳）、片段清單 CAS 更新；離線佇列 gen 比對（removeIf／putIf）＋ Web Lock；多分頁刪除墓碑（localStorage `rt.del.<id>`），別的分頁回首頁、拒絕存回；逐字稿每段都要有字才算完成，沒完成時第 3 步以後（會議的歸納總結）一律不打勾並上鎖，補好自動恢復；步驟列與逐字稿頁各步驟 n/總數即時更新；桌機「‹ 我的聚會」、每段「重做／改起點」、「?」至少 32px；Worker 預設價目表加 deepseek-flash（in 0.3、out 1.2）。細節見 HANDOFF.md 與 /workspace/site-audit-1201/round3/DEPLOY-0.36.0.md。
+- 測試：`cd worker && npm ci && npm test` → tests 845、pass 845、fail 0
+- 部署前：D1 唯讀查詢——pipelines 0 筆、jobs 只有 done 293／error 155、meeting_uploads 0 筆
+- D1 migration：無
+- 後端：`npx wrangler deploy`（18:49）→ Version ID `3b4b70d1-5173-448b-9c2a-be174a62ee89`（上一版 1.27.0 為 e233de56-6e03-4fa5-b3a9-963ba0deb845）；/health＝1.28.0；未登入 POST /meetings/x/uploads 回 401
+- 前台：`npx wrangler pages deploy /tmp/rt-static-0360 --project-name recovery-transcript --branch production --commit-dirty=true`（18:49；tar 產生，排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，vendor/ 保留）；deployment：https://6af975eb.recovery-transcript.pages.dev（上一版 8a87fc57）
+- 驗收（加 cache-busting）：version.json、js/version.js、sw.js、首頁與公開頁頁尾都是 0.36.0；steps.js、store.js、offline-sync.js、app.css 是新版。未登入 Playwright（電腦、手機 390）：全站各頁與兩個範例聚會沒有頁面錯誤、沒有 console 錯誤；在正式站本機建一場聚會清空一段逐字稿 → 第 3～5 步上鎖不打勾、「分段」1/2，補回文字 → 全部恢復 2/2；另一分頁刪除 → 這一頁回首頁並提示、拒絕存回、首頁清單更新；「‹ 我的聚會」76×32、「重做」44×32（手機 64×40、48×44）。分段上傳的新限制只有單元測試與本機 wrangler dev 驗過，正式站未用真帳號實測。
+
 # 部署紀錄：v0.35.0／後端 1.27.0（全站檢查修正＋共用時也參考範例、串流用量、轉錄秒數、未知模型價格、不使用綱要；含 D1 migration 0011）
 
 日期：2026-12-01 17:2x～17:3x（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t25s3：範本加「共用時也參考範例」預設關；串流讀用量記帳；轉錄秒數由後端判斷；加「不使用綱要，直接標註逐字稿」；公開頁列印維持；未知模型用最貴價估；「先做完上面的選擇，再一起部署」）。
