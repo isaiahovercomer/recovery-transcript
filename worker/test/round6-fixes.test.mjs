@@ -96,3 +96,14 @@ test('用字：範例、Grok／OpenAI 清理、YouTube 提示、詞彙表都用�
   for (const f of ['js/samples.js', 'js/openai.js', 'js/xai.js', 'worker/src/ingest.js', 'js/vocab.js']) assert.ok(!read(f).includes('藉著'), f);
   assert.match(read('js/samples.js'), /const SAMPLE_REV = 4;/);
 });
+
+test('前台每個 JS 檔都能以 ES module 解析（0.37.1 曾因單行函式裏的 // 註解吃掉後半行而整頁停在「載入中」）', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { readdirSync } = await import('node:fs');
+  const dir = new URL('../../js/', import.meta.url);
+  const files = readdirSync(dir).filter(f => f.endsWith('.js')).map(f => 'js/' + f).concat(['sw.js']);
+  for (const f of files) {
+    const r = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: read(f), encoding: 'utf8' });
+    assert.equal(r.status, 0, f + '：' + (r.stderr || '').split('\n').find(l => /Error/.test(l)));
+  }
+});

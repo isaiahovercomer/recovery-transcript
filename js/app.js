@@ -2318,7 +2318,7 @@ function tabAudio(body, mode = 'audio') {
       const el = h('audio.player', { controls: true, preload: 'metadata', autoplay: true });
       const note = h('p.hint', { role: 'status' }, '正在載入錄音…');
       player.replaceChildren(el, note);
-      const ok = (src, seek) => { if (!el.isConnected) { URL.revokeObjectURL(src); return; } el.src = src; // 0.37.1：載入期間已換段或離開：不在背景自動播放 if (seek) el.addEventListener('loadedmetadata', () => { el.currentTime = c.start; }, { once: true }); note.remove(); };
+      const ok = (src, seek) => { if (!el.isConnected) { URL.revokeObjectURL(src); return; } /* 0.37.1：載入期間已換段或離開：不在背景自動播放 */ el.src = src; if (seek) el.addEventListener('loadedmetadata', () => { el.currentTime = c.start; }, { once: true }); note.remove(); };
       const fail = msg => { const again = h('button.btn.sm', { type: 'button', onclick: ev => { ev.preventDefault(); mountPlayer(); } }, '再試一次'); player.replaceChildren(h('p.hint.err', { role: 'alert' }, msg), again); };
       el.addEventListener('error', () => { if (el.src) fail('這段錄音無法播放（檔案可能已損壞或格式不支援）。'); }, { once: true });
       if (c.blobKey) blobs.get(c.blobKey).then(b => (b ? ok(URL.createObjectURL(b), false) : fail('這台裝置上找不到這段錄音（可能已清除瀏覽器資料）。'))).catch(() => fail('讀取這段錄音失敗。'));
