@@ -1,3 +1,26 @@
+# 交接報告（2026-12-01，前台 0.35.0／後端 1.27.0）——全站檢查修正＋Isaiah 的五項決定
+
+分支 `fix/audit-1201`（從 main 6664f9d 開）。D1 migration 0011（只加欄位）。檢查紀錄、截圖、Codex 報告在 `/workspace/site-audit-1201/`（FINDINGS.md）。
+
+## 0.34.1／1.26.1 部分（全站檢查）
+- 存檔競爭：`js/save-merge.js`＋`js/store.js` save() 在同一個交易裏讀目前那份，手上那份較舊時以欄位做三方合併（每筆記 localRev，get/save 時記各欄雜湊）。
+- 範本同版並存回 409、審核綁定看過的版本、版本紀錄只給編輯者、協作者存檔不改公開設定、自動上傳綁定檢查過的版本、合併帳號搬範本／範例／工作、待核准管理者不能進後台、發言者對應上限 2000。
+- 前台：記錄產生中修改不被蓋掉、文件編輯存檔失敗不關框、換頁前存檔失敗先問、發言者對應未填完不替換、範本草稿與發言者提示保留、長檔名只縮名稱、網址匯入套範本（交通會議一律進逐字稿）、Word 元件可重試、公開搜尋只顯示最後一次、對話框焦點、「核對並修改記錄」按鈕。
+
+## 0.35.0／1.27.0（Isaiah 決定，t25s3）
+- **共用時也參考範例**（migration 0011：`minute_templates.share_examples INTEGER NOT NULL DEFAULT 0`）：關＝只有擁有者與管理者產生記錄時參考範例；開＝其他人用這個範本時由後端放入（原文不回）。`POST /templates/:id/share-examples {on}`（建立者或管理者；不建新版本、不需重新核准）；`examplesSharedFor()` 同時把關 `GET /examples`（關時回 count 0、shared:false）與 `injectTemplateExamples`。範本頁「定稿範例」卡片裏的勾選框，打開前先確認隱私。
+- **串流用量**（`worker/src/stream-usage.js`）：Groq／OpenAI／DeepSeek／Claude 的 `stream:true` 請求把回應 tee 成兩份，一份照轉，一份在 waitUntil 裏讀完記帳；OpenAI、DeepSeek 會自動加 `stream_options.include_usage`；讀不到用量就用字數估（中文一字一 token、其他四字元一 token）。Gemini 串流本來就有記。
+- **轉錄秒數**（`worker/src/openai-stt.js` `audioSeconds`）：Ogg（Opus／Vorbis 最後一頁 granule）、MP4、MP3、WAV 由後端讀長度；讀不出來照每秒 2.5KB 估，這時前台的 `?sec=` 只能補高不能減少。
+- **未知模型價格**（`worker/src/pricing.js`）：同名 → 名稱開頭相同 → 價格表裏最貴的文字模型（不含依秒計價的語音模型）。目前線上只有 `deepseek-flash` 不在價格表，之後會照最貴價（in 8、out 40）估；請管理者在後台補上實際價格。
+- **不使用綱要，直接標註逐字稿**：`p.noOutline`；`js/steps.js` 在沒有綱要且逐字稿完成時把第 3、4 步算完成；第 3 步與第 4 步的「還沒有綱要」處有按鈕；之後貼了綱要就回到對齊流程。這個設定不會同步給協作者（只在本機）。
+- 公開頁列印：維持現狀。
+
+## 下一輪（Isaiah 決定這輪不做）
+- 分段上傳的容量上限與同時上傳時的分段狀態（Codex C5／C9）。
+- 離線佇列重新排入、多分頁刪除（A4／A5）。
+- 清空某段逐字稿後步驟仍顯示完成（D2）。
+- 桌機小按鈕（「‹ 我的聚會」、每段「重做／改起點」、「?」、記錄頁的「錄音」連結）不到 24px 高。
+
 # 交接報告（2026-12-01，前台 0.34.0／後端 1.26.0，尚未部署）——會議記錄範本第 3、4 階段
 
 分支 `feat/meeting-templates-p3`（b2fe18e、e2828ef，從 main af89a4b 開）與疊在上面的 `feat/meeting-templates-p4`（f8b1931、00a2dd2）。部署步驟見 `/workspace/meeting-templates-design/DEPLOY-P3P4.md`：先 D1 migration 0010，再 Worker，最後 Pages。
