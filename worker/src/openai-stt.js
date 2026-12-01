@@ -91,13 +91,19 @@ const errBody = (message, code) => JSON.stringify({ error: { message, ...(code ?
  *   note：'new' 用 gpt-transcribe 成功｜'new-bare' 不帶提示才成功｜'legacy' 退回舊模型｜'raw' 看不懂的請求原樣轉送｜'error'
  *   seconds：這一段錄音幾秒（1.27.0 起由後端讀錄音檔頭；讀不出來照每秒約 2.5KB 估）
  */
-export async function proxyTranscribe({ key, contentType, body, configModel = '', nowMs = Date.now() }) {
+export async function proxyTranscribe({ key, contentType, body, claimedSeconds = 0, configModel = '', nowMs = Date.now() }) {
   const form = await readForm(contentType, body);
   const size = body ? body.byteLength : 0;
   // 1.27.0：秒數一律由後端讀錄音（看不懂的請求用整個請求大小估）；前台的 ?sec= 不再採用
-  let sec = Math.max(1, Math.round(size / 2500));
+  // 讀不出檔頭（例如 WebM）只能照大小估：這時前台說的秒數只能「加」不能「減」（取兩者較大的），低位元率的檔不會少記
+  const claimed = Number(claimedSeconds) > 0 && Number.isFinite(Number(claimedSeconds)) ? Math.min(Math.round(Number(claimedSeconds)), 6 * 3600) : 0;
+  let sec = Math.max(1, Math.round(size / 2500), claimed);
   let fileBytes = null;
-  if (form) { fileBytes = new Uint8Array(await form.file.arrayBuffer()); sec = (await audioSeconds(fileBytes)).seconds; }
+  if (form) {
+    fileBytes = new Uint8Array(await form.file.arrayBuffer());
+    const a = await audioSeconds(fileBytes);
+    sec = a.how === 'size' ? Math.max(a.seconds, claimed) : a.seconds;
+  }
 
   // 看不懂的請求：照舊原樣轉給 OpenAI（由它回錯誤），模型記後台設定的
   if (!form) {

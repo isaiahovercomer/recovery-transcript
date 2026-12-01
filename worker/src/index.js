@@ -354,7 +354,7 @@ async function proxyOpenai(env, req, user, path, ctx) {
     // 語音辨識不再原樣轉送：後端自己用 gpt-transcribe 組請求，不收才退回舊模型（openai-stt.js）
     const c = await getConfig(env);
     const body = await req.arrayBuffer();
-    const r = await proxyTranscribe({ key, contentType: req.headers.get('content-type') || '', body, configModel: c.openaiModel });
+    const r = await proxyTranscribe({ key, contentType: req.headers.get('content-type') || '', body, claimedSeconds: Number(new URL(req.url).searchParams.get('sec')) || 0, configModel: c.openaiModel });   // 1.27.0：秒數以後端讀到的為準；?sec= 只在讀不出檔頭時用來補高
     if (r.status === 401) return err('OpenAI 金鑰無效或已被撤銷，請管理者重新設定。', 502, { code: 'openai_key' });
     if (r.used) {
       const u = r.used.usage || {};

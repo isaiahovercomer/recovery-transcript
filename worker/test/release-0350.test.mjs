@@ -131,8 +131,18 @@ test('轉錄計費秒數由後端讀錄音：Ogg Opus、WAV；讀不出來照大
   wav.set(new TextEncoder().encode('data'), 36); dv.setUint32(40, 16000 * 2 * 3, true);
   assert.deepEqual(await audioSeconds(wav), { seconds: 3, how: 'wav' });
   assert.deepEqual(await audioSeconds(new Uint8Array(25000)), { seconds: 10, how: 'size' });
-  const idx = read('worker/src/index.js');
-  assert.doesNotMatch(idx, /searchParams\.get\('sec'\)/);
+  // 前台的 ?sec= 不能把讀得到長度的檔案改少；讀不出來時只能補高
+  const { proxyTranscribe } = await import('../src/openai-stt.js');
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ text: '好' }), { status: 200, headers: { 'content-type': 'application/json' } });
+  try {
+    const mk = bytes => { const fd = new FormData(); fd.append('file', new Blob([bytes], { type: 'audio/ogg' }), 'a.ogg'); fd.append('model', 'gpt-transcribe'); return new Response(fd); };
+    const go = async (bytes, claimedSeconds) => { const r = mk(bytes); return proxyTranscribe({ key: 'k', contentType: r.headers.get('content-type'), body: await r.arrayBuffer(), claimedSeconds, configModel: 'gpt-transcribe' }); };
+    assert.equal((await go(oggOpus(600), 1)).used.seconds, 600);
+    assert.equal((await go(oggOpus(600), 9999)).used.seconds, 600);
+    assert.equal((await go(new Uint8Array(25000), 1)).used.seconds, 10);
+    assert.equal((await go(new Uint8Array(25000), 90)).used.seconds, 90);
+  } finally { globalThis.fetch = real; }
 });
 
 /* ---------- 4. 未知模型價格 ---------- */
