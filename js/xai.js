@@ -19,11 +19,11 @@ export async function testXaiKey() {
   return true;
 }
 
-/** 去掉空白過多與「借著」統一成「藉著」（中文字之間不留空白） */
+/** 去掉空白過多與「借著」統一成「藉着」（中文字之間不留空白） */
 export function xaiCleanText(text) {
   let t = String(text || '').trim();
   t = t.replace(/([\u3400-\u9fff\u3000-\u303f\uff00-\uffef])[ \t]+(?=[\u3400-\u9fff\u3000-\u303f\uff00-\uffef])/g, '$1');
-  return t.replace(/借[著着]/g, '藉著');
+  return t.replace(/借[著着]/g, '藉着');
 }
 
 /** 專有名詞：最多 100 個、每個最多 50 字，去重 */

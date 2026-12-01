@@ -741,7 +741,7 @@ export async function handleAdminMeetings(req, env, url) {
   const bits = path.split('/').filter(Boolean);
 
   if (bits.length === 2 && req.method === 'GET') {
-    return json(await adminQuery(env, { q: url.searchParams.get('q') || '', pub: url.searchParams.get('pub') || 'all' }));
+    return json(await adminQuery(env, { q: url.searchParams.get('q') || '', pub: url.searchParams.get('pub') || 'all', web: url.searchParams.get('web') || 'all' })); // 1.28.2：「已發佈網頁／未發佈網頁」篩選以前沒傳進來
   }
   if (bits.length === 3 && req.method === 'GET' && ID.test(bits[2])) return loadDetail(env, null, bits[2]);
   if (bits.length === 5 && bits[2] !== 'files' && bits[3] === 'files' && req.method === 'GET') {

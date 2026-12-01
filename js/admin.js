@@ -98,7 +98,7 @@ function modelsCard() {
   const t = (v, list) => { const i = h('input.inp', { value: v, list }); return i; };
   const m = { ocr: t(c.models.ocr, 'gmodels'), transcribe: t(c.models.transcribe, 'gmodels'), light: t(c.models.light, 'gmodels'), analyze: t(c.models.analyze, 'gmodels') };
   const sel = (v, opts) => h('select.inp', null, opts.map(([k, n]) => h('option', { value: k, selected: k === v }, n)));
-  const engine = sel(c.engine, [['openai', 'OpenAI 語音辨識（gpt-transcribe）' + (S.keys.openai ? '' : '（要先設定 OpenAI 金鑰）')], ['xai', 'Grok 語音辨識（grok-voice-transcribe-2.0）' + (S.keys.xai ? '' : '（要先設定 Grok 金鑰）')], ['transcribe', 'Gemini 專用語音辨識（' + c.models.transcribe + '）'], ['llm', 'Gemini 聽寫（困難工作的模型）'], ['groq', 'Groq 免費辨識' + (S.keys.groq ? '' : '（要先設定 Groq 金鑰）')], ['openai', 'OpenAI 語音辨識（gpt-transcribe）' + (S.keys.openai ? '' : '（要先設定 OpenAI 金鑰）')]]);
+  const engine = sel(c.engine, [['openai', 'OpenAI 語音辨識（gpt-transcribe）' + (S.keys.openai ? '' : '（要先設定 OpenAI 金鑰）')], ['xai', 'Grok 語音辨識（grok-voice-transcribe-2.0）' + (S.keys.xai ? '' : '（要先設定 Grok 金鑰）')], ['transcribe', 'Gemini 專用語音辨識（' + c.models.transcribe + '）'], ['llm', 'Gemini 聽寫（困難工作的模型）'], ['groq', 'Groq 免費辨識' + (S.keys.groq ? '' : '（要先設定 Groq 金鑰）')]]);
   const groqModel = sel(c.groqModel, [['whisper-large-v3', 'whisper-large-v3（較準，建議）'], ['whisper-large-v3-turbo', 'whisper-large-v3-turbo（較快）']]);
   // 舊的 gpt-4o-transcribe／gpt-4o-mini-transcribe 在 2027-02-26 關閉：不再給選，後端一律先用 gpt-transcribe（不收才退回舊模型，見 worker/src/openai-stt.js）
   const openaiModel = sel('gpt-transcribe', [['gpt-transcribe', 'gpt-transcribe（OpenAI 現行的語音辨識模型）']]);
@@ -259,7 +259,7 @@ function templatesCard() {
     box.replaceChildren(...list.map(t => {
       const review = async (approve, btn) => {
         let note = '';
-        if (!approve) { note = (prompt('退回的原因（會給建立者看，可空白）：') || '').trim(); }
+        if (!approve) { const raw = prompt('退回的原因（會給建立者看，可空白）：'); if (raw === null) return; note = raw.trim(); } // 0.37.1：按「取消」就不退回
         try { await withBusy(btn, approve ? '正在核准…' : '正在退回…', () => api(`/admin/templates/${encodeURIComponent(t.id)}/review`, { method: 'POST', body: { approve, note, rev: t.rev } }), { rethrow: true }); toast(approve ? `已核准「${t.name}」共用` : `已退回「${t.name}」`); draw(); }
         catch (e) { toast('沒有完成：' + e.message, 'err'); }
       };
@@ -305,7 +305,7 @@ function notifyCard() {
     } catch (e) { toast('測試通知失敗：' + e.message, 'err'); }
   };
   return h('div.card', null, h('h2.sec.m0', null, '審核通知設定'),
-    h('p.hint', null, '新使用者第一次登入、成為待核准時，後端會在背景送出通知，不會拖慢登入，也不會因為通知失敗而讓登入失敗。同一人一小時內不會重複寄。三個管道可以一起用，有填完整就會寄。金鑰加密存在後端，這裡只顯示末 4 碼。'),
+    h('p.hint', null, '新使用者第一次登入、成為待核准時，後端會在背景送出通知，不會拖慢登入，也不會因為通知失敗而讓登入失敗。同一人一小時內不會重複寄。三個管道可以一起用，有填完整就會寄。金鑰加密存在後端，這裏只顯示末 4 碼。'),
     h('h3.sec', null, 'LINE 推播通知'),
     h('label.fld', null, h('span', null, 'Channel Access Token'), lineToken, n.lineToken ? wipe('lineToken', ' LINE Token') : null),
     h('label.fld', null, h('span', null, '管理者 LINE User ID'), lineUser),
@@ -382,7 +382,7 @@ function meetingsPanel() {
   async function batchPage(on, btn) {
     const ids = [...selected];
     if (!ids.length) return toast('請先勾選聚會', 'err');
-    const ok = await modal(on ? '上架公開網頁' : '下架公開網頁', h('p', null, on ? `把選取的 ${ids.length} 場裡，已經有內容的公開頁上架？還沒發佈過內容的會略過。` : `下架選取的 ${ids.length} 場公開網頁？訪客將無法再免登入閱讀。`), [['取消', false], ['確定', true, 'primary']]);
+    const ok = await modal(on ? '上架公開網頁' : '下架公開網頁', h('p', null, on ? `把選取的 ${ids.length} 場裏，已經有內容的公開頁上架？還沒發佈過內容的會略過。` : `下架選取的 ${ids.length} 場公開網頁？訪客將無法再免登入閱讀。`), [['取消', false], ['確定', true, 'primary']]);
     if (!ok) return;
     await withBusy(btn, on ? '正在上架公開網頁…' : '正在下架公開網頁…', async () => {
       const r = await api('/admin/meetings/page', { method: 'POST', body: { ids, published: on, q: meetState.q, pub: meetState.pub, web: meetState.web } });

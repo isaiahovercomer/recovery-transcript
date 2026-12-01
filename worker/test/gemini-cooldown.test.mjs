@@ -151,7 +151,7 @@ const xsrc = readFileSync(new URL('../../js/xai.js', import.meta.url), 'utf8');
 const xpure = xsrc.slice(xsrc.indexOf('/** 去掉空白過多'), xsrc.indexOf('/**\n * 把一段音訊'));
 const x = await import('data:text/javascript,' + encodeURIComponent(xpure));
 test('Grok：結果轉文字（含發言者分段）、專有名詞上限、錯誤說明；file 欄位放最後', () => {
-  assert.equal(x.xaiCleanText('借著 主 的 恩，hello world'), '藉著主的恩，hello world');
+  assert.equal(x.xaiCleanText('借著 主 的 恩，hello world'), '藉着主的恩，hello world');
   const d = { text: 'x', words: [{ text: '大家', speaker: 0 }, { text: '好。', speaker: 0 }, { text: '好', speaker: 1 }, { text: 'OK', speaker: 1 }, { text: 'go', speaker: 1 }] };
   assert.equal(x.xaiResultText(d, { diarize: true }), '@spk_1：大家好。\n@spk_2：好OK go'.replace('好OK', '好OK'));
   assert.equal(x.xaiResultText({ text: '你好 嗎' }), '你好嗎');

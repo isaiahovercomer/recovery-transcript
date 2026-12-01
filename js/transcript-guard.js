@@ -101,22 +101,28 @@ export function detectTranscriptAnomaly(text, durationSec = 0) {
 export function collapseRepeatLoops(text) {
   let t = String(text || '');
   if (!t) return t;
-  const sents = splitSentences(t);
-  if (sents.length >= 6) {
+  // 0.37.1：保留原本的換行與空白（以前一律去掉，交通會議的「@spk_N：」整篇併成一行，發言者對應與分段都壞掉）；
+  // 只有真的收掉重複句時才改寫。只有空白的片段併進前一句，連續重複中間夾着換行也認得出來。
+  const pieces = [];
+  for (const part of t.split(/(?<=[。．.！!？?；;\n])/)) {
+    if (!part) continue;
+    if (!part.trim() && pieces.length) pieces[pieces.length - 1] += part; else pieces.push(part);
+  }
+  if (pieces.filter(x => x.trim()).length >= 6) {
     const out = [];
-    let i = 0;
-    while (i < sents.length) {
-      const n = normPhrase(sents[i]);
+    let i = 0, changed = false;
+    while (i < pieces.length) {
+      const n = normPhrase(pieces[i]);
       let j = i + 1;
       if (n && n.length <= 20) {
-        while (j < sents.length && normPhrase(sents[j]) === n) j++;
+        while (j < pieces.length && normPhrase(pieces[j]) === n) j++;
       }
       const run = j - i;
-      if (run >= 6) out.push(sents[i], sents[i]);
-      else for (let k = i; k < j; k++) out.push(sents[k]);
+      if (run >= 6) { out.push(pieces[i], pieces[j - 1]); changed = true; }
+      else for (let k = i; k < j; k++) out.push(pieces[k]);
       i = j;
     }
-    t = out.join('').replace(/\s+\n/g, '\n').trim();
+    if (changed) t = out.join('').replace(/[ \t]+\n/g, '\n').trim();
   }
   const compact = t.replace(/[\s　]+/g, '');
   t = t.replace(/((?:[\u3400-\u9fff]{1,8}))\1{5,}/g, (_, p) => p + p);

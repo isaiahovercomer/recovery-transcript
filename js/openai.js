@@ -21,12 +21,12 @@ export async function testOpenaiKey() {
   return true;
 }
 
-/** 去掉模型偶爾原樣吐出的提示句，並把「借著」統一成「藉著」 */
+/** 去掉模型偶爾原樣吐出的提示句，並把「借著」統一成「藉着」 */
 export function openaiCleanText(text, prompt = '') {
   let t = String(text || '').trim();
   if (prompt && t.startsWith(prompt)) t = t.slice(prompt.length).trim();
   t = t.replace(/^繁體中文。召會聚會逐字稿。專有名詞：[^。]*。/, '').trim();
-  return t.replace(/借[著着]/g, '藉著');
+  return t.replace(/借[著着]/g, '藉着');
 }
 
 /** 錯誤訊息：額度不足要講清楚怎麼辦（不偷偷改用別家付費模型） */

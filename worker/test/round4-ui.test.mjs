@@ -35,7 +35,7 @@ test('逐字稿頁：清空或補回某段後，「✓ 已完成」按鈕的字�
   assert.match(app, /'data-runall': running \|\| onServer \? '' : 'local'/);
   const f = app.slice(app.indexOf('function refreshStageCounts'), app.indexOf('const autoQuoteBusy'));
   assert.match(f, /button\[data-runall\]/);
-  assert.match(f, /繼續做完（去贅字 → 校正 → 分段）/);
+  assert.match(f, /cloudRunLabel\(allDone, rawCount, n\)/);   // 0.37.1：雲端按鈕的字改由 cloudRunLabel 決定
   assert.match(f, /▶ 繼續往下做（去贅字 → 校正 → 分段）/);
 });
 

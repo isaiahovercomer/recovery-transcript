@@ -1246,3 +1246,10 @@ html:has(body.doc-editing) { scroll-padding-bottom: calc(96px + var(--safe-b)); 
   .qopt .qhelp { width: 32px; height: 32px; line-height: 30px; font-size: 14px; }
 }
 .tpl-rev-row { margin: 0 0 10px; } .tpl-rev-row b { display: block; } .tpl-rev-row ul { margin: 2px 0 0; padding-left: 1.4em; } .tpl-rev-row .hint { margin-left: 4px; } /* 0.37.0：版本紀錄看完整內容 */
+/* 0.37.1：平板寬度（521～899px）導覽列的長標籤會被擠成一字一行（「工／具」「設／定」）：改用短標籤、不斷行 */
+.nav a { white-space: nowrap; }
+@media (min-width: 521px) and (max-width: 899px) {
+  .nav .nav-full { display: none; }
+  .nav .nav-short { display: inline; }
+  .brand { min-width: 0; }
+}

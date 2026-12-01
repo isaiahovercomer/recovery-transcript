@@ -296,13 +296,15 @@ async function viewBuilder(el, id) {
     F.header = (Array.isArray(b.header) && b.header.length ? b.header : HEADER_KEYS.map(k => ({ key: k, label: HEADER_KEY_ZH[k] }))).map(x => ({ ...x }));
     F.rules = (Array.isArray(b.learnedRules) ? b.learnedRules : []).map(r => typeof r === 'string' ? { text: r, from: [], by: 'user' } : { ...r });
     const headBox = h('div.tpl-header-rows');
+    // 0.37.1：自訂欄位的 key 取「還沒用過的最小 xN」；以前用列數＋1，刪掉中間一列再加會撞名，存檔時後面那欄被丟掉
+    const nextCustomKey = () => { let n = 1; while (F.header.some(y => y.key === 'x' + n)) n++; return 'x' + n; };
     const drawHead = () => headBox.replaceChildren(...F.header.map((x, i) => h('div.tpl-hrow', null,
       h('select.inp', { disabled: dis, 'aria-label': '欄位', onchange: e => { x.key = e.target.value; drawHead(); keep(); } },
-        [...HEADER_KEYS.map(k => h('option', { value: k, selected: x.key === k }, HEADER_KEY_ZH[k])), h('option', { value: /^x\d+$/.test(x.key) ? x.key : 'x' + (i + 1), selected: !HEADER_KEYS.includes(x.key) }, '其他')]),
+        [...HEADER_KEYS.map(k => h('option', { value: k, selected: x.key === k }, HEADER_KEY_ZH[k])), h('option', { value: /^x\d+$/.test(x.key) ? x.key : nextCustomKey(), selected: !HEADER_KEYS.includes(x.key) }, '其他')]),
       h('input.inp', { type: 'text', value: x.label || '', placeholder: '標籤', disabled: dis, 'aria-label': '標籤', oninput: e => { x.label = e.target.value; } }),
       h('input.inp', { type: 'text', value: x.default || '', placeholder: x.key === 'date' ? '（用會議日期）' : '每次都一樣的值', disabled: dis || x.key === 'date', 'aria-label': '預設值', oninput: e => { x.default = e.target.value; } }),
       editable ? h('button.btn.sm', { type: 'button', onclick: () => { F.header.splice(i, 1); drawHead(); keep(); } }, '移除') : null)),
-      editable ? h('button.btn.sm', { type: 'button', onclick: () => { F.header.push({ key: 'x' + (F.header.length + 1), label: '' }); drawHead(); keep(); } }, '加一個表頭欄位') : '');
+      editable ? h('button.btn.sm', { type: 'button', onclick: () => { F.header.push({ key: nextCustomKey(), label: '' }); drawHead(); keep(); } }, '加一個表頭欄位') : '');
     drawHead();
     const ruleBox = h('div.tpl-rules');
     const drawRules = () => ruleBox.replaceChildren(...F.rules.map((r, i) => h('div.tpl-rule', null,
@@ -367,7 +369,8 @@ async function viewBuilder(el, id) {
     opts.push(h('option', { value: 'paste' }, '貼上的逐字稿（下面的文字框）'));
     const was = pvSrc.value;
     pvSrc.replaceChildren(...opts);
-    if (was && [...pvSrc.options].some(o => o.value === was)) pvSrc.value = was;
+    // 0.37.1：剛開頁時清單只有「貼上的逐字稿」；會議載入後不要一直卡在空白的貼上框（試產會說沒有內容）
+    if (was && [...pvSrc.options].some(o => o.value === was) && (was !== 'paste' || pvTa.value.trim())) pvSrc.value = was;
   }
   function previewSource() {
     const v = pvSrc.value || '';
@@ -452,7 +455,7 @@ async function viewBuilder(el, id) {
   if (revsCard) {
     api('/templates/' + encodeURIComponent(tpl.id) + '/revs').then(({revs}) => { revsCard.append(...revs.map(r => h('div.learn-group', null, h('span', null, `第 ${r.rev} 版　${new Date(r.createdAt).toLocaleString('zh-TW', {timeZone:'Asia/Taipei'})}　${r.note || ''}`), editable && r.rev !== tpl.rev ? h('div.row.wrap', null,
       h('button.btn.sm', {type:'button', onclick:async () => { try { const {rev} = await api('/templates/' + encodeURIComponent(tpl.id) + '/revs/' + r.rev); await modal(`第 ${r.rev} 版的完整內容`, revContent(rev)); } catch(e) { toast(e.message, 'err'); } }}, '看內容'),
-      h('button.btn.sm', {type:'button', onclick:async () => { if (!await confirmBox('退回這一版？', `會以第 ${r.rev} 版內容建立新版本。`, '退回')) return; try { await api('/templates/' + encodeURIComponent(tpl.id) + '/revert', {method:'POST', body:{rev:r.rev, currentRev:tpl.rev}}); clearTemplateCache(); location.reload(); } catch(e) { toast(e.message, 'err'); } }}, '退回這一版')) : null))); }).catch(e => revsCard.append(h('p.hint', null, '無法讀取版本：' + e.message)));
+      h('button.btn.sm', {type:'button', onclick:async () => { if (!await confirmBox('退回這一版？', `會以第 ${r.rev} 版內容建立新版本。`, '退回')) return; try { await api('/templates/' + encodeURIComponent(tpl.id) + '/revert', {method:'POST', body:{rev:r.rev, currentRev:tpl.rev}}); clearTemplateCache(); try { const sv = JSON.parse(sessionStorage.getItem(draftKey(id)) || 'null'); sessionStorage.setItem(draftKey(id), JSON.stringify({ samples: (sv && sv.samples) || [] })); } catch {} /* 0.37.1：退回後不再跳「草稿是舊版」的提示；樣本保留 */ location.reload(); } catch(e) { toast(e.message, 'err'); } }}, '退回這一版')) : null))); }).catch(e => revsCard.append(h('p.hint', null, '無法讀取版本：' + e.message)));
   }
   el.replaceChildren(head, editable || state.samples.length ? sourcesCard : '', genCard || '', formCard, previewCard, examplesCard || '', revsCard || '', saveBar);
   form.addEventListener('input', () => keep());

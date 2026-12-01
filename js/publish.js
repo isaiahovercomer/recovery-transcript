@@ -96,4 +96,6 @@ export async function publishBlocks(blocks, _name, opts = {}) {
         h('button.btn', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(link); toast('已複製連結'); } catch { toast('無法複製', 'err'); } } }, '複製連結'),
         h('a.btn.primary', { href: link, target: '_blank', rel: 'noopener' }, '開啟閱讀頁'))));
   } catch (e) { toast(e.message || '發佈失敗', 'err'); }
+  // 0.37.1：關掉「已發佈」視窗後重畫目前畫面，「目前：還沒發佈為網頁」與下方分享狀態才會更新（取消發佈本來就會重畫）
+  if (typeof window !== 'undefined' && String(location.hash || '').startsWith('#/p/')) window.dispatchEvent(new HashChangeEvent('hashchange'));
 }

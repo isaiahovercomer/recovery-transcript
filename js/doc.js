@@ -245,6 +245,8 @@ export function blocksToText(blocks) {
     else if (b.k === 'point') s = '　'.repeat(b.level - 1) + b.label + pointLabelGap(b.label) + t;
     else if (b.k === 'verses') s = t.split('\n').map(x => '　'.repeat(b.level || 0) + x).join('\n');
     else if (['p', 'verse', 'quote', 'speaker'].includes(b.k)) s = '　'.repeat(b.level || 0) + t;
+    // 0.37.1：已發佈網頁的表格只帶 rows（runs 是空的）：以前下載 TXT 表格整個不見；和本機一樣一列一行、欄用「｜」
+    else if (b.k === 'table' && !t && Array.isArray(b.rows)) s = b.rows.map(row => { const cells = (row || []).map(c => (Array.isArray(c) ? c : []).map(r => (r && r.t) || '').join('')); while (cells.length > 1 && !cells[cells.length - 1]) cells.pop(); return cells.join('｜'); }).join('\n');
     else s = t;
     out += prev === null ? s : (tight.has(b.k) && tight.has(prev) ? '\n' : '\n\n') + s;
     prev = b.k;

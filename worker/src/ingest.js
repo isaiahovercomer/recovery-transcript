@@ -150,7 +150,7 @@ async function geminiTranscript(env, watchUrl, fetchImpl) {
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [
           { file_data: { file_uri: watchUrl } },
-          { text: '請把這部影片的口語內容整理成繁體中文逐字稿。保留講者原意與段落，不要摘要，不要加標題說明。中文用繁體，並使用「藉著」。只輸出逐字稿本文。' },
+          { text: '請把這部影片的口語內容整理成繁體中文逐字稿。保留講者原意與段落，不要摘要，不要加標題說明。中文用繁體，並使用「藉着」。只輸出逐字稿本文。' },
         ] }],
         generationConfig: { temperature: 0.2, maxOutputTokens: 65536 },
       }),

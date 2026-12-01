@@ -7,8 +7,8 @@ const src = readFileSync(new URL('../../js/openai.js', import.meta.url), 'utf8')
 const pure = src.slice(src.indexOf('export function openaiCleanText'), src.indexOf('/** 把一段音訊'));
 const mod = await import('data:text/javascript,' + encodeURIComponent(pure));
 
-test('openaiCleanText：去掉提示句、借著→藉著', () => {
-  assert.equal(mod.openaiCleanText('借著主，借着祂'), '藉著主，藉著祂');
+test('openaiCleanText：去掉提示句、借著→藉着', () => {
+  assert.equal(mod.openaiCleanText('借著主，借着祂'), '藉着主，藉着祂');
   assert.equal(mod.openaiCleanText('繁體中文。召會聚會逐字稿。專有名詞：召會、七會所。哈利路亞'), '哈利路亞');
   assert.equal(mod.openaiCleanText(null), '');
 });

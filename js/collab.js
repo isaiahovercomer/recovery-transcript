@@ -296,7 +296,7 @@ export async function uploadMeetingFile(meetingId, file, kind, onProgress, durat
         'x-file-name': encodeURIComponent(file.name || label),
         'x-file-kind': kind,
       };
-      if (origSize > 0) headers['x-orig-size'] = String(Math.round(origSize));
+      // 0.37.1：原檔大小只放在網址參數（uploadQuery）；自訂標頭 x-orig-size 不在後端 CORS 允許清單裏，跨網域預檢會擋掉上傳
       out = await xhrSendRetry('/meetings/' + encodeURIComponent(meetingId) + '/files' + qs, {
         method: 'POST', headers, body: file, onProgress: show,
       });

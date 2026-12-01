@@ -83,6 +83,8 @@ export function bindAutosave(el, { write, save, delay = DEFAULT_DELAY, onSaved, 
   const handle = {
     flush: persist,
     dirty: () => el.value !== last || queued,
+    /** 0.37.1：程式自己改了文字框又已存好（清空、貼上）時呼叫，之後換畫面才不會把這個值再寫回、蓋掉重做後的新結果 */
+    markSaved() { clearTimeout(timer); timer = null; last = el.value; },
     detach() {
       closed = true;
       clearTimeout(timer); timer = null;

@@ -62,13 +62,13 @@ export function judgeQuote(q, candidates, { paraText = null } = {}) {
   const pct = x => Math.round(x * 100) + '%';
   if (!longEnough(q.spoken)) return { ...base, decision: top.fit >= QUOTE_AUTO_LOW ? 'gray' : 'low', reason: '宣讀的內容太短，無法可靠比對，維持口述' };
   if (top.fit >= QUOTE_AUTO_HIGH) {
-    if (paraText != null && !findLoose(paraText, q.spoken)) return { ...base, decision: 'gray', reason: '吻合度夠高，但在逐字稿裡找不到這段口述的位置，維持口述' };
+    if (paraText != null && !findLoose(paraText, q.spoken)) return { ...base, decision: 'gray', reason: '吻合度夠高，但在逐字稿裏找不到這段口述的位置，維持口述' };
     return { ...base, decision: 'adopt', reason: `吻合 ${pct(top.fit)}，採用出版原文` };
   }
   // 口述幾乎整段都在原文裏，但原文長很多：講者可能只念了一部分，換進去會多出沒念的字，所以不自動換
   const wide = scored.reduce((a, b) => (b.cov > a.cov ? b : a));
   if (wide.cov >= QUOTE_AUTO_HIGH && wide.rev < QUOTE_AUTO_HIGH) {
-    return { fit: wide.fit, cov: wide.cov, rev: wide.rev, best: wide.c, decision: 'gray', reason: `口述有 ${pct(wide.cov)} 在原文裡，但原文比宣讀的長（只對上 ${pct(wide.rev)}），可能只念了一部分，維持口述` };
+    return { fit: wide.fit, cov: wide.cov, rev: wide.rev, best: wide.c, decision: 'gray', reason: `口述有 ${pct(wide.cov)} 在原文裏，但原文比宣讀的長（只對上 ${pct(wide.rev)}），可能只念了一部分，維持口述` };
   }
   if (top.fit >= QUOTE_AUTO_LOW) return { ...base, decision: 'gray', reason: `吻合 ${pct(top.fit)}，不夠高，維持口述；可手動採用` };
   return { ...base, decision: 'low', reason: `吻合只有 ${pct(top.fit)}，維持口述` };

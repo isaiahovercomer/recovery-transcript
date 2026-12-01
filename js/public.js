@@ -92,7 +92,7 @@ export async function viewPublicList(el) {
   paintFilters();
   el.replaceChildren(
     h('h1.pagetitle', null, '公開信息與記錄'),
-    h('p.hint', null, '這裡是已發佈的聚會信息逐字稿與會議記錄。不必登入就能依照日期、名稱與類別閱讀。只給自己參看的聚會不會出現在這裡。'),
+    h('p.hint', null, '這裏是已發佈的聚會信息逐字稿與會議記錄。不必登入就能依照日期、名稱與類別閱讀。只給自己參看的聚會不會出現在這裏。'),
     h('div.row.wrap.filters', null, input),
     filters,
     host);
