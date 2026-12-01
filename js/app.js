@@ -135,6 +135,7 @@ async function route() {
   if (!flushed && intended !== lastHash) {
     history.replaceState(null, '', lastHash);
     if (!await confirmBox('剛才的修改沒有存進這台裝置', '存檔失敗（可能是裝置空間不足）。現在離開這一頁，沒存進去的字會不見。建議先按「取消」留在這裏，把內容複製起來或先匯出，再試一次。', '仍要離開', { danger: true })) return;
+    if (activeEditor && activeEditor.isEditing() && !await resolveUnsavedEdit()) return; // 還有編輯框沒存的也先問
     lastHash = intended; location.hash = intended; return;
   }
   if (activeEditor && activeEditor.isEditing() && intended !== lastHash) {
@@ -655,7 +656,7 @@ function docEditor({ preview, getBlocks, onSave, emptyMsg }) {
   async function save(btn) {
     if (!ta) return;
     const blocks = applyEditedMarkup(getBlocks() || [], ta.value);
-    if (!blocks.length) return toast('沒有可儲存的內容。', 'err');
+    if (!blocks.length) { toast('沒有可儲存的內容。', 'err'); return false; }
     // 0.34.1：存檔失敗時留在編輯畫面（以前照樣關掉編輯框、顯示「已儲存」，改的內容就不見了）
     let ok = false;
     try {

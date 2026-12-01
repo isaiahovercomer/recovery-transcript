@@ -78,3 +78,14 @@ test('hashValue：內容一樣雜湊一樣，不同就不同', () => {
   assert.notEqual(hashValue({ a: [1, 2] }), hashValue({ a: [1, 3] }));
   assert.notEqual(hashValue(undefined), hashValue(null));
 });
+
+test('目前那份刪掉、手上那份沒改的欄位：合併後也從手上那份拿掉', async () => {
+  const { resolveSave, keyHashes } = await import('../../js/save-merge.js');
+  const base = { id: 'a', name: 'x', tmp: 1, localRev: 1 };
+  const cur = { id: 'a', name: 'x', localRev: 2 };
+  const p = { id: 'a', name: 'y', tmp: 1, localRev: 1 };
+  const out = resolveSave(p, cur, keyHashes(base), 5);
+  assert.equal('tmp' in out.record, false);
+  assert.ok(out.adopted.includes('tmp'));
+  assert.equal(out.record.name, 'y');
+});

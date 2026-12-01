@@ -79,6 +79,8 @@ export function resolveSave(p, cur, base, now = Date.now()) {
       if (Object.prototype.hasOwnProperty.call(mine, k)) record[k] = mine[k]; else delete record[k];
     }
     for (const k of Object.keys(cur)) if (!changed.includes(k) && !SKIP.has(k)) adopted.push(k);
+    // 目前那份已經刪掉、p 沒改過的欄位：也要從 p 身上拿掉，不然 p 下次存檔又把它寫回來
+    for (const k of Object.keys(mine)) if (!changed.includes(k) && !SKIP.has(k) && !k.startsWith('_') && !(k in cur)) adopted.push(k);
   } else {
     // 不知道 p 改了什麼：內容以 p 為準，只補上後端連結與較新的同步版本
     record = { ...mine };
