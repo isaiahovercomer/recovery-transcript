@@ -177,6 +177,18 @@ async function route() {
         catch (e) { current = null; missWhy = e && e.status === 401 ? 'login' : (e && (e.status === 403 || e.status === 404)) ? 'denied' : 'net'; }
         if (current) { const hash = `#/p/${current.id}/${c || ''}`; history.replaceState(null, '', hash); lastHash = hash; }
       }
+      if (!current && !d && !missWhy) {
+        // 0.38.1：連結只有本機代號（沒有後端代號）：已登入時用後端「我的聚會」的 localId 找同一場，找到就補回並打開
+        const u0 = currentUser();
+        if (u0 && u0.status === 'approved') {
+          try {
+            const mine = await api('/meetings');
+            const m = ((mine && mine.meetings) || []).find(x => x && x.localId === b);
+            if (m) current = await localForServerMeeting(m.id);
+          } catch { /* 連不上就照舊顯示找不到 */ }
+          if (current) { const hash = `#/p/${current.id}/${c || ''}`; history.replaceState(null, '', hash); lastHash = hash; }
+        }
+      }
       if (!current) return viewMissingProject(b, c, d, missWhy);   // 不再悄悄跳回首頁：說清楚為什麼找不到、要去哪裏開
       return await viewProject(c || resumeStep(current));
     }
@@ -3793,10 +3805,18 @@ const HELP = `
 /* ================= 啟動 ================= */
 setupInstall();
 document.getElementById('ver').textContent = 'v' + VERSION;
+let restoredFor = '';
 onAuthChange(me => {
   paintNavAccount();
   // 0.30.36：從「需要先登入」的地方來的，登入完成就回到原來那一頁（例如別人分享的公開協作連結）
   if (me) { const back = takeLoginReturn(); if (back && back !== location.hash) location.hash = back; }
+  // 0.38.1：頁面裏登入／綁定（Google 按鈕、LINE 已登入免跳轉）、帳號合併或剛核准後，也從後端補回「我的聚會」。
+  // 以前只在開頁時補一次：換瀏覽器後在頁面裏登入，要重新整理才看得到後端的聚會。
+  const key = me && me.status === 'approved' ? me.id : '';
+  if (key && key !== restoredFor) {
+    restoredFor = key;
+    restoreOwnerMeetingsIfNeeded().then(() => { const hh = location.hash || '#/'; if (hh === '#/' || hh === '#') route(); }).catch(() => { restoredFor = ''; });
+  }
 });
 function paintNavAccount() {
   const a = document.getElementById('navAccount');
@@ -3931,7 +3951,13 @@ addEventListener('offline', () => {
 });
 if (typeof navigator !== 'undefined' && navigator.onLine === false) setNetBanner('offline');
 
-async function restoreOwnerMeetingsIfNeeded() {
+// 0.38.1：同一時間只跑一次（開頁與登入通知可能同時叫），免得同一場補回兩份
+let restoreRunning = null;
+function restoreOwnerMeetingsIfNeeded() {
+  if (!restoreRunning) restoreRunning = restoreOwnerMeetingsOnce().finally(() => { restoreRunning = null; });
+  return restoreRunning;
+}
+async function restoreOwnerMeetingsOnce() {
   const u = currentUser();
   if (!u || u.status !== 'approved') return;
   const data = await api('/meetings');

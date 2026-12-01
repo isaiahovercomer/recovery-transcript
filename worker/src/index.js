@@ -20,7 +20,7 @@ import { wantsStream, withStreamUsage, teeAndBill } from './stream-usage.js';
 import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
 import { claudeAcceptsTemperature } from '../../js/ai-chain.js';
 
-export const VERSION = '1.29.0';
+export const VERSION = '1.29.1';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -173,6 +173,7 @@ async function mergeUsers(env, intoId, fromId) {
     'UPDATE minute_examples SET owner_id = ? WHERE owner_id = ?',
     'UPDATE jobs SET user_id = ? WHERE user_id = ?',
     'UPDATE pipelines SET user_id = ? WHERE user_id = ?',
+    'UPDATE gemini_files SET user_id = ? WHERE user_id = ?',   // 1.29.1：原檔交給 Gemini 的紀錄也搬過來
   ]) {
     try { await env.DB.prepare(sql).bind(intoId, fromId).run(); }
     catch (e) { if (!/no such table/i.test(String(e && e.message || e))) throw e; }
