@@ -18,8 +18,9 @@ import { proxyTranscribe, STT_NEW } from './openai-stt.js';
 import { priceFor } from './pricing.js';
 import { wantsStream, withStreamUsage, teeAndBill } from './stream-usage.js';
 import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
+import { claudeAcceptsTemperature } from '../../js/ai-chain.js';
 
-export const VERSION = '1.28.0';
+export const VERSION = '1.28.1';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -434,6 +435,20 @@ async function proxyDeepseek(env, req, user, path, ctx) {
   return new Response(text, { status: r.status, headers: out });
 }
 
+export function stripClaudeTemperature(body) {
+  try {
+    const d = JSON.parse(body);
+    if (d && typeof d === 'object' && 'temperature' in d && !claudeAcceptsTemperature(d.model)) { delete d.temperature; return JSON.stringify(d); }
+  } catch { /* 不是 JSON 就照原樣轉送 */ }
+  return body;
+}
+
+/** 1.28.1：無條件拿掉 temperature（Claude 回 400 說不接受時用）；沒有就原樣回傳 */
+export function dropTemperature(body) {
+  try { const d = JSON.parse(body); if (d && typeof d === 'object' && 'temperature' in d) { delete d.temperature; return JSON.stringify(d); } } catch { /* 非 JSON */ }
+  return body;
+}
+
 async function proxyClaude(env, req, user, path, ctx) {
   const key = await getKey(env, 'anthropic');
   if (!key) return err('管理者還沒有設定 Claude 金鑰。', 503);
@@ -441,8 +456,16 @@ async function proxyClaude(env, req, user, path, ctx) {
   if (!/^\/v1\/(messages|models)$/.test(sub)) return err('不允許的網址', 400);
   const h = copyHeaders(req, ['content-type', 'anthropic-beta']);
   h.set('x-api-key', key); h.set('anthropic-version', req.headers.get('anthropic-version') || '2023-06-01');
-  const body = req.method === 'GET' ? undefined : await req.text();
-  const r = await fetch(CLAUDE + sub + (sub === '/v1/models' ? '?limit=1' : ''), { method: req.method, headers: h, body });
+  let body = req.method === 'GET' ? undefined : await req.text();
+  // 1.28.1：舊版前台（還沒更新的 PWA）可能還送 temperature；新一代 Claude 不接受就在這裏拿掉
+  if (body && sub === '/v1/messages') body = stripClaudeTemperature(body);
+  let r = await fetch(CLAUDE + sub + (sub === '/v1/models' ? '?limit=1' : ''), { method: req.method, headers: h, body });
+  // 1.28.1：還是被 Claude 以 temperature 拒絕（新模型名稱沒認出來）→ 拿掉 temperature 再送一次
+  if (r.status === 400 && body && sub === '/v1/messages') {
+    const t = await r.clone().text().catch(() => '');
+    const nb = /temperature/i.test(t) ? dropTemperature(body) : body;
+    if (nb !== body) { body = nb; r = await fetch(CLAUDE + sub, { method: req.method, headers: h, body }); }
+  }
   if (r.ok && r.body && sub === '/v1/messages' && wantsStream(body)) {
     // 1.27.0：串流也記用量（message_start 的輸入、message_delta 的累計輸出與搜尋次數）
     let reqModel = 'claude'; try { reqModel = JSON.parse(body).model || reqModel; } catch {}

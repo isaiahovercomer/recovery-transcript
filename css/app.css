@@ -1245,3 +1245,4 @@ html:has(body.doc-editing) { scroll-padding-bottom: calc(96px + var(--safe-b)); 
   .report .al button.link, .steps .step button.link, .al button.link { min-height: 32px; min-width: 40px; padding: 0 8px; border-radius: 6px; }
   .qopt .qhelp { width: 32px; height: 32px; line-height: 30px; font-size: 14px; }
 }
+.tpl-rev-row { margin: 0 0 10px; } .tpl-rev-row b { display: block; } .tpl-rev-row ul { margin: 2px 0 0; padding-left: 1.4em; } .tpl-rev-row .hint { margin-left: 4px; } /* 0.37.0：版本紀錄看完整內容 */

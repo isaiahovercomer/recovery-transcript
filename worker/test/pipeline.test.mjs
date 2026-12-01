@@ -208,3 +208,35 @@ test('後端文字工作：Claude 失敗後先用 OpenAI（chat completions）�
     assert.equal(log.gemini.length, 0, 'OpenAI 做得了就不用 Gemini');
   } finally { globalThis.fetch = orig; }
 });
+
+test('1.28.1 後端文字工作：claude-sonnet-5-5 不送 temperature；萬一還是被以 temperature 拒絕，拿掉再送一次就做完', async () => {
+  const { env } = setup();
+  const log = { gemini: [], line: [], claude: [] };
+  const base = fakeFetch(log);
+  const orig = globalThis.fetch;
+  let rejectOnce = false;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('api.anthropic.com')) {
+      const b = JSON.parse(init.body); log.claude.push(b);
+      if (rejectOnce && 'temperature' in b) return new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: '`temperature` is deprecated for this model.' } }), { status: 400 });
+      return new Response(JSON.stringify({ model: b.model, content: [{ type: 'text', text: b.system && /JSON/.test(b.messages[0].content) ? '{"paragraphs":["主耶穌愛我們。"]}' : '主耶穌愛我們。' }], usage: { input_tokens: 1, output_tokens: 1 }, stop_reason: 'end_turn' }), { status: 200 });
+    }
+    return base(url, init);
+  };
+  try {
+    const user = { id: 'u9', role: 'user' };
+    for (const [model, reject] of [['claude-sonnet-5-5', false], ['claude-sonnet-4-5', true]]) {
+      log.claude.length = 0; rejectOnce = reject;
+      const keys = { ...deps, getKey: async (e, n) => n === 'anthropic' ? 'k' : n === 'gemini' ? 'g' : '', getConfig: async () => ({ cap: 0, textOrder: 'claude', claudeModel: model }) };
+      const body = { label: '測試', type: 'message', cfg: { models: { light: 'a1', analyze: 'a2' } }, chunks: [{ i: 0, start: 0, dur: 300, raw: '嗯，主耶穌愛我們。' }] };
+      const { id } = await (await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines')).json();
+      for (let k = 0; k < 30; k++) { const r = await runPipeline(env, id, keys); if (!r.retryIn) break; }
+      const view = await (await handlePipelines(env, new Request('https://x/pipelines/' + id), user, '/pipelines/' + id)).json();
+      assert.ok(log.claude.length >= 1, model + ' 有用 Claude');
+      if (!reject) assert.ok(log.claude.every(b => !('temperature' in b)), 'claude-sonnet-5-5 一律不送 temperature');
+      else assert.ok(log.claude.some(b => 'temperature' in b) && log.claude.some(b => !('temperature' in b)), '舊模型先送 temperature，被拒才拿掉重送');
+      assert.notEqual(view.status, 'error', JSON.stringify(view.error || view.chunks.map(c => c.error)));
+      assert.ok(!(view.chunks[0].error || '').includes('temperature'));
+    }
+  } finally { globalThis.fetch = orig; }
+});

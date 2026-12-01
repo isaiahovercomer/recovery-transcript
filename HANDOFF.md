@@ -1,4 +1,17 @@
-# 交接報告（2026-12-01，前台 0.36.1，Worker 不變 1.28.0，尚未部署）——第 4 輪 UI 實測修正
+# 交接報告（2026-12-01，前台 0.37.0／後端 1.28.1）——Isaiah 的五項決定＋去贅字 temperature 錯誤＋人工記錄
+
+分支 `fix/ui-round4`（含第 4 輪 0.36.1 的修正，0.36.1 沒有單獨部署）。不需要 migration。本機實測腳本與截圖在 `/workspace/site-audit-1201/round5/`（check-r5.mjs，電腦／手機）。
+
+- **去贅字失敗（Claude 說 temperature deprecated）**：`js/ai-chain.js` 的 `claudeRequest` 以前照送 `opts.temperature`（去贅字用 0.1）；線上 claudeModel 是 `claude-sonnet-5-5`，新一代不接受 temperature，文字順序又是 Claude 第一，所以去贅字一律 400。現在 `claudeAcceptsTemperature(model)`：只有 4 代以前（含 instant）才送，5 代以後與認不得的名稱不送。前台與後端流程共用這支。Worker `/claude` 轉送也會依模型拿掉舊前台送來的 temperature（`stripClaudeTemperature`），萬一 Claude 還是以 temperature 回 400，就拿掉再送一次（轉送與 `pipeline.js` 的 `other()` 都有）。DeepSeek、Groq 照舊送 temperature；OpenAI 本來就不送。
+- **範本不可同名**（`worker/src/templates.js`）：建立、改名時跟自己（範本擁有者）其他使用中的範本同名回 409 `duplicate_name`，訊息「你已經有一個叫「…」的範本，請換個名稱…」。比對去頭尾空白、連續空白當一個、不分大小寫。名稱沒變不檢查，所以以前就同名的範本照樣能存；封存的不算；別人的同名不影響。範本頁存檔時顯示這句並把游標放回名稱欄；「複製成我的」改用 `js/template-copy.js`，名稱被用過就自動用「（複本 2）」「（複本 3）」…。退回舊版（revert）沒有檢查同名。
+- **版本紀錄「看內容」**：列出退回時會還原的全部內容（範本名稱與範本本體每一項，沒填的標「（未填）」；分類、說明不會被退回，視窗上有寫）。`templateRevRows()` 在 `js/template-schema.js`。
+- **「發布」→「發佈」**：記要最後一行（通用提示、範本預設、範例、官方種子）都改「發佈」，快照 `worker/test/fixtures/minutes-prompt-0.30.36.json` 同步更新。官方種子 rev 改 2，線上沒被管理者改過的官方範本會自動更新一版。
+- **完整度檢查即時更新**：逐字稿頁的「完整度檢查」放在 `.complete-slot`，改了某段後 `refreshStageCounts` 會重算。
+- **管理頁頁尾**：「前台 v…・管理頁 v1.8.0・伺服器 v…」。
+- **人工記錄（交通會議第 3 步）**：新卡片「人工記錄（選填）」，可以貼上或上傳 .txt／.docx（.doc、PDF 會說明請改貼上）。存在 `p.meeting.manualNotes`，跟其他會議資料一樣只存在本機，不同步到後端。產生歸納總結時 `withManualNotes()`（`js/manual-notes.js`）把它加在提示最後（最多 20000 字），人名、職稱、數字、日期、地點、決議與待辦兩邊不一樣時以人工記錄為準；沒填時提示完全不變。產生後顯示「這次有參考人工記錄」。「存成範例」可以選「歸納總結（定稿）」或「人工記錄」，人工記錄用 meetingId `<id>:manual`，兩份各存一份、不互相蓋掉。
+- **「改用 OpenAI 接著做」**（沒改程式，查過）：要出現這顆按鈕，這場的錄音要在雲端（`cloudSourceOf`：雲端原檔上傳完成，或協作聚會已確認分享的原檔），上次後端流程在 3 天內因 Gemini 額度停下（`stoppedByGeminiQuota`），後端設定了 OpenAI 金鑰，而且現在沒有流程在跑。按下去不用重新上傳：只送沒分段完成的段落，已有逐字辨識的帶 raw 從去贅字接著做。後端要能直接切這個檔（MP4／M4A、MP3、WAV 可以；WebM 等回 `no_seg`，要等 Gemini 額度恢復）。交通會議用 OpenAI 辨識的段落不會分辨發言者。去贅字、校正、分段照文字順序（Claude 第一），以前會被 temperature 錯誤擋下，這版修好了。測試在 `worker/test/model-fallback.test.mjs`。
+
+# 交接報告（2026-12-01，前台 0.36.1，Worker 不變 1.28.0；併入 0.37.0 一起部署）——第 4 輪 UI 實測修正
 
 分支 `fix/ui-round4`（從 main 3175805 開）。不需要 migration，Worker 不用部署。部署步驟 `/workspace/site-audit-1201/round4/DEPLOY-0.36.1.md`。實測腳本與前後截圖在 `/workspace/site-audit-1201/round4/`（jA 信息、jB 交通會議、jC 範本／設定／離線／後台、check-r4 前後對照），Codex UI 複查 `/workspace/site-audit-1201/codex/U4.out.md`。
 

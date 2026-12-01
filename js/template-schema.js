@@ -110,7 +110,7 @@ export function normalizeTemplateDraft(raw, { nSamples = DRAFT_LIMITS.samples, t
     glossary: strList(src.glossary, L.list, f),
     numberStyle: str(src.numberStyle, 400, f),
     appendices,
-    footer: src.footer == null ? '記錄整理：AI 依錄音逐字稿整理，請記錄弟兄核對後發布。' : str(src.footer, 300, f),
+    footer: src.footer == null ? '記錄整理：AI 依錄音逐字稿整理，請記錄弟兄核對後發佈。' : str(src.footer, 300, f),
     roster,
     learnedRules,
     extraRules: str(src.extraRules, L.text, f),
@@ -191,3 +191,30 @@ export function previewInfo(name) {
   return { date, title: `${String(name || '').trim() || '交通會議'}記要`, time: '', place: '', chair: '', recorder: '', attend: '', absent: '', agenda: '' };
 }
 export const PREVIEW_CHARS = 6000;
+
+/** 0.37.0：版本紀錄「看內容」——列出退回時會還原的全部內容（名稱＋範本本體每一項），沒填的也標「（未填）」 */
+export function templateRevRows(rev) {
+  const b = (rev && rev.body && typeof rev.body === 'object') ? rev.body : {};
+  const list = a => (Array.isArray(a) ? a : []).map(x => typeof x === 'string' ? x : x && (x.text || x.name) || '').filter(Boolean);
+  const yes = v => v ? '是' : '否';
+  const header = (Array.isArray(b.header) ? b.header : []).map(x => x && (x.label || HEADER_KEY_ZH[x.key] || x.key) + (x.default ? `（預設：${x.default}）` : '') + (x.hint ? `（提示：${x.hint}）` : '')).filter(Boolean);
+  const hints = (Array.isArray(b.speakerHints) ? b.speakerHints : []).map(x => x && x.name ? x.name + ((x.topics || []).length ? `：${x.topics.join('、')}` : '') : '').filter(Boolean);
+  const rows = [
+    ['範本名稱', rev && rev.name || ''],
+    ['記要標題寫法', b.titlePattern || ''],
+    ['表頭欄位', header],
+    ['常設議題', list(b.standingSections)],
+    ['重要弟兄的長篇交通完整記錄', yes(b.longFellowship)],
+    ['健康、請假與私事照會議所說的記', yes(b.recordPersonal == null ? true : b.recordPersonal)],
+    ['一定要記的項目', list(b.mustCapture)],
+    ['常用詞與正確寫法', list(b.glossary)],
+    ['數字、日期、時間寫法', b.numberStyle || ''],
+    ['附錄', list(b.appendices)],
+    ['最後一行固定文字', b.footer || ''],
+    ['常出席的人', list(b.roster)],
+    ['寫法規則', list(b.learnedRules)],
+    ['其他補充規則', b.extraRules || ''],
+  ];
+  if (hints.length) rows.push(['發言者提示', hints]);
+  return rows.map(([label, v]) => ({ label, items: Array.isArray(v) ? v : [], text: Array.isArray(v) ? '' : String(v || ''), empty: Array.isArray(v) ? !v.length : !String(v || '').trim() }));
+}

@@ -121,6 +121,15 @@ async function writeRev(env, row, fields, user, note, extra = {}) {
 const CONFLICT_MSG = '這個範本已經被別人改過，請重新整理後再改';
 
 /** /templates、/templates/:id、/templates/:id/share|unshare|archive */
+/** 1.28.1：範本名稱比對（去頭尾空白、連續空白當一個、不分大小寫與全半形空白） */
+export const normName = n => String(n || '').replace(/[\s\u3000]+/g, ' ').trim().toLowerCase();
+async function nameTaken(env, ownerId, name, exceptId) {
+  const want = normName(name); if (!want) return false;
+  const { results } = await env.DB.prepare(`SELECT id, name FROM minute_templates WHERE owner_id = ? AND status = 'active' AND id != ?`).bind(ownerId, exceptId || '').all();
+  return (results || []).some(r => normName(r.name) === want);
+}
+const dupName = name => err(`你已經有一個叫「${String(name).trim()}」的範本，請換個名稱（例如加上地區、會議種類或年份）。`, 409, { code: 'duplicate_name' });
+
 export async function handleTemplates(req, env, user) {
   const path = new URL(req.url).pathname;
   if (path !== '/templates' && !path.startsWith('/templates/')) return null;
@@ -141,6 +150,7 @@ export async function handleTemplates(req, env, user) {
     if (official && !isAdmin(user)) return err('只有管理者可以建立官方範本', 403);
     const { n } = await env.DB.prepare(`SELECT COUNT(*) AS n FROM minute_templates WHERE owner_id = ? AND status = 'active'`).bind(user.id).first();
     if (!official && n >= TEMPLATE_LIMITS.perUser) return err(`每人最多 ${TEMPLATE_LIMITS.perUser} 個範本`);
+    if (await nameTaken(env, user.id, s.fields.name, '')) return dupName(s.fields.name);
     const id = rid(), t = now(), f = s.fields;
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO minute_templates (id, owner_id, scope, share_status, status, name, category, description, body_json, rev, created_at, updated_at, updated_by)
@@ -216,6 +226,8 @@ export async function handleTemplates(req, env, user) {
     if (s.error) return err(s.error);
     if (!Object.keys(s.fields).length) return err('沒有要修改的內容');
     if (Number.isInteger(b.rev) && b.rev !== Number(row.rev)) return err('這個範本已經被別人改過，請重新整理後再改', 409, { code: 'conflict' });
+    // 1.28.1：改名時不能跟自己（範本擁有者）其他範本同名；名稱沒變就不檢查（既有的同名範本照舊能存）
+    if (s.fields.name != null && normName(s.fields.name) !== normName(row.name) && await nameTaken(env, row.owner_id, s.fields.name, row.id)) return dupName(s.fields.name);
     // 共用範本被建立者（非管理者）修改：要重新核准，核准前別人看不到新版
     const extra = row.scope === 'shared' && !isAdmin(user) ? { share_status: 'pending', share_note: '' } : {};
     if (!await writeRev(env, row, s.fields, user, b.note || '修改', extra)) return err(CONFLICT_MSG, 409, { code: 'conflict' });

@@ -52,7 +52,7 @@ function render() {
     ...(pending ? [h('div.notice.warn', null, `有 ${pending} 位使用者等待核准。`, h('a', { href: '#settings', onclick: e => { e.preventDefault(); const u = document.getElementById('users'); if (u) { u.scrollIntoView({ behavior: 'smooth', block: 'start' }); u.classList.add('flash'); setTimeout(() => u.classList.remove('flash'), 1600); } } }, '前往 →'))] : []),
     ...(S.selfcheck && S.selfcheck.bad ? [h('div.notice.warn', null, `每日自我檢查：${S.selfcheck.bad} 項壞了。`, h('a', { href: '#settings', onclick: e => { e.preventDefault(); const c = document.getElementById('selfcheck'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, '看是哪幾項'))] : []),
     keysCard(), selfCheckCard(), quotaCard(), modelsCard(), labCard(), vocabCard(), templatesCard(), notifyCard(), usersCard(), pricesCard());
-  document.getElementById('ver').textContent = `前台 v${APP_VERSION}・後台 v${ADMIN_VERSION}・伺服器 v${S.version}`;
+  document.getElementById('ver').textContent = `前台 v${APP_VERSION}・管理頁 v${ADMIN_VERSION}・伺服器 v${S.version}`;
 }
 
 /* ---------- 金鑰 ---------- */
@@ -564,6 +564,6 @@ async function start() {
   }
   try { await load(); } catch (e) { $main().replaceChildren(h('div.notice.warn', null, '讀取後台資料失敗：' + e.message)); toast('讀取後台資料失敗：' + e.message, 'err'); }
 }
-document.getElementById('ver').textContent = `前台 v${APP_VERSION}・後台 v${ADMIN_VERSION}`;
+document.getElementById('ver').textContent = `前台 v${APP_VERSION}・管理頁 v${ADMIN_VERSION}`;
 addEventListener('hashchange', () => { if (S) render(); });
 start();

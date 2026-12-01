@@ -31,7 +31,7 @@ export function minutesTemplatePrompt(info, tpl, examples) {
   const learned = (Array.isArray(b.learnedRules) ? b.learnedRules : []).map(r => String(typeof r === 'string' ? r : (r && r.text) || '').trim()).filter(Boolean);
   const extra = String(b.extraRules || '').trim();
   const header = (Array.isArray(b.header) && b.header.length ? b.header : DEFAULT_HEADER).filter(x => x && x.key);
-  const footer = String(b.footer == null ? '記錄整理：AI 依錄音逐字稿整理，請記錄弟兄核對後發布。' : b.footer).trim();
+  const footer = String(b.footer == null ? '記錄整理：AI 依錄音逐字稿整理，請記錄弟兄核對後發佈。' : b.footer).trim();
 
   const rules = [];
   rules.push('只寫逐字稿裏有的內容，不可加入、推測或評論；聽不清或不確定的人名、數字、日期，照寫並在後面標「（待確認）」。');

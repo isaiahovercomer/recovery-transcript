@@ -1,4 +1,5 @@
 // 錄音處理：本機壓縮切段（ffmpeg.wasm）→ 上傳 → 逐字 → 去贅字 → 語料校正 → 分段 → 書報核對 → 翻譯
+import { withManualNotes, manualNotesSection } from './manual-notes.js';
 import { pieceInfo, MIN_AUTO_SEC } from './piece.js';
 import { applySegmentSpeakers } from './speaker-map.js';
 import { buildQuoteChunk, quoteChunkIntact, mergeServerQuotes } from './quote-auto.js';
@@ -999,10 +1000,11 @@ export async function makeMinutes(p, { onProvider, examples, apply = true } = {}
   await loadOpenCC();   // 這裏面會做簡繁轉換
   const src = fullText(p).trim();
   if (!src) throw new Error('還沒有可以整理的逐字稿');
-  const { text } = await generate([{ text: src }], { system: P.minutes(meetingInfo(p), templateFor(p), examples), model: settings.get().models.analyze, thinking: 'medium', onProvider });
+  const { text } = await generate([{ text: src }], { system: withManualNotes(P.minutes(meetingInfo(p), templateFor(p), examples), p.meeting && p.meeting.manualNotes), model: settings.get().models.analyze, thinking: 'medium', onProvider });
   const out = normalizeChinese((text || '').trim(), { wording: settings.get().wording }).trim();
   if (!out) throw new Error('AI 沒有回傳歸納總結，請再試一次');
   // apply=false：只回傳結果，由呼叫端決定要不要蓋掉（0.34.1：整理期間使用者改過記錄時先問）
+  p.minutesManualUsed = !!manualNotesSection(p.meeting && p.meeting.manualNotes);   // 0.37.0：這次有沒有參考人工記錄
   if (apply) { p.minutes = out; p.minutesDraft = out; }
   return out;
 }

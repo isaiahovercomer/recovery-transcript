@@ -322,7 +322,14 @@ function makeAI(env, deps, pl, tag, conf = {}, notes = []) {
         ? await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(req) })
         : await fetch(prov === 'openai' ? 'https://api.openai.com/v1/chat/completions' : prov === 'deepseek' ? 'https://api.deepseek.com/chat/completions' : 'https://api.groq.com/openai/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key }, body: JSON.stringify(req) });
     } catch (e) { throw new Error(`連不上 ${PROVIDER_ZH[prov]}：` + (e && e.message || e)); }
-    const d = await r.json().catch(() => ({}));
+    let d = await r.json().catch(() => ({}));
+    // 1.28.1：萬一這個 Claude 模型還是不接受 temperature（新模型名稱沒認出來），拿掉再送一次
+    if (prov === 'claude' && r.status === 400 && req.temperature != null && /temperature/i.test(JSON.stringify(d.error || d))) {
+      delete req.temperature;
+      try { r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(req) }); }
+      catch (e) { throw new Error(`連不上 ${PROVIDER_ZH[prov]}：` + (e && e.message || e)); }
+      d = await r.json().catch(() => ({}));
+    }
     if (!r.ok) {
       const msg = String((d.error && (d.error.message || d.error)) || ('HTTP ' + r.status));
       const retryAfterMs = waitFromHeaders(r.headers);   // Retry-After／額度重置時間（新增：給翻譯的等待用，其他流程照舊）

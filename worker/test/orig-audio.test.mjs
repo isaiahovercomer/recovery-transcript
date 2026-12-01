@@ -85,7 +85,7 @@ async function meetingAndUpload(env, data, { token = 'owner-token', name = '現�
 }
 
 test('版本與續傳：GET 回報已收到的片段，只補缺的；完成後核對 SHA-256', async () => {
-  assert.equal(VERSION, '1.28.0');
+  assert.equal(VERSION, '1.28.1');
   const db = fresh(); const env = envOf(db);
   user(db, { id: 'o', name: '建立者', token: 'owner-token' });
   const data = m4a(MP + 1000);

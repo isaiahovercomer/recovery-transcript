@@ -76,7 +76,7 @@ test('AI 範本整理：清單去重去空、字串清單也能拆；健康私�
   assert.equal(b.schema, 1);
   const { template: e } = normalizeTemplateDraft({});
   assert.deepEqual(e.body.appendices, KNOWN_APPENDICES);
-  assert.equal(e.body.footer, '記錄整理：AI 依錄音逐字稿整理，請記錄弟兄核對後發布。');
+  assert.equal(e.body.footer, '記錄整理：AI 依錄音逐字稿整理，請記錄弟兄核對後發佈。');
   assert.equal(e.body.recordPersonal, true);
   assert.deepEqual(e.body.header.map(x => x.key), HEADER_KEYS);
 });
@@ -204,8 +204,8 @@ test('前台：導覽列有「會議範本」、路由、第 5 步入口、sw �
   }
   assert.match(read('js/source.js'), /export async function textFromPdf\(/);
   assert.match(read('js/filenames.js'), /stem = \(title \|\| ''\) \+ '會議記錄'/);
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.36.1'), f);
-  assert.equal(VERSION, '1.28.0');
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.37.0'), f);
+  assert.equal(VERSION, '1.28.1');
 });
 
 /* ---------- 後端：第 2 階段用第 1 階段的端點就夠（建立、修改成新版本、複製、刪除＝封存） ---------- */

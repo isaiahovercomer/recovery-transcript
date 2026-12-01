@@ -1,5 +1,6 @@
 // 「會議範本」頁（0.32.0）：列出我的、共用、官方範本；建立、修改、刪除、申請共用、複製成我的；
 // 用樣本（貼上文字、PDF、Word、網址、我的會議）由 AI 產生範本，核對欄位、試產後存成新版本。
+import { copyTemplate } from './template-copy.js';
 import { h, toast, modal, confirmBox, withBusy, loadingEl } from './ui.js';
 import { api, currentUser, session } from './auth.js';
 import { settings, projects } from './store.js';
@@ -13,7 +14,7 @@ import { friendlyWithReason } from './friendly-error.js';
 import { listTemplates, clearTemplateCache, templateLabel } from './template-ui.js';
 import { OFFICIAL_SEEDS } from './template-seed.js';
 import { normalizeTemplateDraft, combineSamples, templateGenPrompt, previewInfo, PREVIEW_CHARS, linesToList, listToLines,
-  citeLabel, HEADER_KEYS, HEADER_KEY_ZH, KNOWN_APPENDICES, DRAFT_LIMITS, parseFrom } from './template-schema.js';
+  citeLabel, HEADER_KEYS, HEADER_KEY_ZH, KNOWN_APPENDICES, DRAFT_LIMITS, parseFrom, templateRevRows } from './template-schema.js';
 import { shareState, sampleKind, isQuotaStop, canStartAi, PRELOAD_KEY } from './template-builder-logic.js';
 
 const draftKey = id => 'rt.tplDraft.' + (id || 'new');
@@ -28,6 +29,14 @@ function gate(el) {
     h('p.hint', null, '不登入也能在開新的交通會議時選用內建的官方範本「' + OFFICIAL_SEEDS.map(s => s.name).join('、') + '」。'),
     !u ? h('a.btn.primary', { href: '#/settings' }, '前往登入') : null));
   return false;
+}
+
+// 0.37.0：版本紀錄「看內容」顯示退回時會還原的全部內容（以前只列常設議題和規則）
+function revContent(rev) {
+  return h('div.tpl-rev', null,
+    h('p.hint', null, '按「退回這一版」會把範本名稱和下面每一項都換回這一版；分類和說明不會變。'),
+    ...templateRevRows(rev).map(r => h('div.tpl-rev-row', null, h('b', null, r.label),
+      r.empty ? h('span.hint', null, '（未填）') : r.items.length ? h('ul', null, ...r.items.map(x => h('li', null, x))) : h('p', { style: 'white-space:pre-wrap;margin:.2em 0' }, r.text))));
 }
 
 export async function viewTemplates(el, sub) {
@@ -72,7 +81,7 @@ export async function viewTemplates(el, sub) {
     section('官方範本', official, '沒有官方範本。'));
 
   async function duplicate(t) {
-    const d = await api('/templates', { method: 'POST', body: { name: (t.name + '（複本）').slice(0, DRAFT_LIMITS.name), category: t.category, description: t.description, body: t.body || {} } });
+    const d = await copyTemplate(t, { max: DRAFT_LIMITS.name });
     clearTemplateCache();
     toast('已複製成我的範本');
     location.hash = '#/templates/' + encodeURIComponent(d.template.id);
@@ -400,10 +409,16 @@ async function viewBuilder(el, id) {
     if (!t || !t.name) { toast('請填範本名稱', 'err'); F.name && F.name.focus(); return; }
     const body = { name: t.name, category: t.category, description: t.description, body: t.body };
     let d;
+    try {
     if (tpl && tpl.editable) {
       d = await api('/templates/' + encodeURIComponent(tpl.id), { method: 'PUT', body: { ...body, rev: tpl.rev, note: F.note.value.trim() || (state.samples.length ? `依 ${state.samples.length} 份樣本修改` : '修改') } });
     } else {
       d = await api('/templates', { method: 'POST', body });
+    }
+    } catch (e) {
+      // 0.37.0：名稱跟自己的其他範本重複：說清楚並把游標放回名稱欄
+      if (e && e.code === 'duplicate_name') { toast(e.message, 'err'); if (F.name) { F.name.focus(); F.name.select(); } return; }
+      throw e;
     }
     clearTemplateCache();
     try { sessionStorage.removeItem(draftKey(id)); } catch {}
@@ -418,7 +433,7 @@ async function viewBuilder(el, id) {
     h('small.hint', null, '只有你看得到；要給所有人用，回到清單按「申請共用」。')) :
     h('div.card', null, h('div.row.wrap', null,
       h('button.btn.primary', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在複製…', async () => {
-        const d = await api('/templates', { method: 'POST', body: { name: (tpl.name + '（複本）').slice(0, DRAFT_LIMITS.name), category: tpl.category, description: tpl.description, body: tpl.body || {} } });
+        const d = await copyTemplate(tpl, { max: DRAFT_LIMITS.name });
         clearTemplateCache(); toast('已複製成我的範本'); location.hash = '#/templates/' + encodeURIComponent(d.template.id);
       }) }, '複製成我的'), h('a.btn', { href: '#/templates' }, '回到範本清單')));
 
@@ -436,7 +451,7 @@ async function viewBuilder(el, id) {
   }
   if (revsCard) {
     api('/templates/' + encodeURIComponent(tpl.id) + '/revs').then(({revs}) => { revsCard.append(...revs.map(r => h('div.learn-group', null, h('span', null, `第 ${r.rev} 版　${new Date(r.createdAt).toLocaleString('zh-TW', {timeZone:'Asia/Taipei'})}　${r.note || ''}`), editable && r.rev !== tpl.rev ? h('div.row.wrap', null,
-      h('button.btn.sm', {type:'button', onclick:async () => { try { const {rev} = await api('/templates/' + encodeURIComponent(tpl.id) + '/revs/' + r.rev); const b = rev.body || {}; await modal(`第 ${r.rev} 版`, h('div', null, h('p', null, '常設議題：' + (b.standingSections || []).join('、')), h('p', null, '規則：' + (b.learnedRules || []).map(x => typeof x === 'string' ? x : x.text).join('、')))); } catch(e) { toast(e.message, 'err'); } }}, '看內容'),
+      h('button.btn.sm', {type:'button', onclick:async () => { try { const {rev} = await api('/templates/' + encodeURIComponent(tpl.id) + '/revs/' + r.rev); await modal(`第 ${r.rev} 版的完整內容`, revContent(rev)); } catch(e) { toast(e.message, 'err'); } }}, '看內容'),
       h('button.btn.sm', {type:'button', onclick:async () => { if (!await confirmBox('退回這一版？', `會以第 ${r.rev} 版內容建立新版本。`, '退回')) return; try { await api('/templates/' + encodeURIComponent(tpl.id) + '/revert', {method:'POST', body:{rev:r.rev, currentRev:tpl.rev}}); clearTemplateCache(); location.reload(); } catch(e) { toast(e.message, 'err'); } }}, '退回這一版')) : null))); }).catch(e => revsCard.append(h('p.hint', null, '無法讀取版本：' + e.message)));
   }
   el.replaceChildren(head, editable || state.samples.length ? sourcesCard : '', genCard || '', formCard, previewCard, examplesCard || '', revsCard || '', saveBar);

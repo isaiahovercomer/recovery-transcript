@@ -30,6 +30,7 @@ import { diffHtml, fmtTime, normalizeChinese, loadOpenCC } from './text.js';
 import { setupInstall, installButton } from './install.js';
 import { viewTools } from './tools.js';
 import { docxText } from './docx-read.js';
+import { cleanManualNotes, readManualNotesFile, MANUAL_NOTES_MAX } from './manual-notes.js';
 import { pdfPageCount } from './pdftext.js';
 /** PDF 幾頁以上改成分頁辨識（每頁一個背景工作，同時進行，完成一頁存一頁） */
 const PAGE_SPLIT = 3;
@@ -729,6 +730,8 @@ function refreshStageCounts(p) {
       : (allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : rawCount === n ? '▶ 繼續往下做（去贅字 → 校正 → 分段）' : rawCount ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
     b.classList.toggle('primary', !allDone); b.classList.toggle('big', !allDone);
   });
+  // 0.37.0：「完整度檢查」也跟着更新
+  document.querySelectorAll('.complete-slot').forEach(el => { try { el._refresh && el._refresh(); } catch { /* 畫面已換頁 */ } });
 }
 const autoQuoteBusy = new Set();
 const autoQuoteFailAt = new Map();
@@ -1890,7 +1893,7 @@ function tabAudio(body, mode = 'audio') {
       const cloudBtn = onServer ? null : h('button.btn' + (allDone ? '' : '.primary.big'), { type: 'button', 'data-runall': 'cloud', onclick: () => startCloud() }, btnLabel);
       stagesBox.append(stepCard('轉成逐字稿', `錄音在雲端（${fmtTime(p.audio.duration || 0)}），不用再上傳。上傳完成後會自動開始；後端依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。可以隨時離開；整篇每一段都做好才會用 LINE 通知你「完成」。`,
         p.audio.cloud && p.audio.cloud.state !== 'done' ? cloudCard(p) : null,
-        onServer ? null : completeBox(),
+        onServer ? null : completeSlot(),
         failedLast ? h('div.warnbox.danger', { role: 'alert' }, h('b', null, '上次沒有做完'), h('p', null, L.error || '原因不明'),
           L.failed && L.failed.length ? h('p', null, L.failed.map(f => `第 ${f.i + 1} 段：${f.error}`).join('；')) : null,
           stoppedByGeminiQuota(L) ? quotaHelpBox() : null,
@@ -1910,7 +1913,7 @@ function tabAudio(body, mode = 'audio') {
       ? `共 ${n} 段錄音。按下去會把錄音上傳，交給後端依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。上傳完就可以離開這頁、關掉螢幕或用手機做別的事；全部做完會用 LINE 通知你，回來打開就會自動取回。`
       : `共 ${n} 段錄音。按下去會依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段（Groq 辨識是手機直接送，處理時請留在這個畫面）。`,
       p.audio.cloud && p.audio.cloud.state !== 'done' ? cloudCard(p) : null,
-      onServer ? null : completeBox(),
+      onServer ? null : completeSlot(),
       xferBox,
       runAllBtn, h('div.pp', null, running ? running.pr.el : null),
       onServer ? serverBox() : lastServerNote(),
@@ -1931,6 +1934,13 @@ function tabAudio(body, mode = 'audio') {
   }
   function prevStage(id) { return { clean: 'raw', correct: 'clean', para: 'correct' }[id]; }
 
+  /** 0.37.0：完整度檢查放在一個框裏，改了某段逐字稿後由 refreshStageCounts 重新算（以前要重開頁面才會變） */
+  function completeSlot() {
+    const slot = h('div.complete-slot');
+    slot._refresh = () => { const b = completeBox(); slot.replaceChildren(...(b ? [b] : [])); };
+    slot._refresh();
+    return slot;
+  }
   /** 完整度：切段有問題（讀不到總長，整段變一段）或某段字數太少，就說清楚怎麼辦 */
   function completeBox() {
     if (p.sample) return null; // 範例：示範用的文字，不做完整度檢查（0.30.36）
@@ -3434,11 +3444,40 @@ function tabMinutes(body) {
   let learnEl = null;
   bindAutosave(ta, { write: v => { p.minutes = v; }, save: async () => { await save(); drawMin(); if (learnEl && learnEl.refresh) learnEl.refresh(); }, delay: 700 });
   const prog = h('div');
+  const manualHint = h('p.hint.manual-used', { hidden: !(p.minutes && p.minutesManualUsed) }, '這次有參考人工記錄');
   const f = (key, label, ph, wide, rows = 2) => {
     const i = h(wide ? 'textarea.inp' : 'input.inp', { value: p.meeting[key] || '', placeholder: ph, rows: wide ? rows : undefined });
     bindAutosave(i, { write: v => { p.meeting[key] = v.trim(); }, save, delay: 700 });
     return h('label.fld' + (wide ? '.wide' : ''), null, h('span', null, label), i);
   };
+  // 0.37.0：人工記錄——記錄弟兄自己記的筆記，可以貼上或上傳 .txt／.docx；產生歸納總結時一起參考，人名、決議等事實以它為準
+  function manualNotesCard() {
+    const ta = h('textarea.inp.manual-notes', { rows: 8, value: p.meeting.manualNotes || '', 'aria-label': '人工記錄',
+      placeholder: '例：\n出席：王、李、陳弟兄（林弟兄請假）\n一、壯年班：12/20 開始報名，負責人張弟兄\n二、決議：感恩節特會由三大區輪流服事' });
+    const info = h('small.hint.manual-count', { role: 'status' });
+    const paint = () => { const n = cleanManualNotes(ta.value).length; info.textContent = n ? `共 ${n.toLocaleString()} 字${n > MANUAL_NOTES_MAX ? `，超過 ${MANUAL_NOTES_MAX.toLocaleString()} 字的部分不會送給 AI` : ''}` : '還沒有人工記錄'; };
+    const write = async v => { ta.value = v; p.meeting.manualNotes = cleanManualNotes(v); await save(); paint(); };
+    bindAutosave(ta, { write: v => { p.meeting.manualNotes = cleanManualNotes(v); }, save: async () => { await save(); paint(); }, delay: 700 });
+    ta.addEventListener('input', paint);
+    const file = h('input', { type: 'file', accept: '.txt,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document', hidden: true, onchange: async () => {
+      const fl = file.files && file.files[0]; file.value = '';
+      if (!fl) return;
+      try {
+        const text = await readManualNotesFile(fl, { docxText });
+        if (!text) return toast('這個檔案沒有可讀的文字', 'err');
+        if (cleanManualNotes(ta.value) && !await confirmBox('換成檔案的內容？', '目前的人工記錄會被這個檔案的內容取代。', '取代')) return;
+        await write(text); toast(`已讀入「${fl.name}」`);
+      } catch (e) { toast(e.message, 'err'); }
+    } });
+    const clear = h('button.btn.sm', { type: 'button', onclick: async () => {
+      if (!cleanManualNotes(ta.value)) return;
+      if (!await confirmBox('清空人工記錄？', '會清掉這場會議的人工記錄。已產生的歸納總結不會變。', '清空', { danger: true })) return;
+      await write(''); toast('已清空人工記錄');
+    } }, '清空');
+    paint();
+    return stepCard('人工記錄（選填）', '有自己在會中記的筆記，可以貼在這裏或上傳 .txt、.docx。產生歸納總結時會和逐字稿一起參考；人名、職稱、數字、日期、決議與待辦，兩邊不一樣時以人工記錄為準。只存在這台裝置的這場會議裏。',
+      ta, h('div.row.wrap', null, h('button.btn.sm', { type: 'button', onclick: () => file.click() }, '上傳 .txt 或 .docx'), clear, info), file);
+  }
   // 0.31.0：會議記錄範本（換範本只影響之後按「產生」的結果，已產生的記要不會自動改）
   function tplRow() {
     const cur = templateFor(p);
@@ -3487,6 +3526,7 @@ function tabMinutes(body) {
           p.minutesDraft = out; await save(); pr.done('已保留你的修改（新的初稿沒有放進來）'); return;
         }
         p.minutes = out; p.minutesDraft = out;
+        manualHint.hidden = !p.minutesManualUsed;
         ta.value = p.minutes; await save(); drawMin();
         pr.done('完成，請核對後再發佈');
         if (templateFor(p)) route();
@@ -3508,8 +3548,10 @@ function tabMinutes(body) {
         f('chair', '主席', '可空白'), f('recorder', '記錄', '例：○○大區 ○○○'),
         f('attend', '出席', '可空白，會列出發言者', true), f('absent', '請假／休養', '例：○○○弟兄休養', true),
         f('agenda', '預定議程（選填，貼上純文字）', '例：\n壹 訓練中心\n貳 壯年班\n叁 感恩節特會豫備\n肆 2027國際華語特會豫備\n伍 其他', true, 8))),
+    manualNotesCard(),
     stepCard('產生歸納總結', '用最簡要的文字整理所有該記錄的項目：照會議進行順序分 壹、一、1.、a. 各層；決定的事標【決議】、交辦的事標【待辦：負責人／期限】；長篇交通保留較完整的段落。最後附待辦事項總表、重要日程、下次會議、數字摘要。逐字稿本身不會被改動。',
       h('button.btn.primary.big', { type: 'button', onclick: go }, p.minutes ? '重新產生歸納總結' : '📝 產生歸納總結'), prog,
+      manualHint,
       p.minutesExamplesUsed ? h('p.hint', null, p.minutesExamplesHidden ? `這次參考範本裏最多 ${p.minutesExamplesUsed} 份過去的定稿範例（由範本擁有者提供，原文不公開）` : `這次參考 ${p.minutesExamplesUsed} 份過去的定稿範例`) : null,
       h('div.xlabel', null, '匯出'), exportBar(() => withPhotos(toBlocks()), () => exportBasename(p, 'summary'), { pubStatus: pubStatusLabel(p) })),
     templateFor(p) && String(p.minutes || '').trim() ? stepCard('讓範本學習', '定稿後按「存成範例」，之後用這個範本產生記要時會參考最像的 1～3 份；也可以比對 AI 初稿和定稿，把你一貫的修改寫成範本規則（勾選才寫入，範本頁的版本紀錄可以退回）。', (learnEl = learnCard(p, { save, onTemplateChanged: route }))) : null,

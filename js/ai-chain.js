@@ -51,13 +51,24 @@ const textOf = parts => parts.map(p => p.text).join('\n\n');
 const jsonNote = '\n\n【輸出格式】只輸出 JSON，不要加任何說明或 ``` 標記。';
 
 /* ---------- Claude Messages API ---------- */
+/**
+ * 0.37.0／1.28.1：新一代 Claude（5 代以後，例如 claude-sonnet-5-5）不接受 temperature（回「temperature is deprecated」400），
+ * 去贅字等送了 temperature 的步驟會整步失敗。只有確定是 4 代以前（claude-3-5-sonnet…、claude-sonnet-4-5…）才送；
+ * 看不出代數的一律不送（temperature 本來就是選填）。
+ */
+export function claudeAcceptsTemperature(model) {
+  const m = String(model || '').toLowerCase();
+  const g = m.match(/^claude-(\d+)(?:[-.]|$)/) || m.match(/^claude-(?:opus|sonnet|haiku|instant)-(\d+)(?:[-.]|$)/);
+  if (/^claude-instant/.test(m)) return true;
+  return !!g && Number(g[1]) <= 4;
+}
 export function claudeRequest(parts, opts, model) {
   const b = {
     model, max_tokens: Math.min(opts.maxTokens || 32000, 32000),
     messages: [{ role: 'user', content: textOf(parts) + (opts.json ? jsonNote : '') }],
   };
   if (opts.system) b.system = opts.system;
-  if (opts.temperature != null) b.temperature = Math.min(1, Math.max(0, opts.temperature));
+  if (opts.temperature != null && claudeAcceptsTemperature(model)) b.temperature = Math.min(1, Math.max(0, opts.temperature));
   return b;
 }
 export function claudeText(d) {

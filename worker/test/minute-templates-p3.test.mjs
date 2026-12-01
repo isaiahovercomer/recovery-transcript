@@ -133,8 +133,8 @@ test('前台接線：產生記要前取範例、讓範本學習卡片、範本�
   assert.match(pg, /'定稿範例'/); assert.match(pg, /'版本紀錄'/); assert.match(pg, /\/revert'/);
   const learn = read('js/template-learn.js');
   assert.match(learn, /canStartAi\(currentUser\(\)\)/); assert.match(learn, /isQuotaStop\(e\)/); assert.match(learn, /只有你和管理者看得到/);
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.36.1'), f);
-  assert.match(read('worker/src/index.js'), /VERSION = '1\.28\.0'/);
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.37.0'), f);
+  assert.match(read('worker/src/index.js'), /VERSION = '1\.28\.1'/);
   assert.match(read('js/filenames.js'), /stem = \(title \|\| ''\) \+ '會議記錄'/);
 });
 
@@ -187,7 +187,7 @@ test('共用範本的範例：別人拿不到原文，只拿到份數；產生�
 test('前台：別人的共用範本只送記號；存成範例每次都確認；記在範本預設打勾', () => {
   const learn = read('js/template-learn.js'), app = read('js/app.js'), spk = read('js/speaker-ui.js');
   assert.match(learn, /d\.hidden\) return d\.count > 0 && d\.shared !== false \? \{ marker: examplesMarker\(tpl\.id\)/);
-  assert.match(learn, /if \(!await confirmBox\('存成範例？'/);
+  assert.match(learn, /if \(!await (confirmBox|modal)\('存成範例？'/);   // 0.37.0：改成可選來源的視窗，仍然每次都確認
   assert.doesNotMatch(learn, /不再詢問|不要再問|下次不再/);
   assert.match(app, /ex\.marker \|\| pickExamples/);
   assert.match(spk, /checked:true}\), ' 記在範本裏，下次認得更準'/);

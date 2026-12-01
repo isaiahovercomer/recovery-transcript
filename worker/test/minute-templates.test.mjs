@@ -54,7 +54,7 @@ test('官方種子範本：名稱是「台灣福音工作照顧者交通」，�
   assert.match(out, /個人健康、休養、請假與私事，照會議所說的記/);
   for (const a of ['待辦事項總表', '重要日程', '下次會議', '數字摘要']) assert.match(out, new RegExp('## ' + a));
   assert.match(out, /本文之後依序加上4個附錄/);
-  assert.match(out, /最後一行：記錄整理：AI 依錄音逐字稿整理，請記錄弟兄核對後發布。$/);
+  assert.match(out, /最後一行：記錄整理：AI 依錄音逐字稿整理，請記錄弟兄核對後發佈。$/);
   assert.doesNotMatch(out, /預定議程】/);
   assert.doesNotMatch(out, /台島/);
 });
@@ -145,7 +145,7 @@ function setup() {
 }
 const ids = r => r.data.templates.map(t => t.id);
 
-test('版本：Worker 1.28.0', () => { assert.equal(VERSION, '1.28.0'); });
+test('版本：Worker 1.28.1', () => { assert.equal(VERSION, '1.28.1'); });
 
 test('清單：沒登入 401、未核准 403；核准使用者第一次查就看到官方種子範本，而且只寫入一次', async () => {
   const { db, call } = setup();
