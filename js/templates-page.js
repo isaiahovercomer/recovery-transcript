@@ -234,7 +234,7 @@ async function viewBuilder(el, id) {
     if (!state.samples.length) return toast('請先加入至少一份樣本', 'err');
     const gateMsg = canStartAi(currentUser());
     if (gateMsg) { await modal('不能使用 AI', gateMsg); return; }
-    if (state.draft && !await confirmBox('重新產生範本？', '會用 AI 的結果取代下面目前的欄位（包含你手動改過的地方）。', '重新產生')) return;
+    if ((state.draft || formTouched()) && !await confirmBox('重新產生範本？', '會用 AI 的結果取代下面目前的欄位（包含你手動改過的地方）。', '重新產生')) return;
     const comb = combineSamples(state.samples);
     let who = '';
     genStatus.replaceChildren(h('p.hint', null, '正在分析樣本，通常要半分鐘到兩分鐘…'));
@@ -256,6 +256,8 @@ async function viewBuilder(el, id) {
   }
 
   /* 範本欄位表單 */
+  // 0.36.1：新範本還沒按過 AI 產生、但自己已經填了欄位，也要先問再取代
+  const formTouched = () => !!F.name && [F.name, F.description, F.sections, F.must, F.glossary, F.numberStyle, F.roster, F.extra, F.footer].some(x => x && String(x.value || '').trim());
   const form = h('div.tpl-form');
   const fld = (label, inp, cite) => h('label.fld.wide', null, h('span', null, label, cite ? h('small.tpl-cite', null, '　' + citeLabel(cite)) : null), inp);
   let F = {};
@@ -286,19 +288,19 @@ async function viewBuilder(el, id) {
     F.rules = (Array.isArray(b.learnedRules) ? b.learnedRules : []).map(r => typeof r === 'string' ? { text: r, from: [], by: 'user' } : { ...r });
     const headBox = h('div.tpl-header-rows');
     const drawHead = () => headBox.replaceChildren(...F.header.map((x, i) => h('div.tpl-hrow', null,
-      h('select.inp', { disabled: dis, 'aria-label': '欄位', onchange: e => { x.key = e.target.value; } },
+      h('select.inp', { disabled: dis, 'aria-label': '欄位', onchange: e => { x.key = e.target.value; drawHead(); keep(); } },
         [...HEADER_KEYS.map(k => h('option', { value: k, selected: x.key === k }, HEADER_KEY_ZH[k])), h('option', { value: /^x\d+$/.test(x.key) ? x.key : 'x' + (i + 1), selected: !HEADER_KEYS.includes(x.key) }, '其他')]),
       h('input.inp', { type: 'text', value: x.label || '', placeholder: '標籤', disabled: dis, 'aria-label': '標籤', oninput: e => { x.label = e.target.value; } }),
       h('input.inp', { type: 'text', value: x.default || '', placeholder: x.key === 'date' ? '（用會議日期）' : '每次都一樣的值', disabled: dis || x.key === 'date', 'aria-label': '預設值', oninput: e => { x.default = e.target.value; } }),
-      editable ? h('button.btn.sm', { type: 'button', onclick: () => { F.header.splice(i, 1); drawHead(); } }, '移除') : null)),
-      editable ? h('button.btn.sm', { type: 'button', onclick: () => { F.header.push({ key: 'x' + (F.header.length + 1), label: '' }); drawHead(); } }, '加一個表頭欄位') : '');
+      editable ? h('button.btn.sm', { type: 'button', onclick: () => { F.header.splice(i, 1); drawHead(); keep(); } }, '移除') : null)),
+      editable ? h('button.btn.sm', { type: 'button', onclick: () => { F.header.push({ key: 'x' + (F.header.length + 1), label: '' }); drawHead(); keep(); } }, '加一個表頭欄位') : '');
     drawHead();
     const ruleBox = h('div.tpl-rules');
     const drawRules = () => ruleBox.replaceChildren(...F.rules.map((r, i) => h('div.tpl-rule', null,
       h('textarea.inp', { rows: 2, value: r.text, disabled: dis, 'aria-label': `規則 ${i + 1}`, oninput: e => { r.text = e.target.value; r.by = r.by || 'user'; } }),
       h('div.row.wrap', null, h('small.tpl-cite', null, r.by === 'user' && !r.from.length ? '自己加的' : citeLabel(r.from)),
-        editable ? h('button.btn.sm', { type: 'button', onclick: () => { F.rules.splice(i, 1); drawRules(); } }, '刪除') : null))),
-      editable ? h('button.btn.sm', { type: 'button', onclick: () => { F.rules.push({ text: '', from: [], by: 'user' }); drawRules(); } }, '加一條規則') : '');
+        editable ? h('button.btn.sm', { type: 'button', onclick: () => { F.rules.splice(i, 1); drawRules(); keep(); } }, '刪除') : null))),
+      editable ? h('button.btn.sm', { type: 'button', onclick: () => { F.rules.push({ text: '', from: [], by: 'user' }); drawRules(); keep(); } }, '加一條規則') : '');
     drawRules();
     const srcs = Array.isArray(b.sources) && b.sources.length ? h('small.hint', null, '這個版本依據的樣本：' + b.sources.map(s => `樣本 ${s.n}「${s.label}」`).join('、')) : null;
     form.replaceChildren(
@@ -345,6 +347,8 @@ async function viewBuilder(el, id) {
   /* 試產 */
   const pvSrc = h('select.inp', { 'aria-label': '試產用的內容' });
   const pvTa = h('textarea.inp', { rows: 4, placeholder: '也可以把一段會議逐字稿貼在這裏（「@名字：」表示發言者）' });
+  // 0.36.1：在文字框貼上或打字，就自動改用「貼上的逐字稿」（以前上面還選着樣本，試產用的不是貼上的內容）
+  pvTa.addEventListener('input', () => { if (pvTa.value.trim() && [...pvSrc.options].some(o => o.value === 'paste')) pvSrc.value = 'paste'; });
   const pvOut = h('div.tpl-preview');
   function drawPreviewSrc() {
     const opts = [];

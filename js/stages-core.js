@@ -44,7 +44,10 @@ export function parseJSONLoose(t) {
   if (a >= 0 && b > a) cands.push(t.slice(a, b + 1));
   if (a2 >= 0 && b2 > a2) cands.push(t.slice(a2, b2 + 1));
   for (const c of cands) { try { return JSON.parse(c); } catch {} }
-  throw new Error('模型回傳的 JSON 無法解析：' + t.slice(0, 200));
+  // 0.36.1：不把 AI 的原始回覆整段丟給使用者看；原文留在 e.detail 方便除錯
+  const e = new Error('AI 回覆的格式不完整，請再按一次（多半再試就會成功）。');
+  e.badJson = true; e.detail = String(t || '').slice(0, 200);
+  throw e;
 }
 
 

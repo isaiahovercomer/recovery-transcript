@@ -22,7 +22,7 @@ export function speakerEditor(p, { save, refresh, legacy }) {
     const summary = h('p.hint', null, `認出 ${unified.summary.people.length} 位，${unified.summary.unknown} 個標記還沒有名字`);
     const table = h('div.spk-table', null, rows.map((row, index) => {
       const sample = segments.find(s => s.i === row.i && s.spk === row.spk)?.lines[0] || '';
-      const input = h('input.inp.sm', {value:row.name, list:listId, placeholder:'輸入名字', oninput: ev => { rows[index].name = ev.target.value; }});
+      const input = h('input.inp.sm', {value:row.name, list:listId, placeholder:'輸入名字', 'aria-label':`第 ${row.i + 1} 段 ${row.spk} 的名字`, oninput: ev => { rows[index].name = ev.target.value; }});
       return h('div.spk-row' + (row.confidence === 'low' ? '.spk-low' : ''), null,
         h('span', {'data-label':'段落'}, `第 ${row.i + 1} 段`), h('span', {'data-label':'標記'}, row.spk),
         h('small', {'data-label':'說過的話'}, sample), h('label', {'data-label':'名字'}, input),

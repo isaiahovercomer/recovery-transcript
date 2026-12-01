@@ -64,7 +64,8 @@ export function findRepeatLoop(text) {
 }
 
 function garbageRatio(text) {
-  const t = String(text || '').replace(/\s+/g, '');
+  // 0.36.1：交通會議的發言者標記「@spk_1：」不是亂碼（以前 @ 和 _ 被算成異常符號，發言短的會議會誤報）
+  const t = String(text || '').replace(/^@(spk_?\d+|speaker_?\d+)[：:]/gim, '').replace(/\s+/g, '');
   if (!t.length) return 0;
   const bad = (t.match(/[^\u3400-\u9fffA-Za-z0-9'’.,，。、；;：:！!？?「」『』“”（）()\-—…·]/g) || []).length;
   return bad / t.length;

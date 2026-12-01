@@ -199,11 +199,23 @@ export function mountOutlineNav(article, { blocks, root } = {}) {
   document.body.classList.add('has-onav');
 
   function setDrawer(open) {
+    const was = !drawer.hidden;
     fab.setAttribute('aria-expanded', open ? 'true' : 'false');
     drawer.hidden = !open;
     backdrop.hidden = !open;
     document.body.classList.toggle('onav-drawer-open', open);
+    // 0.36.1：打開時焦點移進目錄、Esc 關閉、關閉後回到「目錄」按鈕
+    if (open && !was) setTimeout(() => { const f = drawerList.querySelector('button, a') || drawerClose; try { f.focus({ preventScroll: true }); } catch {} }, 0);
+    if (!open && was) try { fab.focus({ preventScroll: true }); } catch {}
   }
+  drawer.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); setDrawer(false); return; }
+    if (e.key !== 'Tab') return;
+    const f = [...drawer.querySelectorAll('button, a[href]')].filter(x => !x.disabled && x.offsetParent);
+    if (!f.length) return;
+    if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+  });
   fab.addEventListener('click', () => setDrawer(true));
   drawerClose.addEventListener('click', () => setDrawer(false));
   backdrop.addEventListener('click', () => setDrawer(false));
@@ -327,7 +339,14 @@ export function mountOutlineNav(article, { blocks, root } = {}) {
   };
   track.addEventListener('pointerup', endPtr);
   track.addEventListener('pointercancel', endPtr);
-  track.addEventListener('click', e => { e.preventDefault(); });
+  track.addEventListener('click', e => {
+    e.preventDefault();
+    // 0.36.1：鍵盤（Enter／空白鍵）按綱目點也能跳過去；滑鼠與觸控照舊由 pointer 事件處理
+    if (e.detail !== 0) return;
+    const btn = e.target && e.target.closest && e.target.closest('.onav-item');
+    const hit = btn && points.find(x => x.index === +btn.dataset.index);
+    if (hit) go(hit, 'smooth');
+  });
 
   let ticking = false;
   const onScroll = () => {

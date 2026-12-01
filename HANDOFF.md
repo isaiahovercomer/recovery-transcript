@@ -1,3 +1,17 @@
+# 交接報告（2026-12-01，前台 0.36.1，Worker 不變 1.28.0，尚未部署）——第 4 輪 UI 實測修正
+
+分支 `fix/ui-round4`（從 main 3175805 開）。不需要 migration，Worker 不用部署。部署步驟 `/workspace/site-audit-1201/round4/DEPLOY-0.36.1.md`。實測腳本與前後截圖在 `/workspace/site-audit-1201/round4/`（jA 信息、jB 交通會議、jC 範本／設定／離線／後台、check-r4 前後對照），Codex UI 複查 `/workspace/site-audit-1201/codex/U4.out.md`。
+
+- 逐字稿頁清空或補回某段，「✓ 已完成…」按鈕的字與強調跟着變（`refreshStageCounts` 也更新 `button[data-runall]`）。
+- 交通會議逐字稿的「@spk_N：」不再被算成異常符號（`transcript-guard.js` garbageRatio），短句多的會議不再誤報「嚴重重複迴圈或異常」。
+- AI 回覆不是 JSON 時（標註、範本等），訊息改成「AI 回覆的格式不完整，請再按一次…」，原始回覆只留在 `e.detail`。
+- 改起點：對話框打開時選好目前的設定（以前一律「自動判斷」，直接按確定會清掉手動起點）；沒改就不動；Tab 到「改起點」按 Enter 能打開（以前被整列的鍵盤處理吃掉）。
+- 歸納總結：產生後按鈕變「重新產生歸納總結」；匯出列的狀態改成「目前：還沒發佈為網頁／已發佈為網頁」（以前寫「私密」，跟可見範圍的「只給自己（私密）」混淆）；介面「發布」統一為「發佈」（記錄本文的 footer 未動）。
+- 首頁卡片全部做完寫「已完成，打開…」。
+- 逐字稿播放：載入中、找不到檔案、下載失敗都有說明與「再試一次」。
+- 範本頁：自己填過欄位再按「由 AI 產生範本」會先問；加／刪表頭與規則、改欄位種類都存草稿並重畫；在試產文字框貼上會自動改選「貼上的逐字稿」。
+- 發言者名字欄位有 aria-label；公開頁目錄可用鍵盤點、Esc 關閉、焦點回到「目錄」；設定頁 Google 按鈕載入不了不再跳「綁定失敗」紅色提示；說明文字「藉著」改「藉着」。
+
 # 交接報告（2026-12-01，前台 0.36.0／後端 1.28.0，尚未部署）——第 3 輪修正
 
 分支 `fix/round3-1201`（從 main 4873fb0 開）。**不需要 migration**。部署步驟見 `/workspace/site-audit-1201/round3/DEPLOY-0.36.0.md`（先 Worker 再 Pages）。截圖與 Playwright 結果在 `/workspace/site-audit-1201/round3/`，Codex 複查在 `/workspace/site-audit-1201/codex/R3.out.md`。

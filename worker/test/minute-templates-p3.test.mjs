@@ -133,7 +133,7 @@ test('前台接線：產生記要前取範例、讓範本學習卡片、範本�
   assert.match(pg, /'定稿範例'/); assert.match(pg, /'版本紀錄'/); assert.match(pg, /\/revert'/);
   const learn = read('js/template-learn.js');
   assert.match(learn, /canStartAi\(currentUser\(\)\)/); assert.match(learn, /isQuotaStop\(e\)/); assert.match(learn, /只有你和管理者看得到/);
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.36.0'), f);
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.36.1'), f);
   assert.match(read('worker/src/index.js'), /VERSION = '1\.28\.0'/);
   assert.match(read('js/filenames.js'), /stem = \(title \|\| ''\) \+ '會議記錄'/);
 });

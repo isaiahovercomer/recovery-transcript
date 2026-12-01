@@ -511,7 +511,8 @@ function projectCard(p) {
       h('div.chips', null,
         p.webPublished ? h('span.chip.ok', null, '公開網頁') : p.collab ? h('span.chip.ok', null, '公開協作') : null,
         steps.map(([id, t], k) => h('span.chip' + (stepDone(p, id) ? '.ok' : ''), null, (stepDone(p, id) ? '✓ ' : (k + 1) + ' ') + t))),
-      h('div.pc-next', null, '接著做：', next[1], ' ›')),
+      // 0.36.1：全部做完就不再寫「接著做」
+      h('div.pc-next', null, steps.every(([id]) => stepDone(p, id)) ? `已完成，打開${next[1]} ›` : `接著做：${next[1]} ›`)),
     del);
 }
 
@@ -718,6 +719,16 @@ function refreshStageCounts(p) {
     el.textContent = `${c}/${n}`;
     const li = el.closest('li.step'); if (li) li.classList.toggle('done', n > 0 && c === n);
   });
+  // 0.36.1：清空或補回某段後，「✓ 已完成」那顆按鈕的字也跟着變（以前要重開頁面）
+  const allDone = n > 0 && stageDoneCount(p, 'para', n) === n;
+  const rawCount = ((p && p.stages && p.stages.raw) || []).filter(hasStageText).length;
+  document.querySelectorAll('button[data-runall]').forEach(b => {
+    const kind = b.dataset.runall; if (!kind || b.disabled) return;
+    b.textContent = kind === 'cloud'
+      ? (allDone ? '✓ 已完成（再按一次會補做沒做完的部分）' : rawCount ? '繼續做完（去贅字 → 校正 → 分段）' : '開始轉逐字稿')
+      : (allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : rawCount === n ? '▶ 繼續往下做（去贅字 → 校正 → 分段）' : rawCount ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
+    b.classList.toggle('primary', !allDone); b.classList.toggle('big', !allDone);
+  });
 }
 const autoQuoteBusy = new Set();
 const autoQuoteFailAt = new Map();
@@ -824,7 +835,7 @@ function photoCard(p) {
 }
 
 function pubStatusLabel(p) {
-  return p && p.webPublished ? '目前：已公開' : '目前：私密';
+  return p && p.webPublished ? '目前：已發佈為網頁' : '目前：還沒發佈為網頁';
 }
 
 /** 選檔、錄音或使用 AI 前先確認已登入且核准（「先看範例」不必登入） */
@@ -957,7 +968,7 @@ function noOutlineCard(p) {
       h('div.row.wrap', null, h('button.btn.primary', { type: 'button', id: 'no-outline-go', onclick: go }, '前往第 5 步：標註逐字稿'),
         h('button.btn', { type: 'button', onclick: async () => { p.noOutline = false; await save(); route(); } }, '改回要用綱要')));
   }
-  return h('div.card.no-outline', null, h('p', null, '沒有綱要也可以：直接在逐字稿上標註重點，再匯出或發布。'),
+  return h('div.card.no-outline', null, h('p', null, '沒有綱要也可以：直接在逐字稿上標註重點，再匯出或發佈。'),
     h('button.btn', { type: 'button', id: 'no-outline-go', onclick: go }, '不使用綱要，直接標註逐字稿'));
 }
 
@@ -1174,7 +1185,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
           const j = await getJob(x.id); st.set(x.id, j);
           if (j.status === 'done') {
             try { parseJSONLoose(j.result); x.result = j.result; x.err = ''; deleteJob(x.id); }
-            catch (e) { x.err = '辨識結果無法解析，請按「重新辨識」（' + e.message.slice(0, 60) + '）'; st.set(x.id, { ...j, status: 'error' }); }
+            catch (e) { x.err = '辨識結果無法解析，請按「重新辨識」。'; st.set(x.id, { ...j, status: 'error' }); }
           }
         } catch (e) {
           if (e.status === 404) { x.err = '找不到這頁的辨識工作（可能已超過 7 天被清除），請取消後重新上傳。'; st.set(x.id, { status: 'error' }); }
@@ -1849,7 +1860,7 @@ function tabAudio(body, mode = 'audio') {
     const allDone = count('para') === n && n > 0;
     const running = runningPipes.get(p.id);
     const onServer = !!p.pipeline;
-    const runAllBtn = h('button.btn' + (allDone || running || onServer ? '' : '.primary.big'), { type: 'button', disabled: !!running || onServer, onclick: () => startAll() },
+    const runAllBtn = h('button.btn' + (allDone || running || onServer ? '' : '.primary.big'), { type: 'button', 'data-runall': running || onServer ? '' : 'local', disabled: !!running || onServer, onclick: () => startAll() },
       onServer ? '☁ 後端處理中…（看下面的進度，不用再按）' : running ? '⏳ 處理中…（看下面的進度，不用再按）' : allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : rawCount === n ? '▶ 繼續往下做（去贅字 → 校正 → 分段）' : rawCount ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
     // 原檔已經在雲端：舊的「上次上傳在第幾段中斷」提示已經沒有意義，清掉
     if (p.audio.cloud && xferIsActive(p.xfer) && !running && !onServer) { xferClear(p); save(); }
@@ -1876,7 +1887,7 @@ function tabAudio(body, mode = 'audio') {
       const L = p.lastPipeline;
       const failedLast = !onServer && L && L.status === 'error' && Date.now() - L.at < 3 * 86400e3;
       const btnLabel = allDone ? '✓ 已完成（再按一次會補做沒做完的部分）' : rawCount ? '繼續做完（去贅字 → 校正 → 分段）' : '開始轉逐字稿';
-      const cloudBtn = onServer ? null : h('button.btn' + (allDone ? '' : '.primary.big'), { type: 'button', onclick: () => startCloud() }, btnLabel);
+      const cloudBtn = onServer ? null : h('button.btn' + (allDone ? '' : '.primary.big'), { type: 'button', 'data-runall': 'cloud', onclick: () => startCloud() }, btnLabel);
       stagesBox.append(stepCard('轉成逐字稿', `錄音在雲端（${fmtTime(p.audio.duration || 0)}），不用再上傳。上傳完成後會自動開始；後端依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。可以隨時離開；整篇每一段都做好才會用 LINE 通知你「完成」。`,
         p.audio.cloud && p.audio.cloud.state !== 'done' ? cloudCard(p) : null,
         onServer ? null : completeBox(),
@@ -2273,11 +2284,17 @@ function tabAudio(body, mode = 'audio') {
     const player = h('div.player-lazy');
     const playBtn = h('button.btn.sm', { type: 'button' }, '▶ 播放錄音');
     const mountPlayer = () => {
+      // 0.36.1：先顯示「正在載入錄音…」；找不到檔案或下載失敗時說明原因並可再試（以前只剩一個不能播的播放器）
       const el = h('audio.player', { controls: true, preload: 'metadata', autoplay: true });
-      player.replaceChildren(el);
-      if (c.blobKey) blobs.get(c.blobKey).then(b => { if (b) el.src = URL.createObjectURL(b); });
-      else if (p._wholeFile) { el.src = URL.createObjectURL(p._wholeFile); el.addEventListener('loadedmetadata', () => { el.currentTime = c.start; }, { once: true }); }
-      else if (p.audio.cloud || p.audio.origKey) getOriginalFile(p).then(f => { if (!f) return; el.src = URL.createObjectURL(f); el.addEventListener('loadedmetadata', () => { el.currentTime = c.start; }, { once: true }); }).catch(() => {});
+      const note = h('p.hint', { role: 'status' }, '正在載入錄音…');
+      player.replaceChildren(el, note);
+      const ok = (src, seek) => { el.src = src; if (seek) el.addEventListener('loadedmetadata', () => { el.currentTime = c.start; }, { once: true }); note.remove(); };
+      const fail = msg => { const again = h('button.btn.sm', { type: 'button', onclick: ev => { ev.preventDefault(); mountPlayer(); } }, '再試一次'); player.replaceChildren(h('p.hint.err', { role: 'alert' }, msg), again); };
+      el.addEventListener('error', () => { if (el.src) fail('這段錄音無法播放（檔案可能已損壞或格式不支援）。'); }, { once: true });
+      if (c.blobKey) blobs.get(c.blobKey).then(b => (b ? ok(URL.createObjectURL(b), false) : fail('這台裝置上找不到這段錄音（可能已清除瀏覽器資料）。'))).catch(() => fail('讀取這段錄音失敗。'));
+      else if (p._wholeFile) ok(URL.createObjectURL(p._wholeFile), true);
+      else if (p.audio.cloud || p.audio.origKey) getOriginalFile(p).then(f => (f ? ok(URL.createObjectURL(f), true) : fail('雲端的原檔還沒準備好或已不在，請稍後再試。'))).catch(() => fail('下載雲端錄音失敗，請確認網路後再試。'));
+      else fail('這場聚會沒有可以播放的錄音。');
     };
     playBtn.onclick = ev => { ev.preventDefault(); mountPlayer(); };
     player.append(playBtn);
@@ -3123,7 +3140,7 @@ async function tabMerge(body) {
         hl.showPoint(a.j);
         scrollToMergePoint(preview, pt);
       };
-      return h('div.al' + (ok ? '' : '.miss'), { onclick: pick, tabindex: '0', onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(ev); } } },
+      return h('div.al' + (ok ? '' : '.miss'), { onclick: pick, tabindex: '0', onkeydown: ev => { if (ev.target !== ev.currentTarget) return; if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(ev); } } },
         h('span.al-lab', { style: { paddingLeft: (pt.level - 1) * 10 + 'px' } }, pt.label),
         h('span.al-txt', null, pt.text.slice(0, 26) + (pt.text.length > 26 ? '…' : '')),
         (() => { const c = alignChip(a); return h('span.chip' + (c.cls ? '.' + c.cls : ''), null, c.text); })(),
@@ -3205,11 +3222,18 @@ async function tabMerge(body) {
       h('div.row.wrap.pick-step-btns', null, upBtn, downBtn));
     stepper.addEventListener('mouseenter', () => preview1(st.cur));
     paintStep(false);
+    // 0.36.1：打開時選好目前的設定（以前一律選「自動判斷」，直接按確定會把手動指定的起點清掉）
+    const ov0 = overridesForMerge(p, orig());
+    const had = Object.prototype.hasOwnProperty.call(ov0, j) ? String(ov0[j]) : 'auto';
     const sel = h('div.cands', null,
-      h('label.cand', { onmouseenter: () => hl.clearPick() }, radio('auto', { checked: true }), ' 自動判斷'),
-      h('label.cand', { onmouseenter: () => hl.clearPick() }, radio('-1'), ' 這點沒有念到（不放逐字稿）'),
+      h('label.cand', { onmouseenter: () => hl.clearPick() }, radio('auto', { checked: had === 'auto' }), ' 自動判斷'),
+      h('label.cand', { onmouseenter: () => hl.clearPick() }, radio('-1', { checked: had === '-1' }), ' 這點沒有念到（不放逐字稿）'),
       stepper,
       cands.map(c => h('label.cand', hover(c.i), radio(c.i), ` ${Math.round(c.score * 100)}%　${c.t.slice(0, 60)}`)));
+    if (had !== 'auto' && had !== '-1' && !sel.querySelector('input:checked')) {
+      const c = [...sel.querySelectorAll('input[type=radio]')].find(x => x !== stepRadio && x.value === had);
+      if (c) c.checked = true; else { st.cur = +had; stepRadio.checked = true; paintStep(false); }
+    }
     sel.addEventListener('change', ev => {
       const v = ev.target && ev.target.value;
       if (ev.target === stepRadio) paintStep();
@@ -3227,6 +3251,7 @@ async function tabMerge(body) {
     }
     if (r !== 'ok') return;
     const v = sel.querySelector('input:checked').value;
+    if (v === had) return;   // 沒改就不動
     const ov = overridesForMerge(p, orig());
     if (v === 'auto') delete ov[j]; else ov[j] = +v;
     await save(); toast('已更新起點');
@@ -3438,7 +3463,8 @@ function tabMinutes(body) {
     if (!await canRun()) return;
     if (p.minutes && !await confirmBox('重新產生？', '會蓋掉目前的歸納總結（包含你手動改過的地方）。', '重新產生')) return;
     const pr = progress(prog, { text: '準備整理歸納總結…' });
-    await withBusy(ev.currentTarget, '正在整理歸納總結…', async ctl => {
+    const genBtn = ev.currentTarget;
+    await withBusy(genBtn, '正在整理歸納總結…', async ctl => {
       await busyStart();
       try {
         let who = currentTextProvider();
@@ -3462,11 +3488,13 @@ function tabMinutes(body) {
         }
         p.minutes = out; p.minutesDraft = out;
         ta.value = p.minutes; await save(); drawMin();
-        pr.done('完成，請核對後再發布');
+        pr.done('完成，請核對後再發佈');
         if (templateFor(p)) route();
       } catch (e) { pr.fail(e.message); throw e; }
       finally { pr.stopEta(); busyEnd(); }
     }, { err: '產生歸納總結失敗：' });
+    // 0.36.1：產生完按鈕改成「重新產生歸納總結」（以前要重開頁面才會變）
+    if (p.minutes && genBtn && genBtn.isConnected) genBtn.textContent = '重新產生歸納總結';
   };
   const toBlocks = () => minutesBlocks(ta.value);
   if (!fullText(p)) return body.append(needStep('還沒有逐字稿。請先完成第 2 步。', 'transcript'));
@@ -3481,7 +3509,7 @@ function tabMinutes(body) {
         f('attend', '出席', '可空白，會列出發言者', true), f('absent', '請假／休養', '例：○○○弟兄休養', true),
         f('agenda', '預定議程（選填，貼上純文字）', '例：\n壹 訓練中心\n貳 壯年班\n叁 感恩節特會豫備\n肆 2027國際華語特會豫備\n伍 其他', true, 8))),
     stepCard('產生歸納總結', '用最簡要的文字整理所有該記錄的項目：照會議進行順序分 壹、一、1.、a. 各層；決定的事標【決議】、交辦的事標【待辦：負責人／期限】；長篇交通保留較完整的段落。最後附待辦事項總表、重要日程、下次會議、數字摘要。逐字稿本身不會被改動。',
-      h('button.btn.primary.big', { type: 'button', onclick: go }, p.minutes ? '重新產生' : '📝 產生歸納總結'), prog,
+      h('button.btn.primary.big', { type: 'button', onclick: go }, p.minutes ? '重新產生歸納總結' : '📝 產生歸納總結'), prog,
       p.minutesExamplesUsed ? h('p.hint', null, p.minutesExamplesHidden ? `這次參考範本裏最多 ${p.minutesExamplesUsed} 份過去的定稿範例（由範本擁有者提供，原文不公開）` : `這次參考 ${p.minutesExamplesUsed} 份過去的定稿範例`) : null,
       h('div.xlabel', null, '匯出'), exportBar(() => withPhotos(toBlocks()), () => exportBasename(p, 'summary'), { pubStatus: pubStatusLabel(p) })),
     templateFor(p) && String(p.minutes || '').trim() ? stepCard('讓範本學習', '定稿後按「存成範例」，之後用這個範本產生記要時會參考最像的 1～3 份；也可以比對 AI 初稿和定稿，把你一貫的修改寫成範本規則（勾選才寫入，範本頁的版本紀錄可以退回）。', (learnEl = learnCard(p, { save, onTemplateChanged: route }))) : null,
@@ -3523,7 +3551,7 @@ function loginButtons({ link = false } = {}) {
   const done = me => { toast(link ? '已綁定' : `歡迎，${me.name}`); route(); };
   const fail = e => toast((link ? '綁定' : '登入') + '失敗：' + e.message, 'err');
   googleButton(gBox, { link, text: link ? 'continue_with' : 'signin_with', onDone: done, onError: fail })
-    .catch(e => { if (!gBox.firstChild) gBox.append(h('p.hint', null, e.blocked ? 'Google 登入按鈕載入不了（可能被瀏覽器的追蹤保護或擋廣告外掛擋住）' : 'Google 登入按鈕載入失敗：' + e.message)); fail(e); });
+    .catch(e => { if (!gBox.firstChild) gBox.append(h('p.hint', null, e.blocked ? 'Google 登入按鈕載入不了（可能被瀏覽器的追蹤保護或擋廣告外掛擋住）' : 'Google 登入按鈕載入失敗：' + e.message)); });   // 0.36.1：只是按鈕載入不了，不再跳「綁定／登入失敗」的紅色提示（使用者還沒按）
   const lineBtn = h('button.btn.line', { type: 'button', onclick: async () => { try { const me = await lineLogin({ link }); if (me) { done(me); setTimeout(() => promptLineFriend(), 1200); } } catch (e) { fail(e); } } }, link ? '綁定 LINE 帳號' : '用 LINE 登入');
   return h('div.loginrow', null, gBox, lineBtn);
 }
@@ -3670,7 +3698,7 @@ const HELP = `
 <h3>免費語音辨識（Groq）</h3>
 <p>管理者可以在後台把逐字辨識改用 Groq 的 Whisper（免費），去贅字、校正、分段等後面的步驟仍用 Gemini。Groq 不能分辨發言者，所以交通會議會自動改用 Gemini。Groq 免費額度用完時會停下來告訴你等多久，之後按「繼續轉成逐字稿」就從沒做完的段落接著做。</p>
 <h3>OpenAI 語音辨識（gpt-transcribe）</h3>
-<p>管理者也可以在後台把逐字辨識改用 OpenAI 的 gpt-transcribe（付費、依錄音長度計費），中文準確度高，輸出會轉成繁體並套用「藉著」用字。它同樣不能分辨發言者，交通會議會自動改用 Gemini；一段超過約 23 分鐘或 25MB 時，請把設定裏的「每段長度」調短。OpenAI 額度不足時會停下來說明，其他失敗會自動改用 Gemini 聽寫。</p>
+<p>管理者也可以在後台把逐字辨識改用 OpenAI 的 gpt-transcribe（付費、依錄音長度計費），中文準確度高，輸出會轉成繁體並套用「藉着」用字。它同樣不能分辨發言者，交通會議會自動改用 Gemini；一段超過約 23 分鐘或 25MB 時，請把設定裏的「每段長度」調短。OpenAI 額度不足時會停下來說明，其他失敗會自動改用 Gemini 聽寫。</p>
 <h3>辨識順序、Grok 與 Gemini 限速</h3>
 <p>錄音在雲端、由後端辨識時，若 Gemini 額度用完（例如 Google 的每月花費上限）：一般信息會自動把沒做完的段落改用 OpenAI 的 gpt-transcribe 辨識（需要管理者設定 OpenAI 金鑰）；交通會議或自動換不了時，畫面上會出現「改用 OpenAI 接著做」，已經做好的段落不會重做。</p>
 <p>逐字辨識失敗時依序換：OpenAI、Grok（xAI，可分辨發言者，交通會議也能用）、Gemini。文字工作（校正、翻譯、標註…）依序用 Claude、OpenAI、DeepSeek、Gemini，某一家額度不足、太忙或出錯就自動換下一家。</p>
