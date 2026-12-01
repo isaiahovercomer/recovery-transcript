@@ -140,7 +140,7 @@ function geminiFail(message) {
 }
 async function geminiTranscript(env, watchUrl, fetchImpl) {
   const key = await geminiKey(env);
-  if (!key) fail('這部影片沒有公開字幕，且後台尚未設定 Gemini，無法產生逐字稿。', 422);
+  if (!key) fail('這部影片沒有公開字幕，且管理後台尚未設定 Gemini，無法產生逐字稿。', 422);
   const model = await analyzeModel(env);
   let res;
   try {

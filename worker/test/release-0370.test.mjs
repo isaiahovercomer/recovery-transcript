@@ -53,9 +53,9 @@ function setup() {
 }
 
 /* ---------- 版本 ---------- */
-test('版本：前台 0.37.1 五處一致、Worker 1.28.2（原為 0.37.0／1.28.1）', () => {
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.37.1'), f);
-  assert.equal(VERSION, '1.28.2');
+test('版本：前台 0.38.0 五處一致、Worker 1.29.0（原為 0.37.0／1.28.1）', () => {
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.38.0'), f);
+  assert.equal(VERSION, '1.29.0');
   for (const f of ['js/template-copy.js', 'js/manual-notes.js']) assert.ok(read('sw.js').includes(f), 'sw 快取有 ' + f);
 });
 
@@ -177,15 +177,15 @@ test('記要結尾一律「發佈」：通用提示、範本預設、官方種�
 });
 
 /* ---------- 完整度、管理頁 ---------- */
-test('完整度檢查放在可重算的框裏，改了逐字稿 refreshStageCounts 會重算；管理頁頁尾寫「管理頁」', () => {
+test('完整度檢查放在可重算的框裏，改了逐字稿 refreshStageCounts 會重算；管理後台頁尾寫「管理後台」（0.38.0 統一用字）', () => {
   const app = read('js/app.js');
   assert.equal((app.match(/onServer \? null : completeSlot\(\),/g) || []).length, 2);
   assert.match(app, /slot\._refresh = \(\) => \{ const b = completeBox\(\);/);
   const fn = app.slice(app.indexOf('function refreshStageCounts('), app.indexOf('const autoQuoteBusy'));
   assert.match(fn, /querySelectorAll\('\.complete-slot'\)\.forEach\(el => \{ try \{ el\._refresh && el\._refresh\(\);/);
   const admin = read('js/admin.js');
-  assert.equal((admin.match(/管理頁 v\$\{ADMIN_VERSION\}/g) || []).length, 2);
-  assert.doesNotMatch(admin, /後台 v\$\{ADMIN_VERSION\}/);
+  assert.equal((admin.match(/管理後台 v\$\{ADMIN_VERSION\}/g) || []).length, 2);
+  assert.doesNotMatch(admin, /管理頁/);
 });
 
 /* ---------- 人工記錄 ---------- */

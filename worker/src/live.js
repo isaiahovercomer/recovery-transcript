@@ -35,7 +35,7 @@ export const liveEngine = (type, conf) => (type === 'meeting' || (conf && conf.s
 export const cleanMime = m => { const s = String(m || '').toLowerCase().split(';')[0].trim(); return s === 'audio/x-m4a' || s === 'audio/m4a' ? 'audio/mp4' : s === 'audio/mp3' ? 'audio/mpeg' : s; };
 
 export async function startLivePipeline(env, user, b, cfg, conf = {}) {
-  if (!liveAllowed(conf, user)) return err('「邊錄邊傳」目前沒有開放（管理者可以在後台打開）。', 403, { code: 'live_off' });
+  if (!liveAllowed(conf, user)) return err('「邊錄邊傳」目前沒有開放（管理者可以在管理後台打開）。', 403, { code: 'live_off' });
   const o = b.live || {};
   if (!cfg.models || !MODEL_RE.test(String(cfg.models.light || '')) || !MODEL_RE.test(String(cfg.models.analyze || ''))) return err('模型設定不正確');
   if (!o.llm || !MODEL_RE.test(String(o.llm.model || '')) || !o.llm.body) return err('辨識設定不正確');

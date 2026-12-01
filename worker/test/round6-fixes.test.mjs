@@ -84,7 +84,7 @@ test('發佈後重畫畫面（發佈狀態跟着更新）', () => {
   assert.match(read('js/publish.js'), /window\.dispatchEvent\(new HashChangeEvent\('hashchange'\)\);\n\}\s*$/);
 });
 
-test('管理頁：辨識引擎選單沒有重複的 OpenAI；退回範本按取消就不退回；已發佈網頁篩選傳到後端', () => {
+test('管理後台：辨識引擎選單沒有重複的 OpenAI；退回範本按取消就不退回；已發佈網頁篩選傳到後端', () => {
   const admin = read('js/admin.js');
   const line = admin.split('\n').find(l => l.includes('const engine = sel(c.engine'));
   assert.equal((line.match(/\['openai'/g) || []).length, 1);
@@ -106,4 +106,41 @@ test('前台每個 JS 檔都能以 ES module 解析（0.37.1 曾因單行函式�
     const r = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: read(f), encoding: 'utf8' });
     assert.equal(r.status, 0, f + '：' + (r.stderr || '').split('\n').find(l => /Error/.test(l)));
   }
+});
+
+/* ---------- 0.38.0／1.29.0：Isaiah 的三項決定 ---------- */
+test('改為只給自己：有公開閱讀頁時明講會下架、按鈕寫「只給自己並下架網頁」；離線時的提示說明下架前網頁仍在', async () => {
+  const { privateConfirmText, privateConfirmLabel, privateDoneText } = await import('../../js/cloud-sync.js');
+  assert.match(privateConfirmText({ webPublished: true }), /^這場聚會目前有免登入的公開閱讀頁，改為只給自己參看會把這一頁下架/);
+  assert.doesNotMatch(privateConfirmText({ webPublished: false }), /目前有免登入的公開閱讀頁/);
+  assert.match(privateConfirmText(), /不會自動刪除/);
+  assert.equal(privateConfirmLabel({ webPublished: true }), '只給自己並下架網頁');
+  assert.equal(privateConfirmLabel({}), '只給自己');
+  assert.match(privateDoneText(true, true), /公開閱讀頁已下架/);
+  assert.match(privateDoneText('queued', true), /恢復連線後會更新雲端並下架公開閱讀頁（下架前網頁仍在）/);
+  assert.doesNotMatch(privateDoneText(true, false), /下架/);
+});
+
+test('改為只給自己：佇列重送一定再送一次私密；網頁只有真的下架後才標成沒發佈；連不上時回 queued', () => {
+  const c = read('js/collab.js');
+  const fn = c.slice(c.indexOf('export async function applyShareMode('), c.indexOf('export async function deleteBackend('));
+  assert.match(fn, /isOwnerOrAdmin\(p, currentUser\(\)\) && \(p\.collab \|\| fromQueue\)/);
+  assert.match(fn, /try \{ await unpublishPage\(p\); \}\s*catch \(e\) \{ if \(isTransientNetError\(e\)\) return queuePrivate\(\); throw e; \}/);
+  assert.match(fn, /if \(fromQueue\) throw new Error/);
+  assert.ok(fn.indexOf('return queuePrivate()') < fn.lastIndexOf('p.webPublished = false;'), 'queued 時不會走到 webPublished = false');
+  assert.match(read('js/app.js'), /applyShareMode\(project, \{ mode, fromQueue: true \}\)/);
+  assert.match(c, /privateConfirmText\(p\), \[\['返回', false\], \[privateConfirmLabel\(p\), true, 'primary'\]\]/);
+  assert.match(c, /privateConfirmText\(p\), \[\['取消', false\], \[privateConfirmLabel\(p\), true, 'primary'\]\]/);
+  assert.match(c, /toast\(privateDoneText\(done, hadWeb\)\)/);
+});
+
+test('退回舊版名稱重複：前台用對話框說明', () => {
+  assert.match(read('js/templates-page.js'), /if \(e && e\.code === 'duplicate_name'\) await modal\('不能退回這一版', e\.message\);/);
+});
+
+test('管理後台用字一致：頁尾、說明、錯誤訊息都寫「管理後台」', () => {
+  for (const f of ['js/admin.js', 'js/app.js', 'admin.html', 'worker/src/live.js', 'worker/src/ingest.js']) assert.ok(!read(f).includes('管理頁'), f);
+  assert.match(read('js/admin.js'), /・管理後台 v\$\{ADMIN_VERSION\}/);
+  assert.match(read('js/admin.js'), /const ADMIN_VERSION = '1\.8\.0';/);
+  assert.match(read('js/app.js'), /管理者可以在管理後台把逐字辨識改用 Groq/);
 });
