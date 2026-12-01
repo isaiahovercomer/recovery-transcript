@@ -1,3 +1,17 @@
+# 部署紀錄：v0.38.0／後端 1.29.0（第 6 輪 UI 實測＋Antigravity Neon 審查修正、Isaiah 三項決定：改為私密離線同步與網頁下架明講、退回舊版名稱重複擋下、「管理後台」用字；不需要 migration）
+
+日期：2026-12-01 22:01～22:05（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t29s399：協作／離線只修兩項、退回同名擋下、統一「管理後台」；「做完上面的選擇再一起部署」）。
+
+- 分支：`fix/ui-round6`；部署 commit：`6b4fa7a`（對 origin/main d4855ac 超前 6、落後 0）
+- 內容：逐字稿換行不再被吃掉（交通會議 @spk 行）；分享錄音上傳不送 x-orig-size（CORS）；清空後重做不被蓋回、一鍵跑重做空白段、步驟列即時更新；雲端按鈕防連按與字樣；首頁刪除重畫；範本表頭 key 不撞名、試產來源、退回後草稿提示；發佈後重畫、公開頁 TXT 含表格；管理後台重複選項、退回取消、已發佈網頁篩選；藉着／裏；平板導覽列；改為只給自己：離線重送一定送私密、網頁只在真的下架後才改狀態、確認與提示明講下架；退回舊版名稱重複 409 duplicate_name；「管理後台」用字（頁尾「管理後台 v1.8.0」）。細節見 HANDOFF.md 與 /workspace/site-audit-1201/round6/DEPLOY-0.38.0.md。
+- 測試：`cd worker && npm ci && npm test` → tests 893、pass 893、fail 0
+- 部署前：D1 唯讀查詢——pipelines running 0 筆、jobs queued／running 0 筆
+- D1 migration：無
+- 後端：`npx wrangler deploy`（22:02）→ Version ID `ed4ff6c5-46b6-4252-ac52-e40c1814feb9`（上一版 1.28.1 為 479d63c7-75b0-4fc5-83b3-f544841b46e0）；/health＝1.29.0；未登入 POST /templates/x/revert 回 401
+- 前台：`npx wrangler pages deploy /tmp/rt-static-0380 --project-name recovery-transcript --branch production --commit-dirty=true`（22:02；tar 產生，排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，vendor/ 保留）→ https://5de3ca16.recovery-transcript.pages.dev（上一版 f6571071）
+- 驗收（加 cache-busting）：version.json、js/version.js、sw.js、首頁與公開頁頁尾都是 0.38.0；app.js、collab.js、admin.js、cloud-sync.js、templates-page.js、transcript-guard.js 與分支相同、可解析。未登入 Playwright（電腦 1280、平板 768、手機 390）：首頁、說明、工具、公開列表、設定、範例信息（藉着 12、藉著 0）、管理後台（頁尾「前台 v0.38.0・管理後台 v1.8.0」）、公開閱讀頁都正常；平板導覽列一行短標籤；沒有 pageerror 或 console error
+- 回復方式：`npx wrangler rollback 479d63c7-75b0-4fc5-83b3-f544841b46e0`；Pages 在 dashboard 把 f6571071 設回 production
+
 # 部署紀錄：v0.37.0／後端 1.28.1（去贅字 Claude temperature 錯誤、範本不可同名、版本紀錄看完整內容、「發佈」、完整度即時更新、管理頁頁尾、人工記錄；含第 4 輪 0.36.1 的 UI 修正；不需要 migration）
 
 日期：2026-12-01 20:29～20:33（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t27s356 五項決定、t28u 去贅字 temperature 錯誤、t28s362 加人工記錄；「做完上面的選擇後部署」）。
