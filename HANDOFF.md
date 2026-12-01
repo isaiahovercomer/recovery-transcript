@@ -13,7 +13,7 @@
 - 發佈為網頁後重畫畫面，發佈狀態與分享區跟着更新。公開頁下載 TXT 不再漏掉表格（`blocksToText` 讀 rows）。
 - 管理頁：「逐字辨識用」選單重複的 OpenAI 拿掉；退回範本按「取消」就不退回；聚會管理「已發佈網頁／未發佈網頁」篩選傳到後端（Worker 1.28.2）。
 - 用字：OpenAI／Grok 清理、YouTube 匯入提示、範例（SAMPLE_REV 4）、辨識詞彙表都用「藉着」；介面「裡」→「裏」。平板寬度（521～899px）導覽列用短標籤、不斷行。
-- 測試：`worker/test/round6-ui.test.mjs`、`round6-fixes.test.mjs`；全部 887 通過。
+- 測試：`worker/test/round6-ui.test.mjs`、`round6-fixes.test.mjs`；全部 888 通過（含前台 JS 全檔語法檢查：本輪曾有一行 // 註解吃掉後半行，整頁停在「載入中」，實測抓到並修好）。
 
 # 交接報告（2026-12-01，前台 0.37.0／後端 1.28.1）——Isaiah 的五項決定＋去贅字 temperature 錯誤＋人工記錄
 
