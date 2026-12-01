@@ -710,6 +710,15 @@ function refreshStepbar(p, tab) {
   if (!a) return;
   a.classList.toggle('primary', stepDone(p, tab));
 }
+/** 0.36.0：改了某段逐字稿後，逐字稿頁裏各步驟的「n/總數」與勾勾跟着更新 */
+function refreshStageCounts(p) {
+  const n = (p && p.audio && p.audio.chunks || []).length;
+  document.querySelectorAll('.step-count[data-st]').forEach(el => {
+    const c = stageDoneCount(p, el.dataset.st, n);
+    el.textContent = `${c}/${n}`;
+    const li = el.closest('li.step'); if (li) li.classList.toggle('done', n > 0 && c === n);
+  });
+}
 const autoQuoteBusy = new Set();
 const autoQuoteFailAt = new Map();
 function quoteEntryRow(p, openQuotes) {
@@ -1900,7 +1909,7 @@ function tabAudio(body, mode = 'audio') {
         const ready = st.id === 'raw' || count(prevStage(st.id)) > 0;
         return h('li.step' + (c === n ? '.done' : ''), null,
           h('div.step-main', null, h('b', null, st.name)),
-          h('span.step-count', null, `${c}/${n}`),
+          h('span.step-count', { 'data-st': st.id }, `${c}/${n}`),
           c ? h('button.link', { type: 'button', disabled: !ready || onServer, onclick: () => runPipeline([st.id]) }, '重做') : null);
       })),
       count('correct') ? quoteEntryRow(p, openQuotes) : null,
@@ -2275,7 +2284,7 @@ function tabAudio(body, mode = 'audio') {
     const ta = h('textarea.editor.tall', { value: text, spellcheck: false });
     const clearTa = textFieldTools({
       getValue: () => ta.value,
-      setValue: async v => { ta.value = v; p.stages[stage] = p.stages[stage] || []; p.stages[stage][chunkIndex] = v; markTranslationStale(p); await save(); refreshStepbar(p, 'transcript'); },
+      setValue: async v => { ta.value = v; p.stages[stage] = p.stages[stage] || []; p.stages[stage][chunkIndex] = v; markTranslationStale(p); await save(); refreshStepbar(p, 'transcript'); refreshStageCounts(p); },
       focus: () => ta.focus(),
       copyLabel: '複製本段',
       copiedLabel: '已複製本段',
@@ -2285,7 +2294,7 @@ function tabAudio(body, mode = 'audio') {
     viewerDraft = bindAutosave(ta, {
       write: v => { p.stages[stage] = p.stages[stage] || []; p.stages[stage][chunkIndex] = v; markTranslationStale(p); },
       save, delay: 700,
-      onSaved: () => { clearTa && clearTa.sync(); refreshStepbar(p, 'transcript'); },
+      onSaved: () => { clearTa && clearTa.sync(); refreshStepbar(p, 'transcript'); refreshStageCounts(p); },
     });
     ta.addEventListener('input', () => clearTa && clearTa.sync());
     const flag = p.flags && p.flags[vStage + vChunk];

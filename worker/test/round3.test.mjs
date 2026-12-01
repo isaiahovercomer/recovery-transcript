@@ -320,3 +320,25 @@ test('0.36.0 逐字稿：清空某一段後，第 2 步不再算完成；真的�
   const imported = { ...base, stages: { para: ['甲', ''] } };
   assert.equal(stepDone(imported, 'transcript'), false);
 });
+
+test('0.36.0（Isaiah 決定）：第 2 步沒完成，第 3～5 步全部上鎖、不打勾；補好就恢復；逐字稿完整的舊專案不受影響', () => {
+  const base = { type: 'message', audio: { chunks: [0, 1] }, outline: { text: '一、綱要' }, merge: { result: { alignment: [] } }, analysis: { tags: { 0: 'x' } }, minutes: '' };
+  const full = { ...base, stages: { raw: ['甲', '乙'], correct: ['甲', '乙'], clean: ['甲', '乙'], para: ['甲', '乙'] } };
+  for (const id of ['transcript', 'outline', 'merge', 'analyze']) assert.equal(stepDone(full, id), true, id);
+  for (const id of ['outline', 'merge', 'analyze']) assert.equal(stepUnlocked(full, id), true, id);
+  const cleared = { ...full, stages: { ...full.stages, para: ['甲', ''] } };
+  for (const id of ['transcript', 'outline', 'merge', 'analyze']) assert.equal(stepDone(cleared, id), false, id);
+  for (const id of ['outline', 'merge', 'analyze']) assert.equal(stepUnlocked(cleared, id), false, id);
+  assert.equal(stepUnlocked(cleared, 'transcript'), true);
+  assert.equal(cleared.analysis.tags[0], 'x', '資料都還在');
+  const fixed = { ...cleared, stages: { ...cleared.stages, para: ['甲', '補上的'] } };
+  for (const id of ['outline', 'merge', 'analyze']) { assert.equal(stepDone(fixed, id), true, id); assert.equal(stepUnlocked(fixed, id), true, id); }
+  // 不使用綱要的專案也一樣
+  const skip = { ...cleared, outline: null, noOutline: true, analysis: null };
+  assert.equal(stepDone(skip, 'outline'), false); assert.equal(stepDone(skip, 'merge'), false);
+  // 會議：記錄步驟也跟着鎖
+  const mtg = { type: 'meeting', audio: { chunks: [0] }, minutes: '記錄', stages: { raw: ['甲'], correct: ['甲'], clean: ['甲'], para: [''] } };
+  assert.equal(stepDone(mtg, 'minutes'), false); assert.equal(stepUnlocked(mtg, 'minutes'), false);
+  mtg.stages.para = ['甲'];
+  assert.equal(stepDone(mtg, 'minutes'), true); assert.equal(stepUnlocked(mtg, 'minutes'), true);
+});

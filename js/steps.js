@@ -22,7 +22,7 @@ export function stepDone(p, id) {
   // 0.35.0：按了「不使用綱要，直接標註逐字稿」且還沒有綱要：第 3、4 步視為完成，第 5 步直接標註逐字稿
   //（之後又貼了綱要，就回到正常的對齊流程；已做過標註的仍不鎖第 5 步）
   const skip = !outline && !!p.noOutline && p.type !== 'meeting';
-  return {
+  const done = {
     audio: !!p.audio,
     transcript: paraDone(),
     outline: outline || (skip && paraDone()),
@@ -30,7 +30,12 @@ export function stepDone(p, id) {
     merge: (outline && all('para') && (hasSavedMerge(p) || !!p.analysis)) || (skip && paraDone()),
     analyze: !!p.analysis,
     minutes: !!(p.minutes && String(p.minutes).trim()),
-  }[id];
+  };
+  // 0.36.0（Isaiah 決定）：第 2 步逐字稿沒完成（例如清空了某段）時，後面所有步驟一律不算完成、跟着上鎖；
+  // 逐字稿補好就自動恢復（資料都還在，只是暫時不打勾）
+  const order = stepsOf(p).map(st => st[0]);
+  if (order.indexOf(id) > order.indexOf('transcript') && !done.transcript) return false;
+  return done[id];
 }
 
 /** 第 1 步永遠可進；其後須前一步已完成才解鎖。 */

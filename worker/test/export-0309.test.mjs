@@ -57,7 +57,7 @@ test('projectFromWorkSteps：雲端工作進度對應與我的聚會相同的步
     type: 'message',
     workSteps: { outline: true, transcript: false, merge: false, analyze: false, minutes: false },
   });
-  assert.equal(stepDone(fifth, 'outline'), true);
+  assert.equal(stepDone(fifth, 'outline'), false);   // 0.36.0：逐字稿沒完成時，後面的步驟一律不打勾
   assert.equal(stepDone(fifth, 'audio'), false);
   assert.equal(firstOpenStep(fifth), 'audio');
 });
