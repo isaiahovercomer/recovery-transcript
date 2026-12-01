@@ -1,3 +1,18 @@
+# 部署紀錄：v0.38.1／後端 1.29.1（孫學暐聚會「不見了」修正：頁面裏登入／綁定／合併帳號後也補回「我的聚會」、舊連結用後端 localId 找回、合併帳號時 gemini_files 一併搬移；不需要 migration）
+
+日期：2026-12-01 22:24～22:31（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t31s426）。
+
+- 原因：孫學暐 12/01 21:58 在新瀏覽器用 Google 全新登入（建了新帳號 a5d74bed…），再綁定 LINE，舊帳號 d436b53f… 併入新帳號。後端資料全部在（3 場聚會、逐字稿、用量、工作），但前台只在開頁時補回「我的聚會」一次，頁面裏登入或綁定後不補；連結只有本機代號時也找不回。診斷與備份見 /workspace/site-audit-1201/restore-ezra/。D1 資料未改動（可選的 gemini_files 整理 SQL 未核准、未執行）。
+- 分支：`fix/ezra-restore-0381`；部署 commit：`ee81105`（對 origin/main e957b81 超前 1、落後 0）
+- 內容：onAuthChange 在使用者成為已核准（或換了帳號）時補回「我的聚會」並重畫首頁，補回同時只跑一次（開頁與登入通知同時叫也不會重複建立）；`#/p/<本機代號>` 在這台找不到且已登入時，用 GET /meetings 的 localId 找同一場並連上打開；mergeUsers 也搬 gemini_files.user_id。
+- 測試：`cd worker && npm ci && npm test` → tests 897、pass 897、fail 0（新增 ezra-restore-0381.test.mjs 4 項）
+- 部署前：D1 唯讀查詢——pipelines running 0 筆、jobs queued／running 0 筆、meeting_uploads 0 筆
+- D1 migration：無
+- 後端：`npx wrangler deploy`（22:24）→ Version ID `1e3ee297-d3be-4f3a-addc-4734eda50033`（上一版 1.29.0 為 ed4ff6c5-46b6-4252-ac52-e40c1814feb9）；/health＝1.29.1
+- 前台：`npx wrangler pages deploy /tmp/rt-static-0381 --project-name recovery-transcript --branch production --commit-dirty=true`（22:24；tar 產生，排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，vendor/ 保留）→ https://c94febf5.recovery-transcript.pages.dev（上一版 5de3ca16）
+- 驗收（加 cache-busting）：version.json、js/version.js、sw.js、首頁與公開頁頁尾都是 0.38.1；app.js 與分支相同。未登入 Playwright（電腦 1280、平板 768、手機 390）：首頁、說明、工具、公開列表、設定、範例信息（藉着 12、藉著 0）、管理後台（頁尾「前台 v0.38.1・管理後台 v1.8.0」）正常，沒有 pageerror 或 console error。正式前台＋模擬後端（三種尺寸）：未登入開頁「我的聚會」0 場 → 頁面裏登入（不重新整理）→ 自動補回 2 場、不重複；已登入新瀏覽器打開只有本機代號的舊連結 → 直接打開同一場（逐字稿從後端載回），後端沒有的代號仍顯示找不到。截圖：/workspace/site-audit-1201/round7-ezra/。真帳號尚未在正式站實測。
+- 回復方式：`npx wrangler rollback ed4ff6c5-46b6-4252-ac52-e40c1814feb9`；Pages 在 dashboard 把 5de3ca16 設回 production
+
 # 部署紀錄：v0.38.0／後端 1.29.0（第 6 輪 UI 實測＋Antigravity Neon 審查修正、Isaiah 三項決定：改為私密離線同步與網頁下架明講、退回舊版名稱重複擋下、「管理後台」用字；不需要 migration）
 
 日期：2026-12-01 22:01～22:05（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t29s399：協作／離線只修兩項、退回同名擋下、統一「管理後台」；「做完上面的選擇再一起部署」）。
