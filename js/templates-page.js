@@ -395,7 +395,7 @@ async function viewBuilder(el, id) {
   if (!state.draft && !editable) state.draft = { name: '', body: {} };
   drawForm(); drawSamples();
   const examplesCard = tpl && editable ? h('div.card', null, h('h3', null, '定稿範例'), h('p.hint', null, '範例全文只有範本擁有者和管理者看得到。')) : null;
-  const revsCard = tpl ? h('div.card', null, h('h3', null, '版本紀錄')) : null;
+  const revsCard = tpl && editable ? h('div.card', null, h('h3', null, '版本紀錄')) : null;
   if (examplesCard) {
     const list = h('div.learn-card'); examplesCard.append(list);
     const refresh = async () => { try { const {examples} = await api('/templates/' + encodeURIComponent(tpl.id) + '/examples'); list.replaceChildren(...examples.map(x => h('div.learn-group', null, h('span', null, `${x.title || '未命名'} ${x.meetDate || ''}　${x.chars} 字${x.pinned ? '　已釘選' : ''}`), h('div.row.wrap', null,

@@ -418,9 +418,11 @@ async function loadDetail(env, user, id) {
  */
 async function saveMeetingWork(env, user, row, input, { baseRev, mode } = {}) {
   if (!canEditContent(user, row)) return { error: err('不能修改這場聚會', 403) };
+  let checkedRev = null;
   if (mode === 'auto') {
     const current = await loadWork(env, row.id);
     const curRev = Number(current && current.rev) || 0;
+    checkedRev = curRev;
     const expected = Number(baseRev) || 0;
     if (curRev > expected) {
       return { error: json({ error: { message: '雲端已有較新的綱要或逐字稿，已保留不覆蓋', code: 'work_conflict' }, work: current }, 409) };
@@ -430,7 +432,8 @@ async function saveMeetingWork(env, user, row, input, { baseRev, mode } = {}) {
   // 自動上傳 → 回 409（和「雲端較新」一樣，前台會把兩邊合起來再傳）；使用者明確選「用本機覆蓋」→ 再試
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const out = await saveWork(env, row.id, input);
+      // 1.26.1：自動上傳只寫在剛才檢查過的那一版上；檢查完到寫入之間別人存了，就回 409，不蓋掉
+      const out = await saveWork(env, row.id, input, checkedRev != null ? { expectRev: checkedRev } : {});
       await env.DB.prepare('UPDATE meetings SET updated_at = ? WHERE id = ?').bind(out.work.updatedAt, row.id).run();
       return out;
     } catch (e) {
@@ -489,23 +492,28 @@ export async function handleMeetings(req, env, user) {
     const date = 'date' in b ? meetDate(b.date, row.meet_date) : row.meet_date;
     if (date == null) return err('日期格式須為 YYYY-MM-DD');
     let isPublic = row.is_public ? 1 : 0;
+    let visChanged = false;
     if ('public' in b) {
       const next = b.public ? 1 : 0;
       if (next !== isPublic) {
         if (!canChangeVisibility(user, row)) return err('只有建立者或管理者可以更改公開協作', 403);
-        isPublic = next;
+        isPublic = next; visChanged = true;
       }
     }
     const metaKeys = ['title', 'note', 'content', 'date', 'type', 'public', 'localId'];
     const hasMeta = metaKeys.some(k => k in b);
     if (hasMeta) {
-      await env.DB.prepare(`UPDATE meetings SET title = ?, note = ?, content = ?, meet_type = ?, meet_date = ?, is_public = ?, updated_at = ? WHERE id = ?`).bind(
-        'title' in b ? titleOf(b.title) : row.title,
-        'note' in b ? textOf(b.note, 4000) : (row.note || ''),
-        'content' in b ? textOf(b.content, 20000) : (row.content || ''),
-        'type' in b ? meetType(b.type, row.meet_type) : (row.meet_type || 'message'),
-        date, isPublic, ts(), id,
-      ).run();
+      // 1.26.1：只寫這次有帶的欄位；公開協作只在有權限、真的要改時才寫。
+      // 以前整列寫回讀到的值：協作者改筆記的同時建立者剛改成私密，協作者那次存檔會把「公開」寫回去。
+      const sets = [], vals = [];
+      if ('title' in b) { sets.push('title = ?'); vals.push(titleOf(b.title)); }
+      if ('note' in b) { sets.push('note = ?'); vals.push(textOf(b.note, 4000)); }
+      if ('content' in b) { sets.push('content = ?'); vals.push(textOf(b.content, 20000)); }
+      if ('type' in b) { sets.push('meet_type = ?'); vals.push(meetType(b.type, row.meet_type)); }
+      if ('date' in b) { sets.push('meet_date = ?'); vals.push(date); }
+      if (visChanged) { sets.push('is_public = ?'); vals.push(isPublic); }
+      sets.push('updated_at = ?'); vals.push(ts());
+      await env.DB.prepare(`UPDATE meetings SET ${sets.join(', ')} WHERE id = ?`).bind(...vals, id).run();
     }
     if (b.work) {
       const saved = await saveMeetingWork(env, user, { ...row, is_public: isPublic }, b.work);

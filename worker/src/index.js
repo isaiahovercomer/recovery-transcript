@@ -17,7 +17,7 @@ import { sweepSelfCheck, handleAdminSelfCheck, lastSelfCheck } from './selfcheck
 import { proxyTranscribe, STT_NEW } from './openai-stt.js';
 import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
 
-export const VERSION = '1.26.0';
+export const VERSION = '1.26.1';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -164,6 +164,11 @@ async function mergeUsers(env, intoId, fromId) {
     'UPDATE meetings SET owner_id = ? WHERE owner_id = ?',
     'UPDATE meeting_files SET uploader_id = ? WHERE uploader_id = ?',
     'UPDATE meeting_uploads SET uploader_id = ? WHERE uploader_id = ?',
+    // 1.26.1：會議記錄範本、定稿範例、後端工作（辨識、流程）也一起搬過來；以前合併帳號後這些會變成「找不到」
+    'UPDATE minute_templates SET owner_id = ? WHERE owner_id = ?',
+    'UPDATE minute_examples SET owner_id = ? WHERE owner_id = ?',
+    'UPDATE jobs SET user_id = ? WHERE user_id = ?',
+    'UPDATE pipelines SET user_id = ? WHERE user_id = ?',
   ]) {
     try { await env.DB.prepare(sql).bind(intoId, fromId).run(); }
     catch (e) { if (!/no such table/i.test(String(e && e.message || e))) throw e; }
@@ -511,7 +516,8 @@ export async function handle(req, env, ctx) {
 
   /* 管理者 */
   if (path.startsWith('/admin/')) {
-    if (user.role !== 'admin') return err('只有管理者可以使用', 403);
+    // 1.26.1：管理者也要是「已核准」；被改成待核准或停用的管理者，舊的登入不能再管理
+    if (user.role !== 'admin' || user.status !== 'approved') return err('只有管理者可以使用', 403);
     if (path === '/admin/state') return json(await adminState(env, url));
     const pageAdmin = await handleAdminPages(req, env);
     if (pageAdmin) return pageAdmin;

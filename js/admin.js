@@ -260,7 +260,7 @@ function templatesCard() {
       const review = async (approve, btn) => {
         let note = '';
         if (!approve) { note = (prompt('退回的原因（會給建立者看，可空白）：') || '').trim(); }
-        try { await withBusy(btn, approve ? '正在核准…' : '正在退回…', () => api(`/admin/templates/${encodeURIComponent(t.id)}/review`, { method: 'POST', body: { approve, note } }), { rethrow: true }); toast(approve ? `已核准「${t.name}」共用` : `已退回「${t.name}」`); draw(); }
+        try { await withBusy(btn, approve ? '正在核准…' : '正在退回…', () => api(`/admin/templates/${encodeURIComponent(t.id)}/review`, { method: 'POST', body: { approve, note, rev: t.rev } }), { rethrow: true }); toast(approve ? `已核准「${t.name}」共用` : `已退回「${t.name}」`); draw(); }
         catch (e) { toast('沒有完成：' + e.message, 'err'); }
       };
       return h('div.tpl-pending', null,

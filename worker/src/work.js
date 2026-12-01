@@ -186,7 +186,8 @@ function cleanExtras(body) {
   const extras = {};
   if (body.speakers && typeof body.speakers === 'object') {
     const o = {};
-    for (const [k, v] of Object.entries(body.speakers).slice(0, 200)) o[clip(k, 40)] = clip(v, 80);
+    // 1.26.1：0.34.0 起每段各自對應（「段號#spk_N」），200 筆很快就滿、後面的會悄悄不見；放寬到 2000 筆
+    for (const [k, v] of Object.entries(body.speakers).slice(0, 2000)) o[clip(k, 40)] = clip(v, 80);
     extras.speakers = o;
   }
   if (Array.isArray(body.corrections)) extras.corrections = cleanCorrections(body.corrections);
@@ -325,8 +326,11 @@ export async function saveWork(env, meetingId, input, { now = Date.now(), expect
   // 讀版本和寫入之間，另一邊（另一台裝置，或後端流程做完寫進來）剛好也存了一次：這次不寫，由呼叫的人決定重來還是回報衝突。
   // 回報「沒有改到任何一列」時再讀一次確認（真的寫進去了就照常回傳），不單靠那個數字。
   if (res && res.meta && res.meta.changes === 0) {
-    const now2 = await env.DB.prepare('SELECT rev, updated_at FROM meeting_work WHERE meeting_id = ?').bind(meetingId).first();
-    if (!(now2 && Number(now2.rev) === rev && Number(now2.updated_at) === updatedAt)) throw racedError();
+    // 1.26.1：同一毫秒兩份不同內容都算出同一個 rev／時間時，只比 rev 和時間會把沒寫進去的那份誤當成功；連內容一起比
+    const now2 = await env.DB.prepare('SELECT * FROM meeting_work WHERE meeting_id = ?').bind(meetingId).first();
+    const same = now2 && Number(now2.rev) === rev && Number(now2.updated_at) === updatedAt
+      && ['outline_json', 'stages_json', 'translation_json', 'merge_json', 'analysis_json', 'minutes', 'extras_json'].every(k => String(now2[k] ?? '') === String(c[k] ?? ''));
+    if (!same) throw racedError();
   }
   const work = { ...presentWork({ ...c, updated_at: updatedAt, rev }) };
   return { work, prevRev, overwritten: prevRev > 0 };

@@ -99,17 +99,25 @@ async function getRow(env, id) {
 }
 const ORDER = `ORDER BY CASE t.scope WHEN 'official' THEN 0 WHEN 'own' THEN 1 ELSE 2 END, t.updated_at DESC`;
 
+/** 寫成新版本。1.26.1：只在資料庫裏還是讀到的那一版（row.rev）時才寫；兩個人同時存，後到的回傳 false（呼叫端回 409），
+ *  不再悄悄蓋掉先到的修改和它的版本紀錄（以前用 INSERT OR REPLACE、UPDATE 只看 id）。 */
 async function writeRev(env, row, fields, user, note, extra = {}) {
-  const rev = Number(row.rev || 1) + 1;
+  const base = Number(row.rev || 1);
+  const rev = base + 1;
   const t = now();
   const sets = { ...fields, ...extra, rev, updated_at: t, updated_by: user.id };
   const cols = Object.keys(sets);
-  await env.DB.batch([
-    env.DB.prepare(`UPDATE minute_templates SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE id = ?`).bind(...cols.map(c => sets[c]), row.id),
-    env.DB.prepare(`INSERT OR REPLACE INTO minute_template_revs (template_id, rev, name, body_json, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .bind(row.id, rev, sets.name ?? row.name, sets.body_json ?? row.body_json, clip(note, TEMPLATE_LIMITS.note), user.id, t),
+  const out = await env.DB.batch([
+    // 先寫版本紀錄（只有目前還是第 base 版才寫），再改範本本身（同樣只在第 base 版時改）
+    env.DB.prepare(`INSERT INTO minute_template_revs (template_id, rev, name, body_json, note, created_by, created_at)
+      SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM minute_templates WHERE id = ? AND rev = ?)
+      AND NOT EXISTS (SELECT 1 FROM minute_template_revs WHERE template_id = ? AND rev = ?)`)
+      .bind(row.id, rev, sets.name ?? row.name, sets.body_json ?? row.body_json, clip(note, TEMPLATE_LIMITS.note), user.id, t, row.id, base, row.id, rev),
+    env.DB.prepare(`UPDATE minute_templates SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE id = ? AND rev = ?`).bind(...cols.map(c => sets[c]), row.id, base),
   ]);
+  return !!(out && out[1] && out[1].meta && out[1].meta.changes);
 }
+const CONFLICT_MSG = '這個範本已經被別人改過，請重新整理後再改';
 
 /** /templates、/templates/:id、/templates/:id/share|unshare|archive */
 export async function handleTemplates(req, env, user) {
@@ -165,6 +173,7 @@ export async function handleTemplates(req, env, user) {
       if (text.length > 30000) return err('定稿文字最多 30000 字');
       if (title.length > 120) return err('標題最多 120 字');
       if (date.length > 20) return err('日期最多 20 字');
+      if (meeting.length > 80 || (meeting && !/^[\w.:-]+$/.test(meeting))) return err('會議編號格式不對');
       const old = meeting ? await env.DB.prepare('SELECT * FROM minute_examples WHERE template_id = ? AND meeting_id = ?').bind(row.id, meeting).first() : null;
       if (!old) { const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM minute_examples WHERE template_id = ?').bind(row.id).first(); if (count.n >= 50) return err('每個範本最多 50 份範例'); }
       const id = old?.id || 'mx-' + [...crypto.getRandomValues(new Uint8Array(12))].map(v => v.toString(16).padStart(2, '0')).join(''), t = now();
@@ -182,7 +191,8 @@ export async function handleTemplates(req, env, user) {
     return err('找不到', 404);
   }
   if (bits[2] === 'revs' && req.method === 'GET') {
-    if (bits.length === 3) { const { results } = await env.DB.prepare('SELECT rev, name, note, created_by, created_at FROM minute_template_revs WHERE template_id = ? ORDER BY rev DESC').bind(row.id).all(); return json({ revs:(results || []).map(r => ({rev:r.rev, name:r.name, note:r.note, createdBy:r.created_by, createdAt:r.created_at})) }); }
+    // 1.26.1：版本清單（含舊名稱、修改備註）也只給建立者與管理者；共用範本的其他使用者看不到改名前的私人名稱與備註
+    if (bits.length === 3) { if (!canEditTemplate(user, row)) return err('只有建立者或管理者可以查看版本紀錄', 403); const { results } = await env.DB.prepare('SELECT rev, name, note, created_by, created_at FROM minute_template_revs WHERE template_id = ? ORDER BY rev DESC').bind(row.id).all(); return json({ revs:(results || []).map(r => ({rev:r.rev, name:r.name, note:r.note, createdBy:r.created_by, createdAt:r.created_at})) }); }
     if (bits.length === 4) { if (!canEditTemplate(user, row)) return err('只有建立者或管理者可以查看內容', 403); const r = await env.DB.prepare('SELECT * FROM minute_template_revs WHERE template_id = ? AND rev = ?').bind(row.id, Number(bits[3])).first(); if (!r) return err('找不到版本', 404); return json({ rev:{rev:r.rev, name:r.name, note:r.note, body:parseBody(r.body_json), createdAt:r.created_at} }); }
   }
   if (bits.length === 3 && bits[2] === 'revert' && req.method === 'POST') {
@@ -192,7 +202,7 @@ export async function handleTemplates(req, env, user) {
     const old = await env.DB.prepare('SELECT * FROM minute_template_revs WHERE template_id = ? AND rev = ?').bind(row.id, Number(b.rev)).first();
     if (!old) return err('找不到版本', 404);
     const extra = row.scope === 'shared' && !isAdmin(user) ? { share_status:'pending', share_note:'' } : {};
-    await writeRev(env, row, {name:old.name, body_json:old.body_json}, user, `退回第 ${old.rev} 版`, extra);
+    if (!await writeRev(env, row, {name:old.name, body_json:old.body_json}, user, `退回第 ${old.rev} 版`, extra)) return err(CONFLICT_MSG, 409, {code:'conflict'});
     return json({template:presentTemplate(await getRow(env, row.id), user)});
   }
   if (bits.length === 2 && req.method === 'GET') return json({ template: presentTemplate(row, user) });
@@ -205,7 +215,7 @@ export async function handleTemplates(req, env, user) {
     if (Number.isInteger(b.rev) && b.rev !== Number(row.rev)) return err('這個範本已經被別人改過，請重新整理後再改', 409, { code: 'conflict' });
     // 共用範本被建立者（非管理者）修改：要重新核准，核准前別人看不到新版
     const extra = row.scope === 'shared' && !isAdmin(user) ? { share_status: 'pending', share_note: '' } : {};
-    await writeRev(env, row, s.fields, user, b.note || '修改', extra);
+    if (!await writeRev(env, row, s.fields, user, b.note || '修改', extra)) return err(CONFLICT_MSG, 409, { code: 'conflict' });
     return json({ template: presentTemplate(await getRow(env, row.id), user) });
   }
   if (bits.length === 3 && req.method === 'POST') {
@@ -255,8 +265,11 @@ export async function handleAdminTemplates(req, env, user) {
     if (row.scope !== 'shared' || row.share_status !== 'pending') return err('這個範本沒有在等待核准');
     const b = await readJson(req);
     const ok = !!b.approve;
-    await env.DB.prepare(`UPDATE minute_templates SET scope = ?, share_status = ?, share_note = ?, reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ?`)
-      .bind(ok ? 'shared' : 'own', ok ? 'approved' : 'rejected', clip(b.note, TEMPLATE_LIMITS.note), user.id, now(), now(), row.id).run();
+    // 1.26.1：核准的是管理者看過的那一版（b.rev）；看的時候建立者又改了，就回 409 請重新看（以前會核准到沒看過的新版）
+    if (Number.isInteger(b.rev) && b.rev !== Number(row.rev)) return err('建立者在你審核時又改過這個範本，請重新整理後再看一次', 409, { code: 'conflict' });
+    const r = await env.DB.prepare(`UPDATE minute_templates SET scope = ?, share_status = ?, share_note = ?, reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ? AND rev = ? AND share_status = 'pending'`)
+      .bind(ok ? 'shared' : 'own', ok ? 'approved' : 'rejected', clip(b.note, TEMPLATE_LIMITS.note), user.id, now(), now(), row.id, Number(row.rev)).run();
+    if (!(r && r.meta && r.meta.changes)) return err('建立者在你審核時又改過這個範本，請重新整理後再看一次', 409, { code: 'conflict' });
     return json({ template: presentTemplate(await getRow(env, row.id), user) });
   }
   return err('找不到', 404);
