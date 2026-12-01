@@ -928,8 +928,24 @@ async function confirmAndDistributeOutline(host, pieces) {
 }
 
 /* ---------- ① 綱要 ---------- */
+/** 0.35.0：沒有綱要也能做第 5 步——「不使用綱要，直接標註逐字稿」 */
+function noOutlineCard(p) {
+  if (p.sample || p.type === 'meeting' || (p.outline && String(p.outline.text || '').trim())) return null;
+  if (!stepDone(p, 'transcript')) return null;
+  const go = async () => { p.noOutline = true; await save(); location.hash = `#/p/${p.id}/analyze`; };
+  if (p.noOutline) {
+    return h('div.card.no-outline', null, h('p', null, '這場設定為「不使用綱要」：標註會直接做在逐字稿上。之後要用綱要，在這裏上傳或貼上即可，會回到對齊流程。'),
+      h('div.row.wrap', null, h('button.btn.primary', { type: 'button', id: 'no-outline-go', onclick: go }, '前往第 5 步：標註逐字稿'),
+        h('button.btn', { type: 'button', onclick: async () => { p.noOutline = false; await save(); route(); } }, '改回要用綱要')));
+  }
+  return h('div.card.no-outline', null, h('p', null, '沒有綱要也可以：直接在逐字稿上標註重點，再匯出或發布。'),
+    h('button.btn', { type: 'button', id: 'no-outline-go', onclick: go }, '不使用綱要，直接標註逐字稿'));
+}
+
 function tabOutline(body) {
   const p = current;
+  const skip = noOutlineCard(p);
+  if (skip) body.append(skip);
   outlineEditor(body, p, {
     save,
     share: p.serverId && p.collab ? async f => {
@@ -2976,6 +2992,8 @@ async function tabMerge(body) {
   if (!p.audio || !fullText(p)) return body.append(needStep('還沒有逐字稿。請先完成第 2 步。', 'transcript'));
   if (!p.outline.text.trim()) {
     body.append(needStep('還沒有綱要。請先完成第 3 步。', 'outline'));
+    const skip = noOutlineCard(p);
+    if (skip) body.append(skip);
     const picker = mergeSrcPicker(p, { onChange: () => { location.hash = `#/p/${p.id}/merge`; window.dispatchEvent(new HashChangeEvent('hashchange')); } });
     if (picker) body.append(h('div.card', null, h('h2.sec', null, '合併來源'), picker));
     return;

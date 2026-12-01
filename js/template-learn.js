@@ -14,7 +14,8 @@ export async function examplesForGeneration(p) {
   try {
     const tpl = templateFor(p); if (!tpl) return { list: [] };
     const d = await api('/templates/' + encodeURIComponent(tpl.id) + '/examples');
-    if (d && d.hidden) return d.count > 0 ? { marker: examplesMarker(tpl.id), count: d.count } : { list: [] };
+    // 1.27.0：擁有者沒打開「共用時也參考範例」時 shared 為 false、份數 0，就不送記號
+    if (d && d.hidden) return d.count > 0 && d.shared !== false ? { marker: examplesMarker(tpl.id), count: d.count } : { list: [] };
     return { list: (d && d.examples) || [] };
   } catch { return { list: [] }; }
 }

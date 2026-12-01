@@ -1,4 +1,4 @@
-// 1.26.1／0.34.1：全站檢查（2026-12-01）找到的後端問題
+// 1.27.0／0.35.0：全站檢查（2026-12-01）找到的後端問題
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';

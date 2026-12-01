@@ -13,12 +13,15 @@ export function stepDone(p, id) {
   const n = p.audio ? (p.audio.chunks || []).length : 0;
   const all = st => n > 0 && (p.stages?.[st] || []).filter(x => x != null).length === n;
   const outline = !!(p.outline && String(p.outline.text || '').trim());
+  // 0.35.0：按了「不使用綱要，直接標註逐字稿」且還沒有綱要：第 3、4 步視為完成，第 5 步直接標註逐字稿
+  //（之後又貼了綱要，就回到正常的對齊流程；已做過標註的仍不鎖第 5 步）
+  const skip = !outline && !!p.noOutline && p.type !== 'meeting';
   return {
     audio: !!p.audio,
     transcript: all('para'),
-    outline,
+    outline: outline || (skip && all('para')),
     // 第 4 步須已存對齊結果；舊場若已做標註但還沒有 result，仍視為已合併以免第 5 步被鎖住
-    merge: outline && all('para') && (hasSavedMerge(p) || !!p.analysis),
+    merge: (outline && all('para') && (hasSavedMerge(p) || !!p.analysis)) || (skip && all('para')),
     analyze: !!p.analysis,
     minutes: !!(p.minutes && String(p.minutes).trim()),
   }[id];

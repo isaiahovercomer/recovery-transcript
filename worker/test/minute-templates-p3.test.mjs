@@ -133,8 +133,8 @@ test('前台接線：產生記要前取範例、讓範本學習卡片、範本�
   assert.match(pg, /'定稿範例'/); assert.match(pg, /'版本紀錄'/); assert.match(pg, /\/revert'/);
   const learn = read('js/template-learn.js');
   assert.match(learn, /canStartAi\(currentUser\(\)\)/); assert.match(learn, /isQuotaStop\(e\)/); assert.match(learn, /只有你和管理者看得到/);
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.34.1'), f);
-  assert.match(read('worker/src/index.js'), /VERSION = '1\.26\.1'/);
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.35.0'), f);
+  assert.match(read('worker/src/index.js'), /VERSION = '1\.27\.0'/);
   assert.match(read('js/filenames.js'), /stem = \(title \|\| ''\) \+ '會議記錄'/);
 });
 
@@ -148,8 +148,17 @@ test('共用範本的範例：別人拿不到原文，只拿到份數；產生�
   const bobUser = { id: 'bob', status: 'approved', role: 'user' };
   let out = JSON.parse(await injectTemplateExamples(env, bobUser, JSON.stringify({ system: '規則' + examplesMarker(id), messages: [{ role: 'user', content: '訓練中心報告' }] })));
   assert.equal(out.system, '規則');
-  // 核准共用後：bob 只拿到份數，沒有任何原文
+  // 核准共用、但擁有者沒打開「共用時也參考範例」（1.27.0 預設關）：bob 份數 0，記號換成空的
   db.prepare("UPDATE minute_templates SET scope = 'shared', share_status = 'approved' WHERE id = ?").run(id);
+  const off = await call(base + '/examples', { as: 'bob' });
+  assert.equal(off.status, 200); assert.equal(off.data.count, 0); assert.equal(off.data.shared, false);
+  out = JSON.parse(await injectTemplateExamples(env, bobUser, JSON.stringify({ system: '規則' + examplesMarker(id), messages: [{ role: 'user', content: '訓練中心報告' }] })));
+  assert.equal(out.system, '規則');
+  // bob 不能改這個開關；alice 打開
+  assert.equal((await call(base + '/share-examples', { as: 'bob', method: 'POST', body: { on: true } })).status, 403);
+  const on = await call(base + '/share-examples', { as: 'alice', method: 'POST', body: { on: true } });
+  assert.equal(on.status, 200); assert.equal(on.data.template.shareExamples, true);
+  // 打開後：bob 只拿到份數，沒有任何原文
   const r = await call(base + '/examples', { as: 'bob' });
   assert.equal(r.status, 200); assert.equal(r.data.hidden, true); assert.equal(r.data.count, 1); assert.deepEqual(r.data.examples, []);
   assert.doesNotMatch(JSON.stringify(r.data), /代禱|訓練中心/);
@@ -177,7 +186,7 @@ test('共用範本的範例：別人拿不到原文，只拿到份數；產生�
 });
 test('前台：別人的共用範本只送記號；存成範例每次都確認；記在範本預設打勾', () => {
   const learn = read('js/template-learn.js'), app = read('js/app.js'), spk = read('js/speaker-ui.js');
-  assert.match(learn, /d\.hidden\) return d\.count > 0 \? \{ marker: examplesMarker\(tpl\.id\)/);
+  assert.match(learn, /d\.hidden\) return d\.count > 0 && d\.shared !== false \? \{ marker: examplesMarker\(tpl\.id\)/);
   assert.match(learn, /if \(!await confirmBox\('存成範例？'/);
   assert.doesNotMatch(learn, /不再詢問|不要再問|下次不再/);
   assert.match(app, /ex\.marker \|\| pickExamples/);

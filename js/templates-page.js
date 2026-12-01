@@ -96,6 +96,27 @@ export async function viewTemplates(el, sub) {
 }
 
 /* ---------------- 建立／修改範本 ---------------- */
+/** 0.35.0：「共用時也參考範例」開關（預設關）。關：只有擁有者與管理者產生記錄時參考範例；開：別人用這個範本時也參考（原文不給他們看） */
+function shareExamplesToggle(tpl) {
+  const cb = h('input', { type: 'checkbox', id: 'tpl-share-examples', checked: !!tpl.shareExamples });
+  const note = h('small.hint', null, tpl.shareExamples ? '已打開：別人用這個範本產生記錄時，AI 也會參考你的定稿範例。' : '目前關閉：只有你（和管理者）產生記錄時會參考範例。');
+  cb.addEventListener('change', async () => {
+    const on = cb.checked;
+    if (on && !await confirmBox('共用時也參考範例？', '打開後，別人用這個範本（共用或官方）產生記錄時，AI 也會參考你的定稿範例，讓格式和用語更一致。範例原文不會給他們看，但範例可能含健康、私事等內容，AI 寫出的記錄有可能帶到片段。確定可以再打開。', '打開')) { cb.checked = false; return; }
+    cb.disabled = true;
+    try {
+      const d = await api('/templates/' + encodeURIComponent(tpl.id) + '/share-examples', { method: 'POST', body: { on } });
+      tpl.shareExamples = !!(d && d.template && d.template.shareExamples);
+      cb.checked = tpl.shareExamples;
+      note.textContent = tpl.shareExamples ? '已打開：別人用這個範本產生記錄時，AI 也會參考你的定稿範例。' : '目前關閉：只有你（和管理者）產生記錄時會參考範例。';
+      clearTemplateCache();
+      toast(tpl.shareExamples ? '已打開「共用時也參考範例」' : '已關閉「共用時也參考範例」');
+    } catch (e) { cb.checked = !on; toast('設定沒有存好：' + friendlyWithReason(e), 'err'); }
+    finally { cb.disabled = false; }
+  });
+  return h('div.share-ex', null, h('label.learn-item', null, cb, h('span', null, h('b', null, '共用時也參考範例'), note)));
+}
+
 async function viewBuilder(el, id) {
   el.replaceChildren(loadingEl('正在準備範本…'));
   await loadOpenCC();
@@ -401,7 +422,7 @@ async function viewBuilder(el, id) {
     tpl ? h('p', null, templateLabel(tpl) + `　第 ${tpl.rev || 1} 版`) : h('p', null, '加入幾份同一類會議的記錄，讓 AI 歸納出範本；也可以不給樣本，直接在下面填。'));
   if (!state.draft && !editable) state.draft = { name: '', body: {} };
   drawForm(); drawSamples();
-  const examplesCard = tpl && editable ? h('div.card', null, h('h3', null, '定稿範例'), h('p.hint', null, '範例全文只有範本擁有者和管理者看得到。')) : null;
+  const examplesCard = tpl && editable ? h('div.card', null, h('h3', null, '定稿範例'), h('p.hint', null, '範例全文只有範本擁有者和管理者看得到。'), shareExamplesToggle(tpl)) : null;
   const revsCard = tpl && editable ? h('div.card', null, h('h3', null, '版本紀錄')) : null;
   if (examplesCard) {
     const list = h('div.learn-card'); examplesCard.append(list);

@@ -15,9 +15,11 @@ import { handleAdminLab, runLab, sweepLab } from './lab.js';
 import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice, sendAdminNotice, pushLine, adminUrl } from './notify.js';
 import { sweepSelfCheck, handleAdminSelfCheck, lastSelfCheck } from './selfcheck.js';
 import { proxyTranscribe, STT_NEW } from './openai-stt.js';
+import { priceFor } from './pricing.js';
+import { wantsStream, withStreamUsage, teeAndBill } from './stream-usage.js';
 import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
 
-export const VERSION = '1.26.1';
+export const VERSION = '1.27.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -242,7 +244,7 @@ async function meOf(env, uid) {
 
 /* ---------------- 用量 ---------------- */
 function costOf(prices, model, inTok, outTok, searches = 0) {
-  const p = prices[model] || {};
+  const p = priceFor(prices, model);
   return (inTok * (p.in || 0) + outTok * (p.out || 0)) / 1e6 + searches * (p.webSearch || 0) / 1000;
 }
 async function record(env, user, { ref = null, provider, model, kind, inTok = 0, outTok = 0, extra = 0 }) {
@@ -313,14 +315,20 @@ async function proxyGemini(env, req, user, path, url, ctx) {
   return new Response(text, { status: r.status, headers: out });
 }
 
-async function proxyGroq(env, req, user, path) {
+async function proxyGroq(env, req, user, path, ctx) {
   const key = await getKey(env, 'groq');
   if (!key) return err('管理者還沒有設定 Groq 金鑰。', 503);
   const sub = path.replace(/^\/groq/, '');
   if (!/^\/(audio\/transcriptions|models|chat\/completions)$/.test(sub)) return err('不允許的網址', 400);
   const h = copyHeaders(req, ['content-type']); h.set('Authorization', 'Bearer ' + key);
   const body = req.method === 'GET' ? undefined : await req.arrayBuffer();
+  const reqText = sub === '/chat/completions' && body ? new TextDecoder().decode(body) : '';
   const r = await fetch(GROQ + sub, { method: req.method, headers: h, body });
+  if (r.ok && r.body && reqText && wantsStream(reqText)) {
+    // 1.27.0：串流也記用量（Groq 在最後一個事件的 x_groq.usage）
+    return teeAndBill(r, { provider: 'groq', reqText, ctx, headers: copyHeaders(r, [...RATE_HEADERS, 'content-type']),
+      bill: u => record(env, user, { provider: 'groq', model: u.model || 'groq', kind: 'text', inTok: u.inTok, outTok: u.outTok }) }).response;
+  }
   if (r.ok && sub === '/audio/transcriptions') {
     const c = await getConfig(env);
     await record(env, user, { provider: 'groq', model: c.groqModel, kind: 'transcribe', extra: body ? body.byteLength : 0 });
@@ -336,7 +344,7 @@ async function proxyGroq(env, req, user, path) {
 }
 
 /* OpenAI 語音辨識（gpt-transcribe；舊的 gpt-4o-transcribe 系列 2027-02-26 關閉，見 openai-stt.js）：金鑰只在這裏，前台只拿到「有沒有設定」 */
-async function proxyOpenai(env, req, user, path) {
+async function proxyOpenai(env, req, user, path, ctx) {
   const key = await getKey(env, 'openai');
   if (!key) return err('管理者還沒有設定 OpenAI 金鑰。', 503);
   const sub = path.replace(/^\/openai/, '');
@@ -346,7 +354,7 @@ async function proxyOpenai(env, req, user, path) {
     // 語音辨識不再原樣轉送：後端自己用 gpt-transcribe 組請求，不收才退回舊模型（openai-stt.js）
     const c = await getConfig(env);
     const body = await req.arrayBuffer();
-    const r = await proxyTranscribe({ key, contentType: req.headers.get('content-type') || '', body, seconds: Number(new URL(req.url).searchParams.get('sec')) || 0, configModel: c.openaiModel });
+    const r = await proxyTranscribe({ key, contentType: req.headers.get('content-type') || '', body, configModel: c.openaiModel });
     if (r.status === 401) return err('OpenAI 金鑰無效或已被撤銷，請管理者重新設定。', 502, { code: 'openai_key' });
     if (r.used) {
       const u = r.used.usage || {};
@@ -356,10 +364,17 @@ async function proxyOpenai(env, req, user, path) {
     return new Response(r.body, { status: r.status, headers: { 'content-type': 'application/json' } });
   }
   const h = copyHeaders(req, ['content-type']); h.set('Authorization', 'Bearer ' + key);
-  const body = req.method === 'GET' ? undefined : await req.arrayBuffer();
+  let body = req.method === 'GET' ? undefined : await req.arrayBuffer();
+  const reqText = sub === '/chat/completions' && body ? new TextDecoder().decode(body) : '';
+  const streaming = !!reqText && wantsStream(reqText);
+  if (streaming) { body = withStreamUsage(reqText); h.delete('content-length'); }   // 1.27.0：要求最後一個事件帶用量
   const r = await fetch(OPENAI + sub, { method: req.method, headers: h, body });
   const out = copyHeaders(r, RATE_HEADERS);
   if (r.status === 401) return err('OpenAI 金鑰無效或已被撤銷，請管理者重新設定。', 502, { code: 'openai_key' });
+  if (streaming && r.ok && r.body) {
+    return teeAndBill(r, { provider: 'openai', reqText, ctx, headers: copyHeaders(r, [...RATE_HEADERS, 'content-type']),
+      bill: u => record(env, user, { provider: 'openai', model: u.model || 'openai', kind: 'text', inTok: u.inTok, outTok: u.outTok }) }).response;
+  }
   if (sub === '/chat/completions') {
     // 文字工作（Claude 之後、Gemini 之前）：記錄用量
     const text = await r.text();
@@ -393,17 +408,24 @@ async function proxyXai(env, req, user, path) {
 }
 
 /* DeepSeek（文字備援，OpenAI 相容）：POST /chat/completions、GET /models；金鑰只在這裏 */
-async function proxyDeepseek(env, req, user, path) {
+async function proxyDeepseek(env, req, user, path, ctx) {
   const key = await getKey(env, 'deepseek');
   if (!key) return err('管理者還沒有設定 DeepSeek 金鑰。', 503);
   const sub = path.replace(/^\/deepseek/, '');
   if (!/^\/(chat\/completions|models)$/.test(sub)) return err('不允許的網址', 400);
   if ((sub === '/models') !== (req.method === 'GET')) return err('不允許的方法', 405);
   const h = copyHeaders(req, ['content-type']); h.set('Authorization', 'Bearer ' + key);
-  const body = req.method === 'GET' ? undefined : await req.arrayBuffer();
+  let body = req.method === 'GET' ? undefined : await req.arrayBuffer();
+  const reqText = sub === '/chat/completions' && body ? new TextDecoder().decode(body) : '';
+  const streaming = !!reqText && wantsStream(reqText);
+  if (streaming) { body = withStreamUsage(reqText); h.delete('content-length'); }
   const r = await fetch(DEEPSEEK + sub, { method: req.method, headers: h, body });
   const out = copyHeaders(r, RATE_HEADERS);
   if (r.status === 401) return err('DeepSeek 金鑰無效或已被撤銷，請管理者重新設定。', 502, { code: 'deepseek_key' });
+  if (streaming && r.ok && r.body) {
+    return teeAndBill(r, { provider: 'deepseek', reqText, ctx, headers: copyHeaders(r, [...RATE_HEADERS, 'content-type']),
+      bill: u => record(env, user, { provider: 'deepseek', model: u.model || 'deepseek-chat', kind: 'text', inTok: u.inTok, outTok: u.outTok }) }).response;
+  }
   const text = await r.text();
   if (r.ok && sub === '/chat/completions') {
     try { const d = JSON.parse(text); const u = d.usage || {}; await record(env, user, { provider: 'deepseek', model: d.model || 'deepseek-chat', kind: 'text', inTok: u.prompt_tokens || 0, outTok: u.completion_tokens || 0 }); } catch {}
@@ -411,7 +433,7 @@ async function proxyDeepseek(env, req, user, path) {
   return new Response(text, { status: r.status, headers: out });
 }
 
-async function proxyClaude(env, req, user, path) {
+async function proxyClaude(env, req, user, path, ctx) {
   const key = await getKey(env, 'anthropic');
   if (!key) return err('管理者還沒有設定 Claude 金鑰。', 503);
   const sub = path.replace(/^\/claude/, '');
@@ -420,6 +442,12 @@ async function proxyClaude(env, req, user, path) {
   h.set('x-api-key', key); h.set('anthropic-version', req.headers.get('anthropic-version') || '2023-06-01');
   const body = req.method === 'GET' ? undefined : await req.text();
   const r = await fetch(CLAUDE + sub + (sub === '/v1/models' ? '?limit=1' : ''), { method: req.method, headers: h, body });
+  if (r.ok && r.body && sub === '/v1/messages' && wantsStream(body)) {
+    // 1.27.0：串流也記用量（message_start 的輸入、message_delta 的累計輸出與搜尋次數）
+    let reqModel = 'claude'; try { reqModel = JSON.parse(body).model || reqModel; } catch {}
+    return teeAndBill(r, { provider: 'claude', reqText: body, ctx, headers: copyHeaders(r, [...RATE_HEADERS, 'content-type']),
+      bill: u => record(env, user, { provider: 'claude', model: u.model || reqModel, kind: /"tools"/.test(body) ? 'search' : 'text', inTok: u.inTok, outTok: u.outTok, extra: u.extra }) }).response;
+  }
   const text = await r.text();
   if (r.ok && sub === '/v1/messages') {
     try {
@@ -617,11 +645,11 @@ export async function handle(req, env, ctx) {
     }
   }
   if (path.startsWith('/gemini/') || path === '/gupload') return proxyGemini(env, req, user, path, url, ctx);
-  if (path.startsWith('/groq/')) return proxyGroq(env, req, user, path);
-  if (path.startsWith('/openai/')) return proxyOpenai(env, req, user, path);
+  if (path.startsWith('/groq/')) return proxyGroq(env, req, user, path, ctx);
+  if (path.startsWith('/openai/')) return proxyOpenai(env, req, user, path, ctx);
   if (path.startsWith('/xai/')) return proxyXai(env, req, user, path);
-  if (path.startsWith('/deepseek/')) return proxyDeepseek(env, req, user, path);
-  return proxyClaude(env, req, user, path);
+  if (path.startsWith('/deepseek/')) return proxyDeepseek(env, req, user, path, ctx);
+  return proxyClaude(env, req, user, path, ctx);
 }
 
 export default {

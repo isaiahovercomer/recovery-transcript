@@ -42,6 +42,7 @@ export function presentTemplate(row, user) {
     owner: { id: row.owner_id, name: row.owner_name || (row.owner_id === 'system' ? '系統' : '') },
     mine: !!user && row.owner_id === user.id,
     editable: canEditTemplate(user, row),
+    shareExamples: !!Number(row.share_examples || 0),   // 1.27.0：共用時也參考範例（預設關）
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
@@ -157,8 +158,10 @@ export async function handleTemplates(req, env, user) {
   if (bits[2] === 'examples') {
     if (!canEditTemplate(user, row)) {
       if (bits.length === 3 && req.method === 'GET') {
+        // 1.27.0：擁有者沒打開「共用時也參考範例」時，其他人產生記錄不參考範例（份數回 0，前台就不會送記號）
+        if (!examplesSharedFor(user, row)) return json({ examples: [], hidden: true, count: 0, shared: false });
         const c = await env.DB.prepare('SELECT COUNT(*) AS n FROM minute_examples WHERE template_id = ?').bind(row.id).first();
-        return json({ examples: [], hidden: true, count: Number(c && c.n) || 0 });
+        return json({ examples: [], hidden: true, count: Number(c && c.n) || 0, shared: true });
       }
       return err('找不到', 404);
     }
@@ -229,6 +232,13 @@ export async function handleTemplates(req, env, user) {
         .bind(auto ? 'approved' : 'pending', clip(b.note, TEMPLATE_LIMITS.note), auto ? user.id : '', auto ? now() : 0, now(), row.id).run();
       return json({ template: presentTemplate(await getRow(env, row.id), user) });
     }
+    if (act === 'share-examples') {
+      // 1.27.0：「共用時也參考範例」開關，只有建立者或管理者能改；不建立新版本、不需要重新核准
+      if (!canEditTemplate(user, row)) return err('只有建立者或管理者可以改這個設定', 403);
+      if (typeof b.on !== 'boolean') return err('請指定要打開或關閉');
+      await env.DB.prepare('UPDATE minute_templates SET share_examples = ? WHERE id = ?').bind(b.on ? 1 : 0, row.id).run();
+      return json({ template: presentTemplate(await getRow(env, row.id), user) });
+    }
     if (act === 'unshare') {
       if (row.owner_id !== user.id && !isAdmin(user)) return err('只有建立者或管理者可以取消共用', 403);
       if (row.scope === 'official') return err('官方範本不能取消共用');
@@ -276,6 +286,13 @@ export async function handleAdminTemplates(req, env, user) {
 }
 
 
+/** 1.27.0：這個人產生記錄時能不能參考這個範本的定稿範例：擁有者、管理者一定可以；其他人要擁有者打開「共用時也參考範例」 */
+export function examplesSharedFor(user, row) {
+  if (!user || !row) return false;
+  if (canEditTemplate(user, row)) return true;
+  return !!Number(row.share_examples || 0);
+}
+
 /** 把 AI 轉送請求裏的 [[RT_EXAMPLES:tpl-…]] 換成這個範本的定稿範例（最多 3 份、合計 1.2 萬字）。
  *  只在使用者能用這個範本時才放；不能用或沒有範例就換成空字串。body 是 JSON 文字；回傳新的 JSON 文字（沒有記號就原樣回傳）。 */
 export async function injectTemplateExamples(env, user, bodyText) {
@@ -293,7 +310,7 @@ export async function injectTemplateExamples(env, user, bodyText) {
     let out = '';
     try {
       const row = await getRow(env, id);
-      if (row && canUseTemplate(user, row)) {
+      if (row && canUseTemplate(user, row) && examplesSharedFor(user, row)) {
         const { results } = await env.DB.prepare('SELECT id, title, meet_date, text, pinned, updated_at FROM minute_examples WHERE template_id = ? ORDER BY updated_at DESC LIMIT 50').bind(row.id).all();
         const list = (results || []).map(x => ({ id: x.id, title: x.title, meetDate: x.meet_date, text: x.text, pinned: !!x.pinned, updatedAt: x.updated_at }));
         const body = parseBody(row.body_json);

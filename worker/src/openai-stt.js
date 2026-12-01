@@ -10,6 +10,46 @@
 //      退回只到停用日為止（之後舊模型不存在了，直接把 gpt-transcribe 的錯誤回給前台）。
 //   3. 回給前台的仍是 { text }，新舊前台都看得懂。401／429／5xx 的狀態碼照舊，前台原本的重試與「額度不足」提示不用改。
 import { openaiTranscribe, cleanKeywords } from './seg-audio.js';
+import { probeAudio } from '../../js/audio-slice.js';
+
+/** Ogg（Opus／Vorbis）的長度：最後一頁的 granule position ÷ 取樣率（Opus 先扣掉 pre-skip）。讀不出來回 0 */
+export function oggSeconds(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  if (b.length < 28 || b[0] !== 0x4f || b[1] !== 0x67 || b[2] !== 0x67 || b[3] !== 0x53) return 0;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  // 第一頁的第一個封包：OpusHead 或 \x01vorbis
+  const segs = b[26], body = 27 + segs;
+  let rate = 0, preSkip = 0;
+  const tag = String.fromCharCode(...b.subarray(body, body + 8));
+  if (tag === 'OpusHead') { rate = 48000; preSkip = dv.getUint16(body + 10, true); }
+  else if (b[body] === 1 && tag.slice(1, 7) === 'vorbis') rate = dv.getUint32(body + 12, true);
+  if (!rate) return 0;
+  // 從檔尾往前找最後一個 OggS 頁首
+  for (let i = b.length - 27; i >= 0; i--) {
+    if (b[i] === 0x4f && b[i + 1] === 0x67 && b[i + 2] === 0x67 && b[i + 3] === 0x53 && b[i + 4] === 0) {
+      const lo = dv.getUint32(i + 6, true), hi = dv.getUint32(i + 10, true);
+      if (hi === 0xffffffff && lo === 0xffffffff) continue;   // -1：這頁沒有結束的封包
+      const g = hi * 4294967296 + lo;
+      const sec = (g - preSkip) / rate;
+      return sec > 0 && Number.isFinite(sec) ? sec : 0;
+    }
+  }
+  return 0;
+}
+
+/** 1.27.0：計費秒數由後端自己從錄音讀（不再相信前台的 ?sec=）。
+ *  Ogg、MP4/M4A、MP3、WAV 讀檔頭；讀不出來（例如 WebM）就照每秒約 2.5KB 估（前台送的 20kbps Opus 剛好是這個大小，較高音質會估多，不會估少）。 */
+export async function audioSeconds(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  const est = Math.max(1, Math.round(b.length / 2500));
+  try {
+    const ogg = oggSeconds(b);
+    if (ogg > 0) return { seconds: Math.max(1, Math.round(ogg)), how: 'ogg' };
+    const info = await probeAudio({ size: b.length, read: async (o, l) => b.subarray(o, Math.min(b.length, o + l)) });
+    if (info && info.duration > 0 && Number.isFinite(info.duration)) return { seconds: Math.max(1, Math.round(info.duration)), how: info.kind };
+  } catch { /* 用估的 */ }
+  return { seconds: est, how: 'size' };
+}
 
 export const STT_NEW = 'gpt-transcribe';
 export const STT_DEPRECATED = ['gpt-4o-transcribe', 'gpt-4o-mini-transcribe', 'whisper-1'];
@@ -49,12 +89,15 @@ const errBody = (message, code) => JSON.stringify({ error: { message, ...(code ?
 /**
  * 處理一次辨識請求。回 { status, body（JSON 字串）, used: { model, seconds? , usage? } | null, note }
  *   note：'new' 用 gpt-transcribe 成功｜'new-bare' 不帶提示才成功｜'legacy' 退回舊模型｜'raw' 看不懂的請求原樣轉送｜'error'
- *   seconds：這一段錄音幾秒（前台用 ?sec= 告訴後端；沒給就照每秒約 2.5KB 的語音專用格式估）
+ *   seconds：這一段錄音幾秒（1.27.0 起由後端讀錄音檔頭；讀不出來照每秒約 2.5KB 估）
  */
-export async function proxyTranscribe({ key, contentType, body, seconds = 0, configModel = '', nowMs = Date.now() }) {
+export async function proxyTranscribe({ key, contentType, body, configModel = '', nowMs = Date.now() }) {
   const form = await readForm(contentType, body);
   const size = body ? body.byteLength : 0;
-  const sec = seconds > 0 ? Math.round(seconds) : Math.max(1, Math.round(size / 2500));
+  // 1.27.0：秒數一律由後端讀錄音（看不懂的請求用整個請求大小估）；前台的 ?sec= 不再採用
+  let sec = Math.max(1, Math.round(size / 2500));
+  let fileBytes = null;
+  if (form) { fileBytes = new Uint8Array(await form.file.arrayBuffer()); sec = (await audioSeconds(fileBytes)).seconds; }
 
   // 看不懂的請求：照舊原樣轉給 OpenAI（由它回錯誤），模型記後台設定的
   if (!form) {
@@ -66,7 +109,7 @@ export async function proxyTranscribe({ key, contentType, body, seconds = 0, con
     return { status: r.status, body: text, used: r.ok ? { model: tokens ? legacyModel(configModel) : sttModel(configModel), seconds: sec, usage } : null, note: 'raw' };
   }
 
-  const bytes = new Uint8Array(await form.file.arrayBuffer());
+  const bytes = fileBytes;
   const mime = form.file.type || 'audio/ogg', ext = extOf(form.file.name);
   const hint = splitLegacyPrompt(form.prompt);
   const languages = [form.lang === 'zh' || form.lang.startsWith('zh-') ? 'zh-tw' : form.lang];

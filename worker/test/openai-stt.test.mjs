@@ -48,10 +48,10 @@ test('舊提示句拆成短提示＋關鍵詞；被裁斷的最後一個詞丟�
 test('新舊前台送來的欄位都一樣處理：改用 gpt-transcribe、languages[]、keywords[]，不帶 response_format／temperature／language', async () => {
   for (const oldClient of [true, false]) {
     await withOpenAI(() => ({ body: { text: '主耶穌是神聖經綸的中心', languages: [{ code: 'zh' }] } }), async seen => {
-      const r = await run(await clientBody({ oldClient }), { seconds: 540 });
+      const r = await run(await clientBody({ oldClient }), { seconds: 540 });   // 1.27.0：前台說幾秒不再採用
       assert.equal(r.status, 200); assert.equal(r.note, 'new');
       assert.deepEqual(JSON.parse(r.body), { text: '主耶穌是神聖經綸的中心', languages: [{ code: 'zh' }], model: 'gpt-transcribe' });
-      assert.deepEqual(r.used, { model: 'gpt-transcribe', seconds: 540 });
+      assert.deepEqual(r.used, { model: 'gpt-transcribe', seconds: 10 });   // 25000 bytes 讀不出檔頭 → 每秒 2.5KB 估
       assert.equal(seen.length, 1);
       assert.deepEqual({ ...seen[0], file: seen[0].file.size }, { model: 'gpt-transcribe', prompt: '繁體中文。召會聚會逐字稿。', keywords: ['召會', '神聖的經綸', '七會所'], languages: ['zh-tw'], language: null, response_format: null, temperature: null, file: 25000 });
     });

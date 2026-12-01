@@ -1233,3 +1233,7 @@ html:has(body.doc-editing) { scroll-padding-bottom: calc(96px + var(--safe-b)); 
   .spk-row [data-label]::before { content: attr(data-label) '：'; font-weight: bold; }
 }
 .spk-stop { color: #8a2424; }
+/* 0.35.0：共用時也參考範例、不使用綱要 */
+.share-ex { margin: 8px 0 12px; padding: 10px 12px; border: 1px solid var(--line, #ddd); border-radius: 8px; }
+.share-ex input[type=checkbox] { width: 20px; height: 20px; margin-top: 2px; flex: none; }
+.no-outline p { margin: 0 0 8px; }

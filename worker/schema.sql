@@ -138,7 +138,8 @@ CREATE TABLE IF NOT EXISTS minute_templates (
   updated_at INTEGER NOT NULL,
   updated_by TEXT NOT NULL DEFAULT '',
   reviewed_by TEXT NOT NULL DEFAULT '',
-  reviewed_at INTEGER NOT NULL DEFAULT 0
+  reviewed_at INTEGER NOT NULL DEFAULT 0,
+  share_examples INTEGER NOT NULL DEFAULT 0   -- 0011（1.27.0）：共用時也參考範例，預設關
 );
 CREATE INDEX IF NOT EXISTS idx_mt_owner ON minute_templates(owner_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_mt_scope ON minute_templates(scope, share_status, status);
