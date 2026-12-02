@@ -1,3 +1,18 @@
+# 部署紀錄：v0.40.0（全站 UI 統一與美化；後端不變 1.30.0；不需要 migration）
+
+日期：2026-12-02 21:21～21:28（Asia/Taipei，UTC+8）。Isaiah 核准「一次做到完並部署上線」（t33u）。
+
+- 分支：`feat/ui-polish-0400`；部署 commit：`3c0361e`（對 origin/main 3a473a0 超前 3、落後 0；已 fast-forward 併入 main）
+- 協作工具：Codex CLI（三段）；參考 skill：anthropics/skills frontend-design、webapp-testing，vercel-labs/agent-skills web-design-guidelines，nextlevelbuilder/ui-ux-pro-max-skill ui-ux-pro-max（裝在 ~/.codex/skills、~/.claude/skills）
+- 內容：設計變數（顏色角色、間距、圓角、陰影、字級、焦點框）；統一按鈕層級（主要／次要／危險／安靜／連結，觸控至少 44px）；卡片標題＋說明＋動作列，主要動作在前、破壞性動作分開；步驟導覽上一步在左、下一步在右；確認視窗取消在左、確認在右；匯出工具列分「匯出／分享／發佈」三組，PDF 與列印仍是兩顆按鈕；emoji 圖示改成 js/icons.js 的 SVG（不含任何十字圖形）；設定頁兩欄分區、圓形頭像；工具頁卡片；說明、範本、公開清單與閱讀頁排版；管理後台分頁鈕、金鑰列格線、使用者列、表格；首頁聚會卡刪除鈕改成安靜樣式、不再壓到標題；手機分享列兩欄按鈕。行為、匯出檔名、AI 提示詞、同步與 Worker 都沒改。
+- 測試：`cd worker && npm ci && npm test` → tests 921、pass 921、fail 0（新增圖示測試）
+- 部署前：D1 唯讀查詢——pipelines running 0 筆、jobs queued／running 0 筆
+- D1 migration：無；後端：不需重新部署（Worker 仍是 c146315c-7cdf-48cc-9ad3-8ef9178c22c4，/health＝1.30.0）
+- 前台：`npx wrangler pages deploy /tmp/rt-static-0400 --project-name recovery-transcript --branch production --commit-dirty=true`（21:21；tar 產生，排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，vendor/ 保留）→ https://04ef9515.recovery-transcript.pages.dev
+- 驗收（加 cache-busting）：version.json＝0.40.0；Playwright 電腦 1280、平板 768、手機 390 對線上網頁 20 個畫面（首頁未登入／已登入、說明、工具、設定、範本、公開清單、閱讀頁、page.html、聚會信息 5 步、交通會議 3 步、確認視窗、管理後台兩頁；API 用模擬回應）：頁尾 v0.40.0、60 張全部沒有 console／頁面錯誤、沒有橫向溢出、沒有小於 32px 的控制項。截圖 /workspace/site-audit-1201/ui-polish-0400/live/、對照 cmp/。
+- 沒驗證：真實帳號登入後的實際操作、真錄音流程、管理後台真資料（只用模擬資料）、iOS Safari 實機。
+- 回復方式：Pages 在 dashboard 把 422bc55b 設回 production（Worker 沒動，不用回退）
+
 # 部署紀錄：v0.39.0／後端 1.30.0（使用者回饋 12/2 這一輪：複製分享連結、簡轉繁白名單、貴／破壞性按鈕降級、分享狀態列、LINE undefined、上傳時「只轉寫／不去贅字／核對書報」選項、歸納總結「紀要」用字；不需要 migration）
 
 日期：2026-12-02 08:11～08:13（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t32s439）。
