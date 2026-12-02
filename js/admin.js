@@ -42,7 +42,7 @@ function render() {
   const tab = location.hash === '#meetings' ? 'meetings' : 'settings';
   document.querySelectorAll('.nav a[data-tab]').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   const pending = S.users.filter(u => u.status === 'pending').length;
-  el.append(h('div.tabs', null,
+  el.append(h('div.tabs.admin-tabs', null,
     h('a.btn.sm' + (tab === 'settings' ? '.primary' : ''), { href: '#settings' }, '系統設定'),
     h('a.btn.sm' + (tab === 'meetings' ? '.primary' : ''), { href: '#meetings' }, '聚會管理')));
   if (tab === 'meetings') { el.append(meetingsPanel()); }
@@ -506,7 +506,7 @@ function usersCard() {
       const chip = { approved: h('span.chip.ok', null, '已核准'), pending: h('span.chip.warn', null, '等待核准'), disabled: h('span.chip', null, '已停用') }[u.status];
       const self = me && me.id === u.id;
       return h('div.urow' + (u.status === 'pending' ? '.pending' : ''), null,
-        h('div.row.wrap', null, u.picture ? h('img.avatar', { src: u.picture, alt: '', referrerpolicy: 'no-referrer' }) : null,
+        h('div.row.wrap', null, u.picture ? h('img.avatar', { src: u.picture, alt: '', referrerpolicy: 'no-referrer' }) : h('span.avatar.avatar-initial', { 'aria-hidden': 'true' }, (u.name || '用').slice(0, 1)),
           h('b', null, u.name || '（未命名）'), chip, u.role === 'admin' ? h('span.chip.ok', null, '管理者') : null, self ? h('span.hint', null, '（你）') : null),
         h('div.muted', null, u.identities.map(i => `${PNAME[i.provider] || i.provider}${i.email ? '：' + i.email : i.name ? '：' + i.name : ''}`).join('　'),
           `　加入 ${fmtDate(u.created_at)}・最近 ${fmtDate(u.last_seen)}・本月 ${u.usage.calls} 次 ${usd(u.usage.cost)}`),
@@ -514,7 +514,7 @@ function usersCard() {
           u.status !== 'approved' ? h('button.btn.sm.primary', { type: 'button', onclick: e => post('/admin/user', { id: u.id, status: 'approved' }, `已核准 ${u.name || '使用者'}`, e.currentTarget, '正在核准…') }, '核准') : null,
           u.status !== 'disabled' && !self ? h('button.btn.sm', { type: 'button', onclick: e => post('/admin/user', { id: u.id, status: 'disabled' }, `已停用 ${u.name || '使用者'}`, e.currentTarget, '正在停用…') }, '停用') : null,
           !self ? h('button.btn.sm', { type: 'button', onclick: e => post('/admin/user', { id: u.id, role: u.role === 'admin' ? 'user' : 'admin' }, u.role === 'admin' ? '已取消管理者' : '已設為管理者', e.currentTarget, '正在更新…') }, u.role === 'admin' ? '取消管理者' : '設為管理者') : null,
-          !self ? h('button.link', { type: 'button', onclick: async e => { const btn = e.currentTarget; if (await confirmBox('刪除這位使用者？', '會刪掉他的登入方式；用量紀錄保留。他之後再登入會變成新的申請。', '刪除')) post('/admin/user', { id: u.id, delete: true }, '已刪除這位使用者', btn, '正在刪除…'); } }, '刪除') : null));
+          !self ? h('button.btn.sm.danger', { type: 'button', onclick: async e => { const btn = e.currentTarget; if (await confirmBox('刪除這位使用者？', '會刪掉他的登入方式；用量紀錄保留。他之後再登入會變成新的申請。', '刪除', { danger: true })) post('/admin/user', { id: u.id, delete: true }, '已刪除這位使用者', btn, '正在刪除…'); } }, '刪除') : null));
     })) : h('p.hint', null, '還沒有使用者。'));
 }
 

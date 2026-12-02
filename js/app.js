@@ -481,7 +481,7 @@ async function viewHome() {
       h('small.hint', null, '不必登入，每一步的結果與匯出（Word／PDF／TXT）都能先看到。')),
     h('h2.sec', null, '我的聚會'),
     h('p.hint', null, '這裏是這台裝置上的聚會。選擇「只給自己參看」的，綱要與逐字稿會備份到後端（換手機或清除瀏覽器資料後，登入就能載回來），不會出現在公開協作的清單，也不會出現在免登入的公開列表。'),
-    list.length ? h('div.plist', null, list.map(projectCard)) : h('p.hint', null, '還沒有聚會。'),
+    list.length ? h('div.plist', null, list.map(projectCard)) : h('div.empty-state', null, h('p', null, '還沒有聚會。'), h('button.btn', { type: 'button', onclick: () => document.querySelector('.startcard input')?.focus() }, '開始整理一場聚會')),
     storageHintEl(),
     shared,
     h('details.howto', null, h('summary', null, '整個流程怎麼走？'),
@@ -524,7 +524,7 @@ function projectCard(p) {
   const steps = stepsOf(p);
   const nextId = resumeStep(p);
   const next = steps.find(st => st[0] === nextId) || steps.find(st => !stepDone(p, st[0])) || steps[steps.length - 1];
-  const del = h('button.btn.sm.quiet.pc-del', {
+  const del = h('button.btn.sm.danger.pc-del', {
     type: 'button', title: '刪除這場聚會',
     onclick: ev => { ev.preventDefault(); ev.stopPropagation(); deleteProject(p); },
   }, '刪除');
@@ -787,7 +787,7 @@ function quoteEntryRow(p, openQuotes) {
 function photoSection(p) {
   const n = (p.photos || []).length;
   return h('details.fold' + (n ? '' : ''), { open: n > 0 },
-    h('summary', null, `📷 黑板與圖表照片${n ? `（${n} 張）` : ''}`, h('span.muted', null, '　拍下的照片會附在匯出的最後')),
+    h('summary', null, icon('camera'), `黑板與圖表照片${n ? `（${n} 張）` : ''}`, h('span.muted', null, '　拍下的照片會附在匯出的最後')),
     photoCard(p));
 }
 /** 第 1 步的「誰可以看見、一起配搭」：預設收起來 */
@@ -804,7 +804,7 @@ function collabSection(p) {
 /** 匯出步驟：一行說明有幾張附圖，照片在第 1 步管理 */
 function attachNote(p) {
   const n = (p.photos || []).length;
-  return h('p.hint', null, `📎 附圖：${n ? `${n} 張黑板與圖表照片會附在匯出的 Word、PDF 最後` : '沒有黑板與圖表照片'}（在第 1 步「`, h('a', { href: `#/p/${p.id}/audio` }, '錄音'), '」拍照或選照片）');
+  return h('p.hint', null, icon('attachment'), `附圖：${n ? `${n} 張黑板與圖表照片會附在匯出的 Word、PDF 最後` : '沒有黑板與圖表照片'}（在第 1 步「`, h('a', { href: `#/p/${p.id}/audio` }, '錄音'), '」拍照或選照片）');
 }
 /* ---------- 黑板與圖表照片：匯出時附在最後的「附圖」 ---------- */
 let photoCache = [];
@@ -866,10 +866,10 @@ function photoCard(p) {
   render();
   const card = h('section.card.drop-host', { 'data-drop': 'photos' },
     h('h2.sec.m0', null, '黑板與圖表照片'),
-    h('p.photo-note', null, '📎 這裏的照片會以「圖片」的方式，附在逐字稿與會議記錄（合併稿、重點標註、歸納總結）匯出的 Word、PDF 最後的「附圖」，依順序編成圖 1、圖 2…；每張可寫說明。純文字（TXT）只會列出圖名。也可把照片拖到這裏。'),
+    h('p.photo-note', null, icon('attachment'), '這裏的照片會以「圖片」的方式，附在逐字稿與會議記錄（合併稿、重點標註、歸納總結）匯出的 Word、PDF 最後的「附圖」，依順序編成圖 1、圖 2…；每張可寫說明。純文字（TXT）只會列出圖名。也可把照片拖到這裏。'),
     h('div.row.wrap', null,
-      h('button.btn.sm.primary', { type: 'button', onclick: () => cam.click() }, '📷 拍黑板／圖表'), cam,
-      h('button.btn.sm', { type: 'button', onclick: () => pick.click() }, '🖼 ' + photoUploadLabel((p.photos || []).length)), pick),
+      h('button.btn.sm.primary', { type: 'button', onclick: () => cam.click() }, icon('camera'), '拍黑板／圖表'), cam,
+      h('button.btn.sm', { type: 'button', onclick: () => pick.click() }, icon('camera'), photoUploadLabel((p.photos || []).length)), pick),
     shared ? h('p.hint', null, '這場聚會是公開協作：照片也會分享給一起配搭的人。') : null,
     status, grid);
   bindDropZone(card, { accept: 'image/*,.jpg,.jpeg,.png,.webp,.heic,.heif,.gif', onFiles: fs => add(fs) });
@@ -918,7 +918,7 @@ function detectTransDir(text) {
 }
 
 /** 每一步最上面的主要操作區 */
-const stepCard = (title, lead, ...kids) => h('section.card.stepcard', null, h('h2.steptitle', null, title), lead ? h('p.lead.sm', null, lead) : null, ...kids);
+const stepCard = (title, lead, ...kids) => h('section.card.stepcard', null, h('header.stepcard-head', null, h('h2.steptitle', null, title), lead ? h('p.lead.sm', null, lead) : null), h('div.stepcard-body', null, ...kids));
 /** 每一步最下面的說明（收合） */
 const helpBox = (title, ...kids) => h('details.card.helpbox', null, h('summary', null, h('b', null, title)), ...kids);
 const needStep = (msg, id) => h('div.notice', null, msg, ' ', h('a', { href: `#/p/${current.id}/${id}` }, '前往 →'));
@@ -1061,7 +1061,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     h('b', null, '上傳綱要'), h('span', null, '把 PDF、Word、文字檔或照片拖到這裏，或按「選檔案」「拍照／相簿」。可一次選多個（依檔名順序）'),
     h('div.row.wrap.center', null,
       h('button.btn.primary', { type: 'button', onclick: () => pickFiles.click() }, icon('file'), '選檔案'),
-      h('button.btn', { type: 'button', onclick: () => pickPhotos.click() }, '📷 拍照／相簿')),
+      h('button.btn', { type: 'button', onclick: () => pickPhotos.click() }, icon('camera'), '拍照／相簿')),
     pickFiles, pickPhotos);
   bindDropZone(drop, { onFiles: fs => addFiles(fs) });
   const url = standalone ? null : urlField({ placeholder: '綱要 PDF、文字檔或公開網頁', onSubmit: loadOutlineUrl, hint: '可貼綱要 PDF、文字檔或公開網頁。由後端抓取公開網址，不接受內網或本機位址。' });
@@ -1189,7 +1189,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     const P_ = job.pages, multi = P_.length > 1;
     const msg = h('div.jobmsg'); const bar = h('div.jobbar', null, h('i')); const list = h('ul.tl.joblist'); const det = h('div.hint');
     const btns = h('div.row.wrap');
-    const box = h('div.jobbox', null, h('b', null, multi ? `📤 綱要分頁辨識（共 ${P_.length} 頁，在後端同時進行）` : '📤 綱要辨識（在後端進行）'), msg, multi ? bar : null, list, det, btns);
+    const box = h('div.jobbox', null, h('b', null, multi ? `綱要分頁辨識（共 ${P_.length} 頁，在後端同時進行）` : '綱要辨識（在後端進行）'), msg, multi ? bar : null, list, det, btns);
     prog.replaceChildren(box);
     let stop = false, wait = 3000;
     const st = new Map(); // id → 最後一次查到的狀態
@@ -1208,7 +1208,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
       det.textContent = `檔案：${job.names.join('、')}　交辦時間：${new Date(job.at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}　已上傳到後端，可以離開這頁或關掉螢幕，回來會自動接著顯示結果。` +
         (multi ? '每辨識完一頁就先存起來，失敗只要重做那一頁。' : '');
       btns.replaceChildren(
-        h('button.btn.sm', { type: 'button', onclick: () => { wait = 3000; tick(true); } }, '🔄 重新檢查狀態'),
+        h('button.btn.sm', { type: 'button', onclick: () => { wait = 3000; tick(true); } }, icon('refresh'), '重新檢查狀態'),
         h('button.btn.sm' + (bad.length ? '.primary' : ''), { type: 'button', onclick: async () => {
           const todo = bad.length ? bad : left();
           if (!bad.length && !await confirmBox('重新辨識？', multi ? `還沒完成的 ${todo.length} 頁會從頭再辨識（已完成的頁保留，檔案不用重傳）。` : '後端會從頭再辨識一次（已上傳的檔案不用重傳）。', '重新辨識')) return;
@@ -1306,9 +1306,9 @@ const TOOL_OUTLINE = 'rt-tool-outline';
 function viewToolsHub(sub) {
   current = null;
   const el = main();
-  const tabs = h('div.seg', { role: 'tablist' },
-    h('a' + (sub !== 'outline' ? '.on' : ''), { href: '#/tools' }, icon('headphones'), '錄音降噪'),
-    h('a' + (sub === 'outline' ? '.on' : ''), { href: '#/tools/outline' }, icon('book'), '生成綱目附經文'));
+  const tabs = h('div.tool-hub', { 'aria-label': '工具' },
+    h('a.tool-hub-card' + (sub !== 'outline' ? '.on' : ''), { href: '#/tools' }, icon('headphones'), h('span', null, h('b', null, '錄音降噪'), h('small', null, '在裝置上處理錄音與壓縮檔案')), h('span.tool-action', null, '開啟工具 ›')),
+    h('a.tool-hub-card' + (sub === 'outline' ? '.on' : ''), { href: '#/tools/outline' }, icon('book'), h('span', null, h('b', null, '生成綱目附經文'), h('small', null, '為綱目查找並列出引用經節')), h('span.tool-action', null, '開啟工具 ›')));
   const box = h('div');
   el.replaceChildren(tabs, box);
   if (sub !== 'outline') { viewTools(box); return; }
@@ -1590,7 +1590,7 @@ function tabAudio(body, mode = 'audio') {
       a.textOnly ? h('div.muted', null, '逐字稿在第 2 步，可以直接閱讀、校對、匯出。這台裝置沒有這場的錄音：要邊聽邊校對或重做某一段，請用當初上傳或錄音的那台裝置；也可以在下面重新選同一個錄音檔（會重新辨識）。') : null,
       reassure ? h('div.muted', null, reassure) : null,
       a.note ? h('div.muted', null, icon('headphones'), a.note) : null,
-      a.cutInfo && a.cutInfo.length ? h('div.muted', null, '✂ 切點：', a.cutInfo.join('；')) : null,
+      a.cutInfo && a.cutInfo.length ? h('div.muted', null, icon('notes'), '切點：', a.cutInfo.join('；')) : null,
       a.cloud ? cloudCard(p) : a.textOnly ? null : localCloudLine(),
       fromRec ? recActions(p.recording) : null);
   };
@@ -1649,7 +1649,7 @@ function tabAudio(body, mode = 'audio') {
       box.hidden = !t;
       if (!t) return;
       const left = s.segs.filter(x => x.st === 'local').length;
-      box.replaceChildren(h('span', null, '📡 ', t),
+      box.replaceChildren(h('span', null, '', t),
         left && (s.waiting || !navigator.onLine) ? h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在重試…', async () => { await liveQueue.kick(); paint(); }) }, '現在重試') : null);
     };
     const off = onLiveChange(pid => { if (pid !== p.id) return; if (!box.isConnected) { off(); return; } paint(); });
@@ -1909,7 +1909,7 @@ function tabAudio(body, mode = 'audio') {
     const running = runningPipes.get(p.id);
     const onServer = !!p.pipeline;
     const runAllBtn = h('button.btn' + (allDone || running || onServer ? '' : '.primary.big'), { type: 'button', 'data-runall': running || onServer ? '' : 'local', disabled: !!running || onServer, onclick: () => startAll() },
-      onServer ? '☁ 後端處理中…（看下面的進度，不用再按）' : running ? '⏳ 處理中…（看下面的進度，不用再按）' : allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : rawCount === n ? '▶ 繼續往下做（去贅字 → 校正 → 分段）' : rawCount ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
+      onServer ? '後端處理中…（看下面的進度，不用再按）' : running ? '處理中…（看下面的進度，不用再按）' : allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : rawCount === n ? '▶ 繼續往下做（去贅字 → 校正 → 分段）' : rawCount ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
     // 原檔已經在雲端：舊的「上次上傳在第幾段中斷」提示已經沒有意義，清掉
     if (p.audio.cloud && xferIsActive(p.xfer) && !running && !onServer) { xferClear(p); save(); }
     const canResumeXfer = xferIsActive(p.xfer) && !running && !onServer;
@@ -1948,7 +1948,7 @@ function tabAudio(body, mode = 'audio') {
         rawOnly && !onServer ? h('div.warnbox', { role: 'status', 'data-rawonly': '' }, h('b', null, '已轉寫完成（只轉寫）'),
           h('p', null, '逐字稿已經存好，可以直接看、匯出、做歸納總結；還沒有去贅字、校正、分段，也沒有核對書報。要整理再按下面的「接著整理」（會再用一次 AI）。')) : null,
         !onServer && !allDone && rawCount < n ? processBox() : null,
-        cloudBtn, h('div.pp'),
+        cloudBtn ? h('div.card-actions', null, cloudBtn) : null, h('div.pp'),
         onServer ? serverBox() : (failedLast ? null : lastServerNote()),
         count('correct') ? quoteEntryRow(p, openQuotes) : null,
         count('raw') ? h('div.xlabel', null, '匯出逐字稿（目前最新的版本）') : null,
@@ -1965,7 +1965,7 @@ function tabAudio(body, mode = 'audio') {
       p.audio.cloud && p.audio.cloud.state !== 'done' ? cloudCard(p) : null,
       onServer ? null : completeSlot(),
       xferBox,
-      runAllBtn, h('div.pp', null, running ? running.pr.el : null),
+      h('div.card-actions', null, runAllBtn), h('div.pp', null, running ? running.pr.el : null),
       onServer ? serverBox() : lastServerNote(),
       pend.length ? pendingBox(pend) : null,
       h('ol.steps.compact', null, STAGES.filter(st => st.id !== 'quote').map(st => {
@@ -2017,18 +2017,18 @@ function tabAudio(body, mode = 'audio') {
       finally { delete p._onlyChunks; delete p._rawEngine; }
     }
     if (bad) return h('div.warnbox', null,
-      h('b', null, '⚠ 這段錄音沒有正確切段，逐字稿很可能不完整'),
+      h('b', null, '這段錄音沒有正確切段，逐字稿很可能不完整'),
       h('p', null, '處理錄音時讀不到總長度，整段錄音被當成一段（顯示 00:00–00:00），超過 AI 一次能聽的長度，只能聽寫一部分。'),
       h('p', null, '請回第 1 步按「重新處理錄音」（網頁錄的）或重新選檔。新版會先算出正確長度，切成約 8～10 分鐘一段，每段都完整辨識。'),
       back);
     if (empty && empty.length) return h('div.warnbox.danger', { role: 'alert' },
-      h('b', null, `⚠ 第 ${empty.map(i => i + 1).join('、')} 段沒有逐字稿（結果是空的）`),
+      h('b', null, `第 ${empty.map(i => i + 1).join('、')} 段沒有逐字稿（結果是空的）`),
       h('p', null, cloudSourceOf(p) ? '按下面的按鈕，後端會直接取用雲端原檔的那一段時間重新聽寫，再接著去贅字、校正、分段；其他段不會動。' : '請重跑這幾段。'),
       h('button.btn.sm.primary', { type: 'button', onclick: () => rerunAnomalies(empty) }, '重做這幾段'));
     if (anomalies && anomalies.length) {
       const idxs = anomalies.map(a => a.i);
       return h('div.warnbox.danger', { role: 'alert' },
-        h('b', null, `⚠ 第 ${idxs.map(i => i + 1).join('、')} 段偵測到嚴重重複迴圈或異常，建議重跑`),
+        h('b', null, `第 ${idxs.map(i => i + 1).join('、')} 段偵測到嚴重重複迴圈或異常，建議重跑`),
         h('p', null, anomalies.map(a => `第 ${a.i + 1} 段：${a.summary}`).join('。') + '。'),
         h('p', null, cloudSourceOf(p) ? '這樣的結果不能當成正常逐字稿。按「重跑異常段」，後端會直接取用雲端原檔的那一段時間重新聽寫（不必重新上傳）；也可以先在下面聽一下那一段，若本來就是唱詩或安靜可不理會。' : '這樣的結果不能當成正常逐字稿。請重跑異常段；或回第 1 步重新處理錄音。'),
         h('div.row.wrap', null,
@@ -2037,7 +2037,7 @@ function tabAudio(body, mode = 'audio') {
           cloudSourceOf(p) ? null : back));
     }
     if (thin.length) return h('div.warnbox', null,
-      h('b', null, `⚠ ${thin.length} 段字數偏少，可能沒聽寫完整`),
+      h('b', null, `${thin.length} 段字數偏少，可能沒聽寫完整`),
       h('p', null, thin.map(x => `第 ${x.i + 1} 段每分鐘約 ${x.rate} 字`).join('、') + '（一般講話每分鐘約 150～250 字；中間有長時間唱詩、禱告或安靜也會偏少）。'),
       h('p', null, cloudSourceOf(p) ? '可以到下面「檢視與校對」邊聽邊看；要重新辨識，按下面的「重跑這些段」（後端直接取用雲端原檔，不必重新上傳）。' : '可以到下面「檢視與校對」邊聽邊看；要重新辨識，按「逐字辨識」右邊的「重做」，或按下面的「重跑這些段」。'),
       h('button.btn.sm', { type: 'button', onclick: () => rerunAnomalies(thin.map(x => x.i)) }, '重跑這些段'));
@@ -2050,12 +2050,12 @@ function tabAudio(body, mode = 'audio') {
   function pendingBox(pend) {
     const list = h('ul.tl'); const at = h('span.muted');
     const box = h('div.jobbox', null,
-      h('b', null, `📤 ${pend.length} 段錄音在後端辨識中`),
+      h('b', null, `${pend.length} 段錄音在後端辨識中`),
       h('div.hint', null, '已上傳，後端會繼續辨識；可以離開這頁或關掉螢幕。回來按上面的「繼續轉成逐字稿」就會取回結果並接著做。'),
       list,
       h('div.row.wrap', null,
         h('button.btn.sm.primary', { type: 'button', disabled: runningPipes.has(p.id), onclick: () => runPipeline(['raw', 'clean', 'correct', 'para']) }, '▶ 取回結果並接著做'),
-        h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在檢查狀態…', () => check(true), { err: '檢查狀態失敗：' }) }, '🔄 重新檢查狀態'), at));
+        h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在檢查狀態…', () => check(true), { err: '檢查狀態失敗：' }) }, icon('refresh'), '重新檢查狀態'), at));
     async function check(manual) {
       const rows = []; let gone = 0;
       for (const r of pend.sort((a, b) => a.i - b.i)) {
@@ -2197,7 +2197,7 @@ function tabAudio(body, mode = 'audio') {
     const bar = h('div.prog', null, h('div.prog-fill', { style: { width: Math.round(frac * 100) + '%' } }),
       h('div.prog-txt', null, v ? `後端處理中：${done}/${n} 段完成（${Math.round(frac * 100)}%）${etaText(pipelineEtaSec(v)) ? '・' + etaText(pipelineEtaSec(v)) : ''}${cooldownLine(v) ? '・' + cooldownLine(v) : ''}` : '後端處理中…正在查詢進度'));
     return h('div.jobbox.srvbox', null,
-      h('b', null, '☁ 已交給後端處理'),
+      h('b', null, '已交給後端處理'),
       h('div.hint', null, '可以離開這頁、關掉螢幕或用手機做別的事，不會中斷。全部做完會用 LINE 通知你（用 LINE 登入、並加入官方帳號好友才收得到）；回來打開這頁就會自動取回結果。'),
       bar,
       v ? h('ul.tl', null, v.chunks.map(c => h('li', null, h('b', null, `第 ${c.i + 1} 段：`),
@@ -2206,7 +2206,7 @@ function tabAudio(body, mode = 'audio') {
         c.error ? h('span.muted', null, `　${c.stage === 'error' ? '' : '暫時失敗，稍後自動重試：'}${c.error}`) : null))) : null,
       h('div.srvmsg.muted'),
       h('div.row.wrap', null,
-        h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在更新…', async () => { await poll(); }, { ok: '已更新狀態', err: '更新失敗：' }) }, '🔄 重新整理'),
+        h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在更新…', async () => { await poll(); }, { ok: '已更新狀態', err: '更新失敗：' }) }, icon('refresh'), '重新整理'),
         h('button.btn.sm', { type: 'button', onclick: ev => withBusy(ev.currentTarget, '正在停止…', async () => {
           if (!await confirmBox('停止後端處理？', '已經做好的段落會保留；沒做完的停下來，之後可以再按「繼續」。', '停止')) return;
           await stopServerPipeline(p); toast('已停止'); await poll();
@@ -2220,7 +2220,7 @@ function tabAudio(body, mode = 'audio') {
     const errs = v ? v.chunks.filter(c => c.error) : [];
     const span = c => { const ch = (v.segments || p.audio.chunks || []).find(x => x.i === c.i) || {}; return `${fmtTime(ch.start || 0)}–${fmtTime((ch.start || 0) + (ch.dur || 0))}`; };
     return h('div.jobbox.srvbox', null,
-      h('b', null, p.pipeline && p.pipeline.redo ? `☁ 正在重做第 ${p.pipeline.redo.map(i => i + 1).join('、')} 段` : '☁ 後端處理中'),
+      h('b', null, p.pipeline && p.pipeline.redo ? `正在重做第 ${p.pipeline.redo.map(i => i + 1).join('、')} 段` : '後端處理中'),
       h('div.prog', null, h('div.prog-fill', { style: { width: cloudStatusPct(v) + '%' } }), line),
       h('div.hint', null, '可以離開這頁、關掉螢幕或做別的事，不會中斷；全部做完會用 LINE 通知你（用 LINE 登入並加官方帳號好友才收得到），回來打開就會取回結果。'),
       errs.length ? h('ul.tl', null, errs.map(c => h('li', null, h('b', null, span(c) + '：'), c.stage === 'error' ? c.error : `暫時出錯，稍後自動重試（${c.error}）`))) : null,
@@ -2237,7 +2237,7 @@ function tabAudio(body, mode = 'audio') {
     const L = p.lastPipeline; if (!L || Date.now() - L.at > 3 * 86400e3) return null;
     const nt = L.notify;
     return h('div.hint', null,
-      L.status === 'done' ? '☁ 上次由後端處理完成。' : L.status === 'stopped' ? '☁ 上次後端處理已停止。' : `☁ 上次後端處理停止：${L.error || ''}`,
+      L.status === 'done' ? '上次由後端處理完成。' : L.status === 'stopped' ? '上次後端處理已停止。' : `上次後端處理停止：${L.error || ''}`,
       L.failed && L.failed.length ? ` 失敗的段落：${L.failed.map(f => `第 ${f.i + 1} 段（${f.error}）`).join('；')}，可以按「繼續」重做。` : '',
       nt ? ` ${lineNotifyText(nt)}` : '');
   }
@@ -2503,7 +2503,7 @@ function tabAudio(body, mode = 'audio') {
           const k = restoreAllAuto(qs); await save(); draw(); toast(`已還原 ${k} 處成口述`); ev.target.disabled = true;
         } }, '↩ 還原所有自動採用')));
     }
-    bulk.append(h('button.btn.primary', { type: 'button', onclick: bulkStart }, `🔎 一鍵查全部（${qs.length} 處）`),
+    bulk.append(h('button.btn.primary', { type: 'button', onclick: bulkStart }, `一鍵查全部（${qs.length} 處）`),
       h('span.muted', null, '　逐一到各網站找原文（中文或英文依每一處講的語言決定），查完列出對照清單讓你一次選擇。'));
     const engineHint = quoteEngine() === 'claude'
       ? 'Claude，只搜指定網站；Claude 額度不足時會自動改用 Gemini 的 Google 搜尋並跳出提醒，那時不再限於指定網站'
@@ -2590,7 +2590,7 @@ function tabAudio(body, mode = 'audio') {
           q.auto.decision === 'adopt' ? (q.status === 'accepted' ? `自動採用・吻合 ${Math.round((q.auto.fit || 0) * 100)}%` : '原為自動採用，已還原') : q.auto.decision === 'gray' ? `待確認・吻合 ${Math.round((q.auto.fit || 0) * 100)}%` : '自動核對：維持口述') : null),
       q.auto && q.auto.reason ? h('div.muted', null, '自動核對：', q.auto.reason) : null,
       h('div.muted', null, '講者念的：', q.spoken.slice(0, 160) + (q.spoken.length > 160 ? '…' : '')),
-      r.engine ? h('div.muted', null, '搜尋：', r.engine === 'claude' ? 'Claude（只搜指定網站）' : 'Gemini（Google 搜尋）', r.offsite ? h('b', { style: { color: 'var(--danger)' } }, '　⚠ 來源不在指定網站，請特別核對') : '') : null,
+      r.engine ? h('div.muted', null, '搜尋：', r.engine === 'claude' ? 'Claude（只搜指定網站）' : 'Gemini（Google 搜尋）', r.offsite ? h('b', { style: { color: 'var(--danger)' } }, '　來源不在指定網站，請特別核對') : '') : null,
       r.found ? h('div.muted', null, '找到：', r.title || '', r.where ? `（${r.where}）` : '', r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, ' 來源') : '', r.confidence != null ? `　可信度 ${Math.round(r.confidence * 100)}%` : '') : null,
       r.text ? h('div.diff.small', { html: diffHtml(q.spoken, r.text) }) : null,
       own, candHost, links,
@@ -3152,7 +3152,7 @@ async function tabMerge(body) {
   };
   body.append(
     stepCard('合併綱要與逐字稿', '',
-      lead, srcHost, startBtn, mergeProg),
+      lead, srcHost, h('div.card-actions', null, startBtn), mergeProg),
     h('div.split', null,
       h('div.col.narrowcol', null, h('div.colhead', null, h('b', null, '對齊結果')), h('div.split-slot'), report),
       h('div.col', null, h('div.colhead', null, h('b', null, '合併預覽'), editBar.el), editNotice, previewPane)),
@@ -3438,14 +3438,14 @@ async function tabAnalyze(body) {
       finally { pr.stopEta(); busyEnd(); }
     }, { err: '分析失敗：' });
   };
-  const analyzeActions = h('div.row.wrap.analyze-actions');
+  const analyzeActions = h('div.row.wrap.card-actions.analyze-actions');
   const exportHost = h('div.analyze-export');
   const paintAnalyzeChrome = () => {
     const stale = !!(p.analysis && p.analysis.sig !== sig(srcForAnalysis()));
     const primary = analysisRerunIsPrimary(p, stale);
     const goCls = 'button.btn' + (primary ? (p.analysis ? '.primary' : '.primary.big') : '');
     analyzeActions.replaceChildren(
-      h(goCls, { type: 'button', onclick: go }, p.analysis ? '重新分析' : '✨ 開始分析'),
+      h(goCls, { type: 'button', onclick: go }, p.analysis ? '重新分析' : '開始分析'),
       p.analysis ? h('button.btn', { type: 'button', onclick: async () => {
         p.analysis = null;
         if (editedDocMatches(p, fullText(p))) persistEditedDoc(p, fullText(p), stripHighlights(p.merge.edited.blocks));
@@ -3533,14 +3533,14 @@ function tabMinutes(body) {
         await write(text); toast(`已讀入「${fl.name}」`);
       } catch (e) { toast(e.message, 'err'); }
     } });
-    const clear = h('button.btn.sm', { type: 'button', onclick: async () => {
+    const clear = h('button.btn.sm.danger', { type: 'button', onclick: async () => {
       if (!cleanManualNotes(ta.value)) return;
       if (!await confirmBox('清空人工記錄？', '會清掉這場會議的人工記錄。已產生的歸納總結不會變。', '清空', { danger: true })) return;
       await write(''); toast('已清空人工記錄');
     } }, '清空');
     paint();
     return stepCard('人工記錄（選填）', '有自己在會中記的筆記，可以貼在這裏或上傳 .txt、.docx。產生歸納總結時會和逐字稿一起參考；人名、職稱、數字、日期、決議與待辦，兩邊不一樣時以人工記錄為準。只存在這台裝置的這場會議裏。',
-      ta, h('div.row.wrap', null, h('button.btn.sm', { type: 'button', onclick: () => file.click() }, '上傳 .txt 或 .docx'), clear, info), file);
+      ta, h('div.card-actions', null, h('button.btn.sm', { type: 'button', onclick: () => file.click() }, '上傳 .txt 或 .docx'), clear, info), file);
   }
   // 0.31.0：會議記錄範本（換範本只影響之後按「產生」的結果，已產生的紀要不會自動改）
   function tplRow() {
@@ -3615,10 +3615,10 @@ function tabMinutes(body) {
         f('agenda', '預定議程（選填，貼上純文字）', '例：\n壹 訓練中心\n貳 壯年班\n叁 感恩節特會豫備\n肆 2027國際華語特會豫備\n伍 其他', true, 8))),
     manualNotesCard(),
     stepCard('產生歸納總結', '用最簡要的文字整理所有該記錄的項目：照會議進行順序分 壹、一、1.、a. 各層；決定的事標【決議】、交辦的事標【待辦：負責人／期限】；長篇交通保留較完整的段落。最後附待辦事項總表、重要日程、下次會議、數字摘要。逐字稿本身不會被改動。',
-      h('button.' + minutesGenView(!!p.minutes).cls, { type: 'button', onclick: go }, minutesGenView(!!p.minutes).label), prog,
+      h('div.card-actions', null, h('button.' + minutesGenView(!!p.minutes).cls, { type: 'button', onclick: go }, minutesGenView(!!p.minutes).label)), prog,
       manualHint,
       p.minutesExamplesUsed ? h('p.hint', null, p.minutesExamplesHidden ? `這次參考範本裏最多 ${p.minutesExamplesUsed} 份過去的定稿範例（由範本擁有者提供，原文不公開）` : `這次參考 ${p.minutesExamplesUsed} 份過去的定稿範例`) : null,
-      h('div.xlabel', null, '匯出'), exportBar(() => withPhotos(toBlocks()), () => exportBasename(p, 'summary'), { pubStatus: pubStatusLabel(p) })),
+      exportBar(() => withPhotos(toBlocks()), () => exportBasename(p, 'summary'), { pubStatus: pubStatusLabel(p) })),
     templateFor(p) && String(p.minutes || '').trim() ? stepCard('讓範本學習', '定稿後按「存成範例」，之後用這個範本產生紀要時會參考最像的 1～3 份；也可以比對 AI 初稿和定稿，把你一貫的修改寫成範本規則（勾選才寫入，範本頁的版本紀錄可以退回）。', (learnEl = learnCard(p, { save, onTemplateChanged: route }))) : null,
     // 0.34.1：預覽標題旁直接放「核對並修改記錄」，不用找到最下面收起來的「修改文字」
     h('div.row.wrap.sechead', null, h('h3.sec', null, '排版預覽'), minEditBtn),
@@ -3671,9 +3671,9 @@ function accountCard() {
   const linked = new Set(u.identities.map(i => i.provider));
   const missing = ['google', 'line'].filter(p => !linked.has(p));
   return h('div.card', null, h('h2.sec.m0', null, '我的帳號'),
-    h('div.row.wrap', null, u.picture ? h('img.avatar', { src: u.picture, alt: '', referrerpolicy: 'no-referrer' }) : null, h('b', null, u.name), st, u.role === 'admin' ? h('span.chip.ok', null, '管理者') : null),
+    h('div.row.wrap', null, u.picture ? h('img.avatar', { src: u.picture, alt: '', referrerpolicy: 'no-referrer' }) : h('span.avatar.avatar-initial', { 'aria-hidden': 'true' }, (u.name || '用').slice(0, 1)), h('b', null, u.name), st, u.role === 'admin' ? h('span.chip.ok', null, '管理者') : null),
     h('ul.tl', null, u.identities.map(i => h('li', null, `${PROVIDER_NAME[i.provider] || i.provider}：${i.name || ''}${i.email ? '（' + i.email + '）' : ''}　`,
-      u.identities.length > 1 ? h('button.link', { type: 'button', onclick: async () => { if (await confirmBox('解除綁定？', `之後就不能用 ${PROVIDER_NAME[i.provider]} 登入這個帳號。`, '解除')) { try { await unlink(i.provider); route(); } catch (e) { toast(e.message, 'err'); } } } }, '解除綁定') : null))),
+      u.identities.length > 1 ? h('button.link.danger', { type: 'button', onclick: async () => { if (await confirmBox('解除綁定？', `之後就不能用 ${PROVIDER_NAME[i.provider]} 登入這個帳號。`, '解除', { danger: true })) { try { await unlink(i.provider); route(); } catch (e) { toast(e.message, 'err'); } } } }, '解除綁定') : null))),
     missing.length ? h('div', null, h('p.hint', null, `把 ${missing.map(p => PROVIDER_NAME[p]).join('、')} 帳號也綁上來，之後用哪一個登入都是同一個人：`), loginButtons({ link: true })) : null,
     u.status === 'pending' ? h('p.hint', null, '已送出申請，管理者核准後就能使用。', h('button.link', { type: 'button', onclick: () => loadMe(true).then(route) }, '重新檢查')) : null,
     u.quota && u.status === 'approved' ? h('p.hint', null, `本月全體額度已用 ${u.quota.percent}%`) : null,
@@ -3681,7 +3681,7 @@ function accountCard() {
       h('button.link', { type: 'button', onclick: () => promptLineFriend({ force: true }) }, '加官方帳號好友')) : null,
     h('div.row.wrap', null,
       u.role === 'admin' ? h('a.btn.primary', { href: 'admin.html' }, '開啟管理後台') : null,
-      h('button.btn.sm', { type: 'button', onclick: async () => { await logout(); route(); } }, '登出')));
+      h('button.btn.sm.danger', { type: 'button', onclick: async () => { await logout(); route(); } }, '登出')));
 }
 
 /* ================= 設定 ================= */
@@ -3738,17 +3738,22 @@ function viewSettings() {
       fld('逐字稿顏色', inp('colors.transcript', { type: 'color' })), fld('經文顏色', inp('colors.verse', { type: 'color' }))),
     diagCard(),
   );
+  const grid = h('div.settings-grid');
+  [...el.querySelectorAll(':scope > .card')].forEach(card => grid.append(card));
+  el.append(grid);
 }
 /** 診斷：目前版本、離線外殼版本與最近的選檔／上傳紀錄；選檔沒反應時可回報這裏的內容，或一鍵強制更新 */
 function diagCard() {
-  const pre = h('pre.hint', { style: 'white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto;margin:.5rem 0;font-size:12px' }, '讀取中…');
+  const pre = h('div.hint.diagnostic-data', { role: 'status' }, '讀取中…');
+  let diagnosticText = '';
   const refresh = async () => {
     let shell = '無';
     try { shell = (await caches.keys()).filter(k => k.startsWith('shell-')).join('、') || '無'; } catch { /* 略過 */ }
     let sw = '無';
     try { const r = await navigator.serviceWorker.getRegistration(); sw = r ? (r.active ? '已啟用' : '安裝中') + (r.waiting ? '（有新版等待）' : '') : '未註冊'; } catch { /* 略過 */ }
     const lines = readTrace();
-    pre.textContent = `程式版本：${VERSION}\n離線外殼：${shell}\nService Worker：${sw}\n瀏覽器：${navigator.userAgent}\n\n最近操作紀錄：\n${lines.length ? lines.join('\n') : '（尚無）'}`;
+    diagnosticText = `程式版本：${VERSION}\n離線外殼：${shell}\nService Worker：${sw}\n瀏覽器：${navigator.userAgent}\n\n最近操作紀錄：\n${lines.length ? lines.join('\n') : '（尚無）'}`;
+    pre.replaceChildren(h('dl', null, ...[['程式版本', VERSION], ['離線外殼', shell], ['Service Worker', sw], ['瀏覽器', navigator.userAgent]].flatMap(([label, value]) => [h('dt', null, label), h('dd', null, value)])), h('div.diag-log', null, h('b', null, '最近操作紀錄'), h('div', null, lines.length ? lines.join('\n') : '（尚無）')));
   };
   refresh();
   return h('div.card', null, h('h2.sec.m0', null, '診斷'),
@@ -3756,8 +3761,8 @@ function diagCard() {
     pre,
     h('div.row.wrap', null,
       h('button.btn.primary', { type: 'button', onclick: () => forceUpdate('manual') }, '強制更新到最新版'),
-      h('button.btn', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(pre.textContent); toast('已複製'); } catch { toast('無法複製，請手動選取', 'err'); } } }, '複製內容'),
-      h('button.btn', { type: 'button', onclick: () => { clearTrace(); refresh(); } }, '清除紀錄')));
+      h('button.btn', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(diagnosticText); toast('已複製'); } catch { toast('無法複製，請手動選取', 'err'); } } }, '複製內容'),
+      h('button.btn.danger', { type: 'button', onclick: () => { clearTrace(); refresh(); } }, '清除紀錄')));
 }
 
 /* ================= 使用說明 ================= */

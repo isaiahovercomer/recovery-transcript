@@ -66,8 +66,8 @@ export async function viewPublicList(el) {
   el.replaceChildren(loadingEl('正在載入公開列表…'));
   let kind = 'all';
   let q = '';
-  const input = h('input.inp', { placeholder: '搜尋標題、日期或內容', value: '' });
-  const host = h('div');
+  const input = h('input.inp', { placeholder: '搜尋標題、日期或內容', 'aria-label': '搜尋公開信息與記錄', value: '' });
+  const host = h('div.public-list');
   const filters = h('div.kindbar');
   let seq = 0;
   async function load() {

@@ -319,7 +319,11 @@ export function exportBar(getBlocks, getName, opts = {}) {
       b.onclick = () => runExport(b, label, doing, fn, getBlocks);
       grp.appendChild(b);
     }
-    bar.appendChild(grp);
+    if (!grpItems.length) continue;
+    const group = document.createElement('div'); group.className = 'xgroup';
+    const heading = document.createElement('span'); heading.className = 'xgroup-label';
+    heading.textContent = gcls.includes('file') ? '匯出' : gcls.includes('send') ? '分享' : '發佈';
+    group.append(heading, grp); bar.appendChild(group);
   }
   if (opts.pubStatus) {
     const note = document.createElement('span');

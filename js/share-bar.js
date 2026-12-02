@@ -14,7 +14,7 @@ export function shareBar(p, { publish = null, openSettings = null, base = (typeo
     catch { shown.hidden = false; shown.focus(); shown.select(); toast('請長按下面的網址複製'); }
   } }, '複製分享連結');
   const pub = publish ? h('button.btn.sm.sb-pub', { type: 'button', onclick: ev => publish(ev.currentTarget) }, p.webPublished ? '更新發佈' : '發佈為網頁') : null;
-  const set = openSettings ? h('button.link.sb-set', { type: 'button', onclick: openSettings }, '分享設定') : null;
+  const set = openSettings ? h('button.btn.sm.ghost.sb-set', { type: 'button', onclick: openSettings }, '分享設定') : null;
   return h('div.sharebar', { 'data-sharebar': info.mode },
     h('div.sb-row', null,
       h('b.sb-label', null, '分享'),
