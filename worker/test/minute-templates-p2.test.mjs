@@ -204,8 +204,8 @@ test('前台：導覽列有「會議範本」、路由、第 5 步入口、sw �
   }
   assert.match(read('js/source.js'), /export async function textFromPdf\(/);
   assert.match(read('js/filenames.js'), /stem = \(title \|\| ''\) \+ '會議記錄'/);
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.38.1'), f);
-  assert.equal(VERSION, '1.29.1');
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.39.0'), f);
+  assert.equal(VERSION, '1.30.0');
 });
 
 /* ---------- 後端：第 2 階段用第 1 階段的端點就夠（建立、修改成新版本、複製、刪除＝封存） ---------- */

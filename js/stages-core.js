@@ -98,7 +98,8 @@ export async function coreClean(p, i, { ai, cfg }) {
 export async function coreCorrect(p, i, { ai, cfg, attempt = null }) {
   await loadOpenCC();   // 這裏面會做簡繁轉換
   const s = cfg;
-  let src = p.stages.clean ? p.stages.clean[i] : p.stages.raw[i];
+  // 1.30.0：去贅字可以關掉（沒做這一步＝clean 沒有文字），這時直接用逐字辨識的原文
+  let src = p.stages.clean && hasStageText(p.stages.clean[i]) ? p.stages.clean[i] : p.stages.raw[i];
   src = normalizeChinese(src, { wording: s.wording });
   // a. 偵測經文、詩歌、書報。語言以講者正文為準（略過已有的經文行），英文信息只用英文恢復本。
   const lang = textLang(src);
@@ -198,7 +199,7 @@ export function applyCorrections(p, i) {
 
 /* ---------- ④ 分段（模型只回答「哪幾句開新段」，文字由程式保留） ---------- */
 export async function corePara(p, i, { ai, cfg }) {
-  const src = p.stages.correct ? p.stages.correct[i] : (p.stages.clean || p.stages.raw)[i];
+  const src = p.stages.correct && hasStageText(p.stages.correct[i]) ? p.stages.correct[i] : (p.stages.clean && hasStageText(p.stages.clean[i]) ? p.stages.clean[i] : p.stages.raw[i]);
   const segs = src.split(/\n\s*\n/);
   const sents = []; const forced = new Set();
   segs.forEach(seg => {

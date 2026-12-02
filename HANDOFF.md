@@ -1,3 +1,17 @@
+# 交接報告（2026-12-02，前台 0.39.0／後端 1.30.0）——使用者回饋 12/2 這一輪（Isaiah 決定 card t32s439）
+
+分支 `feat/feedback-0390`。不需要 migration。分流與證據 `/workspace/site-audit-1201/feedback-1202/TRIAGE.md`；實測腳本與截圖 `/workspace/site-audit-1201/round7-0390/`。
+
+- **群組 1 複製分享連結**：`js/share-link.js`（純函式 `shareLinkInfo`）：發佈網頁＝`page.html?id=<後端代號>`、公開協作＝`#/c/<後端代號>`、私密／沒同步／尚未發佈＝不能複製並說明原因；永遠不給 `#/p/<本機代號>`。匯出列「複製」改「複製全文」。
+- **群組 2 簡轉繁白名單**（`js/text.js`，前台與 Worker 共用）：報名表、點名表、和弦、稽核、「是只」（只在沒有強簡體字的句子）保護；另外加了考核／核准／核定／核算／待核（同類 OpenCC 誤轉，超出清單，請留意）。「才→纔」維持原樣。測試 `feedback-0390-s2t.test.mjs`。
+- **群組 3**：重新產生歸納總結降成次要鈕＋「會再用一次 AI，有費用」＋確認框（`REGEN_CONFIRM`）；所有「清空」預設先確認（`js/ui.js`）。
+- **群組 4**：每一步最上面的分享狀態列（`js/share-bar.js`）：目前分享狀態、複製分享連結、發佈為網頁／更新發佈（只在歸納總結與最後一步）、分享設定；用字統一「發佈」。
+- **群組 5**：LINE 通知狀態文字 `lineNotifyText`（沒原因不再出現 undefined）。
+- **群組 6 只轉寫／不去贅字／核對書報**：`js/process-box.js` 在首頁、第 1 步、第 2 步（尚未開始時）選「完整整理（預設）／只轉寫」，完整整理可關「去贅字」、「自動核對書報」（同設定頁那個開關，預設開）。選擇存這台裝置（localStorage `rt-process-opts`）。cfg 多兩個旗標 `transcribeOnly`／`skipClean`（Worker `pipelineSpecCfg`，`pipeline.js`、`live.js` 共用）；辨識完下一階段 `firstTextStage`（clean／correct／done）；`judgeFinish`／`notifyText` 依旗標判斷與寫通知。前台 `p.transcribeOnly`（**只存在發起的那台裝置**）讓 `stepDone('transcript')` 在每段都有辨識文字時算完成，後面步驟解鎖；第 2 步顯示「已轉寫完成（只轉寫）」＋「接著整理」（每段都已有辨識時一律走完整流程）。`coreCorrect`／`corePara` 在 clean 沒文字時改用辨識原文。
+- **紀要用字**：歸納總結標題與提示「記要→紀要」（UI＋prompt＋範本；`SAMPLE_REV` 5）；匯出檔名規則不動。
+- 順手：首頁重疊重畫（登入後補回我的聚會）只留最新一次，不再整頁重複。
+- 測試 918 通過。
+
 # 交接報告（2026-12-01，前台 0.38.0／後端 1.29.0）——Isaiah 的三項決定（併入第 6 輪一起部署）
 
 分支 `fix/ui-round6`。不需要 migration。部署步驟 `/workspace/site-audit-1201/round6/DEPLOY-0.38.0.md`；實測腳本 `jG.mjs`（線上／離線改為只給自己）。

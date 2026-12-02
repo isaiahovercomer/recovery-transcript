@@ -53,9 +53,9 @@ function setup() {
 }
 
 /* ---------- 版本 ---------- */
-test('版本：前台 0.38.1 五處一致、Worker 1.29.1（原為 0.37.0／1.28.1）', () => {
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.38.1'), f);
-  assert.equal(VERSION, '1.29.1');
+test('版本：前台 0.39.0 五處一致、Worker 1.30.0（原為 0.37.0／1.28.1）', () => {
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.39.0'), f);
+  assert.equal(VERSION, '1.30.0');
   for (const f of ['js/template-copy.js', 'js/manual-notes.js']) assert.ok(read('sw.js').includes(f), 'sw 快取有 ' + f);
 });
 
@@ -154,7 +154,7 @@ test('版本紀錄「看內容」：列出退回時會還原的全部項目（�
   const seed = OFFICIAL_SEEDS[0];
   const rows = templateRevRows({ rev: 3, name: seed.name, body: seed.body });
   const labels = rows.map(r => r.label);
-  for (const l of ['範本名稱', '記要標題寫法', '表頭欄位', '常設議題', '重要弟兄的長篇交通完整記錄', '健康、請假與私事照會議所說的記', '一定要記的項目', '常用詞與正確寫法', '數字、日期、時間寫法', '附錄', '常出席的人', '寫法規則', '其他補充規則', '最後一行固定文字'])
+  for (const l of ['範本名稱', '紀要標題寫法', '表頭欄位', '常設議題', '重要弟兄的長篇交通完整記錄', '健康、請假與私事照會議所說的記', '一定要記的項目', '常用詞與正確寫法', '數字、日期、時間寫法', '附錄', '常出席的人', '寫法規則', '其他補充規則', '最後一行固定文字'])
     assert.ok(labels.includes(l), l);
   assert.equal(rows.find(r => r.label === '範本名稱').text, seed.name);
   assert.ok(rows.find(r => r.label === '表頭欄位').items.length >= 3);

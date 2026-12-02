@@ -142,3 +142,53 @@ export function isPhoneOrTablet({ ua = '', maxTouchPoints = 0, platform = '', co
   if (platform === 'MacIntel' && maxTouchPoints > 1) return true; // iPadOS 的 Safari 會假裝成 Mac
   return !!coarse && maxTouchPoints > 0;
 }
+
+/** 0.39.0：「上次後端處理」那行的 LINE 通知說明。後端先寫 {pending:true}（搶通知權）再送，送完才覆寫；
+ *  還在 pending、或舊資料沒有 error 欄位時，以前會把 undefined 印在畫面上。 */
+export function lineNotifyText(nt) {
+  if (!nt || typeof nt !== 'object') return '';
+  if (nt.skipped === 'partial') return '這次只處理了整篇的一部分，所以沒有發 LINE「完成」通知（整篇每一段都做好才會通知）。';
+  if (nt.ok === true) return 'LINE 通知已送出。';
+  if (nt.pending) return 'LINE 通知處理中，稍後重新整理狀態就會看到結果。';
+  const why = typeof nt.error === 'string' ? nt.error.trim() : '';
+  return `LINE 通知沒有送出（不影響逐字稿內容）：${why || '未提供原因'}`;
+}
+
+/** 0.39.0：紀要頁「產生／重新產生歸納總結」按鈕的樣子。第一次產生是主按鈕；已經有紀要後改成次要的小按鈕，
+ *  字面寫明會再花一次 AI 費用（重新產生會蓋掉目前內容，不該是頁面上最醒目的鈕）。 */
+export function minutesGenView(hasMinutes) {
+  return hasMinutes
+    ? { cls: 'btn.sm.regen', label: '重新產生歸納總結（會再用一次 AI，有費用）' }
+    : { cls: 'btn.primary.big', label: '📝 產生歸納總結' };
+}
+export const REGEN_CONFIRM = { title: '要重新產生歸納總結嗎？', body: '這會再用一次 AI（會產生費用），而且會蓋掉目前的歸納總結，包含你手動改過的地方。', ok: '確定重新產生' };
+
+/* ---------- 0.39.0：上傳時的「整理程度」（這台裝置的預設，開新流程時讀取） ---------- */
+export const PROCESS_KEY = 'rt-process-opts';
+export const PROCESS_DEFAULT = Object.freeze({ mode: 'full', clean: true });
+/** mode：full＝辨識 → 去贅字 → 校正 → 分段（現行）／transcribe＝只轉寫（辨識完就停）；clean：完整流程裏要不要去贅字 */
+export function readProcessOptions(storage) {
+  try {
+    const raw = storage && typeof storage.getItem === 'function' ? storage.getItem(PROCESS_KEY) : null;
+    const o = raw ? JSON.parse(raw) : null;
+    if (!o || typeof o !== 'object') return { ...PROCESS_DEFAULT };
+    return { mode: o.mode === 'transcribe' ? 'transcribe' : 'full', clean: o.clean !== false };
+  } catch { return { ...PROCESS_DEFAULT }; }
+}
+export function writeProcessOptions(o, storage) {
+  const v = { mode: o && o.mode === 'transcribe' ? 'transcribe' : 'full', clean: !o || o.clean !== false };
+  try { if (storage && typeof storage.setItem === 'function') storage.setItem(PROCESS_KEY, JSON.stringify(v)); } catch { /* 無儲存也不擋操作 */ }
+  return v;
+}
+/** 要送給後端的 cfg 欄位（只轉寫就一定不核對書報；其餘沿用「自動核對書報」設定） */
+export function processFlags(o, autoQuotes = true) {
+  const v = { mode: o && o.mode === 'transcribe' ? 'transcribe' : 'full', clean: !o || o.clean !== false };
+  if (v.mode === 'transcribe') return { transcribeOnly: true, autoQuotes: false };
+  return { ...(v.clean ? {} : { skipClean: true }), autoQuotes: autoQuotes !== false };
+}
+/** 一行說明目前的整理程度 */
+export function processSummary(o, autoQuotes = true) {
+  const v = { mode: o && o.mode === 'transcribe' ? 'transcribe' : 'full', clean: !o || o.clean !== false };
+  if (v.mode === 'transcribe') return '只轉寫：辨識完就停，不去贅字、校正、分段，也不核對書報。之後在逐字稿步驟按「接著整理」再做。';
+  return `完整整理：逐字辨識 → ${v.clean ? '去贅字 → ' : ''}用字與經文校正 → 分段${autoQuotes !== false ? '，再自動核對書報' : ''}。`;
+}

@@ -5,7 +5,7 @@ import { projects } from './store.js';
 import { fullText } from './audio.js';
 import { transcriptUnits, sig } from './merge.js';
 
-const SAMPLE_REV = 4; // 範例內容改了就加一，舊裝置上的範例會自動更新
+const SAMPLE_REV = 5; // 範例內容改了就加一，舊裝置上的範例會自動更新
 
 const today = () => todayLocal();
 
@@ -70,7 +70,7 @@ const MTG_PARA = [`@spk_1：我們開始，今天林弟兄出國請假。先請�
 @spk_2：第三項年終特會，報名目前 820 位，目標 1,000 位，報名到 12/15 截止，費用每人 300 元。服事表會放在群組裏。
 
 @spk_1：下次交通是 1/7（三）09:30，一樣在範例會所。今天就到這裏。`];
-const MTG_MINUTES = `## 範例照顧者事奉交通記要
+const MTG_MINUTES = `## 範例照顧者事奉交通紀要
 日期：（範例）
 時間：09:30～11:00
 地點：範例會所

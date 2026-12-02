@@ -1,4 +1,4 @@
-// 「讓範本學習」卡片（0.33.0）：定稿存成範例、比對 AI 初稿與定稿找出新規則、名單與詞彙建議；產生記要時取範例。範例全文只有範本擁有者與管理者看得到；共用範本給別人用時由後端放進提示詞。
+// 「讓範本學習」卡片（0.33.0）：定稿存成範例、比對 AI 初稿與定稿找出新規則、名單與詞彙建議；產生紀要時取範例。範例全文只有範本擁有者與管理者看得到；共用範本給別人用時由後端放進提示詞。
 import { copyTemplate } from './template-copy.js';
 import { exampleSources } from './manual-notes.js';
 import { h, toast, modal, confirmBox, withBusy } from './ui.js';
@@ -10,7 +10,7 @@ import { templateFor, applyTemplate, clearTemplateCache } from './template-ui.js
 import { canStartAi, isQuotaStop } from './template-builder-logic.js';
 import { rosterSuggestions, glossarySuggestions, learnPrompt, normalizeLearned, applyLearning, examplesMarker } from './template-examples.js';
 
-/** 產生記要要用的範例。自己的範本（或管理者）：拿到全文，在前台挑；別人的共用／官方範本：只拿到份數，
+/** 產生紀要要用的範例。自己的範本（或管理者）：拿到全文，在前台挑；別人的共用／官方範本：只拿到份數，
  *  回 { marker, count }，提示詞裏放記號，由後端換成範例（使用者看不到原文）。 */
 export async function examplesForGeneration(p) {
   try {

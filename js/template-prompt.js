@@ -60,7 +60,7 @@ export function minutesTemplatePrompt(info, tpl, examples) {
   });
 
   const appx = appendices.map(a => `## ${a}\n${APPX[a] || '依逐字稿內容整理'}`).join('\n');
-  return `你是召會事奉交通的記錄弟兄。這次的會議套用「${name}」的記錄範本。下面是一次會議的逐字稿（「@名字：」表示發言者）。請照範本整理成「歸納總結」（會議記要）。
+  return `你是召會事奉交通的記錄弟兄。這次的會議套用「${name}」的記錄範本。下面是一次會議的逐字稿（「@名字：」表示發言者）。請照範本整理成「歸納總結」（會議紀要）。
 
 【最高原則】
 ${rules.map((r, i) => `${i + 1}. ${r}`).join('\n')}

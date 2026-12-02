@@ -6,7 +6,9 @@ import { submitJob, getJob, retryJob, deleteJob, jobText, waitText, pipelineApi 
 import { P } from './prompts.js';
 import { outlineToMarkup, mergeOutlineParts, blocksToHtml, paintBlocks, parseTranscript, minutesBlocks, HL } from './doc.js';
 import { exportBar } from './export.js';
-import { bindProject } from './publish.js';
+import { bindProject, publishBlocks } from './publish.js';
+import { shareBar } from './share-bar.js';
+import { processBox } from './process-box.js';
 import { viewPublicList, viewPublicRead } from './public.js';
 import { urlField, importUrlInto, piecesFromOutline, createProjectsFromPieces, shareOf } from './source.js';
 import { withHelpHeadingIds, helpTocHtml } from './help-toc.js';
@@ -73,7 +75,7 @@ import { estimateStorage, storageUsageText } from './storage-space.js';
 import { bindAutosave, flushAllDrafts, detachAllDrafts, setAutosaveErrorHandler } from './autosave.js';
 import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwitchLabel,
   translationAdvance, quoteEntryLabel, quoteEntryView, analysisRerunIsPrimary, shouldConfirmDiscardEdited,
-  matchPointInPreviewItems, alignChip, analyzeLead } from './flow-ui.js';
+  matchPointInPreviewItems, alignChip, analyzeLead, lineNotifyText, minutesGenView, REGEN_CONFIRM } from './flow-ui.js';
 import { rememberLoginReturn, takeLoginReturn } from './login-return.js';
 import { planOutlineDistribution, applyOutlinePlan, summarizeApplyResult, restoreMissingOwnerMeetings, messageLabel } from './outline-split.js';
 import { configureWorkSync, scheduleWorkPush, flushWorkPushes, syncWorkOnOpen, pushProjectWork, applyWorkToProject, decideWorkSync, shouldHoldWorkPush, tryMergeRemote, isWorkDirty, ensureTextOnlyAudio, isBlankNeverSynced, canSyncWork } from './collab-work.js';
@@ -236,7 +238,8 @@ function viewMissingProject(id, tab, mid = '', why = '') {
   const here = location.origin + location.pathname;
   const inLine = /\bLine\//i.test(navigator.userAgent || '');
   const u = currentUser();
-  const link = h('input.inp', { readOnly: true, value: here + hash, hidden: true, onfocus: ev => ev.target.select() });
+  // 0.39.0：有後端代號時複製 #/c/<後端代號>（換瀏覽器登入同一帳號也打得開），不是只有這台裝置才有意義的 #/p/
+  const link = h('input.inp', { readOnly: true, value: mid ? here + '#/c/' + encodeURIComponent(mid) : here + hash, hidden: true, onfocus: ev => ev.target.select() });
   const copyBtn = h('button.btn', { type: 'button', onclick: async ev => {
     const b = ev.currentTarget;
     try { await navigator.clipboard.writeText(link.value); b.textContent = '已複製連結'; }
@@ -365,7 +368,9 @@ async function offerBackup(file, sec) {
 /* ================= 首頁 ================= */
 /** 首頁：還沒登入時選的錄音檔，先記在這裏（同一個分頁、不重新整理時有效） */
 let homeHeldFile = null;
+let homeSeq = 0;
 async function viewHome() {
+  const seq = ++homeSeq;   // 0.39.0：登入後補回「我的聚會」會再畫一次首頁；兩次畫面重疊時只留最新的一次，不再整頁重複
   const list = (await projects.list()).filter(p => !p.sample); // 範例只從上方按鈕打開，不列在「我的聚會」
   const s = settings.get();
   const el = main(); el.replaceChildren();
@@ -413,6 +418,7 @@ async function viewHome() {
   }
   const left = unfinished();
   const shared = await publicSection();
+  if (seq !== homeSeq || !el.isConnected) return;
   el.append(
     ...[accountNotice()].filter(Boolean),
     homeHeldFile ? h('section.card.notice.held-file', null,
@@ -438,6 +444,7 @@ async function viewHome() {
         h('label.btn.primary.big', { htmlFor: homeFileId, 'data-pick': 'home-audio' }, file, '🎧 選擇錄音檔'),
         recSupported() ? h('button.btn.big.recbtn', { type: 'button', onclick: startRec }, '🎙 直接錄音') : null),
       homeAudioQualityHint(),
+      processBox(),
       h('details.other-ways', null,
         h('summary', null, '其他方式'),
         urlField({ placeholder: 'YouTube、PDF、文字檔或網頁網址', onSubmit: async url => {
@@ -623,7 +630,8 @@ async function viewProject(tab) {
           { label: '刪除', danger: true, onclick: () => deleteProject(current) },
         ])),
       h('div.pmeta', null, `${p.date}・${p.type === 'meeting' ? '交通會議' : '聚會信息'}`),
-      !p.sample ? projectCloudBar(p) : null),
+      !p.sample ? projectCloudBar(p) : null,
+      !p.sample ? h('div', { id: 'share-slot' }) : null),
     p.sample ? h('div.notice', null, '這是範例（內容為示範用），每一步的結果與匯出都可以點開來看。範例的錄音只有文字、沒有聲音；要處理自己的錄音，請回首頁建立新的一場。範例不會列在「我的聚會」，隨時可以從首頁的「先看範例」再打開。') : null,
     h('ol.stepbar', null, steps.map(([id, t], n) => {
       const unlocked = p.sample || stepUnlocked(p, id);
@@ -636,8 +644,15 @@ async function viewProject(tab) {
       next ? h('a.btn' + (nextReady ? '.primary' : ''), { href: `#/p/${p.id}/${next[0]}`, onclick: goStep(next[0], next[1]) }, '下一步：' + next[1] + ' ›') : h('a.btn', { href: '#/' }, '完成，回到我的聚會')));
   if (!p.sample && p.lastStep !== tab) { p.lastStep = tab; save(); }
   const body = el.querySelector('.tabbody');
+  sharePublisher = null;
   await ({ audio: b => tabAudio(b, 'audio'), transcript: b => tabAudio(b, 'transcript'), outline: tabOutline, merge: tabMerge, analyze: tabAnalyze, minutes: tabMinutes }[tab])(body);
   if (!p.sample && (tab === 'merge' || tab === 'analyze' || tab === 'minutes')) body.append(attachNote(p));
+  // 0.39.0：每一步最上面的「分享」狀態列（目前怎麼分享、複製分享連結、發佈）；歸納總結與最後一步另有「發佈為網頁」
+  if (!p.sample) {
+    const slot = el.querySelector('#share-slot');
+    const canPub = tab === 'minutes' || tab === 'analyze';
+    if (slot) slot.replaceChildren(shareBar(p, { publish: canPub ? () => (sharePublisher ? sharePublisher() : toast('目前沒有內容可以發佈', 'err')) : null, openSettings: jumpToCollabSettings }));
+  }
   if (!p.sample && p.collab && p.serverId) {
     setTimeout(() => { maybePromptCloudSync(p).catch(e => console.warn('同步提醒失敗', e)); }, 0);
   }
@@ -727,9 +742,10 @@ function refreshStepbar(p, tab) {
   a.classList.toggle('primary', stepDone(p, tab));
 }
 /** 0.37.1：雲端流程按鈕的字；有些段落還沒辨識時不寫「去贅字 → 校正 → 分段」（按下去也會先補辨識） */
-function cloudRunLabel(allDone, rawCount, n) {
+function cloudRunLabel(allDone, rawCount, n, rawOnly = false) {
   if (allDone) return '✓ 已完成（再按一次會補做沒做完的部分）';
   if (!rawCount) return '開始轉逐字稿';
+  if (rawOnly && rawCount >= n) return '接著整理（去贅字 → 校正 → 分段）';
   return rawCount >= n ? '繼續做完（去贅字 → 校正 → 分段）' : '繼續做完（先補辨識還沒做的段落）';
 }
 /** 0.36.0：改了某段逐字稿後，逐字稿頁裏各步驟的「n/總數」與勾勾跟着更新 */
@@ -746,7 +762,7 @@ function refreshStageCounts(p) {
   document.querySelectorAll('button[data-runall]').forEach(b => {
     const kind = b.dataset.runall; if (!kind || b.disabled) return;
     b.textContent = kind === 'cloud'
-      ? cloudRunLabel(allDone, rawCount, n)
+      ? cloudRunLabel(allDone, rawCount, n, !!p.transcribeOnly && !allDone && rawCount >= n)
       : (allDone ? '✓ 已完成（再按一次會補做沒完成的段落）' : rawCount === n ? '▶ 繼續往下做（去贅字 → 校正 → 分段）' : rawCount ? '▶ 繼續轉成逐字稿' : '▶ 開始轉成逐字稿');
     b.classList.toggle('primary', !allDone); b.classList.toggle('big', !allDone);
   });
@@ -775,9 +791,11 @@ function photoSection(p) {
 }
 /** 第 1 步的「誰可以看見、一起配搭」：預設收起來 */
 function collabSection(p) {
-  const mode = p.webPublished || p.webIntent ? '公開發佈' : p.collab ? '公開協作' : '只給自己（私密）';
+  const mode = p.webPublished ? '已發佈' : p.webIntent ? '已選擇發佈（尚未發佈）' : p.collab ? '公開協作' : '只給自己（私密）';
   // 若本機仍缺錄音或照片，先展開讓使用者看到伺服器上分享的檔案（自動載入失敗時的後路）
-  const open = !!(p.serverId && p.collab && (!p.audio || !((p.photos || []).length)));
+  const forced = !!window.__openCollabOnce; window.__openCollabOnce = false;   // 0.39.0：分享狀態列的「分享設定」從別的步驟帶過來
+  const open = forced || !!(p.serverId && p.collab && (!p.audio || !((p.photos || []).length)));
+  if (forced) setTimeout(() => { const b = document.getElementById('collab-settings'); if (b) try { b.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch {} }, 60);
   return h('details.fold', { id: 'collab-settings', open },
     h('summary', null, '👥 誰可以看見、一起配搭', h('span.muted', null, `　目前：${mode}`)),
     projectCollabCard(p));
@@ -857,8 +875,9 @@ function photoCard(p) {
   return card;
 }
 
+let sharePublisher = null;   // 目前這一步「發佈為網頁」要發佈的內容（歸納總結／標註匯出），給最上面的分享狀態列用
 function pubStatusLabel(p) {
-  return p && p.webPublished ? '目前：已發佈為網頁' : '目前：還沒發佈為網頁';
+  return p && p.webPublished ? '目前：已發佈' : '目前：還沒發佈';
 }
 
 /** 選檔、錄音或使用 AI 前先確認已登入且核准（「先看範例」不必登入） */
@@ -1501,7 +1520,8 @@ function tabAudio(body, mode = 'audio') {
       h('span', null,
         h('span.qopt-title', null, h('b', null, '雲端加強辨識（現場較吵雜時勾選）'),
           h('button.qhelp', { type: 'button', title: ENHANCE_TIP, 'aria-label': '說明', onclick: ev => { ev.preventDefault(); ev.stopPropagation(); toast(ENHANCE_TIP); } }, '?')),
-        h('small.qtip', null, '選用・由後端 AI 處理，不在裝置上降噪'))));
+        h('small.qtip', null, '選用・由後端 AI 處理，不在裝置上降噪'))),
+    processBox());
   let uploadOriginal = !!(p.audio && p.audio.uploadOriginal); // 高品質降噪時是否另傳原檔（舊設定，保留）
   const prog = h('div'); const info = h('div.ainfo');
   // 本機處理後的錄音（壓縮檔）上傳到雲端：狀態會留在錄音卡上，成功或失敗都看得到
@@ -1913,7 +1933,8 @@ function tabAudio(body, mode = 'audio') {
       // 新流程：錄音在雲端，後端一條龍；畫面只有一個按鈕（需要時）與一行狀態
       const L = p.lastPipeline;
       const failedLast = !onServer && L && L.status === 'error' && Date.now() - L.at < 3 * 86400e3;
-      const btnLabel = cloudRunLabel(allDone, rawCount, n);
+      const rawOnly = !!p.transcribeOnly && !allDone && rawCount >= n;
+      const btnLabel = cloudRunLabel(allDone, rawCount, n, rawOnly);
       // 0.37.1：上次沒做完時，下面紅框裏已經有「再試一次」（和這顆一樣），不再重複放一顆大按鈕
       const cloudBtn = onServer || failedLast ? null : h('button.btn' + (allDone ? '' : '.primary.big'), { type: 'button', 'data-runall': 'cloud', onclick: ev => startCloud(null, { btn: ev.currentTarget }) }, btnLabel);
       stagesBox.append(stepCard('轉成逐字稿', `錄音在雲端（${fmtTime(p.audio.duration || 0)}），不用再上傳。${rawCount || L ? '' : '上傳完成後會自動開始；'}後端依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。可以隨時離開；整篇每一段都做好才會用 LINE 通知你「完成」。`,
@@ -1923,6 +1944,9 @@ function tabAudio(body, mode = 'audio') {
           L.failed && L.failed.length ? h('p', null, L.failed.map(f => `第 ${f.i + 1} 段：${f.error}`).join('；')) : null,
           stoppedByGeminiQuota(L) ? quotaHelpBox() : null,
           h('button.btn.sm' + (stoppedByGeminiQuota(L) && settings.get().openaiKey ? '' : '.primary'), { type: 'button', onclick: ev => startCloud(null, { btn: ev.currentTarget }) }, '再試一次')) : null,
+        rawOnly && !onServer ? h('div.warnbox', { role: 'status', 'data-rawonly': '' }, h('b', null, '已轉寫完成（只轉寫）'),
+          h('p', null, '逐字稿已經存好，可以直接看、匯出、做歸納總結；還沒有去贅字、校正、分段，也沒有核對書報。要整理再按下面的「接著整理」（會再用一次 AI）。')) : null,
+        !onServer && !allDone && rawCount < n ? processBox() : null,
         cloudBtn, h('div.pp'),
         onServer ? serverBox() : (failedLast ? null : lastServerNote()),
         count('correct') ? quoteEntryRow(p, openQuotes) : null,
@@ -2148,7 +2172,7 @@ function tabAudio(body, mode = 'audio') {
       if (v) v._rx = Date.now();
       lastView = v;
       if (v && v.status !== 'running') {
-        if (v.status === 'done') toast(v.error ? `後端處理完成（${v.error}）` : '後端處理完成：逐字稿都做好了');
+        if (v.status === 'done') toast(v.error ? `後端處理完成（${v.error}）` : p.transcribeOnly ? '逐字辨識完成（只轉寫）：還沒有整理，要整理請按「接著整理」' : '後端處理完成：逐字稿都做好了');
         else if (v.status === 'error') toast('後端處理停止：' + (v.error || ''), 'err');
         const keptN = new Set((v.keptSlots || []).map(k => k.split(':')[0])).size;
         if (keptN) toast(`有 ${keptN} 段你在處理期間自己改過，已保留你的修改，沒有換成後端的結果。`);
@@ -2214,7 +2238,7 @@ function tabAudio(body, mode = 'audio') {
     return h('div.hint', null,
       L.status === 'done' ? '☁ 上次由後端處理完成。' : L.status === 'stopped' ? '☁ 上次後端處理已停止。' : `☁ 上次後端處理停止：${L.error || ''}`,
       L.failed && L.failed.length ? ` 失敗的段落：${L.failed.map(f => `第 ${f.i + 1} 段（${f.error}）`).join('；')}，可以按「繼續」重做。` : '',
-      nt ? (nt.skipped === 'partial' ? ' 這次只處理了整篇的一部分，所以沒有發 LINE「完成」通知（整篇每一段都做好才會通知）。' : nt.ok ? ' LINE 通知已送出。' : ` LINE 通知沒送出：${nt.error}`) : '');
+      nt ? ` ${lineNotifyText(nt)}` : '');
   }
   if (p.pipeline) setTimeout(poll, 200);
 
@@ -3329,8 +3353,12 @@ function scrollToMergePoint(preview, point) {
   if (el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 function jumpToCollabSettings() {
-  const box = document.getElementById('collab-settings');
-  if (!box) { toast('請往下到「誰可以看見、一起配搭」設定權限', 'err'); return; }
+  let box = document.getElementById('collab-settings');
+  if (!box) {
+    // 0.39.0：這一步沒有「誰可以看見」區塊（只有第 1 步與紀要頁有）：帶到第 1 步並自動展開
+    if (current && !current.sample) { window.__openCollabOnce = true; location.hash = `#/p/${current.id}/audio`; return; }
+    toast('請往下到「誰可以看見、一起配搭」設定權限', 'err'); return;
+  }
   box.open = true;
   try { box.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch { box.scrollIntoView(true); }
 }
@@ -3423,6 +3451,7 @@ async function tabAnalyze(body) {
         await save();
         await draw();
       } }, '清除標註') : null);
+    sharePublisher = () => publishBlocks(withPhotos(blocks), exportBasename(p, 'analysis'), { narrow: true });   // 0.39.0：最上面分享列的「發佈為網頁」
     exportHost.replaceChildren(
       h('div.xlabel', null, '匯出（窄邊界）'),
       exportBar(() => withPhotos(blocks), () => exportBasename(p, 'analysis'), {
@@ -3472,7 +3501,7 @@ function tabMinutes(body) {
     if (!box) return;
     box.open = true; try { ta.focus({ preventScroll: true }); } catch {} box.scrollIntoView({ block: 'start', behavior: 'smooth' });
   } }, '核對並修改記錄');
-  const drawMin = () => { minEditBtn.hidden = !ta.value.trim(); paintBlocks(preview, ta.value.trim() ? minutesBlocks(ta.value) : [], '<p class="hint">（產生後會在這裏照記要格式排版）</p>'); };
+  const drawMin = () => { minEditBtn.hidden = !ta.value.trim(); paintBlocks(preview, ta.value.trim() ? minutesBlocks(ta.value) : [], '<p class="hint">（產生後會在這裏照紀要格式排版）</p>'); };
   let tmr = 0;
   ta.addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(drawMin, 400); });
   let learnEl = null;
@@ -3512,7 +3541,7 @@ function tabMinutes(body) {
     return stepCard('人工記錄（選填）', '有自己在會中記的筆記，可以貼在這裏或上傳 .txt、.docx。產生歸納總結時會和逐字稿一起參考；人名、職稱、數字、日期、決議與待辦，兩邊不一樣時以人工記錄為準。只存在這台裝置的這場會議裏。',
       ta, h('div.row.wrap', null, h('button.btn.sm', { type: 'button', onclick: () => file.click() }, '上傳 .txt 或 .docx'), clear, info), file);
   }
-  // 0.31.0：會議記錄範本（換範本只影響之後按「產生」的結果，已產生的記要不會自動改）
+  // 0.31.0：會議記錄範本（換範本只影響之後按「產生」的結果，已產生的紀要不會自動改）
   function tplRow() {
     const cur = templateFor(p);
     const hint = h('small.hint.tpl-hint', null, templateHint(cur));
@@ -3534,7 +3563,7 @@ function tabMinutes(body) {
   const go = async ev => {
     if (!fullText(p)) return toast('還沒有逐字稿', 'err');
     if (!await canRun()) return;
-    if (p.minutes && !await confirmBox('重新產生？', '會蓋掉目前的歸納總結（包含你手動改過的地方）。', '重新產生')) return;
+    if (p.minutes && !await confirmBox(REGEN_CONFIRM.title, REGEN_CONFIRM.body, REGEN_CONFIRM.ok, { danger: true })) return;
     const pr = progress(prog, { text: '準備整理歸納總結…' });
     const genBtn = ev.currentTarget;
     await withBusy(genBtn, '正在整理歸納總結…', async ctl => {
@@ -3568,14 +3597,15 @@ function tabMinutes(body) {
       finally { pr.stopEta(); busyEnd(); }
     }, { err: '產生歸納總結失敗：' });
     // 0.36.1：產生完按鈕改成「重新產生歸納總結」（以前要重開頁面才會變）
-    if (p.minutes && genBtn && genBtn.isConnected) genBtn.textContent = '重新產生歸納總結';
+    if (p.minutes && genBtn && genBtn.isConnected) { const gv = minutesGenView(true); genBtn.className = 'btn ' + gv.cls.split('.').filter(x => x !== 'btn').join(' '); genBtn.textContent = gv.label; }
   };
   const toBlocks = () => minutesBlocks(ta.value);
+  sharePublisher = () => publishBlocks(withPhotos(toBlocks()), exportBasename(p, 'summary'), { pubStatus: pubStatusLabel(p) });   // 0.39.0：最上面分享列的「發佈為網頁」
   if (!fullText(p)) return body.append(needStep('還沒有逐字稿。請先完成第 2 步。', 'transcript'));
   const minEditBox = h('details.card.helpbox.min-edit', null, h('summary', null, h('b', null, '修改文字（改完會自動更新預覽與匯出）')),
     h('div.row.wrap', null, h('p.hint', null, '「## 」開頭是小標；行首全形空白代表層級；表格的欄用「｜」分開。'), clearMin), ta);
   body.append(
-    stepCard('會議資料', '已知的先填，標頭會直接用；沒填的會從逐字稿判斷。日期用這場聚會的日期，會自動加上星期。貼上預定議程的話，會照議程的架構與標題填入記要，沒交通到的點標「未交通」。',
+    stepCard('會議資料', '已知的先填，標頭會直接用；沒填的會從逐字稿判斷。日期用這場聚會的日期，會自動加上星期。貼上預定議程的話，會照議程的架構與標題填入紀要，沒交通到的點標「未交通」。',
       tplRow(),
       h('div.mtgrid', null,
         f('name', '會議名稱', '例：照顧者事奉交通'), f('time', '時間', '例：09:30～12:30'), f('place', '地點', '例：中調、信基大樓五樓'),
@@ -3584,11 +3614,11 @@ function tabMinutes(body) {
         f('agenda', '預定議程（選填，貼上純文字）', '例：\n壹 訓練中心\n貳 壯年班\n叁 感恩節特會豫備\n肆 2027國際華語特會豫備\n伍 其他', true, 8))),
     manualNotesCard(),
     stepCard('產生歸納總結', '用最簡要的文字整理所有該記錄的項目：照會議進行順序分 壹、一、1.、a. 各層；決定的事標【決議】、交辦的事標【待辦：負責人／期限】；長篇交通保留較完整的段落。最後附待辦事項總表、重要日程、下次會議、數字摘要。逐字稿本身不會被改動。',
-      h('button.btn.primary.big', { type: 'button', onclick: go }, p.minutes ? '重新產生歸納總結' : '📝 產生歸納總結'), prog,
+      h('button.' + minutesGenView(!!p.minutes).cls, { type: 'button', onclick: go }, minutesGenView(!!p.minutes).label), prog,
       manualHint,
       p.minutesExamplesUsed ? h('p.hint', null, p.minutesExamplesHidden ? `這次參考範本裏最多 ${p.minutesExamplesUsed} 份過去的定稿範例（由範本擁有者提供，原文不公開）` : `這次參考 ${p.minutesExamplesUsed} 份過去的定稿範例`) : null,
       h('div.xlabel', null, '匯出'), exportBar(() => withPhotos(toBlocks()), () => exportBasename(p, 'summary'), { pubStatus: pubStatusLabel(p) })),
-    templateFor(p) && String(p.minutes || '').trim() ? stepCard('讓範本學習', '定稿後按「存成範例」，之後用這個範本產生記要時會參考最像的 1～3 份；也可以比對 AI 初稿和定稿，把你一貫的修改寫成範本規則（勾選才寫入，範本頁的版本紀錄可以退回）。', (learnEl = learnCard(p, { save, onTemplateChanged: route }))) : null,
+    templateFor(p) && String(p.minutes || '').trim() ? stepCard('讓範本學習', '定稿後按「存成範例」，之後用這個範本產生紀要時會參考最像的 1～3 份；也可以比對 AI 初稿和定稿，把你一貫的修改寫成範本規則（勾選才寫入，範本頁的版本紀錄可以退回）。', (learnEl = learnCard(p, { save, onTemplateChanged: route }))) : null,
     // 0.34.1：預覽標題旁直接放「核對並修改記錄」，不用找到最下面收起來的「修改文字」
     h('div.row.wrap.sechead', null, h('h3.sec', null, '排版預覽'), minEditBtn),
     preview,
@@ -3784,8 +3814,9 @@ const HELP = `
 <p>另外，每一處書報引用都有「查各網站原文」：由後端直接到屬靈書報 logos-rhema.com（書報、恢復本聖經，會再開文章頁取回整段）、職事書報真理檢索 bibletool.online（中文），以及 ministrybooks.org、bibleread.online（英文）取回相關段落，簡體自動轉成繁體並套用職事用字（例如統一寫成「藉着」），依和講者所念的吻合度排序，標明來源、書名與篇章。lsmchinese.org 沒有站內搜尋，只能手動開網站翻書。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
 <h3>資料與隱私</h3>
 <ul>
-<li>建立聚會時可以選「只給自己參看」「公開協作（需登入）」或「公開發佈為網頁（免登入可閱覽）」。只給自己參看的聚會與草稿不會出現在公開列表；它的綱要與逐字稿會自動備份到後端，換手機或清除瀏覽器資料後登入就能載回來，兩台裝置各改了不同的地方（例如一台改綱要、一台改逐字稿）會自動合在一起；改到同一個地方才會先保留這台的，再讓你選要留哪一份。後端辨識做完的逐字稿也會直接存進這場聚會，所以從 LINE 通知點進來、或換一個瀏覽器登入同一個帳號，都看得到（那台裝置沒有錄音時只顯示文字，不能播放或重做）。已建立的私密聚會，可在場次開頭勾選「公開協作」；確認後錄音、照片、綱要與逐字稿都會同步到雲端，已核准的使用者就可以一起編輯。也可以再改回只給自己參看，雲端資料不會自動刪除。</li>
-<li>匯出區的「發佈為網頁」會把目前這份稿發佈成獨立閱讀頁，連結可分享。同一場可以再發佈更新，也可以隨時下架。</li>
+<li>建立聚會時可以選「只給自己參看」「公開協作（需登入）」或「發佈為網頁（免登入可閱覽）」。只給自己參看的聚會與草稿不會出現在公開列表；它的綱要與逐字稿會自動備份到後端，換手機或清除瀏覽器資料後登入就能載回來，兩台裝置各改了不同的地方（例如一台改綱要、一台改逐字稿）會自動合在一起；改到同一個地方才會先保留這台的，再讓你選要留哪一份。後端辨識做完的逐字稿也會直接存進這場聚會，所以從 LINE 通知點進來、或換一個瀏覽器登入同一個帳號，都看得到（那台裝置沒有錄音時只顯示文字，不能播放或重做）。已建立的私密聚會，可在場次開頭勾選「公開協作」；確認後錄音、照片、綱要與逐字稿都會同步到雲端，已核准的使用者就可以一起編輯。也可以再改回只給自己參看，雲端資料不會自動刪除。</li>
+<li>匯出區（或最上面「分享」列）的「發佈為網頁」會把目前這份稿發佈成獨立閱讀頁，連結可分享。同一場可以再發佈更新，也可以隨時下架。</li>
+<li>要傳給別人，請按每一步最上面「分享」列的「複製分享連結」：發佈網頁的連結不用登入就能看；公開協作的連結要登入並經核准。瀏覽器網址列裏 <code>#/p/</code> 開頭的網址只在這台裝置有用，不能傳給別人。匯出列的「複製全文」複製的是文章內容，不是連結。</li>
 <li>上方「公開信息與記錄」不必登入，可依類別與關鍵字閱讀已發佈的聚會信息逐字稿與會議記錄。</li>
 <li>錄音旁可貼 YouTube、PDF、文字檔或網頁網址。YouTube 會先取公開字幕（繁體優先），沒有字幕時才用 Gemini 整理。PDF 會先擷取文字，掃描頁再做 OCR。一份檔案若有多篇信息，會先列出確認清單再依篇數分配或新開聚會（已有綱要的場次會略過）。</li>
 <li>公開協作開啟後，名稱、備註、共同筆記、綱要、逐字稿（含合併與標註結果）、錄音與照片會同步到後端。場次開頭與「誰可以看見」都有「同步到雲端」按鈕，可把這台裝置尚未上傳的內容立即推上雲端，並拉下伺服器較新的稿；兩邊都有未同步修改時，會先保留本機，再讓你選「用本機覆蓋雲端」或「用雲端取代本機」。已連結公開協作的場次，打開 App 或回到首頁、以及本機工作稿存檔後，會自動把較新的綱要、逐字稿、合併與標註傳到雲端；與雲端衝突時會保留本機並請你選擇。打開時若這台裝置還有尚未同步的檔案，會詢問要不要現在同步。沒有網路時，錄音、照片、綱要、合併編修、標註、共同筆記與分享方式仍可先在這台裝置完成；需上傳的內容會排入佇列，恢復連線後自動同步（同步狀態顯示「離線，有 N 項待同步」）。需要連到伺服器的處理（例如轉成逐字稿、AI 整理）會先記下，並提示「將在恢復連線後進行」。已登入且已核准的使用者打開時，會載入伺服器上較新的綱要與逐字稿，並自動把伺服器上的錄音與照片載入這台裝置；你在這台裝置尚未同步的修改不會被覆蓋。免登入訪客看不到錄音。要公開閱讀需再按「發佈為網頁」。</li>

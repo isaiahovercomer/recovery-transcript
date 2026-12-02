@@ -22,6 +22,7 @@ import { normalizeChinese, ministryWording, getVerses, formatRefZh, formatRefEn,
 import { finiteDuration, isWebm, readWebmDuration } from './rec-file.js';
 import { rememberOriginalAudio } from './audio-share.js';
 import { api } from './auth.js';
+import { readProcessOptions, processFlags } from './flow-ui.js';
 import { uploadRateText, sharedOriginalOf, newCloud, cloudReady, cloudPercent, wholeChunks, geminiProgressText } from './orig-upload.js';
 import { sourceMarksOf, applySourceMarks } from './collab-hydrate.js';
 import { withNetResume, resumeChunkLoop, createXfer, xferMarkDone, xferSetWaiting, xferClear, isTransientNetError } from './net-resume.js';
@@ -685,8 +686,13 @@ export async function startOrigPipeline(p, { only = null, auto = false, engine =
     if (!chunks.length) return null;
   }
   const enhance = !!a.enhance;
+  // 0.39.0：整理程度。每一段都已有逐字辨識（例如「只轉寫」之後按「接著整理」、或前一次整理到一半）：一律接著做完整流程，
+  // 不再沿用「只轉寫」的預設；從頭開始才讀這台裝置的預設（首頁、第 1 步、第 2 步的「整理程度」）
+  const dev = readProcessOptions(typeof localStorage !== 'undefined' ? localStorage : null);
+  const allRaw = !fresh && (chunks || []).length > 0 && chunks.every(c => c.raw);
+  const proc = allRaw ? { ...dev, mode: 'full' } : dev;
   const base = slotBase(p, (chunks || a.chunks).map(c => c.i));   // 0.30.28：交辦當下各段的樣子，取回時用來分辨「使用者後來有沒有改過」
-  const r = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, cfg: coreCfg(p),
+  const r = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, cfg: pipelineCfg(p, proc),
     orig: { ...src, duration: a.duration, enhance, segSec: chunkSecFor(p, settings.get(), true), llm: origTemplate(p, { enhance }), ...(chunks ? { chunks, piece: pieceInfo(p) } : {}), ...(auto ? { auto: true } : {}), ...(engine === 'openai' ? { engine: 'openai' } : {}) } });
   if (fresh && Array.isArray(r.chunks) && r.chunks.length) {
     // 時間區段以後端讀到的實際長度為準
@@ -695,7 +701,9 @@ export async function startOrigPipeline(p, { only = null, auto = false, engine =
     a.mode = 'whole';
   }
   for (const c of (chunks || a.chunks)) { if (p.flags) { delete p.flags['rawAlert' + c.i]; } }
-  p.pipeline = { id: r.id, at: Date.now(), n: (chunks || r.chunks || a.chunks).length, orig: true, redo: only && only.length ? only.slice() : null, guard: 1, base, got: {} };
+  p.pipeline = { id: r.id, at: Date.now(), n: (chunks || r.chunks || a.chunks).length, orig: true, redo: only && only.length ? only.slice() : null, guard: 1, base, got: {}, ...(proc.mode === 'transcribe' ? { transcribeOnly: true } : {}) };
+  // 0.39.0：這場是不是「只轉寫」：步驟進度（steps.js）據此把第 2 步看成已完成；之後按「接著整理」開了完整流程就清掉
+  if (proc.mode === 'transcribe') p.transcribeOnly = true; else delete p.transcribeOnly;
   p.lastPipeline = null;
   xferClear(p);
   await projects.save(p);
@@ -742,8 +750,10 @@ export async function startServerPipeline(p, { onProgress, signal, onWait, onRes
   });
   onProgress && onProgress(1, '錄音都上傳好了，正在把處理工作交給後端…');
   await withNetResume(async () => {
-    const { id } = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, ...(p.serverId && !p.serverGone ? { meetingId: p.serverId } : {}), cfg: coreCfg(p), chunks });
-    p.pipeline = { id, at: Date.now(), n: todo.length, guard: 1, base: slotBase(p, todo.map(c => c.i)), got: {} };
+    const { id } = await pipelineApi.start({ label: p.name, name: p.name, type: p.type, localId: p.id, ...(p.serverId && !p.serverGone ? { meetingId: p.serverId } : {}), cfg: pipelineCfg(p), chunks });
+    const only = !!pipelineCfgOnly(p);
+    p.pipeline = { id, at: Date.now(), n: todo.length, guard: 1, base: slotBase(p, todo.map(c => c.i)), got: {}, ...(only ? { transcribeOnly: true } : {}) };
+    if (only) p.transcribeOnly = true; else delete p.transcribeOnly;
     xferClear(p);
     await projects.save(p);
   }, { action: '送出', done: todo.length, total: todo.length, ...hooks });
@@ -828,6 +838,13 @@ function frontAIFor(onProgress) {
   };
 }
 /** 給共用核心的設定（後端處理時由前台一起送過去） */
+/** 0.39.0：開後端流程用的設定 = coreCfg + 整理程度（只轉寫／不去贅字／核對書報）。proc 沒給就讀這台裝置的預設。 */
+export function pipelineCfg(p, proc = null) {
+  const s = settings.get();
+  const o = proc || readProcessOptions(typeof localStorage !== 'undefined' ? localStorage : null);
+  return { ...coreCfg(p), ...processFlags(o, s.autoQuotes !== false) };
+}
+const pipelineCfgOnly = p => readProcessOptions(typeof localStorage !== 'undefined' ? localStorage : null).mode === 'transcribe';
 export function coreCfg(p) { const s = settings.get(); return { models: { light: s.models.light, analyze: s.models.analyze }, wording: !!s.wording, glossary: glossaryList(p, 500), autoQuotes: s.autoQuotes !== false }; }
 export const stageClean = (p, i, { onProgress } = {}) => coreClean(p, i, { ai: frontAIFor(onProgress), cfg: coreCfg(p) });
 export const stageCorrect = (p, i, { onProgress } = {}) => coreCorrect(p, i, { ai: frontAIFor(onProgress), cfg: coreCfg(p) });
@@ -994,7 +1011,7 @@ export function meetingInfo(p) {
   const m = p.meeting || {};
   const d = p.date ? new Date(p.date + 'T12:00:00') : null;
   const date = d && !isNaN(d) ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}（${WEEK[d.getDay()]}）` : '（從逐字稿判斷）';
-  return { date, title: `${date.startsWith('（') ? '' : date}${m.name || p.name || '事奉交通'}記要`, time: m.time, place: m.place, chair: m.chair, recorder: m.recorder, attend: m.attend, absent: m.absent, agenda: (m.agenda || '').trim() };
+  return { date, title: `${date.startsWith('（') ? '' : date}${m.name || p.name || '事奉交通'}紀要`, time: m.time, place: m.place, chair: m.chair, recorder: m.recorder, attend: m.attend, absent: m.absent, agenda: (m.agenda || '').trim() };
 }
 export async function makeMinutes(p, { onProvider, examples, apply = true } = {}) {
   await loadOpenCC();   // 這裏面會做簡繁轉換

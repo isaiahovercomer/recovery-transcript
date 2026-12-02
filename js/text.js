@@ -55,9 +55,44 @@ function missing(text) {
   }
   return text;
 }
+/* 0.39.0：OpenCC 的詞典把「名表→名錶」「是只→是隻」「和弦→和絃」「稽核→稽覈」等繁體本來就對的詞也改掉
+   （報名表→報名錶、點名表→點名錶、不是只靠→不是隻靠）。轉換前先把這些詞換成私用區佔位字元，轉完再還原。
+   簡體輸入（报名表、点名表、这是只猫）不受影響：簡體字不在白名單裏，照常轉成繁體。 */
+export const S2T_KEEP = ['報名表', '點名表', '和弦', '稽核', '考核', '核准', '核定', '核算', '待核'];
+export const S2T_KEEP_SENT = ['是只'];   // 「是只」只在這一句沒有簡體字時保護：簡體「这是只猫」要轉成「這是隻貓」
+const KEEP_BASE = 0xE000, KEEP_MAX = 255;
+const _keepRe = new RegExp(S2T_KEEP.join('|'), 'g');
+const _keepAny = new RegExp(S2T_KEEP.concat(S2T_KEEP_SENT).join('|'));
+const _keepSentRe = new RegExp(S2T_KEEP_SENT.join('|'), 'g');
+// 繁體文章裏也常出現、不能拿來判斷「這句是簡體」的字
+const WEAK_SIMP = new Set([...'台吃干准里么麽叁秘']);
+const _simpChar = new Map();
+function strongSimplified(sentence) {
+  for (const c of sentence) {
+    if (c < '\u4e00' || WEAK_SIMP.has(c)) continue;
+    let v = _simpChar.get(c);
+    if (v === undefined) { v = _s2t(c) !== c; _simpChar.set(c, v); }
+    if (v) return true;
+  }
+  return false;
+}
+function protectKeep(text) {
+  const kept = [];
+  const hold = m => { if (kept.length >= KEEP_MAX) return m; kept.push(m); return String.fromCharCode(KEEP_BASE + kept.length - 1); };
+  let t = text.replace(_keepRe, hold);
+  if (t.includes('是只')) {
+    t = t.split(/(?<=[。！？；\n])/).map(sent => (sent.includes('是只') && !strongSimplified(sent)) ? sent.replace(_keepSentRe, hold) : sent).join('');
+  }
+  return { t, kept };
+}
 export function s2t(text) {
   if (!_s2t) _s2t = conv('cn', 't');
-  return _s2t ? _s2t(text) : missing(text);
+  if (!_s2t) return missing(text);
+  const src = String(text == null ? '' : text);
+  if (!_keepAny.test(src) || /[\uE000-\uE0FF]/.test(src)) return _s2t(src);   // 沒有白名單的詞（或原文本來就有私用區字元）：照舊
+  const { t, kept } = protectKeep(src);
+  if (!kept.length) return _s2t(src);
+  return _s2t(t).replace(/[\uE000-\uE0FF]/g, ch => kept[ch.charCodeAt(0) - KEEP_BASE] ?? ch);
 }
 export function t2s(text) {
   if (!_t2s) _t2s = conv('t', 'cn');

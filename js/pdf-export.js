@@ -4,7 +4,7 @@ import { safeFileStem } from './filenames.js';
 import { VERSE_COLOR } from './verse-color.js';
 import { pointLabelIndent } from './point-label.js';
 
-export const EXPORT_ACTION_LABELS = ['TXT', 'Word', 'PDF', '列印', '複製', '分享', '發佈為網頁'];
+export const EXPORT_ACTION_LABELS = ['TXT', 'Word', 'PDF', '列印', '複製全文', '分享', '發佈為網頁'];
 
 const MM = 72 / 25.4;
 export const PAPER_PT = {

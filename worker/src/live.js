@@ -8,6 +8,7 @@
 import { json, err } from './http.js';
 import { kick } from './jobs.js';
 import { captureSlotBase } from './work.js';
+import { pipelineSpecCfg } from './pipeline-notify.js';
 import { canEditContent, sniffKind, acceptBytes } from './meetings.js';
 import { cleanKeywords, segPrompt, OPENAI_SEG_MODEL } from './seg-audio.js';
 import { estimateTokens, bodyChars } from '../../js/gemini-tier.js';
@@ -53,7 +54,7 @@ export async function startLivePipeline(env, user, b, cfg, conf = {}) {
   const id = 'p' + rid(12), t = now();
   const spec = {
     type, name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80), ...(b._inLine ? { inLine: true } : {}),
-    cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600), ...(cfg.autoQuotes ? { autoQuotes: true } : {}) },
+    cfg: pipelineSpecCfg(cfg),
     chunks: [],
     live: { meetingId: meeting.id, sid: String(o.sid), open: true, source: o.source === 'file' ? 'file' : 'rec', engine: liveEngine(type, conf), startedAt: t,
       llm: { kind: 'generate', model: String(o.llm.model), body: o.llm.body } },

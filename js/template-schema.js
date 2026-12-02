@@ -1,12 +1,14 @@
 // 會議記錄範本第 2 階段（0.32.0）：把 AI 依樣本歸納的範本整理成第 1 階段的範本格式（template-prompt.js 讀的 body）。
 // 純函式，不碰畫面，前台與測試共用。toTrad：簡轉繁＋職事用字（前台傳 normalizeChinese，借著會變成藉着）。
 
+/** 0.39.0：標題寫法結尾的「記要」一律寫「紀要」（舊範本裏存的還是「記要」，產生時照新寫法） */
+export const minutesTitleWording = s => String(s || '').replace(/記要$/, '紀要');
 export const HEADER_KEYS = ['date', 'time', 'place', 'chair', 'recorder', 'attend', 'absent'];
 export const HEADER_KEY_ZH = { date: '日期', time: '時間', place: '地點', chair: '主席', recorder: '記錄', attend: '出席', absent: '請假' };
 // 標籤猜欄位（AI 沒給 key 或給錯時用）
 const KEY_BY_LABEL = [
   [/日期|日子/, 'date'], [/時間/, 'time'], [/地點|地址|會所|場地/, 'place'], [/主席|主持/, 'chair'],
-  [/記錄|紀錄|記要整理/, 'recorder'], [/出席|與會|參加/, 'attend'], [/請假|缺席|未到/, 'absent'],
+  [/記錄|紀錄|記要整理|紀要整理/, 'recorder'], [/出席|與會|參加/, 'attend'], [/請假|缺席|未到/, 'absent'],
 ];
 export const KNOWN_APPENDICES = ['待辦事項總表', '重要日程', '下次會議', '數字摘要'];
 export const DRAFT_LIMITS = { name: 80, category: 40, description: 500, item: 200, list: 60, rules: 40, rule: 600, text: 2000, header: 16, sampleChars: 24000, totalChars: 90000, samples: 8 };
@@ -101,7 +103,7 @@ export function normalizeTemplateDraft(raw, { nSamples = DRAFT_LIMITS.samples, t
   const appendices = src.appendices == null ? KNOWN_APPENDICES.slice() : strList(src.appendices, 10, f);
   const body = {
     schema: 1,
-    titlePattern: str(src.titlePattern, 80, f) || '{date}{name}記要',
+    titlePattern: minutesTitleWording(str(src.titlePattern, 80, f) || '{date}{name}紀要'),
     header,
     standingSections: strList(src.standingSections, L.list, f),
     longFellowship: !!src.longFellowship,
@@ -154,7 +156,7 @@ export function combineSamples(samples) {
 
 /** 「由 AI 產生範本」的系統提示 */
 export function templateGenPrompt({ count = 1, category = '交通會議' } = {}) {
-  return `你是召會事奉交通的記錄弟兄，要從${count}份同一類會議的記錄樣本，歸納出這類「${category || '交通會議'}」的會議記錄範本，之後 AI 會照這個範本，把新的會議逐字稿整理成同樣格式的記要。
+  return `你是召會事奉交通的記錄弟兄，要從${count}份同一類會議的記錄樣本，歸納出這類「${category || '交通會議'}」的會議記錄範本，之後 AI 會照這個範本，把新的會議逐字稿整理成同樣格式的紀要。
 
 【原則】
 1. 只歸納樣本裏實際看得到的寫法；樣本沒有的不要自己編。每一條規則、每一個欄位都要註明出自哪幾份樣本（樣本號碼，例：[1,2]）。
@@ -168,7 +170,7 @@ export function templateGenPrompt({ count = 1, category = '交通會議' } = {})
   "name": "範本名稱（這類會議的名稱，例：台灣福音工作照顧者交通）",
   "category": "分類（例：交通會議）",
   "description": "一兩句話說明這個範本適用的會議與特色",
-  "titlePattern": "標題寫法，用 {date}、{name} 代表日期與會議名稱，例：{date}{name}記要",
+  "titlePattern": "標題寫法，用 {date}、{name} 代表日期與會議名稱，例：{date}{name}紀要",
   "header": [{ "key": "date|time|place|chair|recorder|attend|absent，其他欄位用 x1、x2", "label": "樣本用的標籤", "default": "每次都一樣的值（沒有就省略）", "hint": "寫法範例" }],
   "standingSections": ["常設議題（大點標題，照樣本常見的順序）"],
   "longFellowship": true 或 false（樣本是否把重要弟兄的長篇交通完整記錄、保留第一人稱），
@@ -188,7 +190,7 @@ rules 寫 5～20 條，涵蓋：編號與層次、決議與待辦的標法、附
 /** 試產用的會議資料（沒有真的會議，日期與表頭從逐字稿判斷） */
 export function previewInfo(name) {
   const date = '（從逐字稿判斷）';
-  return { date, title: `${String(name || '').trim() || '交通會議'}記要`, time: '', place: '', chair: '', recorder: '', attend: '', absent: '', agenda: '' };
+  return { date, title: `${String(name || '').trim() || '交通會議'}紀要`, time: '', place: '', chair: '', recorder: '', attend: '', absent: '', agenda: '' };
 }
 export const PREVIEW_CHARS = 6000;
 
@@ -201,7 +203,7 @@ export function templateRevRows(rev) {
   const hints = (Array.isArray(b.speakerHints) ? b.speakerHints : []).map(x => x && x.name ? x.name + ((x.topics || []).length ? `：${x.topics.join('、')}` : '') : '').filter(Boolean);
   const rows = [
     ['範本名稱', rev && rev.name || ''],
-    ['記要標題寫法', b.titlePattern || ''],
+    ['紀要標題寫法', minutesTitleWording(b.titlePattern || '')],
     ['表頭欄位', header],
     ['常設議題', list(b.standingSections)],
     ['重要弟兄的長篇交通完整記錄', yes(b.longFellowship)],

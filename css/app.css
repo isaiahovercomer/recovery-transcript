@@ -74,6 +74,9 @@ small.hint { display: block; margin-top: 2px; }
 .btn.quiet, .btn.clear-field { background: transparent; border: 1px solid transparent; color: var(--muted, #6b6458); font-weight: 500; padding: 4px 10px; }
 .btn.quiet:hover, .btn.clear-field:hover { background: transparent; border-color: var(--line); color: var(--fg); }
 .btn.clear-field[hidden] { display: none !important; }
+/* 0.39.0：「清空」和「複製／貼上」拉開距離，加一條細線隔開，不要手滑按到 */
+.field-tools .btn.clear-field { margin-left: 14px; position: relative; }
+.field-tools .btn.clear-field::before { content: ''; position: absolute; left: -8px; top: 25%; bottom: 25%; width: 1px; background: var(--line); }
 .trans-stale { margin: 8px 0; }
 .btn.trans-resume { font-weight: 700; box-shadow: 0 0 0 3px rgba(217, 119, 6, .35); }
 
@@ -1253,3 +1256,20 @@ html:has(body.doc-editing) { scroll-padding-bottom: calc(96px + var(--safe-b)); 
   .nav .nav-short { display: inline; }
   .brand { min-width: 0; }
 }
+
+/* 0.39.0：每一步最上面的「分享」狀態列 */
+.sharebar { margin: 8px 0 4px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card, #fff); }
+.sharebar .sb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sharebar .sb-label { color: var(--muted, #6b6458); }
+.sharebar .sb-note { margin: 6px 0 0; }
+.sharebar .sb-url { margin-top: 6px; width: 100%; }
+.sharebar .sb-copy[disabled] { opacity: .5; cursor: not-allowed; }
+.btn.regen { margin: 6px 0; }
+
+/* 0.39.0：整理程度 */
+.procbox { margin: 10px 0; }
+.procbox .proc-title { font-size: 14px; color: var(--ink); }
+.procbox .proc-sub { display: grid; gap: 2px; padding-left: 4px; }
+.procbox .proc-sub .tog { margin: 0; }
+.procbox .proc-sum { display: block; color: var(--muted); line-height: 1.5; }
+.procbox input:disabled + * , .procbox .tog:has(input:disabled) { opacity: .55; }

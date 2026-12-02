@@ -14,7 +14,7 @@ import { friendlyWithReason } from './friendly-error.js';
 import { listTemplates, clearTemplateCache, templateLabel } from './template-ui.js';
 import { OFFICIAL_SEEDS } from './template-seed.js';
 import { normalizeTemplateDraft, combineSamples, templateGenPrompt, previewInfo, PREVIEW_CHARS, linesToList, listToLines,
-  citeLabel, HEADER_KEYS, HEADER_KEY_ZH, KNOWN_APPENDICES, DRAFT_LIMITS, parseFrom, templateRevRows } from './template-schema.js';
+  citeLabel, HEADER_KEYS, HEADER_KEY_ZH, KNOWN_APPENDICES, DRAFT_LIMITS, parseFrom, templateRevRows, minutesTitleWording } from './template-schema.js';
 import { shareState, sampleKind, isQuotaStop, canStartAi, PRELOAD_KEY } from './template-builder-logic.js';
 
 const draftKey = id => 'rt.tplDraft.' + (id || 'new');
@@ -71,7 +71,7 @@ export async function viewTemplates(el, sub) {
 
   el.replaceChildren(
     h('div.card', null, h('h2', null, '會議範本'),
-      h('p', null, '範本決定 AI 怎麼把交通會議的逐字稿整理成記要：表頭、常設議題、用字、附錄與各種寫法。開新的交通會議時可以選用。'),
+      h('p', null, '範本決定 AI 怎麼把交通會議的逐字稿整理成紀要：表頭、常設議題、用字、附錄與各種寫法。開新的交通會議時可以選用。'),
       h('div.row.wrap', null, h('a.btn.primary', { href: '#/templates/new', id: 'tpl-new' }, '建立新範本')),
       h('small.hint', null, '自己建立的範本只有自己看得到；要給所有人用，按「申請共用」，管理者核准後才會出現在別人的清單。')),
     list.stale ? h('div.notice.warn', { role: 'status' }, h('p.m0', null, '暫時連不上後端，下面只列出內建的官方範本' + (list.length > OFFICIAL_SEEDS.length ? '和上次載入的清單' : '') + '，你的範本沒有不見。'),
@@ -279,7 +279,7 @@ async function viewBuilder(el, id) {
       name: h('input.inp', { type: 'text', value: d.name || '', maxLength: DRAFT_LIMITS.name, disabled: dis, id: 'tpl-name' }),
       category: h('input.inp', { type: 'text', value: d.category || '交通會議', maxLength: DRAFT_LIMITS.category, disabled: dis }),
       description: h('textarea.inp', { rows: 2, value: d.description || '', maxLength: DRAFT_LIMITS.description, disabled: dis }),
-      titlePattern: h('input.inp', { type: 'text', value: b.titlePattern || '{date}{name}記要', disabled: dis }),
+      titlePattern: h('input.inp', { type: 'text', value: minutesTitleWording(b.titlePattern || '{date}{name}紀要'), disabled: dis }),
       sections: h('textarea.inp', { rows: 5, value: listToLines(b.standingSections), disabled: dis }),
       must: h('textarea.inp', { rows: 4, value: listToLines(b.mustCapture), disabled: dis }),
       glossary: h('textarea.inp', { rows: 4, value: listToLines(b.glossary), disabled: dis }),
@@ -316,7 +316,7 @@ async function viewBuilder(el, id) {
     const srcs = Array.isArray(b.sources) && b.sources.length ? h('small.hint', null, '這個版本依據的樣本：' + b.sources.map(s => `樣本 ${s.n}「${s.label}」`).join('、')) : null;
     form.replaceChildren(
       fld('範本名稱', F.name), fld('分類', F.category), fld('說明（選範本時顯示）', F.description),
-      fld('記要標題寫法（{date} 日期、{name} 會議名稱）', F.titlePattern, ev.titlePattern),
+      fld('紀要標題寫法（{date} 日期、{name} 會議名稱）', F.titlePattern, ev.titlePattern),
       h('div.fld.wide', null, h('span', null, '表頭欄位', ev.header ? h('small.tpl-cite', null, '　' + citeLabel(ev.header)) : null), headBox),
       fld('常設議題（一行一個，照常見順序）', F.sections, ev.standingSections),
       fld('一定要記的項目（一行一個）', F.must, ev.mustCapture),
@@ -402,7 +402,7 @@ async function viewBuilder(el, id) {
     }
   }
   const previewCard = h('div.card', { id: 'tpl-preview-card' }, h('h3', null, editable ? '4. 試產比對' : '試產'),
-    h('p.hint', null, `用目前表單裏的範本，把一段內容（前 ${PREVIEW_CHARS.toLocaleString()} 字）整理成記要，和原本的記錄比對；滿意再儲存。`),
+    h('p.hint', null, `用目前表單裏的範本，把一段內容（前 ${PREVIEW_CHARS.toLocaleString()} 字）整理成紀要，和原本的記錄比對；滿意再儲存。`),
     h('div.row.wrap', null, pvSrc, h('button.btn', { type: 'button', id: 'tpl-try', onclick: e => withBusy(e.currentTarget, '正在試產…', runPreview) }, '試產')),
     pvTa, pvOut);
 

@@ -94,7 +94,7 @@ test('管理後台：辨識引擎選單沒有重複的 OpenAI；退回範本按�
 
 test('用字：範例、Grok／OpenAI 清理、YouTube 提示、詞彙表都用「藉着」', () => {
   for (const f of ['js/samples.js', 'js/openai.js', 'js/xai.js', 'worker/src/ingest.js', 'js/vocab.js']) assert.ok(!read(f).includes('藉著'), f);
-  assert.match(read('js/samples.js'), /const SAMPLE_REV = 4;/);
+  assert.match(read('js/samples.js'), /const SAMPLE_REV = 5;/);
 });
 
 test('前台每個 JS 檔都能以 ES module 解析（0.37.1 曾因單行函式裏的 // 註解吃掉後半行而整頁停在「載入中」）', async () => {

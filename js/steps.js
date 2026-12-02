@@ -18,16 +18,20 @@ export function stepDone(p, id) {
   // 「本來就沒聲音」要有證據：前面幾步都真的跑過（存了字串）而且都是空的；只有分段文字的匯入稿清空了仍算沒完成
   const silent = i => ['correct', 'clean', 'raw'].every(st => typeof (p.stages[st] || [])[i] === 'string' && blank(p.stages[st][i]));
   const paraDone = () => all('para') && Array.from({ length: n }, (_, i) => i).every(i => !blank(p.stages.para[i]) || silent(i));
+  // 0.39.0：「只轉寫」（上傳時選的）：每一段都有逐字辨識的字，就把第 2 步當作完成，可以直接看、匯出、做歸納總結；
+  // 沒有分段稿，所以不會去動「去贅字／校正／分段」的進度數字（那些仍顯示沒做）
+  const rawOnlyDone = () => !!p.transcribeOnly && all('raw') && Array.from({ length: n }, (_, i) => i).every(i => !blank(p.stages.raw[i]));
+  const textReady = () => paraDone() || rawOnlyDone();
   const outline = !!(p.outline && String(p.outline.text || '').trim());
   // 0.35.0：按了「不使用綱要，直接標註逐字稿」且還沒有綱要：第 3、4 步視為完成，第 5 步直接標註逐字稿
   //（之後又貼了綱要，就回到正常的對齊流程；已做過標註的仍不鎖第 5 步）
   const skip = !outline && !!p.noOutline && p.type !== 'meeting';
   const done = {
     audio: !!p.audio,
-    transcript: paraDone(),
-    outline: outline || (skip && paraDone()),
+    transcript: textReady(),
+    outline: outline || (skip && textReady()),
     // 第 4 步須已存對齊結果；舊場若已做標註但還沒有 result，仍視為已合併以免第 5 步被鎖住
-    merge: (outline && all('para') && (hasSavedMerge(p) || !!p.analysis)) || (skip && paraDone()),
+    merge: (outline && (all('para') || rawOnlyDone()) && (hasSavedMerge(p) || !!p.analysis)) || (skip && textReady()),
     analyze: !!p.analysis,
     minutes: !!(p.minutes && String(p.minutes).trim()),
   };

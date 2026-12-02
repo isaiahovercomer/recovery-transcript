@@ -52,7 +52,7 @@ export function shareField(initial = { mode: 'private', alsoCollab: false }, { o
   const opts = [
     ['private', '只給自己參看（私密）', '不對外公開，只有你看得到。不會出現在免登入的公開列表。'],
     ['collab', '公開協作（需登入）', '已登入且已核准的成員可以一起編輯、上傳錄音與照片。訪客免登入看不到。'],
-    ['web', '公開發佈為網頁（免登入可閱覽）', '整理好的內容會出現在「公開信息與記錄」。任何人不用登入就能閱讀。內容準備好後，在匯出區按「發佈為網頁」。'],
+    ['web', '發佈為網頁（免登入可閱覽）', '整理好的內容會出現在「公開信息與記錄」。任何人不用登入就能閱讀。內容準備好後，在匯出區按「發佈為網頁」。'],
   ];
   const labels = opts.map(([id, title, hint]) => {
     const input = h('input', { type: 'radio', name: group, value: id, checked: id === mode });
@@ -610,7 +610,7 @@ export function projectCollabCard(p) {
     ownerToggle ? share.box : h('p', null, h('span.chip.ok', null, '公開協作'), ' 這場聚會由 ', p._ownerName || '建立者', ' 開放，你可以直接一起編輯。'),
     shareMsg,
     p.collab && p.serverId ? cloudCardSyncRow(p) : null,
-    link ? h('p', null, h('a', { href: link, target: '_blank', rel: 'noopener' }, '開啟公開閱讀頁')) : (p.webIntent ? h('p.hint', null, '已選擇公開發佈。內容整理好後，在下面匯出區按「發佈為網頁」，就會出現在公開列表。') : null),
+    link ? h('p', null, h('a', { href: link, target: '_blank', rel: 'noopener' }, '開啟公開閱讀頁'), '　', h('button.btn.sm', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(new URL(link, location.href).href); toast('已複製分享連結'); } catch { toast('無法複製，請手動複製開啟後的網址', 'err'); } } }, '複製分享連結')) : (p.webIntent ? h('p.hint', null, '已選擇發佈。內容整理好後，按最上面「分享」列或下面匯出區的「發佈為網頁」，就會出現在公開列表。') : null),
     h('div.row.wrap', null,
       p.collab && p.serverId && needsSyncNow(p) ? uploadNowBtn(p) : null,
       link && ownerToggle ? h('button.btn.sm', { type: 'button', onclick: async e => {

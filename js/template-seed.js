@@ -14,7 +14,7 @@ export const OFFICIAL_SEEDS = [
     description: '依 2026 年照顧者交通記錄歸納：壹、一、1.、a. 階層，【決議】【待辦】，重要弟兄的長篇交通完整記錄，最後附待辦事項總表、重要日程、下次會議、數字摘要。',
     body: {
       schema: 1,
-      titlePattern: '{date}{name}記要',
+      titlePattern: '{date}{name}紀要',
       header: [
         { key: 'date', label: '日期' },
         { key: 'time', label: '時間', hint: '例：09:30～12:30' },

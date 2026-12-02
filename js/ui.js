@@ -436,7 +436,7 @@ export function fileToBase64(file) {
 export const todayLocal = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 
 /** 文字框旁不搶眼的「清空」鈕：沒有內容時隱藏；內容較長會先確認。setValue 可為 async。 */
-export function clearTextBtn({ getValue, setValue, confirmTitle = '清空這段文字？', confirmBody = '清空後需要重新產生或自行貼上。', minConfirm = 80 } = {}) {
+export function clearTextBtn({ getValue, setValue, confirmTitle = '清空這段文字？', confirmBody = '清空後需要重新產生或自行貼上，無法復原。', minConfirm = 1 } = {}) {
   const sync = () => {
     const has = !!(getValue && String(getValue() || '').trim());
     btn.hidden = !has;
@@ -445,7 +445,8 @@ export function clearTextBtn({ getValue, setValue, confirmTitle = '清空這段�
   const btn = h('button.btn.sm.quiet.clear-field', { type: 'button', title: '清空這段文字', onclick: async ev => {
     const cur = String((getValue && getValue()) || '');
     if (!cur.trim()) { sync(); toast('這裏已經是空的'); return; }
-    if ([...cur.trim()].length >= minConfirm && !await confirmBox(confirmTitle, confirmBody, '清空')) return;
+    // 0.39.0：只要有內容就一律確認（以前少於 80 字不問）；按鈕用紅色危險樣式，預設焦點在「取消」
+    if ([...cur.trim()].length >= minConfirm && !await confirmBox(confirmTitle, confirmBody, '清空', { danger: true })) return;
     await setValue('');
     sync();
     toast('已清空');
@@ -456,7 +457,7 @@ export function clearTextBtn({ getValue, setValue, confirmTitle = '清空這段�
 }
 
 /** 文字框旁不搶眼的「複製／貼上／清空」：與清空並排。貼上優先讀剪貼簿，權限不夠就聚焦文字框請長按貼上。 */
-export function textFieldTools({ getValue, setValue, focus, confirmTitle, confirmBody, minConfirm = 80, copyLabel = '複製', copiedLabel = '已複製' } = {}) {
+export function textFieldTools({ getValue, setValue, focus, confirmTitle, confirmBody, minConfirm = 1, copyLabel = '複製', copiedLabel = '已複製' } = {}) {
   const copyBtn = h('button.btn.sm.quiet.field-tool', { type: 'button', title: copyLabel === '複製全文' ? '複製整份文字' : '複製這段文字' }, copyLabel);
   const pasteBtn = h('button.btn.sm.quiet.field-tool', { type: 'button', title: '貼上文字' }, '貼上');
   const clearBtn = clearTextBtn({ getValue, setValue, confirmTitle, confirmBody, minConfirm });

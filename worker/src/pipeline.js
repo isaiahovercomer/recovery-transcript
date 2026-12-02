@@ -13,7 +13,7 @@ import { planSegments, fillTemplate, storedDuration, looksBroken, clock, SEG_MAX
 import { buildBody, parseJSONLoose, finishRaw, coreClean, coreCorrect, corePara } from '../../js/stages-core.js';
 import { textOrder, isQuotaError, isGeminiQuotaMsg, QuotaError, PROVIDER_ZH, claudeRequest, claudeText, groqRequest, groqText, openaiRequest, openaiText, deepseekRequest, deepseekText, textOnly, DEFAULT_GROQ_TEXT_MODEL, DEFAULT_OPENAI_TEXT_MODEL, DEFAULT_DEEPSEEK_MODEL } from '../../js/ai-chain.js';
 import { maxTriesFor, retryDelayMs, isRateLimitMsg } from './retry.js';
-import { MIN_AUTO_SEC, normalizePiece, judgeFinish, notifyText, translateNotifyText } from './pipeline-notify.js';
+import { MIN_AUTO_SEC, normalizePiece, judgeFinish, notifyText, translateNotifyText, firstTextStage, pipelineSpecCfg } from './pipeline-notify.js';
 import { autoQuoteStep, quoteProgress } from './quote-auto.js';
 import { isTruncatedFinish, truncatedError, classifyAiError, waitFromHeaders } from '../../js/ai-limits.js';
 import { startTranslatePipeline, runTranslateStep, viewTranslate, listTranslatePipelines, absorbTranslate } from './translate-run.js';
@@ -132,7 +132,7 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
     const spec = {
       type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80), ...(b._inLine ? { inLine: true } : {}),
       ...(meetingId ? { meetingId, base: await captureSlotBase(env, meetingId, chunks.map(c => c.i | 0)) } : {}),
-      cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600), ...(cfg.autoQuotes ? { autoQuotes: true } : {}) },
+      cfg: pipelineSpecCfg(cfg),
       chunks: chunks.map(c => ({ i: c.i | 0, start: +c.start || 0, dur: +c.dur || 0, overlap: +c.overlap || 0 })),
     };
     const stmts = [env.DB.prepare('INSERT INTO pipelines (id, user_id, label, status, spec, n, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -141,7 +141,7 @@ export async function handlePipelines(env, req, user, path, conf = {}) {
       const has = c.raw != null && String(c.raw).trim();
       const data = has ? { raw: String(c.raw) } : { flags: c.rawFlag ? { ['raw' + (c.i | 0)]: String(c.rawFlag).slice(0, 300) } : {} };
       stmts.push(env.DB.prepare('INSERT INTO pipeline_chunks (pid, i, stage, raw_spec, data, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .bind(id, c.i | 0, has ? 'clean' : 'raw', has ? null : JSON.stringify({ tx: c.tx || null, llm: c.llm || null }), JSON.stringify(data), t));
+        .bind(id, c.i | 0, has ? firstTextStage(spec) : 'raw', has ? null : JSON.stringify({ tx: c.tx || null, llm: c.llm || null }), JSON.stringify(data), t));
     }
     await env.DB.batch(stmts);
     await kick(env, id);
@@ -254,7 +254,7 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
   const id = 'p' + rid(12), t = now();
   const spec = {
     type: b.type === 'meeting' ? 'meeting' : 'message', name: String(b.name || '').slice(0, 200), localId: String(b.localId || '').slice(0, 80), ...(b._inLine ? { inLine: true } : {}),
-    cfg: { models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) }, wording: !!cfg.wording, glossary: (cfg.glossary || []).map(String).slice(0, 600), ...(cfg.autoQuotes ? { autoQuotes: true } : {}) },
+    cfg: pipelineSpecCfg(cfg),
     chunks: segs.map(({ raw, ...c }) => c),
     orig: { meetingId: meeting.id, fileId: file.id, duration, durationSource: server > 0 ? 'server' : 'client', clientDuration: client, enhance: !!o.enhance, ...(piece ? { piece } : {}), ...(seg ? { seg } : {}),
       llm: { kind: 'generate', model: String(o.llm.model), body: o.llm.body } },
@@ -264,7 +264,7 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
   const stmts = [env.DB.prepare('INSERT INTO pipelines (id, user_id, label, status, spec, n, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(id, user.id, String(b.label || spec.name).slice(0, 200), 'running', JSON.stringify(spec), segs.length, t, t)];
   for (const c of segs) stmts.push(env.DB.prepare('INSERT INTO pipeline_chunks (pid, i, stage, raw_spec, data, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(id, c.i, c.raw ? 'clean' : 'raw', c.raw ? null : JSON.stringify({ orig: 1 }), JSON.stringify(c.raw ? { raw: c.raw } : {}), t));
+    .bind(id, c.i, c.raw ? firstTextStage(spec) : 'raw', c.raw ? null : JSON.stringify({ orig: 1 }), JSON.stringify(c.raw ? { raw: c.raw } : {}), t));
   await env.DB.batch(stmts);
   if (!seg && segs.some(c => !c.raw)) { try { await startIngest(env, user, file); } catch { /* 流程裏會再叫一次 */ } }
   await kick(env, id);
@@ -634,7 +634,7 @@ async function runPipelineStep(env, id, deps) {
       const d = JSON.parse(r.data || '{}');
       finishRaw(p, r.i, d._rawText || '');
       delete d._rawText;
-      await saveChunk(env, id, r.i, { stage: 'clean', data: chunkData(p, r.i, { flags: d.flags }) });
+      await saveChunk(env, id, r.i, { stage: firstTextStage(spec), data: chunkData(p, r.i, { flags: d.flags }) });   // 1.30.0：只轉寫＝辨識完這段就算做完；不去贅字＝直接進校正
     }
   }
 

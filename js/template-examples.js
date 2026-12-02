@@ -61,7 +61,7 @@ export function glossarySuggestions(corrections, glossary = []) {
 /** 比對 AI 初稿與定稿，歸納可以重複使用的規則（0～5 條） */
 export function learnPrompt({ template } = {}) {
   const rules = (template?.body?.learnedRules || []).map(x => typeof x === 'string' ? x : x.text).filter(Boolean);
-  return `你是召會事奉交通的記錄弟兄。下面有同一場會議的兩份記要：【AI 初稿】是 AI 照範本「${template?.name || '交通會議'}」整理的，【定稿】是記錄弟兄修改後的版本。
+  return `你是召會事奉交通的記錄弟兄。下面有同一場會議的兩份紀要：【AI 初稿】是 AI 照範本「${template?.name || '交通會議'}」整理的，【定稿】是記錄弟兄修改後的版本。
 請比對兩份，找出記錄弟兄一貫的修改方向，歸納成 0 到 5 條「以後每次都適用」的規則（格式、編號、用字、稱呼、哪些事一定要記、記到多詳細）。
 
 【原則】

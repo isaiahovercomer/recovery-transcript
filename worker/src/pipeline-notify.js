@@ -37,11 +37,32 @@ export function coversWholePiece(spec) {
 }
 
 /** 這一段「真的做完」：走到最後一步，而且分段後的文字不是空的 */
-export function chunkReallyDone(row) {
+export function chunkReallyDone(row, spec = null) {
   if (!row || row.stage !== 'done') return false;
   let d = {};
   try { d = JSON.parse(row.data || '{}'); } catch { return false; }
+  // 1.30.0：「只轉寫」的流程辨識完就停，這一段有逐字辨識結果就算做完（沒有分段稿）
+  if (transcribeOnly(spec)) return hasText(d.raw);
   return hasText(d.para);
+}
+
+/** 1.30.0：整理程度。transcribeOnly＝辨識完就停（不去贅字、校正、分段、核對書報）；skipClean＝完整流程但不做去贅字。 */
+export const transcribeOnly = spec => !!(spec && spec.cfg && spec.cfg.transcribeOnly);
+export const skipsClean = spec => !!(spec && spec.cfg && spec.cfg.skipClean && !spec.cfg.transcribeOnly);
+/** 辨識完（或前台已帶逐字辨識）的段落，下一個階段是什麼 */
+export function firstTextStage(spec) {
+  return transcribeOnly(spec) ? 'done' : skipsClean(spec) ? 'correct' : 'clean';
+}
+/** 前台送來的設定整理成存進流程的 cfg（models、職事用字、詞彙、核對書報、整理程度） */
+export function pipelineSpecCfg(cfg) {
+  const only = !!cfg.transcribeOnly;
+  return {
+    models: { light: String(cfg.models.light), analyze: String(cfg.models.analyze) },
+    wording: !!cfg.wording,
+    glossary: (cfg.glossary || []).map(String).slice(0, 600),
+    ...(cfg.autoQuotes && !only ? { autoQuotes: true } : {}),
+    ...(only ? { transcribeOnly: true } : cfg.skipClean ? { skipClean: true } : {}),
+  };
 }
 
 /**
@@ -49,7 +70,7 @@ export function chunkReallyDone(row) {
  * 回傳 { kind: 'complete'|'warn'|'fail'|'partial', badIdx, status }
  */
 export function judgeFinish(spec, rows) {
-  const badRows = rows.filter(r => !chunkReallyDone(r));
+  const badRows = rows.filter(r => !chunkReallyDone(r, spec));
   const badIdx = badRows.map(r => r.i);
   if (badRows.length === rows.length) return { kind: 'fail', badIdx, status: 'error' };
   if (badRows.length) return { kind: 'warn', badIdx, status: 'done' };
@@ -75,7 +96,9 @@ export function notifyText({ kind, label, spec, n, badIdx = [], error = '', swit
   if (kind === 'stop') return `⚠ 逐字稿處理停止：${label}\n原因：${error}\n${link}`;
   if (kind === 'fail') return `⚠ 逐字稿沒有做成：${label}\n${len}；這一次處理的 ${n} 段都失敗了，可以打開網頁重做。${sw}\n${link}`;
   if (kind === 'warn') return `⚠ 逐字稿大部分做好了：${label}\n${len}；第 ${segList(badIdx)} 段沒有成功（可在網頁上重做），其餘都做好了。${sw}\n打開網頁就會自動取回：\n${link}`;
-  return `✅ 逐字稿完成：${label}\n${len}，每一段都有逐字稿，去贅字、校正、分段都做好了。${sw}${quoteSummaryLine(quote)}\n打開網頁就會自動取回：\n${link}`;
+  if (spec && spec.cfg && spec.cfg.transcribeOnly) return `✅ 逐字辨識完成（只轉寫）：${label}\n${len}，每一段都有逐字稿；你選了只轉寫，所以沒有去贅字、校正、分段，也沒有自動核對書報。要整理請打開網頁，在「逐字稿」步驟按「接著整理」。${sw}\n打開網頁就會自動取回：\n${link}`;
+  const steps = spec && spec.cfg && spec.cfg.skipClean ? '校正、分段都做好了（你選了不去贅字）' : '去贅字、校正、分段都做好了';
+  return `✅ 逐字稿完成：${label}\n${len}，每一段都有逐字稿，${steps}。${sw}${quoteSummaryLine(quote)}\n打開網頁就會自動取回：\n${link}`;
 }
 
 /**

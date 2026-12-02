@@ -35,7 +35,7 @@ test('逐字稿頁：清空或補回某段後，「✓ 已完成」按鈕的字�
   assert.match(app, /'data-runall': running \|\| onServer \? '' : 'local'/);
   const f = app.slice(app.indexOf('function refreshStageCounts'), app.indexOf('const autoQuoteBusy'));
   assert.match(f, /button\[data-runall\]/);
-  assert.match(f, /cloudRunLabel\(allDone, rawCount, n\)/);   // 0.37.1：雲端按鈕的字改由 cloudRunLabel 決定
+  assert.match(f, /cloudRunLabel\(allDone, rawCount, n, /);   // 0.37.1：雲端按鈕的字改由 cloudRunLabel 決定
   assert.match(f, /▶ 繼續往下做（去贅字 → 校正 → 分段）/);
 });
 
@@ -50,9 +50,10 @@ test('改起點：打開時選好目前的設定、沒改就不動；鍵盤 Ente
 
 test('歸納總結：產生後按鈕改成「重新產生歸納總結」；發佈狀態寫清楚；「發佈」用字一致', () => {
   const app = read('js/app.js');
-  assert.match(app, /genBtn\.textContent = '重新產生歸納總結'/);
-  assert.match(app, /p\.minutes \? '重新產生歸納總結' : '📝 產生歸納總結'/);
-  assert.match(app, /'目前：已發佈為網頁' : '目前：還沒發佈為網頁'/);
+  // 0.39.0：產生後的按鈕降級成次要鈕、字寫明會再用 AI；改由 minutesGenView 決定（flow-ui），另有確認框
+  assert.match(app, /minutesGenView\(!!p\.minutes\)/);
+  assert.match(app, /genBtn\.textContent = gv\.label/);
+  assert.match(app, /'目前：已發佈' : '目前：還沒發佈'/);
   assert.doesNotMatch(app, /核對後再發布'|再匯出或發布/);
 });
 
