@@ -1,3 +1,19 @@
+# 部署紀錄：v0.41.0（前台打包壓縮；後端不變 1.30.1；不需要 migration）
+
+日期：2026-12-03 00:25～00:26（Asia/Taipei，UTC+8）。Isaiah 核准「做打包壓縮，完成後直接部署」（card t34s460）。
+
+- 分支：`perf/bundle-0410`；部署 commit：`96d9d61`（對 origin/main aa47faa 超前 1、落後 0；已 fast-forward 併入 main）
+- 內容：`npm run build`（`worker/scripts/build-frontend.mjs`，esbuild）把 js/app.js、page.js、admin.js 打包＋壓縮成 `js/b-*.js`（檔名帶指紋，附 source map），css 壓縮成 `css/app-<指紋>.css`，產生到 `dist/`；HTML 指向打包檔，載不到時退回原始檔；`dist/sw.js` 預先快取改成打包檔（41 個，原 120 個），快取名稱帶指紋；工具、會議範本頁、範例聚會改成點到才載；sw.js 不把類型不對（回了 HTML）的 js／css 存進快取。行為、用字、匯出檔名、AI 提示詞、同步、vendor 都沒改。
+- **部署流程改了**：`cd worker && npm ci && npm run build && npm test`，然後 `npx wrangler pages deploy ../dist --project-name recovery-transcript --branch production --commit-dirty=true`（不再用 tar 複製）。
+- 測試：tests 930、pass 930、fail 0（新增 build-frontend.test.mjs：實際打包並檢查）
+- 部署前：D1 唯讀查詢——pipelines running 0 筆、jobs queued／running 0 筆
+- D1 migration：無；後端：沒改、沒部署（Worker 仍是 48fcb71e-3020-4ffc-b3c0-b826880c8fa8，/health＝1.30.1）
+- 前台：`npx wrangler pages deploy ../dist …`（00:25）→ https://e3d99fae.recovery-transcript.pages.dev
+- 驗收（加 cache-busting）：version.json＝0.41.0；首頁／page.html／admin.html 都載打包檔、類型正確、沒有錯誤；Playwright 1280／768／390 共 60 個畫面沒有 console／頁面錯誤、沒有橫向溢出，和 0.40.1 截圖逐張比對只有聚會卡片排序（模擬資料時間）不同。舊版 0.40.1 SW 已快取的瀏覽器升級：在預覽網址（同一份 dist）先裝 0.40.1、再部署 0.41.0（等 30 秒、以及部署完立刻開）各測一次：直接開出 0.41.0、舊快取清掉只剩 shell-0.41.0-a8721471ac、重新整理／範本／工具／離線都正常、沒有錯誤；本機模擬「新檔找不到回 HTML」時退回原始檔照常開出，SW 不會存進錯誤內容。
+- 量測（行動 1.6Mbps／150ms／CPU×4）：未登入冷開轉圈消失 3.2 秒 → 約 1.0～1.3 秒（預覽 1.3～2.0 秒），熱開 0.4 → 0.3 秒；電腦冷開 0.8 → 0.55 秒；登入者首次畫面（模擬 API 延遲）行動 4.4 → 2.4 秒、電腦 0.9 → 0.8 秒。
+- 沒驗證：真實帳號登入後的實際操作、iOS Safari 實機；「舊 SW 升級」是在預覽網址（同一份檔案）做，不是正式網址。
+- 回復方式：Pages 在 dashboard 把 1443159f 設回 production（Worker 沒動，不用回退）。
+
 # 部署紀錄：v0.40.1／後端 1.30.1（開頁速度：啟動不等網路、首頁先畫、/me 一次 batch、Smart Placement；不需要 migration）
 
 日期：2026-12-02 23:49～12-03 00:00（Asia/Taipei，UTC+8）。Isaiah 核准（t34u）。
