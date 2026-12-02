@@ -1,4 +1,5 @@
 // 主恢復信息逐字稿與會議記錄生成器 — 主程式（畫面與流程）
+import { icon } from './icons.js';
 import { h, toast, todayLocal, modal, confirmBox, promptBox, progress, progressDock, fmtElapsed, busyStart, busyEnd, isBusy, withBusy, liveStatus, busyOn, busyOff, isBtnBusy, fmtBytes, fileToBase64, clearTextBtn, textFieldTools, setNetBanner, clearStaleOfflineBanner, errorSetsOfflineBanner, autosizeTextarea } from './ui.js';
 import { settings, projects, blobs, onProjectSave, syncQueue, DELETED_KEY, isDeletedId } from './store.js';
 import { generateJSON, uploadFile, buildBody, parseJSONLoose, currentTextProvider, currentTextProviderInfo } from './gemini.js';
@@ -441,8 +442,8 @@ async function viewHome() {
         h('label.fld', null, h('span', null, '類型'), type),
         tplField),
       h('div.row.wrap', null,
-        h('label.btn.primary.big', { htmlFor: homeFileId, 'data-pick': 'home-audio' }, file, '🎧 選擇錄音檔'),
-        recSupported() ? h('button.btn.big.recbtn', { type: 'button', onclick: startRec }, '🎙 直接錄音') : null),
+        h('label.btn.primary.big', { htmlFor: homeFileId, 'data-pick': 'home-audio' }, file, icon('headphones'), '選擇錄音檔'),
+        recSupported() ? h('button.btn.big.recbtn', { type: 'button', onclick: startRec }, icon('microphone'), '直接錄音') : null),
       homeAudioQualityHint(),
       processBox(),
       h('details.other-ways', null,
@@ -475,8 +476,8 @@ async function viewHome() {
     return startCard;
     })(),
     h('div.samplebar', null, h('span.muted', null, '第一次用？先看範例（不必登入）：'),
-      h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('message')}/merge`; } }, '📖 聚會信息範例'),
-      h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('meeting')}/minutes`; } }, '📝 交通會議範例'),
+      h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('message')}/merge`; } }, icon('book'), '聚會信息範例'),
+      h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('meeting')}/minutes`; } }, icon('notes'), '交通會議範例'),
       h('small.hint', null, '不必登入，每一步的結果與匯出（Word／PDF／TXT）都能先看到。')),
     h('h2.sec', null, '我的聚會'),
     h('p.hint', null, '這裏是這台裝置上的聚會。選擇「只給自己參看」的，綱要與逐字稿會備份到後端（換手機或清除瀏覽器資料後，登入就能載回來），不會出現在公開協作的清單，也不會出現在免登入的公開列表。'),
@@ -641,7 +642,7 @@ async function viewProject(tab) {
     h('div.tabbody'),
     h('div.stepnav', null,
       prev ? h('a.btn', { href: `#/p/${p.id}/${prev[0]}` }, '‹ 上一步：' + prev[1]) : h('span'),
-      next ? h('a.btn' + (nextReady ? '.primary' : ''), { href: `#/p/${p.id}/${next[0]}`, onclick: goStep(next[0], next[1]) }, '下一步：' + next[1] + ' ›') : h('a.btn', { href: '#/' }, '完成，回到我的聚會')));
+      next ? h('a.btn' + (nextReady ? '.primary' : ''), { href: `#/p/${p.id}/${next[0]}`, onclick: goStep(next[0], next[1]) }, '下一步：' + next[1] + ' ›') : h('a.btn.primary', { href: '#/' }, '完成，回到我的聚會')));
   if (!p.sample && p.lastStep !== tab) { p.lastStep = tab; save(); }
   const body = el.querySelector('.tabbody');
   sharePublisher = null;
@@ -779,7 +780,7 @@ function quoteEntryRow(p, openQuotes) {
     h('div.row.wrap', null,
       h('button.btn.quote-entry', { type: 'button', onclick: openQuotes }, view.label),
       h('span.muted', null, view.hint)),
-    line ? h('p.hint.quote-auto', null, '📖 自動核對：' + line + '。逐字稿的口述原文都有保留，可以逐處還原。') : null,
+    line ? h('p.hint.quote-auto', null, '自動核對：' + line + '。逐字稿的口述原文都有保留，可以逐處還原。') : null,
     h('div.hint.quote-auto-live', { role: 'status' }));
 }
 /** 第 1 步的「黑板與圖表照片」：有照片就展開，沒有就收起來 */
@@ -797,7 +798,7 @@ function collabSection(p) {
   const open = forced || !!(p.serverId && p.collab && (!p.audio || !((p.photos || []).length)));
   if (forced) setTimeout(() => { const b = document.getElementById('collab-settings'); if (b) try { b.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch {} }, 60);
   return h('details.fold', { id: 'collab-settings', open },
-    h('summary', null, '👥 誰可以看見、一起配搭', h('span.muted', null, `　目前：${mode}`)),
+    h('summary', null, icon('users'), '誰可以看見、一起配搭', h('span.muted', null, `　目前：${mode}`)),
     projectCollabCard(p));
 }
 /** 匯出步驟：一行說明有幾張附圖，照片在第 1 步管理 */
@@ -1059,7 +1060,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
   const drop = h('div.drop', { 'data-drop': 'outline' },
     h('b', null, '上傳綱要'), h('span', null, '把 PDF、Word、文字檔或照片拖到這裏，或按「選檔案」「拍照／相簿」。可一次選多個（依檔名順序）'),
     h('div.row.wrap.center', null,
-      h('button.btn.primary', { type: 'button', onclick: () => pickFiles.click() }, '📄 選檔案'),
+      h('button.btn.primary', { type: 'button', onclick: () => pickFiles.click() }, icon('file'), '選檔案'),
       h('button.btn', { type: 'button', onclick: () => pickPhotos.click() }, '📷 拍照／相簿')),
     pickFiles, pickPhotos);
   bindDropZone(drop, { onFiles: fs => addFiles(fs) });
@@ -1306,8 +1307,8 @@ function viewToolsHub(sub) {
   current = null;
   const el = main();
   const tabs = h('div.seg', { role: 'tablist' },
-    h('a' + (sub !== 'outline' ? '.on' : ''), { href: '#/tools' }, '🎧 錄音降噪'),
-    h('a' + (sub === 'outline' ? '.on' : ''), { href: '#/tools/outline' }, '📖 生成綱目附經文'));
+    h('a' + (sub !== 'outline' ? '.on' : ''), { href: '#/tools' }, icon('headphones'), '錄音降噪'),
+    h('a' + (sub === 'outline' ? '.on' : ''), { href: '#/tools/outline' }, icon('book'), '生成綱目附經文'));
   const box = h('div');
   el.replaceChildren(tabs, box);
   if (sub !== 'outline') { viewTools(box); return; }
@@ -1584,11 +1585,11 @@ function tabAudio(body, mode = 'audio') {
     };
     info.append(
       noX ? null : h('button.file-x', { type: 'button', title: '移除這台裝置上的錄音', 'aria-label': '移除這台裝置上的錄音', onclick: clearLocal }, FILE_X),
-      h('div', null, fromRec ? '🎙 ' : null, h('b', null, a.name), '　' + stats,
+      h('div', null, fromRec ? icon('microphone') : null, h('b', null, a.name), '　' + stats,
       a.textOnly ? h('span.chip', null, '文字已從後端載回') : a.mode === 'text' ? h('span.chip.ok', null, '來自網址') : a.cloud ? h('span.chip.ok', null, '原檔直傳') : a.mode === 'whole' ? h('span.chip', null, '未壓縮（整檔）') : h('span.chip.ok', null, '已處理並存在這台裝置')),
       a.textOnly ? h('div.muted', null, '逐字稿在第 2 步，可以直接閱讀、校對、匯出。這台裝置沒有這場的錄音：要邊聽邊校對或重做某一段，請用當初上傳或錄音的那台裝置；也可以在下面重新選同一個錄音檔（會重新辨識）。') : null,
       reassure ? h('div.muted', null, reassure) : null,
-      a.note ? h('div.muted', null, '🎧 ', a.note) : null,
+      a.note ? h('div.muted', null, icon('headphones'), a.note) : null,
       a.cutInfo && a.cutInfo.length ? h('div.muted', null, '✂ 切點：', a.cutInfo.join('；')) : null,
       a.cloud ? cloudCard(p) : a.textOnly ? null : localCloudLine(),
       fromRec ? recActions(p.recording) : null);
@@ -1636,7 +1637,7 @@ function tabAudio(body, mode = 'audio') {
     const r = p.recording; if (!r) return null;
     if (audioComesFromRecording(p)) return null;   // 已併進上面的錄音卡片
     return h('div.recinfo', null,
-      h('span', null, '🎙 網頁錄音：', h('b', null, r.name), `　${fmtBytes(r.size)}・${fmtTime(r.duration)}`, recGaps(r)),
+      h('span', null, '網頁錄音：', h('b', null, r.name), `　${fmtBytes(r.size)}・${fmtTime(r.duration)}`, recGaps(r)),
       recButtons(r));
   };
   /** 邊錄邊傳的狀態：幾段傳了、幾段還存在這台裝置等網路（自動更新；沒有邊錄邊傳就不顯示） */
@@ -1809,7 +1810,7 @@ function tabAudio(body, mode = 'audio') {
     const recHere = rec && rec.pid === p.id;
     const hasAudioNow = !!(p.audio || p.recording);
     body.append(
-      recHere ? stepCard('🎙 錄音中', '畫面下方的錄音列會一直顯示。可以換頁、切到別的 App；按「結束並處理」後，照選好的處理方式處理。', liveInfo(), qBox)
+      recHere ? stepCard('錄音中', '畫面下方的錄音列會一直顯示。可以換頁、切到別的 App；按「結束並處理」後，照選好的處理方式處理。', liveInfo(), qBox)
       : stepCard('錄音', '直接在網頁錄音，或選擇已有的錄音檔。選一次就好：原始錄音直接上傳到雲端（一條進度），上傳中可以切換網頁或別的 App，斷線會自動續傳；上傳完成後會自動開始轉逐字稿（後端處理），做完用 LINE 通知你。現場很吵時可勾選「雲端加強辨識」。',
         // 已經有錄音時，先顯示「現在的狀態」（上傳進度、錄音檔、下一步），選檔與錄音按鈕排在後面：手機上不用往下捲兩個畫面才看得到進度
         recHere ? null : liveInfo(),
@@ -1819,8 +1820,8 @@ function tabAudio(body, mode = 'audio') {
           recSupported() ? h('button.drop.big.recdrop', { type: 'button', disabled: !!rec, onclick: async () => {
             if (p.audio && Object.keys(p.stages).length && !await confirmBox('重新錄音？', '錄完會取代目前的錄音，並清除這場聚會目前的逐字稿結果。', '錄音')) return;
             if (await canRun() && await recordInto(p)) route();
-          } }, h('b', null, '🎙 直接錄音'), h('span', null, rec ? '另一場聚會正在錄音' : '用這台裝置的麥克風錄；錄完照上面的處理方式')) : null,
-          (() => { const zone = h('label.drop.big', { htmlFor: audioPickId, 'data-drop': 'audio', 'data-pick': 'step-audio' }, input, h('b', null, p.audio ? '🎧 換一個錄音檔' : '🎧 選擇錄音檔'), h('span', null, '把檔案拖到這裏，或按此選擇。mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'));
+          } }, h('b', null, icon('microphone'), '直接錄音'), h('span', null, rec ? '另一場聚會正在錄音' : '用這台裝置的麥克風錄；錄完照上面的處理方式')) : null,
+          (() => { const zone = h('label.drop.big', { htmlFor: audioPickId, 'data-drop': 'audio', 'data-pick': 'step-audio' }, input, h('b', null, icon('headphones'), p.audio ? '換一個錄音檔' : '選擇錄音檔'), h('span', null, '把檔案拖到這裏，或按此選擇。mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'));
             bindDropZone(zone, { accept: AUDIO_ACCEPT, onFiles: (fs, ev, sk) => { if (!skippedFiles(fs, ev, sk)) pickSafe(fs[0], '拖放'); } });
             return zone; })()),
         p.serverId && p.collab ? h('p.hint', null, '這場聚會是公開協作：選好的錄音會直接上傳原檔到雲端，一起配搭的人可以在檔案清單看到，上傳完成會核對大小。') : null,
@@ -3777,7 +3778,7 @@ const HELP = `
 <p>先登入（Google 或 LINE），第一次登入要等管理者核准；選擇錄音檔或開始錄音前就會請你登入，不必等到處理完才發現。第一次用可以先看首頁的「先看範例」，不必登入。</p>
 <p><b>聚會信息</b>（一位講者）共五步：</p>
 <ol>
-<li><b>錄音</b>：首頁填名稱、選類型，按「🎧 選擇錄音檔」（主按鈕）或「🎙 直接錄音」。選檔後立刻顯示「已附加」的檔名、大小、長度與上傳進度；預設直接上傳原始檔（不在手機壓縮），可以切換網頁或別的 App，斷線或重新整理後會從中斷處續傳。上傳完成後會自動開始轉逐字稿（後端處理，可以離開），做完用 LINE 通知。現場較吵雜可勾選「雲端加強辨識」（由 AI 處理，不在裝置上降噪）。錄音時畫面下方有錄音列，可以換頁（iPhone 請用 Safari 開本網站）。網頁錄的原始錄音可以下載。誰可以看見這場聚會，在第 1 步或最後匯出、發佈時再選。</li>
+<li><b>錄音</b>：首頁填名稱、選類型，按「選擇錄音檔」（主按鈕）或「直接錄音」。選檔後立刻顯示「已附加」的檔名、大小、長度與上傳進度；預設直接上傳原始檔（不在手機壓縮），可以切換網頁或別的 App，斷線或重新整理後會從中斷處續傳。上傳完成後會自動開始轉逐字稿（後端處理，可以離開），做完用 LINE 通知。現場較吵雜可勾選「雲端加強辨識」（由 AI 處理，不在裝置上降噪）。錄音時畫面下方有錄音列，可以換頁（iPhone 請用 Safari 開本網站）。網頁錄的原始錄音可以下載。誰可以看見這場聚會，在第 1 步或最後匯出、發佈時再選。</li>
 <li><b>逐字稿</b>：按「▶ 開始轉成逐字稿」，依序做逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。每一步都能檢視、對照上一步的差異、邊聽錄音邊修改，也可按「複製全文」。宣讀的書報可「上網查原文」核對。翻譯會依中英文自動切成 1～3 個大段（中文約 12,000 字、英文約 24,000 字元；未完成的舊切段仍可按原切法續翻），並以較快的模型即時把譯文顯示在翻譯框。按「開始翻譯」後會持續跑到全部完成；段與段之間會稍等 2 秒。暫時斷線、切到背景或達到頻率限制時會自動等待再續翻，並顯示簡短原因。也可把全文複製到其他模型翻譯後貼回來。進行中可按「暫停」。</li>
 <li><b>綱要</b>：上傳綱要 PDF、Word、文字檔或照片（也可直接貼文字）→ 檢查修正 → 即時照特會綱目排版（壹、一、1、a、i；經節出處暗紅色，簡稱如「弗三16」或全稱如「腓立比書一章二十一節上半」都可以）。可勾「生成綱目附經文」。若上傳或貼上的是全套多篇綱要，會先列出確認清單：本場只放入名稱對應的那一篇，其他篇依特會名稱模糊相符分配到既有聚會（已有綱要的會略過），沒有對應場次就自動新開並存進本機。第 2、3 步的 TXT／Word／PDF／複製／系統分享／發佈為網頁收在「匯出 ▾」選單；第 4 步可「略過標註直接匯出」，完整按鈕列與「發佈為網頁」（公開閱讀頁）在第 5 步。</li>
 <li><b>合併</b>：先確認要用原稿還是翻譯稿，再按「開始對齊」。完成後顯示實際對齊點數（例如「已對齊 3 / 5 點（2 點未念到）」），全部未念到時不會寫「對齊完成 100%」。對不準的點按「改起點」。綱要黑、經文暗紅、逐字稿深藍。</li>
@@ -3798,7 +3799,7 @@ const HELP = `
 <li>錄音品質很差時：先用降噪工具處理再上傳，例如 Adobe Podcast「Enhance Speech」（網頁版，免費額度）、ElevenLabs Voice Isolator、開源的 Inworld Voice Isolator 或 ClearerVoice。只要前幾分鐘辨識結果明顯錯很多，就值得先處理。</li>
 </ul>
 <h3>錄音品質差或檔案太大</h3>
-<p>降噪是選用工具，做逐字稿不需要先降噪。想另外要一份乾淨的音檔：按上方「工具」→「錄音降噪」→「🎧 一鍵處理錄音」選檔案就好：程式先擷取約 60 秒（開頭附近與中段）量出背景噪音、人聲大小、低頻嗡嗡聲，自動決定 AI 降噪強度、加強 3kHz 附近的說話頻段、把忽大忽小的音量拉平，再壓成小檔。處理前後各有 30 秒可試聽。全程在你的裝置上，不上傳。</p>
+<p>降噪是選用工具，做逐字稿不需要先降噪。想另外要一份乾淨的音檔：按上方「工具」→「錄音降噪」→「一鍵處理錄音」選檔案就好：程式先擷取約 60 秒（開頭附近與中段）量出背景噪音、人聲大小、低頻嗡嗡聲，自動決定 AI 降噪強度、加強 3kHz 附近的說話頻段、把忽大忽小的音量拉平，再壓成小檔。處理前後各有 30 秒可試聽。全程在你的裝置上，不上傳。</p>
 <p>只有綱目、還沒附經文的綱要：按上方「工具」→「生成綱目附經文」，上傳 PDF、Word、文字檔或照片（或直接貼上），就會把每一點引用的經節查恢復本，逐節列在該點下面（一節一行；一個出處超過 40 節寫「從畧」），可匯出 Word、PDF。不用建立聚會。</p>
 <p>做逐字稿時不做這些處理：原始錄音直接上傳，由後端依時間分段聽寫。只有超過 512MB 或格式不支援、改在裝置上轉檔壓縮時，才會把長錄音切在語句之間的停頓處（找每約 8～10 分鐘附近最長的停頓），不會切在講話中間；附近完全沒有停頓時才硬切，這時下一段會往前重疊 3 秒，轉成文字後程式會自動去掉重複的字。</p>
 <h3>免費語音辨識（Groq）</h3>

@@ -141,6 +141,6 @@ test('退回舊版名稱重複：前台用對話框說明', () => {
 test('管理後台用字一致：頁尾、說明、錯誤訊息都寫「管理後台」', () => {
   for (const f of ['js/admin.js', 'js/app.js', 'admin.html', 'worker/src/live.js', 'worker/src/ingest.js']) assert.ok(!read(f).includes('管理頁'), f);
   assert.match(read('js/admin.js'), /・管理後台 v\$\{ADMIN_VERSION\}/);
-  assert.match(read('js/admin.js'), /const ADMIN_VERSION = '1\.8\.0';/);
+  assert.match(read('js/admin.js'), /const ADMIN_VERSION = '1\.9\.0';/);
   assert.match(read('js/app.js'), /管理者可以在管理後台把逐字辨識改用 Groq/);
 });

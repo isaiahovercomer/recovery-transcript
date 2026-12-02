@@ -1,3 +1,4 @@
+import { icon } from './icons.js';
 // 本機工具：降噪＋壓縮（檔案只在這台裝置處理，不上傳）
 import { h, toast, progress, busyStart, busyEnd, fmtBytes, modal, spinner, withBusy } from './ui.js';
 import { ffmpeg, audioDuration } from './audio.js';
@@ -90,7 +91,7 @@ export function viewTools(main) {
         pr.set(0.01, '擷取約 60 秒，判斷要怎麼處理…');
         const an = await autoFilters(ff, file, duration);
         spec = { filters: an.filters, dfn: an.dfn, pre: an.pre, post: an.post };
-        judge.replaceChildren(h('div.notice', null, '🎧 ', an.text, an.dfn ? (dfnSupported() ? '（AI 降噪：DeepFilterNet3）' : '（這個瀏覽器不支援新版 AI 降噪，改用 RNNoise）') : ''));
+        judge.replaceChildren(h('div.notice', null, icon('headphones'), an.text, an.dfn ? (dfnSupported() ? '（AI 降噪：DeepFilterNet3）' : '（這個瀏覽器不支援新版 AI 降噪，改用 RNNoise）') : ''));
       } else {
         const d = DENOISE[den.value];
         spec = { filters: [...d.f, ...(voice.checked ? VOICE : [])], dfn: d.dfn, pre: voice.checked ? VOICE.slice(0, 1) : [], post: voice.checked ? VOICE.slice(1) : [] };
@@ -136,7 +137,7 @@ export function viewTools(main) {
     h('p.lead', null, '選用工具：想要一份乾淨、較小的音檔時才用。要轉逐字稿請直接回「聚會」第 1 步上傳原始錄音，不必先在這裏降噪。'),
     h('p.hint', null, '選好檔案就自動處理：先擷取約 60 秒判斷噪音和人聲大小，再決定降噪強度、加強說話頻段、把音量拉平，最後壓成小檔。檔案只在這台裝置處理，不會上傳。'),
     h('div.card', null,
-      (() => { const zone = h('label.drop.big', { htmlFor: toolsPickId, 'data-drop': 'tools-audio', 'data-pick': 'tools-audio' }, pick, h('b', null, '🎧 一鍵處理錄音'), h('span', null, '把檔案拖到這裏，或按此選擇錄音或影片檔（mp3、m4a、wav、mp4…）'));
+      (() => { const zone = h('label.drop.big', { htmlFor: toolsPickId, 'data-drop': 'tools-audio', 'data-pick': 'tools-audio' }, pick, h('b', null, icon('headphones'), '一鍵處理錄音'), h('span', null, '把檔案拖到這裏，或按此選擇錄音或影片檔（mp3、m4a、wav、mp4…）'));
         bindDropZone(zone, { accept: AUDIO_FILE_ACCEPT, onFiles: (fs, ev, sk) => { if (fs[0]) setFile(fs[0]); else if (sk && sk.length) toast(`「${sk[0].name}」不是錄音或影片檔，沒有處理。`, 'err'); } });
         return zone; })(),
       info, judge, prog,

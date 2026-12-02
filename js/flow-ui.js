@@ -68,20 +68,20 @@ export function quoteCounts(qs) {
 /** 主畫面入口按鈕文字：還沒查過只寫總處數；有進度就標出已核對與各狀態筆數 */
 export function quoteEntryLabel(qs) {
   const c = quoteCounts(qs);
-  if (!c.total || !c.done) return `📖 核對宣讀的書報（${c.total} 處）`;
+  if (!c.total || !c.done) return `核對宣讀的書報（${c.total} 處）`;
   if (c.autoAdopted || c.autoKept) {
     const bits2 = [`已自動採用 ${c.autoAdopted} 處`, `${c.autoKept} 處維持口述`];
     const manual = c.accepted + c.rejected + c.found + c.notfound;
     if (manual) bits2.push(`手動 ${manual} 處`);
     if (c.todo) bits2.push(`${c.todo} 處未核對`);
-    return `📖 核對宣讀的書報（共 ${c.total} 處：${bits2.join('，')}）`;
+    return `核對宣讀的書報（共 ${c.total} 處：${bits2.join('，')}）`;
   }
   const bits = [];
   if (c.accepted) bits.push(`採用 ${c.accepted}`);
   if (c.found) bits.push(`已查到 ${c.found}`);
   if (c.notfound) bits.push(`未找到 ${c.notfound}`);
   if (c.rejected) bits.push(`保留口述 ${c.rejected}`);
-  return `📖 核對宣讀的書報（已核對 ${c.done}/${c.total}：${bits.join('、')}）`;
+  return `核對宣讀的書報（已核對 ${c.done}/${c.total}：${bits.join('、')}）`;
 }
 
 /** 0 處時收斂為單行淡字，不再佔一個按鈕高度。 */
@@ -159,7 +159,7 @@ export function lineNotifyText(nt) {
 export function minutesGenView(hasMinutes) {
   return hasMinutes
     ? { cls: 'btn.sm.regen', label: '重新產生歸納總結（會再用一次 AI，有費用）' }
-    : { cls: 'btn.primary.big', label: '📝 產生歸納總結' };
+    : { cls: 'btn.primary.big', label: '產生歸納總結' };
 }
 export const REGEN_CONFIRM = { title: '要重新產生歸納總結嗎？', body: '這會再用一次 AI（會產生費用），而且會蓋掉目前的歸納總結，包含你手動改過的地方。', ok: '確定重新產生' };
 

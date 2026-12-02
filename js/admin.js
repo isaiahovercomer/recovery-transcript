@@ -6,7 +6,7 @@ import { VERSION as APP_VERSION } from './version.js';
 import { labTotalText, labLangText, labZeroNote } from './lab-view.js';
 import { selfCheckSummary, selfCheckRows, selfCheckNotifyText } from './selfcheck-view.js';
 
-const ADMIN_VERSION = '1.8.0';
+const ADMIN_VERSION = '1.9.0';
 const $main = () => document.getElementById('main');
 let S = null; // 後端狀態
 
@@ -70,7 +70,7 @@ function keysCard() {
         h('div.row.wrap', null, inp,
           h('button.btn.sm.primary', { type: 'button', onclick: e => { if (!inp.value.trim()) return toast('請先貼上金鑰', 'err'); post('/admin/keys', { [K.k]: inp.value.trim() }, '金鑰已儲存（已加密）', e.currentTarget, '正在加密儲存金鑰…'); } }, '儲存'),
           cur ? h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在測試金鑰…', async () => { await api('/admin/test', { method: 'POST', body: { name: K.k } }); }, { ok: `${K.name.replace(/（.*）/, '')} 的金鑰可以用`, err: `${K.name.replace(/（.*）/, '')} 的金鑰有問題：` }) }, '測試') : null,
-          cur ? h('button.btn.sm', { type: 'button', onclick: async e => { const btn = e.currentTarget; if (await confirmBox('刪除金鑰？', `刪除後所有人都不能用 ${K.name}。`, '刪除')) post('/admin/keys', { [K.k]: '' }, '金鑰已刪除', btn, '正在刪除金鑰…'); } }, '刪除') : null));
+          cur ? h('button.btn.sm.danger', { type: 'button', onclick: async e => { const btn = e.currentTarget; if (await confirmBox('刪除金鑰？', `刪除後所有人都不能用 ${K.name}。`, '刪除', { danger: true })) post('/admin/keys', { [K.k]: '' }, '金鑰已刪除', btn, '正在刪除金鑰…'); } }, '刪除') : null));
     }));
 }
 
