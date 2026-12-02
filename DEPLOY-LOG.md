@@ -1,3 +1,26 @@
+# 部署紀錄：v0.39.0／後端 1.30.0（使用者回饋 12/2 這一輪：複製分享連結、簡轉繁白名單、貴／破壞性按鈕降級、分享狀態列、LINE undefined、上傳時「只轉寫／不去贅字／核對書報」選項、歸納總結「紀要」用字；不需要 migration）
+
+日期：2026-12-02 08:11～08:13（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t32s439）。
+
+- 分支：`feat/feedback-0390`；部署 commit：`26bbda6`（對 origin/main 1d434ce 超前 1、落後 0；已 fast-forward 併入 main）
+- 內容：
+  - 群組 1：「複製分享連結」（發佈網頁 `page.html?id=`／公開協作 `#/c/`；私密或未同步不給連結並說明原因，永遠不給 `#/p/`）；匯出列「複製」改「複製全文」。
+  - 群組 2：簡轉繁白名單（報名表、點名表、和弦、稽核、「是只」；另加考核、核准、核定、核算、待核），前台與 Worker 共用 `js/text.js`；才→纔不動。
+  - 群組 3：重新產生歸納總結降成次要鈕＋費用說明＋確認框；「清空」預設先確認。
+  - 群組 4：每一步最上面的分享狀態列（精簡版），用字統一「發佈」。
+  - 群組 5：LINE 通知狀態不再顯示 undefined。
+  - 群組 6：首頁／第 1 步／第 2 步可選「完整整理（預設）／只轉寫」，完整整理可關去贅字與自動核對書報（預設仍開）；Worker cfg 新增 `transcribeOnly`／`skipClean`，完成判斷與 LINE 通知依旗標；第 2 步「接著整理」。
+  - 紀要：歸納總結標題與提示 記要→紀要；匯出檔名規則不動。
+  - 順手：首頁登入後補回聚會造成的重疊重畫只留最新一次。
+- 測試：`cd worker && npm ci && npm test` → tests 918、pass 918、fail 0（新增 feedback-0390.test.mjs、feedback-0390-s2t.test.mjs）
+- 部署前：D1 唯讀查詢——pipelines running 0 筆、jobs queued／running 0 筆
+- D1 migration：無
+- 後端：`npx wrangler deploy`（08:11）→ Version ID `c146315c-7cdf-48cc-9ad3-8ef9178c22c4`（上一版 1.29.1 為 1e3ee297-d3be-4f3a-addc-4734eda50033）；/health＝1.30.0
+- 前台：`npx wrangler pages deploy /tmp/rt-static-0390 --project-name recovery-transcript --branch production --commit-dirty=true`（08:12；tar 產生，排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，vendor/ 保留）→ https://422bc55b.recovery-transcript.pages.dev（production 別名 https://recovery-transcript.pages.dev 約 1～2 分鐘後切到 0.39.0）
+- 驗收（加 cache-busting）：version.json＝0.39.0；Playwright 電腦 1280、平板 768、手機 390 對線上網頁（API 以模擬回應代替，未用真實帳號）：頁尾 v0.39.0、無 console／頁面錯誤、沒有橫向溢出；首頁「整理程度」選項與設定會存；分享列（私密／公開協作／已發佈）與複製分享連結（`#/c/`、`page.html?id=`）；重新產生歸納總結為次要鈕、確認框；清空先確認；第 2 步選「只轉寫」送出的 cfg 有 `transcribeOnly`、`autoQuotes:false`；只轉寫完成後第 2 步算完成、下一步解鎖、按「接著整理」送出的是完整流程且帶每段 raw。
+- 沒驗證：真實帳號的實際轉寫（沒有送真錄音給後端）、真實 LINE 通知、Worker 端 transcribeOnly 的真流程（只有單元測試）。
+- 回復方式：`npx wrangler rollback 1e3ee297-d3be-4f3a-addc-4734eda50033`；Pages 在 dashboard 把 c94febf5 設回 production
+
 # 部署紀錄：v0.38.1／後端 1.29.1（孫學暐聚會「不見了」修正：頁面裏登入／綁定／合併帳號後也補回「我的聚會」、舊連結用後端 localId 找回、合併帳號時 gemini_files 一併搬移；不需要 migration）
 
 日期：2026-12-01 22:24～22:28（Asia/Taipei，UTC+8）。Isaiah 核准後部署（card t31s426）。
