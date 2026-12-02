@@ -1,3 +1,20 @@
+# 部署紀錄：v0.40.1／後端 1.30.1（開頁速度：啟動不等網路、首頁先畫、/me 一次 batch、Smart Placement；不需要 migration）
+
+日期：2026-12-02 23:49～12-03 00:00（Asia/Taipei，UTC+8）。Isaiah 核准（t34u）。
+
+- 分支：`perf/first-load-0401`；部署 commit：`2ce8c1c`（對 origin/main e9cd60d 超前 2、落後 0；已 fast-forward 併入 main）
+- 原因：D1 主庫在美東，台灣每次查詢跨洋約 0.2 秒；登入者開頁依序等 LINE → `/me`（循序 13 次查詢）→ `/meetings`（4 次）→ `/meetings/public`，才畫出首頁。
+- 內容：有上次登入資料就先畫首頁，`/me` 與補回聚會在背景跑（狀態變了才重畫）；首頁公開協作區先顯示「載入中…」；Worker `meOf` 改一次 `DB.batch`、`/meetings` 與 `/meetings/public` 兩個查詢並行；`wrangler.toml` 加 `[placement] mode = "smart"`；index.html `preconnect` 後端；深層連結一開頁就載 OpenCC。行為、匯出檔名、AI 提示詞、同步邏輯、vendor 都沒改。
+- 試過又移除：預載全部模組（modulepreload）與延後註冊 Service Worker——行動網路冷開變慢約 0.7 秒（部署過一次 3fe154b2，量到後以 1443159f 取代）。
+- 測試：`cd worker && npm ci && npm test` → tests 925、pass 925、fail 0
+- 部署前：D1 唯讀查詢——pipelines running 0 筆、jobs queued／running 0 筆
+- D1 migration：無
+- 後端：`wrangler deploy`（23:49）→ Worker version 48fcb71e-3020-4ffc-b3c0-b826880c8fa8，/health＝1.30.1，回應 `cf-placement: local-IAD`
+- 前台：`npx wrangler pages deploy /tmp/rt-static-0402 --project-name recovery-transcript --branch production --commit-dirty=true`（00:00；tar 產生，排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md，vendor/ 保留）→ https://1443159f.recovery-transcript.pages.dev
+- 驗收（加 cache-busting）：version.json＝0.40.1；Playwright 1280／768／390 共 60 個畫面全部沒有 console／頁面錯誤、沒有橫向溢出；節流量測（行動 1.6Mbps／150ms／CPU×4）未登入冷開 3.2 秒（部署前 3.1 秒）、熱開約 0.4 秒；登入者（API 用模擬延遲）首次畫面：行動 6.3→4.4 秒、電腦 2.9→0.9 秒。量測 /workspace/site-audit-1201/perf-1202/。
+- 沒驗證：真實帳號的 `/me`、`/meetings` 實際耗時（沒用 token；batch 只有單元測試與唯讀 D1 語法檢查）、iOS Safari 實機。
+- 回復方式：Worker `wrangler rollback c146315c-7cdf-48cc-9ad3-8ef9178c22c4`；Pages 在 dashboard 把 04ef9515 設回 production。
+
 # 部署紀錄：v0.40.0（全站 UI 統一與美化；後端不變 1.30.0；不需要 migration）
 
 日期：2026-12-02 21:21～21:25（Asia/Taipei，UTC+8）。Isaiah 核准「一次做到完並部署上線」（t33u）。
