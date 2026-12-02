@@ -1578,3 +1578,29 @@ textarea.inp { min-height: 96px; line-height: 1.65; resize: vertical; }
   .card-actions > .primary { order: -1; }
   .card-actions > .danger { order: 1; }
 }
+
+
+/* 首頁卡片、分享列與公開閱讀頁的最後對齊 */
+.pcard-wrap .pcard { padding-right: 16px; }
+.pcard-wrap .pc-top { padding-right: 70px; min-width: 0; }
+.pcard-wrap .pc-top b { overflow-wrap: anywhere; }
+.pcard-wrap .pc-del { min-width: 48px; min-height: 32px; padding: 4px 8px; color: var(--ink-muted); border-color: transparent; background: transparent; }
+.pcard-wrap .pc-del:hover, .pcard-wrap .pc-del:focus-visible { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
+.avatar-initial, img.avatar { width: 38px; height: 38px; flex: none; border-radius: 50%; }
+.avatar-initial { display: inline-grid; place-items: center; background: var(--accent-soft); color: var(--accent); font: 700 18px/1 var(--serif-zh); }
+.sharebar .sb-status, .sharebar .sb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sharebar .sb-actions .btn:not(:disabled) { opacity: 1; }
+.reader-column { width: min(100%, 42rem); margin-inline: auto; }
+.reader-column > .back { margin-left: 0; }
+.reader-column > .reader-head, .reader-column > .reader-tools, .reader-column > .reader-article { width: 100%; max-width: none; margin-inline: 0; }
+:where(button.chip, a.chip, .nav a):focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
+@media (pointer: coarse), (max-width: 720px) {
+  .pcard-wrap .pc-del { min-width: 48px; min-height: 44px; }
+  .sharebar .sb-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .sharebar .sb-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .sharebar .sb-actions .btn { width: 100%; min-width: 0; min-height: 44px; }
+}
+.reader-column > .back { padding-left: 0; }
+.nav a:focus-visible { outline-color: var(--gold); }
+.recbar .rec-btns .btn.primary { background: var(--primary); border-color: var(--chrome-fg); color: var(--chrome-fg); }
+.recbar .rec-btns .btn.primary:hover { background: var(--primary-hover); }

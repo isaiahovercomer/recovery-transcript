@@ -145,7 +145,7 @@ export async function viewPublicRead(el, id, { standalone = false } = {}) {
     article,
   ];
   if (photos.length) nodes.push(h('section.reader-photos', null, h('h2.sec', null, '聚會照片'), h('div.gallery', null, photos)));
-  el.replaceChildren(...nodes);
+  el.replaceChildren(h('div.reader-column', null, ...nodes));
   mountOutlineNav(article, { blocks, root: el });
 }
 

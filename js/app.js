@@ -524,7 +524,7 @@ function projectCard(p) {
   const steps = stepsOf(p);
   const nextId = resumeStep(p);
   const next = steps.find(st => st[0] === nextId) || steps.find(st => !stepDone(p, st[0])) || steps[steps.length - 1];
-  const del = h('button.btn.sm.danger.pc-del', {
+  const del = h('button.btn.sm.quiet.pc-del', {
     type: 'button', title: '刪除這場聚會',
     onclick: ev => { ev.preventDefault(); ev.stopPropagation(); deleteProject(p); },
   }, '刪除');
