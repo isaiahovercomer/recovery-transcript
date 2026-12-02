@@ -7,8 +7,7 @@
 - **前台啟動不等網路**（`js/app.js` 啟動區）：有上次登入資料就先用它畫首頁（「我的聚會」本來就在這台裝置），`/me` 與補回聚會在背景同時跑；登入狀態變了（過期、被核准…）或補回了聚會才重畫首頁。沒有上次登入資料時照舊先等。LINE 登入跳回來要接著完成時照舊先等；只是在 LINE 裏打開而尚未登入時，改成背景載 LIFF（`lineResumeKind()`）。
 - **首頁先畫**：「公開協作」那一區先顯示「載入中…」，後端回來再換掉（`viewHome`）。
 - **後端 1.30.1**：`meOf` 改用一次 `DB.batch`（13 趟 → 1 趟）；`GET /meetings`、`/meetings/public` 的公開網頁狀態與步驟進度兩個查詢同時送出；`wrangler.toml` 加 `[placement] mode = "smart"`（Worker 跑到離資料庫近的地方；要退回就刪掉這兩行再 deploy）。
-- **載入**：index.html 提早 `preconnect` 後端；第一次繪出後才並列 `modulepreload` 全部 115 個靜態模組（import 深度 10 層，原本一層一層等；直接寫在 HTML 會和 CSS 搶頻寬，FCP 變晚，所以用小程式延後加）；Service Worker 改成頁面載入完才註冊（它一裝好就把約 120 個檔再抓一遍，以前和頁面搶頻寬）；深層連結（`#/p/…`、`#/tools`…）一開頁就開始載 OpenCC，不是等到 route() 才開始。
-- 清單由 `node worker/scripts/gen-modulepreload.mjs --write` 產生，`perf-first-load.test.mjs` 會檢查有沒有跟上；新增或刪除 import 的模組後要重跑。
+- **載入**：index.html 提早 `preconnect` 後端；深層連結（`#/p/…`、`#/tools`…）一開頁就開始載 OpenCC，不是等到 route() 才開始。**試過但已移除**：預載全部 115 個模組（`modulepreload`，不論寫在 HTML 或繪出後才加）與延後註冊 Service Worker——實測行動網路冷開反而慢約 0.7 秒（重複下載、Service Worker 搶先快取的好處消失），別再加。
 - 測試 926 通過（api.test.mjs 的假 D1 `batch` 讓 SELECT 回結果；其餘只改版本號斷言）。
 - **還沒做（要較大改動）**：把 115 個模組打包壓縮（實測 esbuild 打包＋minify：1.3MB→914KB、gzip 294KB，單一請求，冷開行動網路再省約 2 秒；但要加建置步驟、Service Worker 快取清單、Worker 腳本路徑都要調整）；把首頁用不到的畫面（範本頁、匯出、翻譯、合併…）改成點到才載；HTML 改 stale-while-revalidate。
 

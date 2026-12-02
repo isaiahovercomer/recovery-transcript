@@ -24,17 +24,9 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://recovery-transcript.pages.dev/icons/og-image.png">
 <link rel="stylesheet" href="css/app.css">
-<!-- 0.40.1：提早連上後端（TLS 握手和下載程式同時進行）；第一次繪出後並列預載所有靜態 import 的模組，免得依 import 深度（約 10 層）一層一層等。清單由 worker/scripts/gen-modulepreload.mjs --write 產生，測試會檢查有沒有跟上 -->
+<!-- 0.40.1：提早連上後端（TLS 握手和下載程式同時進行）。實測：預載全部模組（不論寫在 HTML 或繪出後再加）都會讓行動網路冷開變慢約 0.7 秒（重複下載），所以不用；Service Worker 也維持開頁就註冊（延後註冊同樣變慢） -->
 <link rel="preconnect" href="https://recovery-transcript-api.isaiah-overcomer.workers.dev" crossorigin>
-<!-- modulepreload:begin -->
-<script>
-(function () {
-  var L = ["js/app.js","js/icons.js","js/ui.js","js/store.js","js/gemini.js","js/jobs.js","js/prompts.js","js/doc.js","js/export.js","js/publish.js","js/share-bar.js","js/process-box.js","js/public.js","js/source.js","js/help-toc.js","js/local-cache.js","js/split.js","js/audio.js","js/merge.js","js/merge-hits.js","js/merge-highlight.js","js/steps.js","js/stages-core.js","js/merge-source.js","js/merge-persist.js","js/doc-edit.js","js/translate-units.js","js/text.js","js/install.js","js/tools.js","js/docx-read.js","js/manual-notes.js","js/pdftext.js","js/photos.js","js/samples.js","js/template-ui.js","js/templates-page.js","js/speaker-ui.js","js/template-learn.js","js/template-examples.js","js/template-builder-logic.js","js/translate-remote.js","js/ai-limits.js","js/quote-auto.js","js/quote-auto-run.js","js/quote-sites.js","js/recorder.js","js/dfn.js","js/filenames.js","js/model-fallback.js","js/rec-file.js","js/eta-progress.js","js/net-resume.js","js/auth.js","js/collab.js","js/orig-upload.js","js/orig-upload-net.js","js/live-seg.js","js/trace.js","js/version.js","js/friendly-error.js","js/update-banner.js","js/drop-zone.js","js/media-accept.js","js/storage-space.js","js/autosave.js","js/flow-ui.js","js/login-return.js","js/outline-split.js","js/collab-work.js","js/cloud-sync.js","js/collab-hydrate.js","js/audio-share.js","js/file-card.js","js/offline-sync.js","js/prepare-guard.js","js/verse-color.js","js/save-merge.js","js/ai-chain.js","js/gemini-sse.js","js/gemini-tier.js","js/template-prompt.js","js/template-schema.js","js/zh-refs.js","js/outline-parse.js","js/zh-cap-num.js","js/point-label.js","js/pdf-export.js","js/export-prep.js","js/publish-access.js","js/share-link.js","js/outline-nav.js","js/minute-meta.js","js/piece.js","js/speaker-map.js","js/vocab.js","js/dsp.js","js/transcript-guard.js","js/glossary-trim.js","js/translate-engine.js","js/translate-finish.js","js/work-sig.js","js/align.js","js/merge-bounds.js","js/books.js","js/template-seed.js","js/template-copy.js","js/wake-lock.js","js/rec-rotate.js","js/seg-queue.js","js/audio-slice.js","js/update-check.js","js/work-merge.js","js/sha256-stream.js","js/align-fuzzy.js"];
-  function go() { for (var i = 0; i < L.length; i++) { var l = document.createElement('link'); l.rel = 'modulepreload'; l.href = L[i]; document.head.appendChild(l); } }
-  requestAnimationFrame(function () { setTimeout(go, 0); });
-})();
-</script>
-<!-- modulepreload:end -->
+
 <!-- OpenCC（簡繁轉換，約 500KB）不在這裏載：首頁畫完後由 js/text.js 的 loadOpenCC() 在背景載，要轉換的地方會先等它；差異對照庫改為用到時才載入 -->
 <script type="module" src="js/app.js"></script>
 
@@ -53,8 +45,7 @@ if ('serviceWorker' in navigator) {
     });
   }
   // 0.40.1：頁面載入完才註冊：Service Worker 一裝好就會把約 120 個檔案再抓一遍，以前和頁面搶頻寬（第一次開、行動網路最明顯）
-  var regSw = function () { navigator.serviceWorker.register('sw.js').catch(function () {}); };
-  if (document.readyState === 'complete') setTimeout(regSw, 0); else addEventListener('load', function () { setTimeout(regSw, 0); });
+  navigator.serviceWorker.register('sw.js').catch(function () {});
 }
 </script>
 </head>
