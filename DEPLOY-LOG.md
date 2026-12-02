@@ -1,6 +1,6 @@
 # 部署紀錄：v0.40.0（全站 UI 統一與美化；後端不變 1.30.0；不需要 migration）
 
-日期：2026-12-02 21:21～21:28（Asia/Taipei，UTC+8）。Isaiah 核准「一次做到完並部署上線」（t33u）。
+日期：2026-12-02 21:21～21:25（Asia/Taipei，UTC+8）。Isaiah 核准「一次做到完並部署上線」（t33u）。
 
 - 分支：`feat/ui-polish-0400`；部署 commit：`3c0361e`（對 origin/main 3a473a0 超前 3、落後 0；已 fast-forward 併入 main）
 - 協作工具：Codex CLI（三段）；參考 skill：anthropics/skills frontend-design、webapp-testing，vercel-labs/agent-skills web-design-guidelines，nextlevelbuilder/ui-ux-pro-max-skill ui-ux-pro-max（裝在 ~/.codex/skills、~/.claude/skills）
