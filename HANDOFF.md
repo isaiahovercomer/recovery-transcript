@@ -1,3 +1,24 @@
+# 交接報告（2026-12-03，前台 0.41.0／後端 1.30.1 不變）——前台打包壓縮（Isaiah card t34s460）
+
+**部署流程改了：Pages 改上傳 `dist/`（打包後的內容），不再用 tar 複製原始檔。**
+
+```
+cd worker && npm ci && npm run build && npm test
+npx wrangler pages deploy ../dist --project-name recovery-transcript --branch production --commit-dirty=true
+```
+
+- `npm run build`＝`worker/scripts/build-frontend.mjs`（esbuild，`worker/package.json` devDependency）：
+  - 複製網站檔到 `dist/`（排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md；vendor/ 原封不動；`dist/` 不進 git，可隨時重建）。
+  - `js/app.js`、`js/page.js`、`js/admin.js` 打包＋壓縮成 `js/b-*.js`（檔名帶內容指紋；共用部分與動態 import 的模組各自成塊），附 `.map`（含原始碼，瀏覽器開發者工具看得到原檔）。
+  - `css/app.css` 壓縮成 `css/app-<指紋>.css`。三個 HTML 改指向打包檔；**打包檔載不到時（onerror）自動改載原始 `js/app.js`／`css/app.css`**——原始 js 一起上傳，也是除錯用的可讀版本與 Web Worker（sha256-worker、dfn-worker）用的檔。
+  - `dist/sw.js` 的預先快取清單換成打包檔（約 41 個，不是 120 個），快取名稱 `shell-<版本>-<指紋>`。
+- 開發照舊：原始碼不打包也能直接跑（本機開 repo 根目錄即可）；`RT_PRELOAD=1 npm run build` 會加 modulepreload（實測讓第一次繪出變慢，預設不加）。
+- 首頁用不到的「工具」「會議範本」頁與「範例聚會」改成點到才載（`js/app.js` 動態 import）。
+- `sw.js`：程式／樣式檔拿到的不是 js／css（剛部署那幾秒網站找不到新檔會回首頁 HTML）就不存進快取；預先快取時遇到就整個安裝失敗、舊版照常服務，避免一直開出空白頁。
+- HTML 沒改 stale-while-revalidate：舊 HTML 會指向已經不存在的指紋檔，風險大於好處（HTML 本身很小，網路優先只多一個請求）。
+- 測試 `worker/test/build-frontend.test.mjs` 會實際打包一次並檢查：HTML 指向、退回原始檔、vendor 一樣、sw 清單每個檔都在、用字保留、範本頁不在首頁程式裏、重打包檔名不變。
+- 量測與升級測試 `/workspace/site-audit-1201/perf-1202/`（`sw-upgrade.mjs` 舊 0.40.1 SW 升級、`sim-server.mjs` 模擬剛部署找不到新檔）。
+
 # 交接報告（2026-12-02，前台 0.40.1／後端 1.30.1）——開頁速度優化（Isaiah t34u）
 
 量測與筆記 `/workspace/site-audit-1201/perf-1202/`（`measure.mjs` 用 CDP 節流量冷／熱開頁、`measure-logged.mjs` 登入者開頁、`flows.mjs` 新啟動流程功能驗證）。不需要 migration。

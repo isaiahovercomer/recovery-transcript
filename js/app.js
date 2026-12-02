@@ -31,16 +31,14 @@ import { blocksToMarkup, applyEditedMarkup, persistEditedDoc, editedDocMatches, 
 import { inspectTranslation, beginUnitTranslation, writeTranslationUnit, applyRealign, applyEditToPartial, translationResumeHint, countFilled, nextTranslateRetryMs, isFatalTranslateError, shouldStopTranslateRetry, translateRetryStatus, waitTranslateGap, TRANSLATE_UNIT_GAP_MS, translateRetryDecision, translateUnitLimit, translateGlossary } from './translate-units.js';
 import { diffHtml, fmtTime, normalizeChinese, loadOpenCC } from './text.js';
 import { setupInstall, installButton } from './install.js';
-import { viewTools } from './tools.js';
+// 0.41.0：工具、範本頁、範例聚會改成用到才載（首頁用不到，打包後不放進開頁要下載的程式）
 import { docxText } from './docx-read.js';
 import { cleanManualNotes, readManualNotesFile, MANUAL_NOTES_MAX } from './manual-notes.js';
 import { pdfPageCount } from './pdftext.js';
 /** PDF 幾頁以上改成分頁辨識（每頁一個背景工作，同時進行，完成一頁存一頁） */
 const PAGE_SPLIT = 3;
 import { addPhoto, removePhoto, movePhoto, photoBlocks } from './photos.js';
-import { openSample } from './samples.js';
 import { templatePicker, applyTemplate, templateFor, templateHint } from './template-ui.js';
-import { viewTemplates } from './templates-page.js';
 import { speakerEditor } from './speaker-ui.js';   // 0.34.0：發言者名單對應（每段 spk 對應到名字）
 import { learnCard, examplesForGeneration } from './template-learn.js';   // 0.33.0：讓範本學習（定稿範例、比對初稿學規則）
 import { pickExamples } from './template-examples.js';
@@ -168,7 +166,12 @@ async function route() {
     if (a === 'settings') return viewSettings();
     if (a === 'help') return viewHelp();
     if (a === 'tools') return viewToolsHub(b);
-    if (a === 'templates') { current = null; return await viewTemplates(main(), b); }
+    if (a === 'templates') {
+      current = null; const el = main();
+      const { viewTemplates } = await import('./templates-page.js');
+      if ((location.hash || '#/') !== intended) return; // 載入中已換到別的畫面
+      return await viewTemplates(el, b);
+    }
     if (a === 'c' && b) return await viewCollab(decodeURIComponent(b), main());
     if (a === 'p' && b) {
       if (!current || current.id !== b) current = await projects.get(b);
@@ -482,8 +485,8 @@ async function viewHome() {
     return startCard;
     })(),
     h('div.samplebar', null, h('span.muted', null, '第一次用？先看範例（不必登入）：'),
-      h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('message')}/merge`; } }, icon('book'), '聚會信息範例'),
-      h('button.btn.sm', { type: 'button', onclick: async () => { location.hash = `#/p/${await openSample('meeting')}/minutes`; } }, icon('notes'), '交通會議範例'),
+      h('button.btn.sm', { type: 'button', onclick: async () => { const { openSample } = await import('./samples.js'); location.hash = `#/p/${await openSample('message')}/merge`; } }, icon('book'), '聚會信息範例'),
+      h('button.btn.sm', { type: 'button', onclick: async () => { const { openSample } = await import('./samples.js'); location.hash = `#/p/${await openSample('meeting')}/minutes`; } }, icon('notes'), '交通會議範例'),
       h('small.hint', null, '不必登入，每一步的結果與匯出（Word／PDF／TXT）都能先看到。')),
     h('h2.sec', null, '我的聚會'),
     h('p.hint', null, '這裏是這台裝置上的聚會。選擇「只給自己參看」的，綱要與逐字稿會備份到後端（換手機或清除瀏覽器資料後，登入就能載回來），不會出現在公開協作的清單，也不會出現在免登入的公開列表。'),
@@ -1317,7 +1320,11 @@ function viewToolsHub(sub) {
     h('a.tool-hub-card' + (sub === 'outline' ? '.on' : ''), { href: '#/tools/outline' }, icon('book'), h('span', null, h('b', null, '生成綱目附經文'), h('small', null, '為綱目查找並列出引用經節')), h('span.tool-action', null, '開啟工具 ›')));
   const box = h('div');
   el.replaceChildren(tabs, box);
-  if (sub !== 'outline') { viewTools(box); return; }
+  if (sub !== 'outline') {
+    import('./tools.js').then(({ viewTools }) => { if (box.isConnected) viewTools(box); })
+      .catch(() => { if (box.isConnected) box.replaceChildren(h('p.muted', null, '工具載入失敗，請確認網路後重新整理。')); });
+    return;
+  }
   let st; try { st = JSON.parse(localStorage.getItem(TOOL_OUTLINE)) || {}; } catch { st = {}; }
   // 0.30.36：名稱留空就是空的（以前預設「綱要」會跑進檔名，變成「綱要 第一篇信息綱目附經文」）；檔名改用綱要裏的總題
   const host = { name: st.name && st.name !== '綱要' ? st.name : '', outline: st.outline || { text: '', lang: 'zh', withVerses: true } };
