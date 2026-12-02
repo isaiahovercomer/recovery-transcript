@@ -1,5 +1,5 @@
 // Service Worker：程式外殼預先快取；語料（經文、詩歌）看過就快取；OpenCC／docx／ffmpeg／pdfjs 第一次用到才快取；Gemini 不經過快取
-const VERSION = '0.40.0';
+const VERSION = '0.40.1';
 const SHELL = `shell-${VERSION}`, DATA = 'corpus-v1', MODELS = 'models-dfn3-v1';
 const LEGACY_PDF_ASSETS = /\/vendor\/pdf-lib\/|NotoSerifTC-(?:Regular|Bold)\.otf/; // 只用來清掉舊快取（0.30.36）
 const FILES = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'favicon.ico',

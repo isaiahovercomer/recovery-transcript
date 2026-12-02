@@ -60,7 +60,7 @@ import { stoppedByGeminiQuota, geminiQuotaHelp } from './model-fallback.js';
 import { finiteDuration, deleteWebRecording, audioComesFromRecording } from './rec-file.js';
 import { pipelineEtaSec, etaText } from './eta-progress.js';
 import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint, waitForNetwork, isTransientNetError, cancelledError } from './net-resume.js';
-import { session, loadMe, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, lineFriendship, logout, unlink, api } from './auth.js';
+import { session, loadMe, cachedUser, lineResumeKind, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, lineFriendship, logout, unlink, api } from './auth.js';
 import { publicSection, projectCollabCard, viewCollab, localForServerMeeting, pullMeta, pushMeta, ensureMeeting, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject, projectCloudBar, refreshMountedCloudBars, maybePromptCloudSync, enqueueLocalMedia, startBackgroundWorkSync } from './collab.js';
 
 import { chooseAudioRoute, cloudStatusText, cloudPercent, cloudPending, cloudReady, needsResume, onUploadState, isUploading, stopOriginalUpload, adoptUploadState } from './orig-upload.js';
@@ -418,7 +418,13 @@ async function viewHome() {
     }
   }
   const left = unfinished();
-  const shared = await publicSection();
+  // 0.40.1：「公開協作」要問後端（跨洋、要等一下）：先畫出整個首頁，這一區先放「載入中」，回來再換掉。以前整個首頁空白等它。
+  const sharedP = publicSection();
+  const needNet = isApprovedUser();
+  const shared = needNet
+    ? h('section', { 'data-public-collab': '1' }, h('h2.sec', null, '公開協作'), h('p.hint', { role: 'status' }, '載入中…'))
+    : await sharedP;
+  if (needNet) sharedP.then(sec => { if (seq === homeSeq && shared.isConnected) shared.replaceWith(sec); }).catch(() => {});
   if (seq !== homeSeq || !el.isConnected) return;
   el.append(
     ...[accountNotice()].filter(Boolean),
@@ -4005,21 +4011,49 @@ async function restoreOwnerMeetingsOnce() {
     createProject: d => projects.create(d),
     saveProject: p => projects.save(p),
   });
-  if (r.added) toast(`已從後端補回 ${r.added} 場聚會。備份在後端的綱要與逐字稿會自動載回來（0.30.25 以前建立、還沒備份過的私密聚會，文字只在原來那台裝置上）。`);
+  if (r.added) toast(`已從後端補回 ${r.added} 場聚會。備份在後端的綱要與逐字稿會自動載回來（0.30.25 以前建立、還沒備份過的私密聚會，文字只在原來那台裝置上）。`);  return r.added || 0;
 }
 (async () => {
+  // 0.40.1：開頁不再等網路。以前依序等 LINE 登入 → /me → /meetings 才畫第一個畫面（後端資料庫在美東，台灣每個請求要好幾趟跨洋，
+  // 轉圈圈要好幾秒）。現在：有上次的登入資料就先用它畫（「我的聚會」本來就存在這台裝置），/me 與補回聚會在背景同時跑，有變才重畫。
+  const homeNow = () => { const hh = location.hash || '#/'; return hh === '#/' || hh === '#' || hh === ''; };
+  const sig = u => u ? [u.id, u.status, u.role].join('|') : '';
+  // 深層連結（#/p/…、#/tools…）畫面前要先有 OpenCC：一開頁就開始下載，和其他啟動工作同時進行（首頁照舊畫完才載）
+  { const seg = (location.hash || '#/').split('/')[1] || ''; if (seg && !['pages', 'read', 'settings', 'help'].includes(seg)) loadOpenCC(); }
+  const kind = lineResumeKind();
   let lineBack = null;
-  try { lineBack = await resumeLineLogin(); } catch (e) { toast('LINE 登入失敗：' + e.message, 'err'); }
-  if (lineBack) setTimeout(() => promptLineFriend(), 1500);
-  try { await loadMe(); } catch (e) { if (errorSetsOfflineBanner(e)) setNetBanner('offline');
-    else toast((isNetworkError(e) || isTransientNetError(e) ? '暫時連不上伺服器：' : '連不上伺服器：') + (e.message || e), 'err'); }
+  const afterLine = lb => { if (lb) setTimeout(() => promptLineFriend(), 1500); };
+  if (kind === 'pending') {
+    try { lineBack = await resumeLineLogin(); } catch (e) { toast('LINE 登入失敗：' + e.message, 'err'); }
+    afterLine(lineBack);
+  } else if (kind === 'auto') {
+    // 在 LINE 裏打開、還沒登入：載 LIFF 程式與自動登入在背景做，畫面先出來
+    resumeLineLogin().then(lb => { afterLine(lb); if (lb && homeNow()) route(); }).catch(e => toast('LINE 登入失敗：' + e.message, 'err'));
+  }
+  const meFail = e => { if (errorSetsOfflineBanner(e)) setNetBanner('offline');
+    else toast((isNetworkError(e) || isTransientNetError(e) ? '暫時連不上伺服器：' : '連不上伺服器：') + (e.message || e), 'err'); };
+  const cached = session.get() ? cachedUser() : null;
+  let bg = null;
+  if (cached) {
+    const before = sig(cached);
+    if (cached.status === 'approved') restoredFor = cached.id;   // 下面自己補回，登入通知那邊不要再補一次
+    const mine = loadMe().catch(meFail).then(() => { paintNavAccount(); const now = sig(currentUser()); if (now !== before && homeNow()) route(); });
+    const rest = cached.status === 'approved'
+      ? restoreOwnerMeetingsIfNeeded().then(n => { if (n && homeNow()) route(); }).catch(() => { /* 離線或未核准就略過 */ })
+      : Promise.resolve();
+    bg = Promise.all([mine, rest]);
+  } else {
+    try { await loadMe(); } catch (e) { meFail(e); }
+    paintNavAccount();
+    try { await restoreOwnerMeetingsIfNeeded(); } catch { /* 離線或未核准就略過 */ }
+  }
   paintNavAccount();
-  try { await restoreOwnerMeetingsIfNeeded(); } catch { /* 離線或未核准就略過 */ }
   // 邊錄邊傳：上次沒傳完的小段接著傳；失敗時交回整檔流程（整個原檔已在雲端就直接開始辨識）
   setLiveHost({ getProject: pid => (current && current.id === pid ? current : null), trace, onFailed: async pj => { if (cloudReady(pj)) await autoTranscribe(pj); } });
   bootLive();
   // 第一個畫面畫完才在背景載 OpenCC（約 500KB，以前擋在開頁最前面）；要用到它的畫面與動作各自會等它載好
   try { await route(); } finally { loadOpenCC(); }
+  if (bg) await bg;
 })();
 setupUpdateBanner();
 // 簡繁轉換庫沒載到（第一次用就離線）卻要轉換：不要悄悄放行，講一聲（一次）

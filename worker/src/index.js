@@ -20,7 +20,7 @@ import { wantsStream, withStreamUsage, teeAndBill } from './stream-usage.js';
 import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
 import { claudeAcceptsTemperature } from '../../js/ai-chain.js';
 
-export const VERSION = '1.30.0';
+export const VERSION = '1.30.1';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -99,12 +99,14 @@ export function ensureQuoteDomain(list, domain = 'logos-rhema.com') {
   return parts.join('\n');
 }
 
-async function getConfig(env) {
-  const v = await getSetting(env, 'config');
+function configFrom(v) {
   const c = v ? JSON.parse(v) : {};
   const cfg = { ...DEFAULT_CONFIG, ...c, models: { ...DEFAULT_CONFIG.models, ...(c.models || {}) }, prices: { ...DEFAULT_CONFIG.prices, ...(c.prices || {}) } };
   cfg.quoteDomains = ensureQuoteDomain(cfg.quoteDomains);
   return cfg;
+}
+async function getConfig(env) {
+  return configFrom(await getSetting(env, 'config'));
 }
 const KEY_NAMES = ['gemini', 'groq', 'anthropic', 'openai', 'xai', 'deepseek'];
 async function getKey(env, name) {
@@ -230,15 +232,25 @@ async function monthCost(env, month = monthKey()) {
 }
 
 async function meOf(env, uid) {
-  const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(uid).first();
+  // 1.30.1：D1 主庫在美東，台灣使用者的 Worker 每次查詢都要跨洋（約 0.2 秒）。以前這裏循序查 13 次；
+  // 改成一次 batch 送出（同一趟來回），結果與以前相同。
+  const keyNames = KEY_NAMES.map(k => 'key:' + k);
+  const [uRes, , idRes, setRes, costRes] = await env.DB.batch([
+    env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(uid),
+    env.DB.prepare('UPDATE users SET last_seen = ? WHERE id = ?').bind(now(), uid),
+    env.DB.prepare('SELECT provider, email, name, picture FROM identities WHERE user_id = ? ORDER BY created_at').bind(uid),
+    env.DB.prepare(`SELECT k, v FROM settings WHERE k IN ('config', ${keyNames.map(() => '?').join(',')})`).bind(...keyNames),
+    env.DB.prepare('SELECT COALESCE(SUM(cost), 0) AS c FROM usage WHERE month = ?').bind(monthKey()),
+  ]);
+  const u = (uRes.results || [])[0];
   if (!u) return null;
-  await env.DB.prepare('UPDATE users SET last_seen = ? WHERE id = ?').bind(now(), uid).run();
-  const out = { id: u.id, name: u.name, picture: u.picture, status: u.status, role: u.role, identities: await identitiesOf(env, uid) };
+  const out = { id: u.id, name: u.name, picture: u.picture, status: u.status, role: u.role, identities: idRes.results || [] };
   if (u.status === 'approved') {
-    const c = await getConfig(env);
+    const st = new Map((setRes.results || []).map(r => [r.k, r.v]));
+    const c = configFrom(st.get('config') || null);
     const have = {};
-    for (const k of KEY_NAMES) have[k] = !!(await getSetting(env, 'key:' + k));
-    const spent = await monthCost(env);
+    for (const k of KEY_NAMES) have[k] = !!st.get('key:' + k);
+    const spent = (costRes.results || [])[0] ? costRes.results[0].c : 0;
     out.config = { models: c.models, engine: c.engine, groqModel: c.groqModel, openaiModel: c.openaiModel, openaiTextModel: c.openaiTextModel, geminiTier: c.geminiTier, claudeModel: c.claudeModel, textOrder: c.textOrder, groqTextModel: c.groqTextModel, quoteEngine: c.quoteEngine, quoteDomains: c.quoteDomains, sharedVocab: c.sharedVocab, live: c.liveMode === 'all' || (c.liveMode === 'admin' && u.role === 'admin'), have };
     out.quota = { paused: c.cap > 0 && spent >= c.cap, percent: c.cap > 0 ? Math.min(100, Math.round(spent / c.cap * 100)) : 0 };
   }

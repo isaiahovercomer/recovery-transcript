@@ -1,3 +1,17 @@
+# 交接報告（2026-12-02，前台 0.40.1／後端 1.30.1）——開頁速度優化（Isaiah t34u）
+
+量測與筆記 `/workspace/site-audit-1201/perf-1202/`（`measure.mjs` 用 CDP 節流量冷／熱開頁、`measure-logged.mjs` 登入者開頁、`flows.mjs` 新啟動流程功能驗證）。不需要 migration。
+
+**轉圈圈的原因**：後端資料庫（D1 主庫）在美東，台灣使用者的 Worker 每次查詢都要跨洋（約 0.2 秒）。登入者開頁時前台依序等 LINE 登入 → `/me`（後端循序查 13 次資料庫）→ `/meetings`（4 次）→ 才畫第一個畫面，畫首頁時又等 `/meetings/public` 才把整個首頁放上去，所以空白轉圈要好幾秒。
+
+- **前台啟動不等網路**（`js/app.js` 啟動區）：有上次登入資料就先用它畫首頁（「我的聚會」本來就在這台裝置），`/me` 與補回聚會在背景同時跑；登入狀態變了（過期、被核准…）或補回了聚會才重畫首頁。沒有上次登入資料時照舊先等。LINE 登入跳回來要接著完成時照舊先等；只是在 LINE 裏打開而尚未登入時，改成背景載 LIFF（`lineResumeKind()`）。
+- **首頁先畫**：「公開協作」那一區先顯示「載入中…」，後端回來再換掉（`viewHome`）。
+- **後端 1.30.1**：`meOf` 改用一次 `DB.batch`（13 趟 → 1 趟）；`GET /meetings`、`/meetings/public` 的公開網頁狀態與步驟進度兩個查詢同時送出；`wrangler.toml` 加 `[placement] mode = "smart"`（Worker 跑到離資料庫近的地方；要退回就刪掉這兩行再 deploy）。
+- **載入**：index.html 提早 `preconnect` 後端；第一次繪出後才並列 `modulepreload` 全部 115 個靜態模組（import 深度 10 層，原本一層一層等；直接寫在 HTML 會和 CSS 搶頻寬，FCP 變晚，所以用小程式延後加）；Service Worker 改成頁面載入完才註冊（它一裝好就把約 120 個檔再抓一遍，以前和頁面搶頻寬）；深層連結（`#/p/…`、`#/tools`…）一開頁就開始載 OpenCC，不是等到 route() 才開始。
+- 清單由 `node worker/scripts/gen-modulepreload.mjs --write` 產生，`perf-first-load.test.mjs` 會檢查有沒有跟上；新增或刪除 import 的模組後要重跑。
+- 測試 926 通過（api.test.mjs 的假 D1 `batch` 讓 SELECT 回結果；其餘只改版本號斷言）。
+- **還沒做（要較大改動）**：把 115 個模組打包壓縮（實測 esbuild 打包＋minify：1.3MB→914KB、gzip 294KB，單一請求，冷開行動網路再省約 2 秒；但要加建置步驟、Service Worker 快取清單、Worker 腳本路徑都要調整）；把首頁用不到的畫面（範本頁、匯出、翻譯、合併…）改成點到才載；HTML 改 stale-while-revalidate。
+
 # 交接報告（2026-12-02，前台 0.40.0／管理後台 1.9.0；未部署）
 
 - 共用紙面、文字、狀態、焦點、間距、圓角、陰影與字級變數；保留暖紙、深藍、金色與徽章浮水印。按鈕以深藍為主要動作、描邊為次要動作、紅色描邊為破壞性動作，確認視窗內的破壞性確認使用實心紅色。匯出工具列以「匯出／分享／發佈」分組，PDF 與列印仍是兩個按鈕。

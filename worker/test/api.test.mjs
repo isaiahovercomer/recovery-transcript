@@ -34,7 +34,7 @@ function d1(db) {
       db.exec('BEGIN');
       try {
         const out = [];
-        for (const s of stmts) out.push(await s.run());
+        for (const s of stmts) out.push(/^\s*(select|with)\b/i.test(s.sql || '') ? await s.all() : await s.run());
         db.exec('COMMIT');
         return out;
       } catch (e) {

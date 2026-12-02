@@ -3,6 +3,11 @@ main = "src/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = true
 
+# 1.30.1：D1 主庫在美東，Worker 一次請求要查好幾次資料庫；Smart Placement 讓 Worker 跑在離資料庫近的地方，
+# 使用者到 Worker 只跨洋一趟（不是每次查詢都跨洋）。要退回：刪掉這兩行再 wrangler deploy。
+[placement]
+mode = "smart"
+
 [vars]
 ALLOWED_ORIGINS = "https://isaiahovercomer.github.io,https://recovery-transcript.pages.dev"
 APP_URL = "https://recovery-transcript.pages.dev/"

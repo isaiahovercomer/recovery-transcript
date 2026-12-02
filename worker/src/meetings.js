@@ -230,9 +230,9 @@ function present(row, user, { files, withContent = true, work = null } = {}) {
   return out;
 }
 
-async function withWorkSteps(env, user, rows, presentOpts) {
+async function withWorkSteps(env, user, rows, presentOpts, mapPromise) {
   const list = rows || [];
-  const map = await loadWorkProgressMap(env, list.map(r => r.id));
+  const map = await (mapPromise || loadWorkProgressMap(env, list.map(r => r.id)));
   return list.map(r => {
     const out = present(r, user, presentOpts);
     out.workSteps = map.get(r.id) || { outline: false, transcript: false, merge: false, analyze: false, minutes: false, rev: 0, updatedAt: 0 };
@@ -478,13 +478,19 @@ export async function handleMeetings(req, env, user) {
 
   if (bits.length === 1 && req.method === 'GET') {
     const rows = await all(env, `${LIST_SQL} WHERE m.owner_id = ? ORDER BY m.updated_at DESC LIMIT 200`, user.id);
+    // 1.30.1：公開網頁狀態與各步驟進度兩個查詢同時送出（D1 在美東，每一趟都跨洋）；present() 要等 decoratePages 寫完 web_published 才呼叫
+    const stepsMap = loadWorkProgressMap(env, rows.map(r => r.id));
+    stepsMap.catch(() => {});
     await decoratePages(env, rows);
-    return json({ meetings: await withWorkSteps(env, user, rows, { withContent: false }) });
+    return json({ meetings: await withWorkSteps(env, user, rows, { withContent: false }, stepsMap) });
   }
   if (bits.length === 2 && bits[1] === 'public' && req.method === 'GET') {
     const rows = await all(env, `${LIST_SQL} WHERE m.is_public = 1 ORDER BY m.updated_at DESC LIMIT 200`);
+    // 1.30.1：公開網頁狀態與各步驟進度兩個查詢同時送出（D1 在美東，每一趟都跨洋）；present() 要等 decoratePages 寫完 web_published 才呼叫
+    const stepsMap = loadWorkProgressMap(env, rows.map(r => r.id));
+    stepsMap.catch(() => {});
     await decoratePages(env, rows);
-    return json({ meetings: await withWorkSteps(env, user, rows, { withContent: false }) });
+    return json({ meetings: await withWorkSteps(env, user, rows, { withContent: false }, stepsMap) });
   }
   if (bits.length === 1 && req.method === 'POST') {
     const b = await readJson(req);

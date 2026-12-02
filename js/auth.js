@@ -179,6 +179,16 @@ async function finishLine(L, link) {
   return exchange('line', token, link);
 }
 /** 頁面載入時呼叫：LINE 登入後跳回來就接著完成登入 */
+/** 0.40.1：LINE 登入要不要在開頁時處理。pending＝LINE 登入跳回來要接著完成（要先做完才畫畫面）；
+ *  auto＝在 LINE 裏面打開且還沒登入（要載 LIFF 程式，可以先畫畫面、背景處理）；都不是就什麼也不用做。 */
+export function lineResumeKind() {
+  let intent = null;
+  try { intent = JSON.parse(sessionStorage.getItem(LKEY) || 'null'); } catch {}
+  const inLine = /Line\//i.test(navigator.userAgent);
+  const fromLiff = /[?&](code|liff\.state|liffClientId)=/.test(location.search);
+  if (intent || fromLiff) return 'pending';
+  return inLine && !session.get() ? 'auto' : '';
+}
 export async function resumeLineLogin() {
   let intent = null;
   try { intent = JSON.parse(sessionStorage.getItem(LKEY) || 'null'); } catch {}
