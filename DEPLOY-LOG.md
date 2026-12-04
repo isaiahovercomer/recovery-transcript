@@ -757,3 +757,15 @@ INSERT INTO settings (k, v) VALUES ('lab:queue', '1') ON CONFLICT(k) DO UPDATE S
 | Worker Version ID | `54ae13ab-dfd4-4775-a4b9-8906800178b5` |
 | Pages 部署網址 | https://76271ad2.recovery-transcript.pages.dev |
 | lab_runs | `x2409d610de9df3fc6a85d763`，status=`done`（摘要見上） |
+
+## 2026-12-04 部署 前台 0.41.1／後端 1.30.2（分段核對不再因一行開頭標點失敗）
+
+| 項目 | 值 |
+| --- | --- |
+| 測試 | 933 項全部通過 |
+| 後端版本 | 1.30.2（/health 驗證） |
+| 前台版本 | 0.41.1（version.json 驗證） |
+| Worker Version ID | 59d9763e-7e99-4515-bcd9-fdaf61eb2660 |
+| Pages 部署網址 | https://9770f5e4.recovery-transcript.pages.dev |
+| 部署前 pipelines running | 0 |
+| migration | 無 |
