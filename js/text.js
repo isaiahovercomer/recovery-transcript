@@ -393,7 +393,8 @@ export async function findHymn(kind, num) {
 /* ---------- 斷句、正規化、相似度 ---------- */
 export function splitSentences(text) {
   const out = [];
-  const re = /[^。！？；!?\n]+[。！？；!?」』”]*|\n/g;
+  // 一行開頭的「。？！；」要跟著後面那句走；整行只有標點的單獨成一句。不能讓任何字被丟掉（分段核對要求一字不差）
+  const re = /[。！？；!?」』”]*[^。！？；!?\n]+[。！？；!?」』”]*|[。！？；!?」』”]+|\n/g;
   let m;
   while ((m = re.exec(text))) { const s = m[0]; if (s.trim()) out.push(s); }
   return out;
