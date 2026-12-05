@@ -5,6 +5,7 @@ import { api, apiRaw, loadMe, currentUser, googleButton, lineLogin, resumeLineLo
 import { VERSION as APP_VERSION } from './version.js';
 import { labTotalText, labLangText, labZeroNote } from './lab-view.js';
 import { selfCheckSummary, selfCheckRows, selfCheckNotifyText } from './selfcheck-view.js';
+import { textOrder } from './ai-chain.js';
 
 const ADMIN_VERSION = '1.9.0';
 const $main = () => document.getElementById('main');
@@ -106,9 +107,9 @@ function modelsCard() {
     ['openai', '開啟：gpt-transcribe 為主，失敗自動換 Gemini' + (S.keys.openai ? '' : '（要先設定 OpenAI 金鑰）')], ['gemini', '開啟：Gemini 聽小段為主，失敗自動換 gpt-transcribe']]);
   const liveMode = sel(c.liveMode || 'off', [['off', '關閉（照舊：錄完整個檔上傳，再開始辨識）'], ['admin', '只有管理者（實機測試用，其他人不受影響）'], ['all', '全部使用者']]);
   const claudeModel = h('input.inp', { value: c.claudeModel });
-  const curOrder = (!c.textOrder || c.textOrder === 'claude,gemini,groq' || c.textOrder === 'claude,openai,gemini,groq') ? 'claude,openai,deepseek,gemini,groq' : c.textOrder;   // 舊預設自動視為新預設
+  const curOrder = textOrder(c.textOrder).join();   // 舊預設自動視為新預設
   const textOrderSel = sel(curOrder, [
-    ['claude,openai,deepseek,gemini,groq', 'Claude → OpenAI → DeepSeek → Gemini（建議）'], ['openai,claude,deepseek,gemini,groq', 'OpenAI → Claude → DeepSeek → Gemini'],
+    ['claude,openai,gemini', 'Claude → OpenAI → Gemini（建議）'], ['claude,openai,deepseek,gemini,groq', 'Claude → OpenAI → DeepSeek → Gemini → Groq'], ['openai,claude,deepseek,gemini,groq', 'OpenAI → Claude → DeepSeek → Gemini'],
     ['claude,gemini,openai,deepseek,groq', 'Claude → Gemini → OpenAI → DeepSeek'], ['gemini,claude,openai,deepseek,groq', 'Gemini → Claude → OpenAI → DeepSeek'],
     ['gemini', '只用 Gemini']]);
   const openaiTextModel = sel(c.openaiTextModel || 'gpt-6.2-sol', [['gpt-6.2-sol', 'gpt-6.2-sol（品質與費用平衡，建議）'], ['gpt-6.2-astra', 'gpt-6.2-astra（最強、較貴）']]);

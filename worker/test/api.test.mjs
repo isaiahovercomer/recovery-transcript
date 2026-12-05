@@ -699,7 +699,7 @@ test('管理後台：Grok、DeepSeek 金鑰與測試；辨識引擎 xai；Gemini
   res = await handle(req('/admin/config', { method: 'POST', token: 'tok-a', body: { geminiTier: '9', openaiTextModel: 'bad model!' } }), env);
   c = (await res.json()).config;
   assert.equal(c.geminiTier, '1'); assert.equal(c.openaiTextModel, 'gpt-6.2-sol');
-  assert.equal(c.textOrder, 'claude,openai,deepseek,gemini,groq');
+  assert.equal(c.textOrder, 'claude,openai,gemini');
   const real = globalThis.fetch;
   try {
     const urls = [];

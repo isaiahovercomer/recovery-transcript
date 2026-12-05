@@ -174,8 +174,8 @@ test('後端自動處理：Claude 額度不足時自動改用 Gemini，並在 LI
     assert.equal(view.status, 'done');
     assert.ok(log.claude >= 1, '先試 Claude');
     assert.ok(log.gemini.length >= 3, '再改用 Gemini 做完');
-    assert.deepEqual(view.chunks[0].data.aiNote, ['claude', 'openai', 'deepseek'], '舊預設順序自動升級：Claude → OpenAI（太忙）→ DeepSeek（餘額不足）→ Gemini');
-    assert.match(log.line[0].messages[0].text, /Claude、OpenAI、DeepSeek 額度不足，已自動改用下一家/);
+    assert.deepEqual(view.chunks[0].data.aiNote, ['claude', 'openai'], '舊預設順序自動升級：Claude → OpenAI（太忙）→ Gemini');
+    assert.match(log.line[0].messages[0].text, /Claude、OpenAI 額度不足，已自動改用下一家/);
   } finally { globalThis.fetch = orig; }
 });
 

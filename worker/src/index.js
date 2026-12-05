@@ -20,7 +20,7 @@ import { wantsStream, withStreamUsage, teeAndBill } from './stream-usage.js';
 import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
 import { claudeAcceptsTemperature } from '../../js/ai-chain.js';
 
-export const VERSION = '1.30.2';
+export const VERSION = '1.30.3';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -41,7 +41,7 @@ const DEFAULT_CONFIG = {
   geminiTier: '1',                 // Gemini 方案：'1'（每分鐘 10000 輸入 token：每段最長 3.5 分鐘、錯開送出）| '2'（Tier 2 以上：每段最長 10 分鐘、不事先限速）
   claudeModel: 'claude-sonnet-5-5',
   openaiTextModel: 'gpt-6.2-sol',   // OpenAI 文字工作（校正、翻譯、標註…）用的模型
-  textOrder: 'claude,openai,deepseek,gemini,groq',   // 文字工作（去贅字、校正、分段、歸納…）先用哪一家；額度不足就換下一家
+  textOrder: 'claude,openai,gemini',   // 文字工作（去贅字、校正、分段、歸納…）先用哪一家；額度不足就換下一家
   groqTextModel: 'openai/gpt-oss-120b',
   quoteEngine: 'auto',             // auto | claude | gemini
   quoteDomains: 'lsmchinese.org\nbibleread.online\nbibletool.online\nministrybooks.org\nlogos-rhema.com',

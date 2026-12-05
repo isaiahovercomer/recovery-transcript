@@ -132,7 +132,8 @@ test('送出節奏：Tier 1 兩段 3.5 分鐘的工作，第二段排隊等一�
 
 /* ---- 供應商順序 ---- */
 test('文字工作順序：Claude → OpenAI → DeepSeek → Gemini（舊預設自動升級；明確選的順序不動）', () => {
-  assert.deepEqual(DEFAULT_TEXT_ORDER, ['claude', 'openai', 'deepseek', 'gemini', 'groq']);
+  assert.deepEqual(DEFAULT_TEXT_ORDER, ['claude', 'openai', 'gemini']);
+  assert.deepEqual(textOrder('claude,openai,deepseek,gemini,groq'), DEFAULT_TEXT_ORDER);
   assert.deepEqual(textOrder('claude,gemini,groq'), DEFAULT_TEXT_ORDER);
   assert.deepEqual(textOrder(undefined), DEFAULT_TEXT_ORDER);
   assert.deepEqual(textOrder('gemini'), ['gemini']);
