@@ -769,3 +769,15 @@ INSERT INTO settings (k, v) VALUES ('lab:queue', '1') ON CONFLICT(k) DO UPDATE S
 | Pages 部署網址 | https://9770f5e4.recovery-transcript.pages.dev |
 | 部署前 pipelines running | 0 |
 | migration | 無 |
+
+## 2026-12-05 部署 前台 0.41.2／後端 1.30.3（文字工作預設順序改為 Claude → OpenAI → Gemini）
+
+| 項目 | 值 |
+| --- | --- |
+| 測試 | 933 項全部通過 |
+| 後端版本 | 1.30.3（/health 驗證） |
+| 前台版本 | 0.41.2（version.json 驗證） |
+| Worker Version ID | c98f4792-8c1a-4fd7-ac54-47e08a321cac |
+| Pages 部署網址 | https://b79870f7.recovery-transcript.pages.dev |
+| 部署前 pipelines running | 0 |
+| migration | 無 |
