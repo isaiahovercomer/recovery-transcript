@@ -11,11 +11,10 @@ const ADMIN_VERSION = '1.9.0';
 const $main = () => document.getElementById('main');
 let S = null; // 後端狀態
 
-// 顯示順序：Claude、OpenAI、DeepSeek、Grok、Gemini（Groq 目前不用，放最後）
+// 顯示順序：Claude、OpenAI、Grok、Gemini（Groq 只剩語音辨識選項，放最後）
 const KEYS = [
   { k: 'anthropic', name: 'Claude（選填，文字工作第一順位＋書報原文搜尋）', ph: 'sk-ant-…', url: 'https://platform.claude.com/settings/keys', hint: '文字工作（校正、翻譯、標註、綱要…）有 Claude 金鑰就先用它；也負責指定網站的書報搜尋。需在 Claude Console 儲值。' },
   { k: 'openai', name: 'OpenAI（選填，語音辨識 gpt-transcribe＋文字工作第二順位）', ph: 'sk-…', url: 'https://platform.openai.com/api-keys', hint: '逐字辨識第一順位，中文準確度高；也在 Claude 之後處理文字工作。不能分辨發言者（交通會議用 Grok 或 Gemini）。需在 OpenAI 平台綁定付款方式並儲值。' },
-  { k: 'deepseek', name: 'DeepSeek（選填，文字備援）', ph: 'sk-…', url: 'https://platform.deepseek.com/api_keys', hint: '只用在文字工作（校正、翻譯、標註…），排在 Claude、OpenAI 之後、Gemini 之前；不處理錄音。模型 deepseek-chat，費用低。到 DeepSeek 平台儲值。' },
   { k: 'xai', name: 'Grok（選填，語音辨識 grok-voice-transcribe-2.0）', ph: 'xai-…', url: 'https://console.x.ai/', hint: '逐字辨識的第二順位（OpenAI 失敗時接手）；可以分辨發言者，交通會議也能用。到 xAI Console 建立金鑰並儲值。目前還沒設定。' },
   { k: 'gemini', name: 'Gemini（必填）', ph: 'AIza…', url: 'https://aistudio.google.com/apikey', hint: '綱要辨識、逐字稿備援、文字工作最後備援都用它；交通會議的專用辨識也用它。要用 Gemini 4 Neon 需在 AI Studio 綁定帳單。' },
   { k: 'groq', name: 'Groq（選填，目前不用）', ph: 'gsk_…', url: 'https://console.groq.com/keys', hint: '免費語音辨識（品質普通）與最後備援，目前不使用。' },
@@ -109,8 +108,8 @@ function modelsCard() {
   const claudeModel = h('input.inp', { value: c.claudeModel });
   const curOrder = textOrder(c.textOrder).join();   // 舊預設自動視為新預設
   const textOrderSel = sel(curOrder, [
-    ['claude,openai,gemini', 'Claude → OpenAI → Gemini（建議）'], ['claude,openai,deepseek,gemini,groq', 'Claude → OpenAI → DeepSeek → Gemini → Groq'], ['openai,claude,deepseek,gemini,groq', 'OpenAI → Claude → DeepSeek → Gemini'],
-    ['claude,gemini,openai,deepseek,groq', 'Claude → Gemini → OpenAI → DeepSeek'], ['gemini,claude,openai,deepseek,groq', 'Gemini → Claude → OpenAI → DeepSeek'],
+    ['claude,openai,gemini', 'Claude → OpenAI → Gemini（建議）'], ['openai,claude,gemini', 'OpenAI → Claude → Gemini'],
+    ['claude,gemini,openai', 'Claude → Gemini → OpenAI'], ['gemini,claude,openai', 'Gemini → Claude → OpenAI'],
     ['gemini', '只用 Gemini']]);
   const openaiTextModel = sel(c.openaiTextModel || 'gpt-6.2-sol', [['gpt-6.2-sol', 'gpt-6.2-sol（品質與費用平衡，建議）'], ['gpt-6.2-astra', 'gpt-6.2-astra（最強、較貴）']]);
   const geminiTier = sel(c.geminiTier || '1', [['1', 'Tier 1（每分鐘 10000 輸入 token：每段最長 3.5 分鐘，段與段錯開送出）'], ['2', 'Tier 2 以上（每段最長 10 分鐘，不事先限速）']]);

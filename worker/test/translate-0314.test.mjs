@@ -334,19 +334,19 @@ test('後端：Claude stop_reason=max_tokens → 切小重做；429 用 retry-af
     assert.ok(waits.some(w => w >= 35 && w <= 45), '等到 Claude 的重置時間點：' + waits);
   });
 });
-test('後端：DeepSeek finish_reason=length（輸出上限 8192）與沒有提示的 429／500 → 切小＋指數退避，走完', async () => {
+test('後端：OpenAI finish_reason=length（輸出上限 AI_LIMITS.openai.maxOut）與沒有提示的 429／500 → 切小＋指數退避，走完', async () => {
   const log = [];
-  await withFetch({ deepseek: (t, n) => (n === 1 ? J({ error: { message: 'Rate limit exceeded' } }, 429)
+  await withFetch({ openai: (t, n) => (n === 1 ? J({ error: { message: 'Rate limit exceeded' } }, 429)
     : n === 2 ? J({ error: { message: 'Server busy' } }, 500)
     : t.length > 2000 ? oaiOk('第1', 'length') : oaiOk(fakeTranslate(t))) }, log, async () => {
-    const f = await make({ units: SRC, textOrder: 'deepseek' });
+    const f = await make({ units: SRC, textOrder: 'openai' });
     const waits = await runAll(f);
     const { v, got } = await finalNums(f);
     assert.equal(v.status, 'done'); assert.deepEqual(got, ALL);
     assert.ok(waits.length >= 2 && waits[0] >= 9, '429 沒有提示：至少等 10 秒左右：' + waits);
-    const plan = planTranslate('deepseek', '', 'en2zh', { capChars: 24000 });
-    assert.ok(log.slice(2).every(c => c.len <= plan.maxChars + 200), 'DeepSeek 每次請求都在計畫大小內');
-    assert.ok(log.every(c => c.max <= 8192), '送出的輸出上限不超過 8192');
+    const plan = planTranslate('openai', '', 'en2zh', { capChars: 24000 });
+    assert.ok(log.slice(2).every(c => c.len <= plan.maxChars + 200), 'OpenAI 每次請求都在計畫大小內');
+    assert.ok(log.every(c => c.max <= AI_LIMITS.openai.maxOut), '送出的輸出上限不超過 AI_LIMITS.openai.maxOut');
   });
 });
 test('後端：Gemini MAX_TOKENS → 切小重做；逾時／連線錯誤 → 指數退避；走完', async () => {
@@ -412,12 +412,12 @@ test('後端：單位再大也會依這一家的限制切成多次請求（舊�
   const log = [];
   const big = mkSrc(300, 10);   // 約 24,000 字
   assert.ok(big.length > 22000);
-  await withFetch({ deepseek: t => oaiOk(fakeTranslate(t)) }, log, async () => {
-    const f = await make({ units: [big], textOrder: 'deepseek' });
+  await withFetch({ openai: t => oaiOk(fakeTranslate(t)) }, log, async () => {
+    const f = await make({ units: [big], textOrder: 'openai' });
     await runAll(f);
     const { v, got } = await finalNums(f);
     assert.equal(v.status, 'done'); assert.deepEqual(got, Array.from({ length: 300 }, (_, i) => i + 1));
-    assert.ok(Math.max(...log.map(c => c.len)) <= planTranslate('deepseek', '', 'en2zh', { capChars: 24000 }).maxChars + 200);
+    assert.ok(Math.max(...log.map(c => c.len)) <= planTranslate('openai', '', 'en2zh', { capChars: 24000 }).maxChars + 200);
     assert.ok(log.length >= 4);
   });
 });

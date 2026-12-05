@@ -131,13 +131,15 @@ test('送出節奏：Tier 1 兩段 3.5 分鐘的工作，第二段排隊等一�
 });
 
 /* ---- 供應商順序 ---- */
-test('文字工作順序：Claude → OpenAI → DeepSeek → Gemini（舊預設自動升級；明確選的順序不動）', () => {
+test('文字工作順序：Claude → OpenAI → Gemini（舊預設自動升級；DeepSeek、Groq 一律略過；明確選的順序不動）', () => {
   assert.deepEqual(DEFAULT_TEXT_ORDER, ['claude', 'openai', 'gemini']);
   assert.deepEqual(textOrder('claude,openai,deepseek,gemini,groq'), DEFAULT_TEXT_ORDER);
   assert.deepEqual(textOrder('claude,gemini,groq'), DEFAULT_TEXT_ORDER);
   assert.deepEqual(textOrder(undefined), DEFAULT_TEXT_ORDER);
   assert.deepEqual(textOrder('gemini'), ['gemini']);
-  assert.deepEqual(textOrder('gemini,claude,openai,deepseek,groq'), ['gemini', 'claude', 'openai', 'deepseek', 'groq']);
+  assert.deepEqual(textOrder('gemini,claude,openai,deepseek,groq'), ['gemini', 'claude', 'openai']);
+  assert.deepEqual(textOrder('deepseek,groq'), DEFAULT_TEXT_ORDER);
+  assert.deepEqual(textOrder('openai,deepseek,claude'), ['openai', 'claude']);
   assert.equal(isQuotaError('openai', 429, 'Rate limit reached'), true);
   assert.equal(isQuotaError('deepseek', 402, 'Insufficient Balance'), true);
   assert.equal(isQuotaError('openai', 400, 'bad request'), false);
@@ -174,7 +176,7 @@ test('audio.js／admin.js 靜態檢查：辨識備援順序、Grok 會議、Tier
   assert.match(a, /segSec: chunkSecFor\(p, settings\.get\(\), true\)/);
   const ad = readFileSync(new URL('../../js/admin.js', import.meta.url), 'utf8');
   const order = [...ad.matchAll(/\{ k: '(\w+)', name/g)].map(m => m[1]);
-  assert.deepEqual(order, ['anthropic', 'openai', 'deepseek', 'xai', 'gemini', 'groq']);
-  assert.match(ad, /Grok（選填，語音辨識 grok-voice-transcribe-2\.0）/); assert.match(ad, /DeepSeek（選填，文字備援）/);
+  assert.deepEqual(order, ['anthropic', 'openai', 'xai', 'gemini', 'groq']);
+  assert.match(ad, /Grok（選填，語音辨識 grok-voice-transcribe-2\.0）/); assert.ok(!/DeepSeek/.test(ad), '管理頁不再有 DeepSeek');
   assert.ok(!/[\u2020\u271D\u2719]/.test(ad + a));
 });

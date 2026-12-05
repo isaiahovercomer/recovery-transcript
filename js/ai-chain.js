@@ -1,7 +1,7 @@
-// 文字類 AI 工作（去贅字、校正、分段、歸納、翻譯…）可以用五家：預設 Claude → OpenAI → Gemini（五家都能選，順序由管理者設定）。
+// 文字類 AI 工作（去贅字、校正、分段、歸納、翻譯…）用三家：預設 Claude → OpenAI → Gemini（順序由管理者設定）。
 // 某一家額度不足時：前台與後端都會照順序自動改用下一家（前台同時跳出醒目提醒、不等使用者按）。
 // 前台與後端共用（不能用到瀏覽器專屬的東西）。
-export const PROVIDER_ZH = { claude: 'Claude', openai: 'OpenAI', deepseek: 'DeepSeek', gemini: 'Gemini', groq: 'Groq' };
+export const PROVIDER_ZH = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini' };   // 文字工作只用這三家（DeepSeek、Groq 已移出；順序裡寫到會被忽略）
 export const DEFAULT_TEXT_ORDER = ['claude', 'openai', 'gemini'];
 export const DEFAULT_DEEPSEEK_MODEL = 'deepseek-chat';   // DeepSeek 文字備援
 export const DEFAULT_OPENAI_TEXT_MODEL = 'gpt-6.2-sol';   // 文字工作用的 OpenAI 模型（管理後台可改）
@@ -11,11 +11,11 @@ const OLD_DEFAULT_ORDERS = ['claude,gemini,groq', 'claude,openai,gemini,groq', '
 
 /** 設定的順序（字串或陣列）→ 去掉不認得的、去重複 */
 export function textOrder(v) {
-  const arr = Array.isArray(v) ? v : String(v || '').split(/[\s,，>→]+/);
+  const arr = (Array.isArray(v) ? v : String(v || '').split(/[\s,，>→]+/)).map(s => String(s).trim().toLowerCase());
+  // 舊的預設順序（含已移除的 DeepSeek、Groq）自動升級成新預設（Claude → OpenAI → Gemini）；管理者明確選的其他順序不動
+  if (OLD_DEFAULT_ORDERS.includes(arr.join())) return DEFAULT_TEXT_ORDER.slice();
   const out = [];
-  for (const x of arr.map(s => String(s).trim().toLowerCase())) if (PROVIDER_ZH[x] && !out.includes(x)) out.push(x);
-  // 舊的預設順序自動升級成新預設（Claude → OpenAI → Gemini）；管理者明確選的其他順序不動
-  if (OLD_DEFAULT_ORDERS.includes(out.join())) return DEFAULT_TEXT_ORDER.slice();
+  for (const x of arr) if (PROVIDER_ZH[x] && !out.includes(x)) out.push(x);   // 不認得的（含已移除的 DeepSeek、Groq）一律略過
   return out.length ? out : DEFAULT_TEXT_ORDER.slice();
 }
 

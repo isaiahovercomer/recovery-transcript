@@ -31,7 +31,7 @@ import { blocksToMarkup, applyEditedMarkup, persistEditedDoc, editedDocMatches, 
 import { inspectTranslation, beginUnitTranslation, writeTranslationUnit, applyRealign, applyEditToPartial, translationResumeHint, countFilled, nextTranslateRetryMs, isFatalTranslateError, shouldStopTranslateRetry, translateRetryStatus, waitTranslateGap, TRANSLATE_UNIT_GAP_MS, translateRetryDecision, translateUnitLimit, translateGlossary } from './translate-units.js';
 import { diffHtml, fmtTime, normalizeChinese, loadOpenCC } from './text.js';
 import { setupInstall, installButton } from './install.js';
-// 0.41.2：工具、範本頁、範例聚會改成用到才載（首頁用不到，打包後不放進開頁要下載的程式）
+// 0.41.3：工具、範本頁、範例聚會改成用到才載（首頁用不到，打包後不放進開頁要下載的程式）
 import { docxText } from './docx-read.js';
 import { cleanManualNotes, readManualNotesFile, MANUAL_NOTES_MAX } from './manual-notes.js';
 import { pdfPageCount } from './pdftext.js';
