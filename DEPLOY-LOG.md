@@ -793,3 +793,15 @@ INSERT INTO settings (k, v) VALUES ('lab:queue', '1') ON CONFLICT(k) DO UPDATE S
 | Pages 部署網址 | https://1d696614.recovery-transcript.pages.dev |
 | 部署前 pipelines running | 0 |
 | migration | 無 |
+
+## 2026-12-08 部署 前台 0.41.4／後端 1.30.4（範本頁「定稿範例」新增「新增範例」按鈕）
+
+| 項目 | 值 |
+| --- | --- |
+| 測試 | 936 項全部通過 |
+| 後端版本 | 1.30.4（/health 驗證，未重佈） |
+| 前台版本 | 0.41.4（version.json 驗證） |
+| Worker Version ID | e792f672-6493-45f6-abf6-ef530fe3960d（未重佈） |
+| Pages 部署網址 | https://e1b63c2c.recovery-transcript.pages.dev（前一版 https://1d696614.recovery-transcript.pages.dev，回滾目標） |
+| 部署前 pipelines running | 0 |
+| migration | 無 |
