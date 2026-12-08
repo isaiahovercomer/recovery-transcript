@@ -11,6 +11,7 @@ import { docxText } from './docx-read.js';
 import { textFromPdf, urlField } from './source.js';
 import { fullText } from './audio.js';
 import { friendlyWithReason } from './friendly-error.js';
+import { addExamples } from './template-add-example.js';
 import { listTemplates, clearTemplateCache, templateLabel } from './template-ui.js';
 import { OFFICIAL_SEEDS } from './template-seed.js';
 import { normalizeTemplateDraft, combineSamples, templateGenPrompt, previewInfo, PREVIEW_CHARS, linesToList, listToLines,
@@ -444,11 +445,12 @@ async function viewBuilder(el, id) {
     tpl ? h('p', null, templateLabel(tpl) + `　第 ${tpl.rev || 1} 版`) : h('p', null, '加入幾份同一類會議的記錄，讓 AI 歸納出範本；也可以不給樣本，直接在下面填。'));
   if (!state.draft && !editable) state.draft = { name: '', body: {} };
   drawForm(); drawSamples();
-  const examplesCard = tpl && editable ? h('div.card', null, h('h3', null, '定稿範例'), h('p.hint', null, '範例全文只有範本擁有者和管理者看得到。'), shareExamplesToggle(tpl)) : null;
+  let exampleCount = 0, refresh = async () => {};
+  const examplesCard = tpl && editable ? h('div.card', null, h('h3', null, '定稿範例'), h('p.hint', null, '範例全文只有範本擁有者和管理者看得到。'), h('div.row.wrap', null, h('button.btn.sm.primary', { type: 'button', onclick: async () => { if (await addExamples(tpl, { existing: exampleCount }) ) await refresh(); } }, '新增範例')), shareExamplesToggle(tpl)) : null;
   const revsCard = tpl && editable ? h('div.card', null, h('h3', null, '版本紀錄')) : null;
   if (examplesCard) {
     const list = h('div.learn-card'); examplesCard.append(list);
-    const refresh = async () => { try { const {examples} = await api('/templates/' + encodeURIComponent(tpl.id) + '/examples'); list.replaceChildren(...examples.map(x => h('div.learn-group', null, h('span', null, `${x.title || '未命名'} ${x.meetDate || ''}　${x.chars} 字${x.pinned ? '　已釘選' : ''}`), h('div.row.wrap', null,
+    refresh = async () => { try { const {examples} = await api('/templates/' + encodeURIComponent(tpl.id) + '/examples'); exampleCount = examples.length; list.replaceChildren(...examples.map(x => h('div.learn-group', null, h('span', null, `${x.title || '未命名'} ${x.meetDate || ''}　${x.chars} 字${x.pinned ? '　已釘選' : ''}`), h('div.row.wrap', null,
       h('button.btn.sm', {type:'button', onclick:async () => { try { await api('/templates/' + encodeURIComponent(tpl.id) + '/examples/' + encodeURIComponent(x.id) + '/pin', {method:'POST', body:{pinned:!x.pinned}}); await refresh(); } catch(e) { toast(e.message, 'err'); } }}, x.pinned ? '取消釘選' : '釘選'),
       h('button.btn.sm', {type:'button', onclick:async () => { if (!await confirmBox('刪除範例？', '這份定稿範例會被刪除。', '刪除', {danger:true})) return; try { await api('/templates/' + encodeURIComponent(tpl.id) + '/examples/' + encodeURIComponent(x.id), {method:'DELETE'}); await refresh(); } catch(e) { toast(e.message, 'err'); } }}, '刪除'))))); if (!examples.length) list.append(h('p.hint', null, '尚無定稿範例。')); } catch(e) { list.replaceChildren(h('p.hint', null, '無法讀取範例：' + e.message)); } }; refresh();
   }
