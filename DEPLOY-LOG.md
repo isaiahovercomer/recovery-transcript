@@ -805,3 +805,15 @@ INSERT INTO settings (k, v) VALUES ('lab:queue', '1') ON CONFLICT(k) DO UPDATE S
 | Pages 部署網址 | https://e1b63c2c.recovery-transcript.pages.dev（前一版 https://1d696614.recovery-transcript.pages.dev，回滾目標） |
 | 部署前 pipelines running | 0 |
 | migration | 無 |
+
+## 2026-12-08 部署 前台 0.41.5／後端 1.30.4（首頁「類型」移到表單最上面，改成兩個大選項（聚會信息／交通會議））
+
+| 項目 | 值 |
+| --- | --- |
+| 測試 | 936 項全部通過 |
+| 後端版本 | 1.30.4（/health 驗證，未重佈） |
+| 前台版本 | 0.41.5（version.json 驗證） |
+| Worker Version ID | e792f672-6493-45f6-abf6-ef530fe3960d（未重佈） |
+| Pages 部署網址 | https://352ccefa.recovery-transcript.pages.dev（前一版 https://e1b63c2c.recovery-transcript.pages.dev，回滾目標） |
+| 部署前 pipelines running | 0 |
+| migration | 無 |
