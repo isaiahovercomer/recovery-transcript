@@ -31,7 +31,7 @@ import { blocksToMarkup, applyEditedMarkup, persistEditedDoc, editedDocMatches, 
 import { inspectTranslation, beginUnitTranslation, writeTranslationUnit, applyRealign, applyEditToPartial, translationResumeHint, countFilled, nextTranslateRetryMs, isFatalTranslateError, shouldStopTranslateRetry, translateRetryStatus, waitTranslateGap, TRANSLATE_UNIT_GAP_MS, translateRetryDecision, translateUnitLimit, translateGlossary } from './translate-units.js';
 import { diffHtml, fmtTime, normalizeChinese, loadOpenCC } from './text.js';
 import { setupInstall, installButton } from './install.js';
-// 0.41.4：工具、範本頁、範例聚會改成用到才載（首頁用不到，打包後不放進開頁要下載的程式）
+// 0.41.5：工具、範本頁、範例聚會改成用到才載（首頁用不到，打包後不放進開頁要下載的程式）
 import { docxText } from './docx-read.js';
 import { cleanManualNotes, readManualNotesFile, MANUAL_NOTES_MAX } from './manual-notes.js';
 import { pdfPageCount } from './pdftext.js';
@@ -387,7 +387,16 @@ async function viewHome() {
   const tplHint = h('small.hint.tpl-hint', null, templateHint(null));
   const tplField = h('label.fld.tpl-field', { hidden: true }, h('span', null, '會議記錄範本'),
     templatePicker({ onChange: t => { homeTpl = t; tplHint.textContent = templateHint(t); } }), tplHint);
-  type.addEventListener('change', () => { tplField.hidden = type.value !== 'meeting'; });
+  // 0.41.5：「類型」是整張表單最先要選的事（信息 or 交通會議，後面的選項都跟著變）：放在最上面，做成兩個大選項；原本的下拉選單留著（藏起來）給其他程式讀值
+  const TYPE_OPTS = [['message', '聚會信息', '一位講者'], ['meeting', '交通會議', '多人發言']];
+  const typeSeg = h('div.type-seg', { role: 'radiogroup', 'aria-label': '聚會類型' }, TYPE_OPTS.map(([v, t, s]) =>
+    h('button.type-opt', { type: 'button', role: 'radio', 'data-type': v, onclick: () => { type.value = v; type.dispatchEvent(new Event('change')); } }, h('b', null, t), h('small', null, s))));
+  const syncType = () => {
+    tplField.hidden = type.value !== 'meeting';
+    for (const b of typeSeg.children) { const on = b.dataset.type === type.value; b.setAttribute('aria-checked', String(on)); b.classList.toggle('on', on); }
+  };
+  type.addEventListener('change', syncType);
+  syncType();
   const withTpl = p => (p.type === 'meeting' && homeTpl ? applyTemplate(p, homeTpl) : p);
   const homeFileId = nextFileInputId('home-audio');
   const file = h('input.file-inv', { type: 'file', accept: AUDIO_ACCEPT, id: homeFileId, onchange: () => {
@@ -445,10 +454,10 @@ async function viewHome() {
     const startCard = h('section.card.startcard.drop-host', { 'data-drop': 'home-audio' },
       h('div.startlogo', { 'aria-hidden': 'true' }),
       h('h1.pagetitle.m0', null, '開始整理一場聚會'),
+      h('div.fld', null, h('span.type-label', { id: 'type-seg-label' }, '先選類型'), typeSeg, h('div', { hidden: true }, type)),
       h('div.startgrid', null,
         h('label.fld', null, h('span', null, '名稱'), name),
         h('label.fld', null, h('span', null, '日期'), date),
-        h('label.fld', null, h('span', null, '類型'), type),
         tplField),
       h('div.row.wrap', null,
         h('label.btn.primary.big', { htmlFor: homeFileId, 'data-pick': 'home-audio' }, file, icon('headphones'), '選擇錄音檔'),

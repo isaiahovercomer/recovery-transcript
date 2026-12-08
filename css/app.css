@@ -532,7 +532,7 @@ details.howto > summary { cursor: pointer; font: 700 17px var(--serif-zh); margi
 .startcard { position: relative; padding: 22px 20px; overflow: hidden; }
 .startlogo { position: absolute; right: -30px; top: -30px; width: 190px; height: 190px; opacity: .08; background: var(--accent);
   -webkit-mask: url(../icons/emblem.svg) center / contain no-repeat; mask: url(../icons/emblem.svg) center / contain no-repeat; pointer-events: none; }
-.startgrid { display: grid; grid-template-columns: 2fr 1fr 1.3fr; gap: 0 12px; margin: 8px 0 6px; }
+.startgrid { display: grid; grid-template-columns: 2fr 1fr; gap: 0 12px; margin: 8px 0 6px; }
 @media (max-width: 720px) { .startgrid { grid-template-columns: 1fr; } }
 .pc-next { margin-top: 8px; font-size: 14px; color: var(--accent); font-weight: 600; }
 .phead .ptitle { margin-right: 8px; }
@@ -1604,3 +1604,12 @@ textarea.inp { min-height: 96px; line-height: 1.65; resize: vertical; }
 .nav a:focus-visible { outline-color: var(--gold); }
 .recbar .rec-btns .btn.primary { background: var(--primary); border-color: var(--chrome-fg); color: var(--chrome-fg); }
 .recbar .rec-btns .btn.primary:hover { background: var(--primary-hover); }
+
+/* 0.41.5：首頁最先選「聚會類型」（兩個大選項） */
+.type-label { font-weight: 700; }
+.type-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0 4px; }
+.type-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 16px; border: 2px solid var(--line, #d9d2c3); border-radius: 12px; background: var(--card, #fff); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.type-opt b { font-size: 1.1rem; }
+.type-opt small { opacity: .75; }
+.type-opt.on { border-color: var(--accent, #8a6234); background: var(--accent-soft, rgba(196,147,86,.16)); box-shadow: 0 0 0 1px var(--accent, #8a6234); }
+.type-opt:focus-visible { outline: 3px solid var(--accent, #8a6234); outline-offset: 2px; }

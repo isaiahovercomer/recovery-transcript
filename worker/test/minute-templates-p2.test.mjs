@@ -184,7 +184,7 @@ test('前台：導覽列有「會議範本」、路由、第 5 步入口、sw �
   const idx = read('index.html');
   assert.match(idx, /<a href="#\/templates"><span class="nav-full">會議範本<\/span><span class="nav-short">範本<\/span><\/a>/);
   const app = read('js/app.js');
-  // 0.41.4：範本頁改成用到才載
+  // 0.41.5：範本頁改成用到才載
   assert.match(app, /if \(a === 'templates'\) \{\s*current = null; const el = main\(\);\s*const \{ viewTemplates \} = await import\('\.\/templates-page\.js'\);[\s\S]{0,120}return await viewTemplates\(el, b\);/);
   assert.match(app, /用這場的記錄建立新範本/);
   assert.match(app, /sessionStorage\.setItem\(PRELOAD_KEY, JSON\.stringify\(preloadFromMeeting\(p, fullText\)\)\)/);
@@ -205,7 +205,7 @@ test('前台：導覽列有「會議範本」、路由、第 5 步入口、sw �
   }
   assert.match(read('js/source.js'), /export async function textFromPdf\(/);
   assert.match(read('js/filenames.js'), /stem = \(title \|\| ''\) \+ '會議記錄'/);
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.41.4'), f);
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.41.5'), f);
   assert.equal(VERSION, '1.30.4');
 });
 

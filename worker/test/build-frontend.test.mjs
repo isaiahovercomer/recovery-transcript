@@ -1,4 +1,4 @@
-// 0.41.4：前台打包（npm run build）能產生、內容完整
+// 0.41.5：前台打包（npm run build）能產生、內容完整
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, readdirSync, statSync, mkdtempSync, rmSync } from 'node:fs';
