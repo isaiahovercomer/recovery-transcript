@@ -1,3 +1,19 @@
+# 交接報告（2026-12-09，前台 0.43.0／後端 1.32.0；未部署）——網頁「裝置端」辨識也改成 Scribe → Cloudflare Whisper
+
+起因：網頁在這台裝置切段時（`engine: 'openai'`）仍是瀏覽器經 Worker 轉送 OpenAI，交通會議還會改用 Gemini。改成和後端同一條鏈。
+- **新端點 `POST /stt/transcribe`**（`worker/src/stt-proxy.js`，走 index.js 的 isProxy：要已核准、全體月上限沒到）。multipart：`file`（≤100MB）、`meeting`=1/0、`sec`、`terms`（JSON 陣列或換行分隔，最多 100 個）、`name`、`prefer`（`cfwhisper`＝直接用 Cloudflare，重跑選「改用備援」時用）。
+  - 鏈：Scribe（keyterms＝前台詞 → sharedVocab → 內建詞；`language_code=zh`；`diarize=meeting`）→ 任何失敗改 Cloudflare Whisper。**不會自動呼叫 OpenAI／Gemini**。`STT_FORCE_FAIL` 照舊；沒設 `ELEVENLABS_API_KEY` 直接用 Cloudflare。
+  - Scribe 失敗而聲音 >25MB：回 413「請在設定把每段長度調短」。兩家都失敗：502，`error.code='stt_failed'`、`error.retry` 表示可否稍後再試；不記帳。
+  - 回應 `{ text, provider, model, flag?, segments?, ms, audioSec, keyterms? }`，text 已轉繁體；Scribe 額度不足而 Cloudflare 成功＝成功，flag「Scribe 額度不足，這一段改用 Cloudflare」。
+  - 記帳：elevenlabs/scribe_v3、cloudflare/cf-whisper-large-v3-turbo，`kind: 'transcribe'`（和其他裝置端轉送一致），in＝秒數：讀得出檔頭以它為準，讀不出（WebM）取辨識長度與前台 `sec` 的較大者。
+- **設定**：`engine` 新值 `scribe`（DEFAULT_CONFIG 預設；不合法的值改回 scribe）；新欄位 **`legacyDirectFallback`**（預設 false）。`/me` 的 config 多帶 `geminiAudio`、`legacyDirectFallback`，前台 `SERVER_KEYS` 也加了。線上 D1 的 engine 仍是 `openai` 時照舊（手動選用）；部署後要到管理頁改成 Scribe。
+- **前台**：引擎選擇搬到 `js/raw-engine.js`（純函式，有單元測試）；新 `js/stt.js` 送端點。`engine: 'scribe'`：
+  - 聚會信息與交通會議都直接送 Scribe（不會再有「改用 Gemini」提示）；每段用使用者設定的長度，不套 Gemini Tier，最長 15 分鐘。
+  - 鏈只有 scribe；`legacyDirectFallback` 開才接 OpenAI → Grok（交通會議不用 OpenAI）；`geminiAudio` 開才最後交給 Gemini。都沒開：該段標旗標「這一段辨識失敗，可以按重做再試」並停下（已完成的保留，可再按一次接續）。401/402/403 直接停。
+  - **整檔模式（mode 'whole'）**：照舊交給雲端原檔的後端一條龍（1.31.0 起是 Scribe）。雲端原檔不能用、而 Gemini 音訊沒開時，`ensureUploaded` 不再交給 Gemini，改顯示清楚訊息（繼續上傳／回第 1 步重傳／請管理者開 Gemini 音訊）。
+  - 重跑異常段「改用備援」：Gemini 音訊沒開時是 Cloudflare Whisper（`prefer=cfwhisper`）。
+- 測試：`worker/test/stt-proxy.test.mjs`、`worker/test/raw-engine.test.mjs`；全部 975 項通過。
+
 # 交接報告（2026-12-09，前台 0.42.0／後端 1.31.0；未部署）——語音辨識改成 ElevenLabs Scribe 為主、Cloudflare Whisper 備援
 
 起因：Gemini 聽音訊（每小時約 8 美元）造成 Google Cloud 自動儲值。後端的長錄音辨識改成：

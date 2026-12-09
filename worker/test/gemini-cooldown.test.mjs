@@ -169,10 +169,11 @@ test('Grok：結果轉文字（含發言者分段）、專有名詞上限、錯�
 });
 
 test('audio.js／admin.js 靜態檢查：辨識備援順序、Grok 會議、Tier 分段、金鑰顯示順序', () => {
-  const a = readFileSync(new URL('../../js/audio.js', import.meta.url), 'utf8');
+  // 0.43.0：引擎選擇與分段長度搬到 raw-engine.js（純函式）
+  const a = readFileSync(new URL('../../js/audio.js', import.meta.url), 'utf8') + readFileSync(new URL('../../js/raw-engine.js', import.meta.url), 'utf8');
   assert.match(a, /\['openai', 'xai'\]\.filter/);
   assert.match(a, /if \(s\.engine === 'xai'\) return 'xai'/);
-  assert.match(a, /segSecFor\(s\.geminiTier, want\)/);
+  assert.match(a, /tierSec\(s\.geminiTier, want\)/); assert.match(a, /tierSec: segSecFor/);
   assert.match(a, /segSec: chunkSecFor\(p, settings\.get\(\), true\)/);
   const ad = readFileSync(new URL('../../js/admin.js', import.meta.url), 'utf8');
   const order = [...ad.matchAll(/\{ k: '(\w+)', name/g)].map(m => m[1]);

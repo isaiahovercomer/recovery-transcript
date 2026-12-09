@@ -20,8 +20,8 @@ const KEYS = [
   { k: 'groq', name: 'Groq（選填，目前不用）', ph: 'gsk_…', url: 'https://console.groq.com/keys', hint: '免費語音辨識（品質普通）與最後備援，目前不使用。' },
 ];
 const PRESETS = {
-  best: { models: { ocr: 'gemini-4-neon', transcribe: 'gemini-3.5-transcribe', light: 'gemini-4-hydrogen', analyze: 'gemini-4-neon' }, engine: 'transcribe', quoteEngine: 'auto' },
-  free: { models: { ocr: 'gemini-3.8-flash', transcribe: 'gemini-3.5-transcribe', light: 'gemini-3.5-flash-lite', analyze: 'gemini-3.8-flash' }, engine: 'llm', quoteEngine: 'gemini' },
+  best: { models: { ocr: 'gemini-4-neon', transcribe: 'gemini-3.5-transcribe', light: 'gemini-4-hydrogen', analyze: 'gemini-4-neon' }, engine: 'scribe', quoteEngine: 'auto' },
+  free: { models: { ocr: 'gemini-3.8-flash', transcribe: 'gemini-3.5-transcribe', light: 'gemini-3.5-flash-lite', analyze: 'gemini-3.8-flash' }, engine: 'scribe', quoteEngine: 'gemini' },
 };
 const usd = n => '$' + (+n || 0).toFixed(2);
 const fmtDate = t => t ? new Date(t).toLocaleDateString('zh-TW') : '';
@@ -98,7 +98,11 @@ function modelsCard() {
   const t = (v, list) => { const i = h('input.inp', { value: v, list }); return i; };
   const m = { ocr: t(c.models.ocr, 'gmodels'), transcribe: t(c.models.transcribe, 'gmodels'), light: t(c.models.light, 'gmodels'), analyze: t(c.models.analyze, 'gmodels') };
   const sel = (v, opts) => h('select.inp', null, opts.map(([k, n]) => h('option', { value: k, selected: k === v }, n)));
-  const engine = sel(c.engine, [['openai', 'OpenAI 語音辨識（gpt-transcribe）' + (S.keys.openai ? '' : '（要先設定 OpenAI 金鑰）')], ['xai', 'Grok 語音辨識（grok-voice-transcribe-2.0）' + (S.keys.xai ? '' : '（要先設定 Grok 金鑰）')], ['transcribe', 'Gemini 專用語音辨識（' + c.models.transcribe + '）'], ['llm', 'Gemini 聽寫（困難工作的模型）'], ['groq', 'Groq 免費辨識' + (S.keys.groq ? '' : '（要先設定 Groq 金鑰）')]]);
+  // 0.43.0：網頁裝置端辨識預設 scribe（經後端 /stt/transcribe：ElevenLabs Scribe 為主、Cloudflare Whisper 備援）；其他選項保留，手動選用
+  const engine = sel(c.engine || 'scribe', [['scribe', 'ElevenLabs Scribe v3（主）＋ Cloudflare Whisper（備援）（建議；每小時約 0.2 美元，備援約 0.03 美元）' + ((S.stt || {}).elevenlabs === false ? '（還沒設定 ElevenLabs 金鑰，會直接用備援）' : '')],
+    ['openai', '手動選用：OpenAI 語音辨識（gpt-transcribe）（每小時約 0.27 美元）' + (S.keys.openai ? '' : '（要先設定 OpenAI 金鑰）')], ['xai', '手動選用：Grok 語音辨識（grok-voice-transcribe-2.0）' + (S.keys.xai ? '' : '（要先設定 Grok 金鑰）')],
+    ['transcribe', '手動選用：Gemini 專用語音辨識（' + c.models.transcribe + '，會花較多錢）'], ['llm', '手動選用：Gemini 聽寫（困難工作的模型，會花較多錢）'], ['groq', '手動選用：Groq 免費辨識' + (S.keys.groq ? '' : '（要先設定 Groq 金鑰）')]]);
+  const legacyDirectFallback = sel(c.legacyDirectFallback === true ? 'on' : 'off', [['off', '關閉（建議：Scribe／Cloudflare 都失敗就標成該段失敗，可以重做）'], ['on', '開啟（再依序試 OpenAI 語音、Grok 語音；有設定金鑰才會試，交通會議不用 OpenAI）']]);
   const groqModel = sel(c.groqModel, [['whisper-large-v3', 'whisper-large-v3（較準，建議）'], ['whisper-large-v3-turbo', 'whisper-large-v3-turbo（較快）']]);
   // 舊的 gpt-4o-transcribe／gpt-4o-mini-transcribe 在 2027-02-26 關閉：不再給選，後端一律先用 gpt-transcribe（不收才退回舊模型，見 worker/src/openai-stt.js）
   const openaiModel = sel('gpt-transcribe', [['gpt-transcribe', 'gpt-transcribe（OpenAI 現行的語音辨識模型）']]);
@@ -123,10 +127,10 @@ function modelsCard() {
   const fld = (label, input, hint) => h('label.fld', null, h('span', null, label), input, hint ? h('small.hint', null, hint) : null);
   const save = btn => post('/admin/config', {
     models: Object.fromEntries(Object.entries(m).map(([k, i]) => [k, i.value.trim()])),
-    engine: engine.value, segMode: segMode.value, geminiAudio: geminiAudio.value === 'on', liveMode: liveMode.value, groqModel: groqModel.value, openaiModel: openaiModel.value, openaiTextModel: openaiTextModel.value, geminiTier: geminiTier.value, claudeModel: claudeModel.value.trim(), quoteEngine: qe.value, quoteDomains: domains.value,
+    engine: engine.value, segMode: segMode.value, geminiAudio: geminiAudio.value === 'on', legacyDirectFallback: legacyDirectFallback.value === 'on', liveMode: liveMode.value, groqModel: groqModel.value, openaiModel: openaiModel.value, openaiTextModel: openaiTextModel.value, geminiTier: geminiTier.value, claudeModel: claudeModel.value.trim(), quoteEngine: qe.value, quoteDomains: domains.value,
     textOrder: textOrderSel.value, groqTextModel: groqTextModel.value.trim(),
   }, '模型設定已儲存', btn);
-  const preset = k => { const p = PRESETS[k]; for (const key in p.models) m[key].value = p.models[key]; engine.value = k === 'free' && S.keys.groq ? 'groq' : (k === 'best' && S.keys.openai ? 'openai' : p.engine); qe.value = p.quoteEngine; toast('已填入，按「儲存」才會生效'); };
+  const preset = k => { const p = PRESETS[k]; for (const key in p.models) m[key].value = p.models[key]; engine.value = p.engine; qe.value = p.quoteEngine; toast('已填入，按「儲存」才會生效'); };
   return h('div.card', null, h('h2.sec.m0', null, '模型（所有使用者共用）'),
     h('datalist', { id: 'gmodels' },   // h() 不認 '#id'：以前寫成 datalist#gmodels，做出來的不是真的 datalist，模型欄位沒有下拉建議
       Object.keys(c.prices).filter(x => x.startsWith('gemini')).map(x => h('option', { value: x }))),
@@ -135,9 +139,10 @@ function modelsCard() {
       h('button.btn.sm', { type: 'button', onclick: () => preset('free') }, '省錢（Gemini 3.8 Flash）')),
     fld('綱要 OCR', m.ocr), fld('語音辨識（專用）', m.transcribe, '每次最多 1 小時（會議分辨發言者時 30 分鐘）'),
     fld('簡單工作（去贅字、分段）', m.light), fld('困難工作（校正、引用、翻譯、標註、聽寫）', m.analyze),
-    fld('逐字辨識用', engine, '辨識失敗時依序換：OpenAI → Grok → Gemini。交通會議要分辨發言者：選 Grok 用 Grok，其他情況用 Gemini 專用語音辨識（OpenAI 與 Groq 不能分辨發言者）。'),
+    fld('逐字辨識用（網頁在這台裝置切段時）', engine, '建議選 ElevenLabs Scribe：裝置切好的每一段送到後端，用 Scribe 辨識（交通會議也能分辨發言者），失敗自動改用 Cloudflare Whisper；金鑰都在後端。Scribe／Cloudflare 都失敗時，只有下面「手動備援」打開才再試 OpenAI／Grok，只有「Gemini 音訊」打開才交給 Gemini。手動選用其他引擎時照舊：辨識失敗依序換 OpenAI → Grok → Gemini；交通會議選 Grok 用 Grok，其他情況用 Gemini 專用語音辨識（OpenAI 與 Groq 不能分辨發言者）。'),
+    fld('手動備援：Scribe／Cloudflare 都失敗時是否再試 OpenAI 語音／Grok 語音', legacyDirectFallback, '預設關閉。只影響上面選 ElevenLabs Scribe 時；選了其他引擎照舊。'),
     fld('後端語音辨識（雲端原檔的辨識方式）', segMode, '後端把雲端上的原檔無損切成 5 分鐘的小段，每一段只送那一小段聲音去辨識，各段同時進行。建議選 ElevenLabs Scribe：每小時約 0.2 美元，交通會議也能分辨發言者，並帶上職事詞彙當關鍵詞；Scribe 失敗時自動改用 Cloudflare Whisper（每小時約 0.03 美元，不分辨發言者）。辨識完照舊交給「文字工作」的 AI 校正成繁體中文。能切 m4a、mp3、wav；網頁錄的 WebM、影片檔等切不了的格式，整個檔送 Scribe 再依時間分段。ElevenLabs 金鑰放在 Worker secret（ELEVENLABS_API_KEY），不在這頁設定' + (stt.elevenlabs === undefined ? '。' : `（目前：${stt.elevenlabs ? '已設定' : '還沒設定'}；Cloudflare Workers AI：${stt.workersAi ? '可用' : '不可用'}）。`)),
-    fld('Gemini 音訊（用 Gemini 聽錄音）', geminiAudio, '預設關閉。關閉時後端辨識完全不會用 Gemini 聽錄音（也不會自動改用 OpenAI 語音）；某一段辨識引擎都失敗就標成失敗，可以在網頁上重做。只有選了上面的 Gemini 方式、而且這裏打開，才會用 Gemini（會花較多錢）。'),
+    fld('Gemini 音訊（用 Gemini 聽錄音）', geminiAudio, '預設關閉。關閉時後端辨識完全不會用 Gemini 聽錄音（也不會自動改用 OpenAI 語音）；某一段辨識引擎都失敗就標成失敗，可以在網頁上重做。只有選了上面的 Gemini 方式、而且這裏打開，才會用 Gemini（會花較多錢）。網頁裝置端選 ElevenLabs Scribe 時也一樣：只有這裏打開，Scribe／Cloudflare 都失敗的段落才會交給 Gemini。'),
     fld('邊錄邊傳（網頁錄音與已有的錄音檔）', liveMode, '開啟後：網頁錄音每 5 分鐘（Gemini 方案選 Tier 1 時是 3.5 分鐘）自動交出一小段，錄好就上傳、傳到就開始辨識，散會時逐字稿已大致完成；已有的 m4a／mp3／wav 也先在裝置上無損切成小段再傳。沒有網路時小段先存在裝置上，恢復後自動補傳。原本的整檔錄音與上傳照常進行（當作保底，重做與播放也用它），所以這個開關出任何狀況都不會影響錄音本身。小段的辨識引擎跟「後端語音辨識」同一個設定（預設 ElevenLabs Scribe、Cloudflare Whisper 備援，交通會議也一樣）。請先選「只有管理者」，用 iPhone 實際錄一次確認沒問題，再開放給全部使用者。'),
     fld('Gemini 方案', geminiTier, 'Tier 1 的限制是每分鐘 10000 輸入 token（音檔約每秒 32 token）。選 Tier 1 時錄音自動切短、段與段錯開時間送出；碰到 Google 冷卻會自動等到時間到再繼續，不用手動重按。升級到 Tier 2 以上後改選 Tier 2。'),
     fld('文字工作先用哪一家 AI', textOrderSel, '去贅字、校正、分段、歸納總結、翻譯等純文字工作照這個順序；某一家額度不足、太忙（429）或出錯時，網頁上會自動換下一家繼續處理，並跳出醒目提醒（不用按確認）；後端自動處理也會自動換，並在 LINE 通知裏說明。查原文用 Claude 時額度不足，會自動改用 Gemini 的 Google 搜尋（Groq 不能上網搜尋）。只有設定了金鑰的才會用。錄音辨識、綱要 OCR 仍用 Gemini。'),

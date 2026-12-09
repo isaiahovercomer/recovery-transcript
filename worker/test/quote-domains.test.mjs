@@ -22,5 +22,5 @@ test('ensureQuoteDomain 空值時只補上該網域', () => {
 });
 
 test('後端版本為 1.26.0', () => {
-  assert.equal(VERSION, '1.31.1');
+  assert.equal(VERSION, '1.32.0');
 });

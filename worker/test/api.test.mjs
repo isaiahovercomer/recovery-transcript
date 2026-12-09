@@ -643,7 +643,7 @@ test('管理後台：OpenAI 金鑰與辨識引擎設定；金鑰不會出現在�
   // 不合法的模型名稱、引擎會被改回預設
   res = await handle(req('/admin/config', { method: 'POST', token: 'tok-a', body: { engine: 'nope', openaiModel: 'bad model!' } }), env);
   const st3 = await res.json();
-  assert.equal(st3.config.engine, 'transcribe'); assert.equal(st3.config.openaiModel, 'gpt-transcribe');
+  assert.equal(st3.config.engine, 'scribe'); assert.equal(st3.config.openaiModel, 'gpt-transcribe');   // 1.32.0：不合法的引擎改回預設 scribe
   // 測試金鑰
   const real = globalThis.fetch;
   try {

@@ -15,12 +15,13 @@ import { handleAdminLab, runLab, sweepLab } from './lab.js';
 import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice, sendAdminNotice, pushLine, adminUrl } from './notify.js';
 import { sweepSelfCheck, handleAdminSelfCheck, lastSelfCheck } from './selfcheck.js';
 import { proxyTranscribe, STT_NEW } from './openai-stt.js';
+import { handleSttTranscribe } from './stt-proxy.js';
 import { priceFor } from './pricing.js';
 import { wantsStream, withStreamUsage, teeAndBill } from './stream-usage.js';
 import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
 import { claudeAcceptsTemperature } from '../../js/ai-chain.js';
 
-export const VERSION = '1.31.1';
+export const VERSION = '1.32.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -32,13 +33,16 @@ const SESSION_DAYS = 60;
 
 const DEFAULT_CONFIG = {
   models: { ocr: 'gemini-4-neon', transcribe: 'gemini-3.5-transcribe', light: 'gemini-4-hydrogen', analyze: 'gemini-4-neon' },
-  engine: 'transcribe',            // transcribe | llm | groq | openai | xai
+  // 網頁「裝置端」辨識（瀏覽器切好的小段）：scribe（1.32.0 預設：經 POST /stt/transcribe，ElevenLabs Scribe 為主、Cloudflare Whisper 備援）
+  // | transcribe | llm（Gemini）| groq | openai | xai（管理者手動選用，照舊）
+  engine: 'scribe',
   groqModel: 'whisper-large-v3',
   openaiModel: 'gpt-transcribe',   // 舊路線（裝置上切好的小段）用的 OpenAI 辨識模型；停用中的舊名稱（gpt-4o-transcribe 等）在 openai-stt.js 一律當成 gpt-transcribe
   // 真的切段（後端從雲端原檔無損切出小段再辨識）：scribe（1.31.0 預設：ElevenLabs Scribe 為主、Cloudflare Whisper 備援）
   // | openai（gpt-transcribe 為主、Gemini 備援）| gemini（Gemini 內嵌音訊為主、OpenAI 備援）| off（整個原檔交給 Gemini；Gemini 音訊沒開時照 scribe 做）
   segMode: 'scribe',
   geminiAudio: false,              // 1.31.0：Gemini 聽音訊（每小時約 8 美元）要管理者明確打開；關閉時後端辨識完全不會用 Gemini 聽錄音
+  legacyDirectFallback: false,     // 1.32.0：網頁辨識 Scribe／Cloudflare 都失敗時，是否再試 OpenAI 語音／Grok 語音（手動備援，預設關）
   segOpenaiModel: 'gpt-transcribe',
   liveMode: 'off',                 // 邊錄邊傳（錄音每 5 分鐘一小段，錄好就傳、傳到就辨識）：off | admin（只有管理者，實機測試用）| all
   geminiTier: '1',                 // Gemini 方案：'1'（每分鐘 10000 輸入 token：每段最長 3.5 分鐘、錯開送出）| '2'（Tier 2 以上：每段最長 10 分鐘、不事先限速）
@@ -260,7 +264,7 @@ async function meOf(env, uid) {
     const have = {};
     for (const k of KEY_NAMES) have[k] = !!st.get('key:' + k);
     const spent = (costRes.results || [])[0] ? costRes.results[0].c : 0;
-    out.config = { models: c.models, engine: c.engine, groqModel: c.groqModel, openaiModel: c.openaiModel, openaiTextModel: c.openaiTextModel, geminiTier: c.geminiTier, claudeModel: c.claudeModel, textOrder: c.textOrder, groqTextModel: c.groqTextModel, quoteEngine: c.quoteEngine, quoteDomains: c.quoteDomains, sharedVocab: c.sharedVocab, live: c.liveMode === 'all' || (c.liveMode === 'admin' && u.role === 'admin'), have };
+    out.config = { models: c.models, engine: c.engine, groqModel: c.groqModel, openaiModel: c.openaiModel, openaiTextModel: c.openaiTextModel, geminiTier: c.geminiTier, claudeModel: c.claudeModel, textOrder: c.textOrder, groqTextModel: c.groqTextModel, quoteEngine: c.quoteEngine, quoteDomains: c.quoteDomains, sharedVocab: c.sharedVocab, geminiAudio: c.geminiAudio === true, legacyDirectFallback: c.legacyDirectFallback === true, live: c.liveMode === 'all' || (c.liveMode === 'admin' && u.role === 'admin'), have };
     out.quota = { paused: c.cap > 0 && spent >= c.cap, percent: c.cap > 0 ? Math.min(100, Math.round(spent / c.cap * 100)) : 0 };
   }
   return out;
@@ -623,15 +627,16 @@ export async function handle(req, env, ctx) {
     }
     if (path === '/admin/config') {
       const c = await getConfig(env);
-      const allowed = ['models', 'engine', 'groqModel', 'openaiModel', 'segMode', 'geminiAudio', 'segOpenaiModel', 'liveMode', 'openaiTextModel', 'geminiTier', 'claudeModel', 'textOrder', 'groqTextModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'cap', 'prices'];
+      const allowed = ['models', 'engine', 'groqModel', 'openaiModel', 'segMode', 'geminiAudio', 'legacyDirectFallback', 'segOpenaiModel', 'liveMode', 'openaiTextModel', 'geminiTier', 'claudeModel', 'textOrder', 'groqTextModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'cap', 'prices'];
       for (const k of allowed) if (k in b) c[k] = b[k];
       c.cap = Math.max(0, +c.cap || 0);
       if (!/^[A-Za-z0-9._-]{3,60}$/.test(String(c.openaiModel || ''))) c.openaiModel = 'gpt-transcribe';
       if (!/^[A-Za-z0-9._-]{3,60}$/.test(String(c.openaiTextModel || ''))) c.openaiTextModel = 'gpt-6.2-sol';
-      if (!['transcribe', 'llm', 'groq', 'openai', 'xai'].includes(c.engine)) c.engine = 'transcribe';
+      if (!['scribe', 'transcribe', 'llm', 'groq', 'openai', 'xai'].includes(c.engine)) c.engine = 'scribe';
       c.geminiTier = String(c.geminiTier) === '2' ? '2' : '1';
       if (!['scribe', 'off', 'openai', 'gemini'].includes(c.segMode)) c.segMode = 'scribe';
       c.geminiAudio = c.geminiAudio === true;
+      c.legacyDirectFallback = c.legacyDirectFallback === true;
       if (!['off', 'admin', 'all'].includes(c.liveMode)) c.liveMode = 'off';
       if (!/^[A-Za-z0-9._-]{3,60}$/.test(String(c.segOpenaiModel || ''))) c.segOpenaiModel = 'gpt-transcribe';
       await setSetting(env, 'config', JSON.stringify(c));
@@ -676,7 +681,7 @@ export async function handle(req, env, ctx) {
   }
 
   /* API 轉送：只有核准的使用者，且未超過全體月上限 */
-  const isProxy = path.startsWith('/gemini/') || path === '/gupload' || path.startsWith('/groq/') || path.startsWith('/openai/') || path.startsWith('/xai/') || path.startsWith('/deepseek/') || path.startsWith('/claude/');
+  const isProxy = path === '/stt/transcribe' || path.startsWith('/gemini/') || path === '/gupload' || path.startsWith('/groq/') || path.startsWith('/openai/') || path.startsWith('/xai/') || path.startsWith('/deepseek/') || path.startsWith('/claude/');
   if (!isProxy) return err('找不到', 404);
   if (user.status !== 'approved') return err(user.status === 'disabled' ? '你的帳號已被停用' : '等待管理者核准後才能使用', 403, { code: user.status });
   const c = await getConfig(env);
@@ -691,6 +696,8 @@ export async function handle(req, env, ctx) {
       req = new Request(req.url, { method: 'POST', headers: hh, body: await injectTemplateExamples(env, user, raw) });
     }
   }
+  // 1.32.0：網頁裝置端辨識（Scribe → Cloudflare Whisper）；這個端點不會自動改用 OpenAI／Gemini
+  if (path === '/stt/transcribe') return handleSttTranscribe(env, req, user, { getKey, getConfig, record });
   if (path.startsWith('/gemini/') || path === '/gupload') return proxyGemini(env, req, user, path, url, ctx);
   if (path.startsWith('/groq/')) return proxyGroq(env, req, user, path, ctx);
   if (path.startsWith('/openai/')) return proxyOpenai(env, req, user, path, ctx);

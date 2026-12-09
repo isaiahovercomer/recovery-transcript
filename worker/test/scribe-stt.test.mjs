@@ -261,7 +261,7 @@ test('引擎順序：Gemini 音訊沒開時絕不選 Gemini；scribe 也不自�
 
 test('記帳：scribe_v3、cf-whisper-large-v3-turbo 依秒數計價（每百萬秒），不拿來當最貴估價', async () => {
   const { VERSION } = await import('../src/index.js');
-  assert.equal(VERSION, '1.31.1');
+  assert.equal(VERSION, '1.32.0');
   assert.ok(PER_SECOND_MODELS.has('scribe_v3') && PER_SECOND_MODELS.has('cf-whisper-large-v3-turbo'));
   const prices = { scribe_v3: { in: 55.56, out: 0 }, 'cf-whisper-large-v3-turbo': { in: 8.61, out: 0 }, 'whisper-large-v3-turbo': { in: 0, out: 0 } };
   assert.equal(priceFor(prices, 'cf-whisper-large-v3-turbo').in, 8.61, '不會配到 Groq 的 whisper-large-v3-turbo');

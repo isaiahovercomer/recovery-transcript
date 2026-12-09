@@ -1983,7 +1983,7 @@ function tabAudio(body, mode = 'audio') {
       ? `錄音原檔在雲端（${fmtTime(p.audio.duration || 0)}），不必再上傳。按下去由後端直接取用原檔依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。交給後端後可以離開這頁、關掉螢幕；全部做完會用 LINE 通知你，回來打開就會自動取回。`
       : canServerPipeline(p)
       ? `共 ${n} 段錄音。按下去會把錄音上傳，交給後端依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。上傳完就可以離開這頁、關掉螢幕或用手機做別的事；全部做完會用 LINE 通知你，回來打開就會自動取回。`
-      : `共 ${n} 段錄音。按下去會依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段（Groq 辨識是手機直接送，處理時請留在這個畫面）。`,
+      : `共 ${n} 段錄音。按下去會依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段（語音辨識由這台裝置直接送出，處理時請留在這個畫面）。`,
       p.audio.cloud && p.audio.cloud.state !== 'done' ? cloudCard(p) : null,
       onServer ? null : completeSlot(),
       xferBox,
@@ -2023,7 +2023,7 @@ function tabAudio(body, mode = 'audio') {
       const useBackup = h('input', { type: 'checkbox' });
       const body = h('div', null,
         h('p', null, `將重跑第 ${idxs.map(i => i + 1).join('、')} 段的語音辨識。其他段不會重做。`),
-        h('label.tog', null, useBackup, ' 改用備援轉錄模型（例如改用 Gemini 聽寫）'),
+        h('label.tog', null, useBackup, ` 改用備援轉錄模型（${{ llm: 'Gemini 聽寫', transcribe: 'Gemini 專用辨識', cfwhisper: 'Cloudflare Whisper' }[backupRawEngine(p)] || '備援'}）`),
         h('p.hint', null, '這場用的是在裝置上處理過的音檔（舊版可能降過噪）。若懷疑人聲被壓太小：請回第 1 步重新選原始錄音檔，現在預設直接上傳原檔辨識，不降噪。'));
       if (cloudSourceOf(p)) {
         // 雲端有原檔：只重做這幾段，後端直接取用雲端原檔的那一段時間，不必重新上傳

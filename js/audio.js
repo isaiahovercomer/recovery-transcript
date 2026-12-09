@@ -8,6 +8,7 @@ import { fetchBlobWithProgress } from './ui.js';
 import { uploadFile, fileAlive, generate, generateJSON, transcribe, transcribeBody, buildBody, isSkipped, markSkipped, notifyQuotaSwitch, notifyNoBackup, currentTextProvider, currentTextProviderInfo, waitCountdown } from './gemini.js';
 import { isQuotaError } from './ai-chain.js';
 import { segSecFor, estimateTokens, bodyChars } from './gemini-tier.js';
+import { pickRawEngine, isDirectEngine, isScribeEngine, DIRECT_ZH, directChain, geminiFallbackOk, geminiAudioOn, backupEngineFor, meetingFlagFor, chunkSecOf } from './raw-engine.js';
 import { submitJob, getJob, retryJob, deleteJob, jobText, jobWaitSec, waitText, pipelineApi } from './jobs.js';
 import { P } from './prompts.js';
 import { templateFor } from './template-prompt.js';
@@ -154,13 +155,10 @@ export async function ffmpeg(onLog) {
 
 /**
  * 每段幾秒：使用者設的「每段長度」，但交給 Gemini 聽的段落（原檔整檔模式、Gemini 引擎、需要分辨發言者的交通會議）
- * 依後台的 Gemini 方案縮短（Tier 1 每分鐘只有 10000 輸入 token：每段最長 3.5 分鐘）。OpenAI／Grok 直接送的段落不受影響。
+ * 依後台的 Gemini 方案縮短（Tier 1 每分鐘只有 10000 輸入 token：每段最長 3.5 分鐘）。OpenAI／Grok 直接送的段落不受影響；
+ * 0.43.0：Scribe 不套 Gemini 方案，但每段最長 15 分鐘（raw-engine.js 的 chunkSecOf）。
  */
-function chunkSecFor(p, s, forGemini) {
-  const want = Math.max(5, Number(s.chunkMin) || DEFAULT_CHUNK_MIN) * 60;
-  const direct = isDirectEngine(s.engine) && !(p && p.type === 'meeting' && s.engine !== 'xai');
-  return (forGemini || !direct) ? segSecFor(s.geminiTier, want) : want;
-}
+const chunkSecFor = (p, s, forGemini) => chunkSecOf(p, s, forGemini, { tierSec: segSecFor, defMin: DEFAULT_CHUNK_MIN });
 /** 還沒開始辨識的原檔專案：段落比目前方案的上限長，就依上限重切（已有逐字稿或已交辦的不動） */
 export function retileForTier(p) {
   const a = p.audio; if (!a || a.mode !== 'whole' || !(a.duration > 0)) return false;
@@ -354,9 +352,19 @@ export async function attachOriginalAudio(p, file, { duration, linked = null, li
   return { kept };
 }
 
+/** 原檔整檔模式但雲端原檔還不能用（engine 為 scribe、Gemini 音訊沒開）：說清楚怎麼辦 */
+export function wholeNeedsCloudMsg(a) {
+  const c = a && a.cloud;
+  if (c && c.state === 'error') return `原檔還沒上傳到雲端（${c.error || '上傳失敗'}）。請先按「繼續上傳」，上傳完成後後端會用 ElevenLabs Scribe 辨識；或回第 1 步改成在這台裝置切段處理。`;
+  if (c && c.state !== 'done') return `原檔還在上傳到雲端（${cloudPercent(c)}%）。上傳完成後後端會自動用 ElevenLabs Scribe 辨識，可以先去做別的事。`;
+  return '這場是「整個原檔」模式，但找不到雲端上的原檔：請回第 1 步重新上傳錄音（上傳到雲端後由後端用 ElevenLabs Scribe 辨識），或請管理者在後台開啟「Gemini 音訊」改用 Gemini 聽整檔。';
+}
 async function ensureUploaded(p, i, onProgress, signal) {
   const a = p.audio;
   if (a.mode === 'whole') {
+    // 0.43.0：engine 為 scribe 而 Gemini 音訊沒開：整個原檔不交給 Gemini 聽（很貴）。原檔上傳到雲端完成後由後端一條龍辨識（Scribe），不會走到這裏
+    const s = settings.get();
+    if (s.engine === 'scribe' && !geminiAudioOn(s)) throw new Error(wholeNeedsCloudMsg(a));
     if (a.cloud) return ensureCloudGemini(p, onProgress, signal);
     if (a.whole && await fileAlive(a.whole.name)) return a.whole;
     if (!p._wholeFile && p.recording) { // 網頁錄音：原始錄音存在這台裝置，可以再拿出來
@@ -425,26 +433,11 @@ export function asrGlossary(p, n = 400) {
 /* ---------- ① 逐字辨識（交給後端背景做：上傳後斷線、關掉頁面都不影響） ---------- */
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const fatal = e => e && (e.status === 401 || e.status === 402 || e.status === 403 || /金鑰|額度/.test(e.message || ''));
-/** 這一段要用哪種方式辨識：groq／openai（本機直接送）、transcribe（專用語音轉文字）、llm（Gemini 聽寫） */
-export function rawEngine(p) {
-  if (p && p._rawEngine) return p._rawEngine;
-  const s = settings.get();
-  if (s.engine === 'llm' || (p.audio && p.audio.mode === 'whole')) return 'llm';
-  if (s.engine === 'groq' && p.type !== 'meeting') return 'groq';
-  if (s.engine === 'openai' && p.type !== 'meeting') return 'openai';
-  if (s.engine === 'xai') return 'xai';                                   // Grok 能分辨發言者，交通會議也能用
-  if (s.engine === 'openai' && s.xaiKey) return 'xai';                    // OpenAI 不能分辨發言者：有 Grok 金鑰就交給 Grok（順序 OpenAI → Grok → Gemini）
-  return 'transcribe';
-}
-/** 手機直接送的辨識引擎（Groq、OpenAI、Grok）：不交給後端整個做完 */
-const isDirectEngine = e => e === 'groq' || e === 'openai' || e === 'xai';
-const DIRECT_ZH = { groq: 'Groq', openai: 'OpenAI', xai: 'Grok' };
-/** 這些引擎不能分辨發言者：交通會議這一段改用 Gemini 專用辨識的提示 */
-const meetingFlag = (p, s) => p.type === 'meeting' && isDirectEngine(s.engine) && rawEngine(p) !== 'xai' ? `${DIRECT_ZH[s.engine]} 不能分辨發言者，交通會議這一段改用 Gemini 專用辨識` : '';
-export function backupRawEngine(p) {
-  const cur = rawEngine({ ...p, _rawEngine: null });
-  return (cur === 'transcribe' || isDirectEngine(cur)) ? 'llm' : 'transcribe';
-}
+/** 這一段要用哪種方式辨識：scribe／groq／openai／xai（這台裝置直接送）、transcribe（專用語音轉文字）、llm（Gemini 聽寫）；見 raw-engine.js */
+export const rawEngine = p => pickRawEngine(p, settings.get());
+/** 不能分辨發言者的引擎：交通會議這一段改用 Gemini 專用辨識的提示（Scribe 能分辨發言者，不會有） */
+const meetingFlag = (p, s) => meetingFlagFor(p, s, rawEngine(p));
+export const backupRawEngine = p => backupEngineFor(p, settings.get());
 function llmJob(p, i, file) {
   const s = settings.get(); const c = p.audio.chunks[i];
   const from = p.audio.mode === 'whole' ? fmtTime(c.start) : '00:00';
@@ -557,17 +550,25 @@ export async function stageRaw(p, i, { onProgress } = {}) {
   let text;
   let eng = rawEngine(p);
   p.flags = p.flags || {}; p.flags['raw' + i] = '';
-  // Groq、OpenAI、Grok：直接送本機切好的段落，很快，不必交給後端。失敗（額度、太忙、錯誤）依序換下一家：OpenAI → Grok → Gemini
+  // Scribe、Groq、OpenAI、Grok：直接送本機切好的段落，很快，不必交給後端整個做完。
+  //   scribe（0.43.0 預設）：經後端 /stt/transcribe（Scribe → Cloudflare Whisper，後端自己換）；管理者打開 legacyDirectFallback 才再試 OpenAI → Grok，打開 geminiAudio 才最後交給 Gemini
+  //   舊引擎（手動選用）：失敗（額度、太忙、錯誤）依序換下一家：OpenAI → Grok → Gemini
   if (isDirectEngine(eng)) {
     const meeting = p.type === 'meeting';
-    const chain = [eng, ...['openai', 'xai'].filter(x => x !== eng && s[x + 'Key'] && !(meeting && x === 'openai'))];
+    const chain = directChain(eng, s, meeting);
     const blob = await blobs.get(p.audio.chunks[i].blobKey);
     if (!blob) throw new Error(`第 ${i + 1} 段音訊不見了，請重新處理音檔。`);
     const name = `${p.audio.name}-${i + 1}.ogg`;
     const tried = [];
     for (const prov of chain) {
       try {
-        if (prov === 'openai') {
+        let flag = '';
+        if (isScribeEngine(prov)) {
+          const { scribeTranscribe } = await import('./stt.js');
+          const r = await scribeTranscribe(blob, { name, terms: asrGlossary(p, 100), meeting, durSec: p.audio.chunks[i].dur, ...(prov === 'cfwhisper' ? { prefer: 'cfwhisper' } : {}) });
+          text = r.text;
+          flag = [prov === 'cfwhisper' ? '這一段改用 Cloudflare Whisper 辨識' : '', r.flag].filter(Boolean).join('；');   // 後端改用 Cloudflare、Scribe 額度不足、不能分辨發言者
+        } else if (prov === 'openai') {
           const { openaiTranscribe } = await import('./openai.js');
           text = await openaiTranscribe(blob, { name, prompt: groqPrompt(p), durSec: p.audio.chunks[i].dur });
         } else if (prov === 'xai') {
@@ -578,16 +579,23 @@ export async function stageRaw(p, i, { onProgress } = {}) {
           text = await groqTranscribe(blob, { name, prompt: groqPrompt(p) });
         }
         if (!text) throw new Error(`${DIRECT_ZH[prov]} 沒有回傳文字`);
-        if (tried.length) p.flags['raw' + i] = `這一段改用 ${DIRECT_ZH[prov]} 辨識（${tried.join('；')}）`;
+        const note = [tried.length ? `這一段改用 ${DIRECT_ZH[prov]} 辨識（${tried.join('；')}）` : '', flag].filter(Boolean).join('；');
+        if (note) p.flags['raw' + i] = note;
         break;
       } catch (e) {
         text = null;
-        tried.push(`${DIRECT_ZH[prov]} 失敗：${String(e.message || e).slice(0, 60)}`);
+        tried.push(`${DIRECT_ZH[prov]} 失敗：${String(e.message || e).slice(0, isScribeEngine(prov) ? 160 : 60)}`);
         if (e.name === 'AbortError') throw e;
+        if (isScribeEngine(prov) && (e.status === 401 || e.status === 402 || e.status === 403)) throw e;   // 登入、核准、全體月上限：換別家也一樣
       }
     }
     if (text == null) {
-      if (!s.apiKey) throw new Error(tried.join('；'));   // 沒有 Gemini 可接手：把原因說清楚
+      // 沒有 Gemini 可接手（scribe：Gemini 音訊沒開；舊引擎：沒有 Gemini 金鑰）：這一段標成失敗，把原因說清楚，之後可以重做
+      if (!geminiFallbackOk(eng, s)) {
+        if (!isScribeEngine(eng)) throw new Error(tried.join('；'));
+        p.flags['raw' + i] = `這一段辨識失敗，可以按「重做」再試（${tried.join('；')}）`;
+        throw new Error(`第 ${i + 1} 段語音辨識失敗：${tried.join('；')}`);
+      }
       eng = 'llm';
       p.flags['raw' + i] = `這一段改用 ${s.models.analyze} 聽寫（${tried.join('；')}）`;
     }

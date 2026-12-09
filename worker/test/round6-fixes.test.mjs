@@ -86,7 +86,7 @@ test('發佈後重畫畫面（發佈狀態跟着更新）', () => {
 
 test('管理後台：辨識引擎選單沒有重複的 OpenAI；退回範本按取消就不退回；已發佈網頁篩選傳到後端', () => {
   const admin = read('js/admin.js');
-  const line = admin.split('\n').find(l => l.includes('const engine = sel(c.engine'));
+  const line = admin.slice(admin.indexOf('const engine = sel(c.engine'), admin.indexOf('const legacyDirectFallback'));   // 0.43.0：選單分成好幾行
   assert.equal((line.match(/\['openai'/g) || []).length, 1);
   assert.match(admin, /if \(raw === null\) return;/);
   assert.match(read('worker/src/meetings.js'), /pub: url\.searchParams\.get\('pub'\) \|\| 'all', web: url\.searchParams\.get\('web'\) \|\| 'all'/);

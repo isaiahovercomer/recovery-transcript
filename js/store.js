@@ -24,7 +24,9 @@ const DEFAULTS = {
     light: 'gemini-4-hydrogen',    // 簡單工作：去贅字、分段
     analyze: 'gemini-4-neon',      // 難的工作：校正、引用核對、翻譯、標註
   },
-  engine: 'transcribe',            // transcribe | llm | groq | openai | xai
+  engine: 'scribe',                // scribe（0.43.0 預設：經後端 Scribe → Cloudflare Whisper）| transcribe | llm | groq | openai | xai
+  geminiAudio: false,              // 後台設定：Gemini 聽音訊要管理者明確打開（scribe 都失敗時才交給 Gemini）
+  legacyDirectFallback: false,     // 後台設定：Scribe／Cloudflare 都失敗時是否再試 OpenAI 語音／Grok 語音
   chunkMin: 9,
   paper: 'A4',                     // A4 | Letter
   fontBody: '新細明體',
@@ -48,7 +50,7 @@ function merge(a, b) {
 }
 
 // 金鑰與模型由管理者在後台設定；登入後從後端取得，蓋過本機設定（不存進 localStorage）
-const SERVER_KEYS = ['models', 'engine', 'groqModel', 'openaiModel', 'openaiTextModel', 'geminiTier', 'claudeModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'textOrder', 'groqTextModel', 'live'];
+const SERVER_KEYS = ['models', 'engine', 'groqModel', 'openaiModel', 'openaiTextModel', 'geminiTier', 'claudeModel', 'quoteEngine', 'quoteDomains', 'sharedVocab', 'textOrder', 'groqTextModel', 'live', 'geminiAudio', 'legacyDirectFallback'];
 export const settings = {
   _c: null, _srv: null,
   _local() {
@@ -71,6 +73,7 @@ export const settings = {
     const have = this._srv.have || {};
     // 這三個欄位只表示「後端有沒有設定」，真正的金鑰不會到前台
     o.apiKey = have.gemini ? 'server' : ''; o.anthropicKey = have.anthropic ? 'server' : ''; o.groqKey = have.groq ? 'server' : ''; o.openaiKey = have.openai ? 'server' : ''; o.xaiKey = have.xai ? 'server' : ''; o.deepseekKey = have.deepseek ? 'server' : '';
+    // scribe 不看 have.*：金鑰在後端（Worker secret），後端沒設 ElevenLabs 金鑰時會直接改用 Cloudflare Whisper
     if (o.engine === 'groq' && !have.groq) o.engine = 'transcribe';
     if (o.engine === 'openai' && !have.openai) o.engine = 'transcribe';
     if (o.engine === 'xai' && !have.xai) o.engine = 'transcribe';
