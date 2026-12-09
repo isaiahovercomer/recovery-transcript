@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { runLab, startLab, handleAdminLab, sweepLab, containment, glossaryHits, clipRange, textStats, labGlossary } from '../src/lab.js';
+import { runLab, startLab, handleAdminLab, sweepLab, containment, glossaryHits, clipRange, textStats, labGlossary, sttSec } from '../src/lab.js';
 import { ensurePipelines } from '../src/pipeline.js';
 import { setSetting } from '../src/secrets.js';
 
@@ -180,4 +180,80 @@ test('中文字數是 0 的時候，摘要分得出「沒有聲音」和「有�
     for (const secret of ['Praise', 'pray', '音樂', '這不是', '主日信息', 'a.m4a']) assert.equal(flat.includes(secret), false, '摘要不能含 ' + secret);
     assert.equal(run.result.a1.text, ENGLISH, '文字只留在管理後台讀得到的 result');
   } finally { globalThis.fetch = orig; }
+});
+
+/* ---------- C：stt 模式（Scribe → Cloudflare Whisper），絕不呼叫 Gemini／OpenAI ---------- */
+const sttDeps = { ...deps, getKey: async (env, n) => (n === 'elevenlabs' ? String(env.ELEVENLABS_API_KEY || '') : ({ openai: 'sk-o', gemini: 'g-key' })[n] || ''),
+  // Gemini 音訊故意打開：segChain 裏有 Gemini，也不能真的去呼叫
+  getConfig: async () => ({ cap: 0, models: { analyze: 'gemini-pro' }, sharedVocab: '召會\n神聖的經綸', segOpenaiModel: 'gpt-transcribe', geminiAudio: true }) };
+const SIMP = '这是召会的经纶，神圣的分赐。';
+function sttEnv(bytes, log) {
+  const s = setup(bytes);
+  s.env.ELEVENLABS_API_KEY = 'el-test';
+  s.env.AI = { run: async (model, inp) => { log.push('ai:' + model + ':' + (inp.initial_prompt || '').slice(0, 6)); return { text: SIMP, transcription_info: { duration: 24 } }; } };
+  return s;
+}
+function sttFetch(log) {
+  return async (url, init = {}) => {
+    url = String(url); log.push(url);
+    if (url === 'https://api.elevenlabs.io/v1/speech-to-text') {
+      log.push('keyterms:' + init.body.getAll('keyterms').length + ':' + init.body.get('language_code') + ':' + init.body.get('diarize') + ':' + init.headers['xi-api-key']);
+      const words = [...SECRET].map((t, i) => ({ text: t, type: 'word', start: i * 0.5, end: i * 0.5 + 0.4, speaker_id: 'speaker_0' }));
+      return new Response(JSON.stringify({ language_code: 'zho', words }), { status: 200, headers: { 'character-cost': '24', 'x-region': 'us' } });
+    }
+    return new Response('not found', { status: 404 });
+  };
+}
+async function drainStt(env, id) { for (let k = 0; k < 8; k++) { const r = await runLab(env, id, sttDeps); if (!r.retryIn) return; } throw new Error('實驗沒有結束'); }
+
+test('stt 模式：lab:queue 開始、spec 留 mode／sec；只打 ElevenLabs 與 env.AI，不碰 Gemini／OpenAI；摘要只有數字', async () => {
+  const log = [], { db, env } = sttEnv(fx('seg-tail.m4a'), log); rows.length = 0;
+  const orig = globalThis.fetch; globalThis.fetch = sttFetch(log);
+  try {
+    await setSetting(env, 'lab:queue', '{"mode":"stt","sec":40}');
+    await sweepLab(env);
+    const row = db.prepare('SELECT id, spec FROM lab_runs').get();
+    assert.deepEqual(JSON.parse(row.spec), { mode: 'stt', sec: 40 });
+    await drainStt(env, row.id);
+    const run = (await handleAdminLab(env, { method: 'GET' })).runs[0], r = run.result, s = run.summary;
+    assert.equal(run.status, 'done');
+    // 網路：只有 ElevenLabs 一次；Gemini、OpenAI 一次都沒有
+    const urls = log.filter(x => /^https?:/.test(x));
+    assert.deepEqual(urls, ['https://api.elevenlabs.io/v1/speech-to-text']);
+    assert.equal(log.some(x => /googleapis|openai\.com|generateContent|audio\/transcriptions/.test(x)), false);
+    assert.equal(log.filter(x => x.startsWith('ai:')).length, 1); assert.match(log.find(x => x.startsWith('ai:')), /^ai:@cf\/openai\/whisper-large-v3-turbo:以下是繁體中$/);
+    const kt = log.find(x => x.startsWith('keyterms:')).split(':');
+    assert.ok(+kt[1] > 0, '有帶 keyterms'); assert.deepEqual(kt.slice(2), ['zh', 'true', 'el-test']);
+    // 結果
+    assert.equal(r.pick.sec, 40); assert.ok(r.pick.dur <= 40 && r.pick.dur > 20); assert.equal(r.pick.keyterms, +kt[1]);
+    assert.deepEqual([r.s1.engine, r.s1.ok, r.s1.text, r.s1.han, r.s1.simplified, r.s1.keytermsUsed], ['scribe', true, SECRET, 20, 0, +kt[1]]);
+    assert.deepEqual(r.s1.credits, { 'character-cost': '24' });
+    assert.equal(r.s2.engine, 'cfwhisper'); assert.equal(r.s2.ok, true); assert.equal(r.s2.simplified, 0, '輸出已轉成繁體'); assert.ok(r.s2.rawSimplified >= 5, 'Whisper 原始輸出是簡體');
+    assert.ok(r.s2.text.includes('這是召會的經綸')); assert.equal(r.fallback, undefined, 'Scribe 成功就沒有換引擎');
+    // 記帳：各一次，依秒數
+    assert.deepEqual(rows.map(x => [x.provider, x.model, x.kind, x.inTok]), [['elevenlabs', 'scribe_v3', 'lab', Math.round(r.pick.dur)], ['cloudflare', 'cf-whisper-large-v3-turbo', 'lab', Math.round(r.pick.dur)]]);
+    // 摘要：沒有文字
+    assert.equal(s.mode, 'stt'); assert.equal(s.s1.han, 20); assert.equal(s.s2.rawSimplified, r.s2.rawSimplified);
+    const flat = JSON.stringify(s);
+    for (const secret of ['主耶穌', '召會', '召会', '主日信息', 'a.m4a', 'character-cost']) assert.equal(flat.includes(secret), false, '摘要不能含 ' + secret);
+  } finally { globalThis.fetch = orig; }
+});
+
+test('stt 模式 forceFail=scribe：s1 失敗（不送出）、依 segChain 換成 cfwhisper、s2 成功；sec 夾在 10～60', async () => {
+  const log = [], { db, env } = sttEnv(fx('seg-tail.m4a'), log); rows.length = 0;
+  const orig = globalThis.fetch; globalThis.fetch = sttFetch(log);
+  try {
+    const id = await startLab(env, { mode: 'stt', sec: 999, forceFail: 'scribe', extra: 'x' });
+    assert.deepEqual(JSON.parse(db.prepare('SELECT spec FROM lab_runs').get().spec), { mode: 'stt', sec: 60, forceFail: 'scribe' });
+    await drainStt(env, id);
+    const run = (await handleAdminLab(env, { method: 'GET' })).runs[0], r = run.result;
+    assert.equal(run.status, 'done');
+    assert.equal(log.filter(x => /^https?:/.test(x)).length, 0, '強制失敗：ElevenLabs 也不送');
+    assert.equal(r.s1.ok, false); assert.equal(r.s1.forced, true); assert.match(r.s1.error, /強制失敗/);
+    assert.equal(r.fallback, 'cfwhisper'); assert.equal(run.summary.fellBack, 1);
+    assert.equal(r.s2.ok, true); assert.equal(r.s2.engine, 'cfwhisper');
+    assert.deepEqual(rows.map(x => x.provider), ['cloudflare']);
+    assert.deepEqual(run.summary.s1, { ok: false, forced: true });
+  } finally { globalThis.fetch = orig; }
+  assert.deepEqual([sttSec(undefined), sttSec(3), sttSec(45), sttSec(999), sttSec('abc')], [40, 10, 45, 60, 40]);
 });

@@ -30,6 +30,13 @@ export function cfPrompt(type, keywords = []) {
   return p.endsWith('。') ? p : p + '。';
 }
 
+/** 簡轉繁改了幾個字：a 是原文、b 是 s2t(a)；長度一樣就逐字比，不一樣（少見的詞組轉換）就一個字一個字轉來數 */
+export function s2tChanged(a, b = s2t(a)) {
+  const A = [...String(a || '')], B = [...String(b || '')];
+  if (A.length === B.length) return A.reduce((n, ch, i) => n + (ch !== B[i] ? 1 : 0), 0);
+  return A.filter(ch => s2t(ch) !== ch).length;
+}
+
 /** Whisper 的 segments 接成文字：一個 segment 一行（停頓處） */
 function segText(d) {
   const segs = Array.isArray(d && d.segments) ? d.segments : [];
@@ -56,9 +63,10 @@ export async function cfWhisperTranscribe(env, { bytes, prompt = '', meeting = f
   const raw = segText(d);
   const text = s2t(raw);
   const audioSec = Number(d && d.transcription_info && d.transcription_info.duration) || 0;
+  const rawSimplified = s2tChanged(raw, text);   // 原始輸出有幾個字要轉繁（實驗用；runSegJob 不存）
   if (meeting) {
     const one = text.replace(/\n+/g, '');
-    return { text: one ? `@spk_1：${one}` : '', segments: one ? [{ speaker: 'spk_1', start: 0, text: one }] : [], flag: CF_NO_SPEAKER, ms: Date.now() - t0, audioSec };
+    return { text: one ? `@spk_1：${one}` : '', segments: one ? [{ speaker: 'spk_1', start: 0, text: one }] : [], flag: CF_NO_SPEAKER, ms: Date.now() - t0, audioSec, rawSimplified };
   }
-  return { text, ms: Date.now() - t0, audioSec };
+  return { text, ms: Date.now() - t0, audioSec, rawSimplified };
 }
