@@ -55,7 +55,7 @@ function setup() {
 /* ---------- 版本 ---------- */
 test('版本：前台 0.42.0 五處一致、Worker 1.30.1（原為 0.37.0／1.28.1）', () => {
   for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.42.0'), f);
-  assert.equal(VERSION, '1.31.0');
+  assert.equal(VERSION, '1.31.1');
   for (const f of ['js/template-copy.js', 'js/manual-notes.js']) assert.ok(read('sw.js').includes(f), 'sw 快取有 ' + f);
 });
 

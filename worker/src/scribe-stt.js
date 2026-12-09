@@ -44,7 +44,8 @@ const now = () => Date.now();
 
 /* ---------- words → 文字 ---------- */
 const isWord = w => w && w.type !== 'audio_event' && typeof w.text === 'string';
-const joinTxt = (a, b) => (/[A-Za-z0-9]$/.test(a) && /^[A-Za-z0-9]/.test(b) ? a + ' ' + b : a + b);
+// 1.31.1：英文語境保留一個空格（前一個字以英數字或英文標點 , . ; : ! ? ' " ) 結尾、下一個字以英數字開頭）；中文之間、中英交界不加
+const joinTxt = (a, b) => (/[A-Za-z0-9,.;:!?'")]$/.test(a) && /^[A-Za-z0-9]/.test(b) ? a + ' ' + b : a + b);
 /** 一串字接成文字：停頓 1.2 秒以上而且這行已經有一些字、或句號結尾而且這行夠長，就換行 */
 export function wordsToText(words) {
   const lines = []; let cur = '', lastEnd = null;

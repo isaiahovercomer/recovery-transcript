@@ -135,6 +135,18 @@ test('words → 交通會議發言段（@spk_1：…一行一位）；聚會信�
   assert.equal(by.get(2).filter(w => w.type === 'word').length, 100, '最後一段之後的字也算最後一段');
 });
 
+// Scribe 的 words：字和 spacing 交錯（spacing 的 text 是空白）
+const seq = (...ts) => ts.flatMap((t, i) => (i ? [{ text: ' ', type: 'spacing', start: i, end: i }] : []).concat({ text: t, type: 'word', start: i, end: i + 0.5 }));
+test('1.31.1 words → 文字：英文標點後保留空格；中文之間不加空格；中英交界維持現狀', () => {
+  assert.equal(wordsToText(seq('Yes,', 'entirely,', 'absolutely.', 'Dear', 'saints,', 'I', 'speak')), 'Yes, entirely, absolutely. Dear saints, I speak');
+  assert.equal(wordsToText(seq('anymore.', 'We', 'pray;', 'Amen!', 'The', 'Lord', 'said:', 'Come', 'now"', 'and', 'see)', 'all', "saints'", '3', 'times.', 'Ok?', 'Yes')),
+    'anymore. We pray; Amen! The Lord said: Come now" and see) all saints\' 3 times. Ok? Yes', '結尾 " ) \' 之後也補空格');
+  assert.equal(wordsToText([{ text: 'Hello', type: 'word' }, { text: ',', type: 'word' }, { text: ' ', type: 'spacing' }, { text: 'world', type: 'word' }, { text: '.', type: 'word' }]), 'Hello, world.', '標點本身前面不加空格');
+  assert.equal(wordsToText(seq('我們', '在', '召會', '中，', '大家', '都', '說。', '阿們')), '我們在召會中，大家都說。阿們');
+  assert.equal(wordsToText(seq('我們', '讀', 'John', '3:16', '這', '一', '節。', 'Amen.', '主', '說', 'OK')), '我們讀John 3:16這一節。Amen.主說OK');
+  assert.equal(wordsToSegments(seq('Dear', 'saints,', 'I', 'speak.', 'Amen')).map(s => s.text).join(''), 'Dear saints, I speak. Amen', '交通會議發言段也一樣');
+});
+
 test('scribeTranscribe：multipart 欄位、金鑰標頭、發言者、額度標頭', async () => {
   const orig = globalThis.fetch, log = newLog();
   try {
@@ -249,7 +261,7 @@ test('引擎順序：Gemini 音訊沒開時絕不選 Gemini；scribe 也不自�
 
 test('記帳：scribe_v3、cf-whisper-large-v3-turbo 依秒數計價（每百萬秒），不拿來當最貴估價', async () => {
   const { VERSION } = await import('../src/index.js');
-  assert.equal(VERSION, '1.31.0');
+  assert.equal(VERSION, '1.31.1');
   assert.ok(PER_SECOND_MODELS.has('scribe_v3') && PER_SECOND_MODELS.has('cf-whisper-large-v3-turbo'));
   const prices = { scribe_v3: { in: 55.56, out: 0 }, 'cf-whisper-large-v3-turbo': { in: 8.61, out: 0 }, 'whisper-large-v3-turbo': { in: 0, out: 0 } };
   assert.equal(priceFor(prices, 'cf-whisper-large-v3-turbo').in, 8.61, '不會配到 Groq 的 whisper-large-v3-turbo');

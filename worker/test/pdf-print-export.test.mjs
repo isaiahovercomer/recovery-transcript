@@ -28,7 +28,7 @@ test('PDF 改版後版本號五處一致（目前前台 0.34.0、Worker 1.26.0�
   assert.match(read('page.html'), /v0\.42\.0/);
   assert.equal(read('js/version.js').includes('0.30.35'), false);
   assert.equal(read('sw.js').includes('0.30.35'), false);
-  assert.match(read('worker/src/index.js'), /VERSION = '1\.31\.0'/);
+  assert.match(read('worker/src/index.js'), /VERSION = '1\.31\.1'/);
 });
 
 test('已移除 pdf-lib、fontkit、pdf-text 與 Noto 下載路徑', () => {

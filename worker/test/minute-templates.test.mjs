@@ -145,7 +145,7 @@ function setup() {
 }
 const ids = r => r.data.templates.map(t => t.id);
 
-test('版本：Worker 1.30.1', () => { assert.equal(VERSION, '1.31.0'); });
+test('版本：Worker 1.30.1', () => { assert.equal(VERSION, '1.31.1'); });
 
 test('清單：沒登入 401、未核准 403；核准使用者第一次查就看到官方種子範本，而且只寫入一次', async () => {
   const { db, call } = setup();
