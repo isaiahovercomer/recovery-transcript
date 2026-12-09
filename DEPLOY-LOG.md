@@ -834,3 +834,18 @@ Isaiah 核准（t504u「幫我申請elevenlab，然後照你的建議把主力�
 | 部署前 pipelines running／jobs queued+running | 0／0 |
 | migration | 無 |
 | 驗收 | 本機以真金鑰呼叫 Scribe（37 秒中文 m4a）：1.8 秒、輸出經 s2t 為繁體、character-cost 26；正式環境實驗 stt 模式（lab:queue）：Scribe 40 秒成功（character-cost 28）、Cloudflare Whisper 成功；forceFail=scribe 時正式流程的引擎鏈判斷下一家為 cfwhisper 並成功 |
+
+## 2026-12-09 部署 前台 0.43.0／後端 1.32.0（網頁「裝置端」辨識改走 Worker 的 POST /stt/transcribe：ElevenLabs Scribe v3 為主、Cloudflare Whisper 備援；OpenAI／Grok／Gemini 只在手動開啟時使用）
+
+Isaiah 核准（t505u「裝置端都換成新的」）。程式由 Claude Code 撰寫，Ibo 核對與部署。
+
+| 項目 | 值 |
+| --- | --- |
+| 分支 | `claude/device-scribe-1.32.0`（d2f9059、3241584），fast-forward 併入 main |
+| 測試 | 982 項全部通過 |
+| 後端版本 | 1.32.0 → Version ID 0a365cc5-0c77-4060-a411-79899f3ba67e；回滾目標 c6118217-7646-424d-a24b-842e92aeaf2f（1.31.1） |
+| 前台版本 | 0.43.0 → https://5f27950b.recovery-transcript.pages.dev；回滾目標 https://110a8f06.recovery-transcript.pages.dev（0.42.0） |
+| D1 設定 | `config.engine` 由 `openai` 改成 `scribe`；`geminiAudio`、`legacyDirectFallback` 未設定＝關閉 |
+| 部署前 pipelines running／jobs queued+running | 0／0 |
+| migration | 無 |
+| 驗收（正式環境，lab stt 模式，真實國語 30 秒測試檔，測完已刪除 R2 的 lab-test/ 物件） | 端點＋Scribe（WebM）：成功，輸出繁體（原始簡體 41 字已轉換），交通會議 @spk_1 格式，21 credits；端點＋強制 Scribe 失敗：改用 cfwhisper 成功，繁體，帶備援說明；整檔 Scribe（ogg）依時間分 2 段：成功，繁體，10 credits；未登入呼叫 /stt/transcribe 回 401 |
