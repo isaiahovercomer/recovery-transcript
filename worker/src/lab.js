@@ -5,6 +5,9 @@
 // 兩種開始方式：管理後台按鈕（POST /admin/lab），或在 D1 的 settings 放一列 k='lab:queue'（每 10 分鐘的排程會撿起來跑，給部署的人用）。
 //   C.（1.31.0，spec.mode='stt'）新引擎驗證：同一段聲音只跑 s1＝ElevenLabs Scribe、s2＝Cloudflare Whisper，絕不呼叫 Gemini／OpenAI。
 //      spec.sec 切幾秒（預設 40，10～60）；spec.forceFail='scribe' 讓 s1 直接當成失敗，用 segChain 同一套判斷記下換成哪一家（result.fallback）。
+//      1.32.0：spec.r2Key（lab-test/ 開頭）不挑檔，直接用 R2 的測試物件；spec.via 只跑 s1：
+//        'endpoint' 組成和瀏覽器一樣的請求，直接呼叫 POST /stt/transcribe 的處理函式（forceFail＝STT_FORCE_FAIL=scribe，看 Cloudflare 備援）；
+//        'whole' 整個物件送 Scribe（和 runSegJob 整檔路線同一個 wholeScribe），再依 spec.ranges（預設 0–15、15–30 秒）分段。
 // 1.15.1：內建職事詞由後端自己帶（不必靠這個檔以前做過的流程），排程自動跑時「帶關鍵詞」也真的有詞；
 //         摘要多了每一次的總字數與語言，看數字就分得出「沒有聲音」和「有人講話但不是中文」。
 import '../../js/opencc-global.js';
@@ -17,9 +20,10 @@ import { probeAudio, sliceAudio } from '../../js/audio-slice.js';
 import { getSetting, setSetting } from './secrets.js';
 import { kick } from './jobs.js';
 import { ensurePipelines } from './pipeline.js';
-import { r2Source, cleanKeywords, segPrompt, openaiTranscribe, geminiInline, OPENAI_SEG_MODEL, sttJobSpec, segChain, engineReady, forcedFail } from './seg-audio.js';
+import { r2Source, cleanKeywords, segPrompt, openaiTranscribe, geminiInline, OPENAI_SEG_MODEL, sttJobSpec, segChain, engineReady, forcedFail, wholeScribe, SCRIBE_WHOLE_MAX } from './seg-audio.js';
 import { scribeTranscribe, SCRIBE_MODEL } from './scribe-stt.js';
 import { cfWhisperTranscribe, CF_WHISPER_MODEL, s2tChanged } from './cf-whisper.js';
+import { handleSttTranscribe, STT_MAX_BYTES } from './stt-proxy.js';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const WINDOW_SEC = 300, MIN_SEC = 20;
@@ -28,9 +32,51 @@ const GLOSSARY_MAX = 400, KEYWORDS_SENT = 150;   // 詞彙表最多幾個；gpt-
 export const clipRange = dur => (dur >= 150 ? [60, 120] : [Math.floor(dur * 0.25), Math.max(Math.floor(dur * 0.25) + 1, Math.floor(dur * 0.5))]);
 const STEPS = ['pick', 'a1', 'a2', 'a3', 'b'];
 const STT_STEPS = ['pick', 's1', 's2'];
+const VIA_STEPS = ['pick', 's1'];   // via=endpoint／whole：只跑 s1
 /** stt 模式切幾秒：預設 40，最少 10、最多 60 */
 export const sttSec = v => { const n = Math.round(Number(v)); return n > 0 ? Math.max(10, Math.min(60, n)) : 40; };
 const now = () => Date.now();
+const bad = msg => Object.assign(new Error(msg), { status: 400 });
+
+/* ---------- 1.32.0：stt 模式的測試物件（spec.r2Key）與走哪條路（spec.via） ---------- */
+export const LAB_R2_PREFIX = 'lab-test/';
+const LAB_EXT_MIME = { webm: 'audio/webm', ogg: 'audio/ogg', m4a: 'audio/mp4', mp3: 'audio/mpeg', wav: 'audio/wav' };
+export const LAB_VIA = ['endpoint', 'whole'];
+/** whole 模式預設的兩個假段落（0–15 秒、15–30 秒） */
+export const LAB_RANGES = [{ i: 0, start: 0, dur: 15 }, { i: 1, start: 15, dur: 15 }];
+/** r2Key：一定要在 lab-test/ 底下、副檔名 webm／ogg／m4a／mp3／wav（mime 依副檔名）；不合格丟錯（status 400） */
+export function labR2Key(v) {
+  const key = typeof v === 'string' ? v : '';
+  if (!key.startsWith(LAB_R2_PREFIX) || key.length <= LAB_R2_PREFIX.length) throw bad(`r2Key 必須是 ${LAB_R2_PREFIX} 開頭的測試物件`);
+  if (key.length > 300) throw bad('r2Key 太長');
+  const m = /\.([A-Za-z0-9]+)$/.exec(key), ext = m ? m[1].toLowerCase() : '';
+  if (!LAB_EXT_MIME[ext]) throw bad('r2Key 的副檔名只能是 ' + Object.keys(LAB_EXT_MIME).join('／'));
+  return { key, ext, mime: LAB_EXT_MIME[ext] };
+}
+/** spec.ranges：[{ start, dur }] 或 [[start, end]]，最多 20 段；不合格或沒給回 null（用預設） */
+export function labRanges(v) {
+  if (!Array.isArray(v)) return null;
+  const out = [];
+  for (const r of v.slice(0, 20)) {
+    const [start, dur] = Array.isArray(r) ? [Number(r[0]), Number(r[1]) - Number(r[0])] : [Number(r && r.start), Number(r && r.dur)];
+    if (start >= 0 && dur > 0 && Number.isFinite(start + dur)) out.push({ i: out.length, start, dur });
+  }
+  return out.length ? out : null;
+}
+/** stt 模式另外留的欄位：r2Key、via、meeting、ranges（沒給就不留，舊的 spec 不變） */
+function sttExtra(spec) {
+  const o = {};
+  if (spec.r2Key != null && spec.r2Key !== '') o.r2Key = labR2Key(spec.r2Key).key;
+  if (spec.via != null && spec.via !== '') {
+    if (!LAB_VIA.includes(spec.via)) throw bad('via 只能是 endpoint 或 whole');
+    if (spec.via === 'whole' && !o.r2Key) throw bad(`via=whole 要指定 r2Key（${LAB_R2_PREFIX} 底下的測試物件），不會把整個聚會錄音送出去`);
+    o.via = spec.via;
+  }
+  if (spec.meeting === true || /^(1|true|meeting)$/i.test(String(spec.meeting == null ? '' : spec.meeting))) o.meeting = 1;
+  const ranges = o.via === 'whole' && labRanges(spec.ranges);
+  if (ranges) o.ranges = ranges;
+  return o;
+}
 const rid = (n = 12) => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
 const round = (n, k = 3) => Math.round(n * 10 ** k) / 10 ** k;
 
@@ -136,6 +182,28 @@ async function pick(env, spec, win = WINDOW_SEC) {
   }
   throw new Error('沒有能直接切段的錄音（' + why.slice(0, 3).join('；') + '）');
 }
+async function r2Bytes(env, key) {
+  const obj = await env.FILES.get(key);
+  if (!obj) throw new Error('R2 裏沒有這個測試物件了');
+  return new Uint8Array(await obj.arrayBuffer());
+}
+/** spec.r2Key：不挑檔，直接用 R2 的測試物件（整個物件就是這一段）；記帳算在第一位管理者 */
+async function pickR2(env, spec, via) {
+  const r = labR2Key(spec.r2Key);
+  if (!env.FILES) throw new Error('後端還沒有設定檔案儲存空間（FILES）');
+  const head = typeof env.FILES.head === 'function' ? await env.FILES.head(r.key) : await env.FILES.get(r.key, { range: { offset: 0, length: 1 } });
+  if (!head) throw new Error('R2 裏沒有這個測試物件：' + r.key);
+  const size = Number(head.size) || 0, max = via === 'whole' ? SCRIBE_WHOLE_MAX : STT_MAX_BYTES;
+  if (!size) throw new Error('這個測試物件是空的');
+  if (size > max) throw new Error(`這個測試物件太大（${Math.round(size / 1048576)}MB）`);
+  const admin = await env.DB.prepare("SELECT id FROM users WHERE role = 'admin' AND status = 'approved' ORDER BY created_at LIMIT 1").first();
+  if (!admin) throw new Error('還沒有管理者帳號（記帳要算在管理者名下）');
+  // 長度：讀得出檔頭（m4a、mp3、wav）就用；WebM、Ogg 讀不出來記 0（計費秒數由辨識結果決定）
+  const info = await probeAudio(r2Source(env, r.key, size));
+  const duration = Number.isFinite(info.duration) && info.duration > 0 ? info.duration : 0;
+  return { file: { id: '', name: r.key.slice(LAB_R2_PREFIX.length), title: '', r2_key: r.key, size, mime: r.mime, ext: r.ext, owner_id: admin.id },
+    info: { ...info, kind: info.sliceable ? info.kind : r.ext, duration }, ref: null, start: 0, dur: duration, r2: true };
+}
 
 /* ---------- B：把這一小段以 video/mp4 交給 Gemini Files，再用 video_metadata 只聽其中一分鐘 ---------- */
 async function geminiGenerate(key, model, body) {
@@ -196,11 +264,12 @@ function sttStats(text) {
 }
 function summarizeStt(res) {
   const p = res.pick || {};
-  const S = k => { const x = res[k]; if (!x) return null; const o = { ok: !!x.ok, ...(x.forced ? { forced: true } : {}) };
-    return x.ok ? { ...o, ms: x.ms, chars: x.chars, han: x.han, simplified: x.simplified, simplifiedRatio: x.simplifiedRatio, keytermsUsed: x.keytermsUsed, ...(x.rawSimplified != null ? { rawSimplified: x.rawSimplified } : {}) } : o; };
+  const S = k => { const x = res[k]; if (!x) return null; const o = { ok: !!x.ok, ...(x.forced ? { forced: true } : {}), ...(x.provider ? { provider: x.provider } : {}), ...(x.status ? { status: x.status } : {}) };
+    return x.ok ? { ...o, ms: x.ms, chars: x.chars, han: x.han, simplified: x.simplified, simplifiedRatio: x.simplifiedRatio, keytermsUsed: x.keytermsUsed, ...(x.rawSimplified != null ? { rawSimplified: x.rawSimplified } : {}),
+      ...(x.flag ? { flagged: 1 } : {}), ...(x.parts ? { parts: x.parts.map(q => ({ han: q.han, simplified: q.simplified, rawSimplified: q.rawSimplified })) } : {}) } : o; };
   return {
-    mode: 'stt',
-    file: p.ok ? { kind: p.kind, minutes: round(p.total / 60, 1), startSec: p.start, durSec: round(p.dur, 1), pieceMB: round(p.bytes / 1048576, 2), keyterms: p.keyterms } : { ok: false },
+    mode: 'stt', ...(p.via ? { via: p.via } : {}),
+    file: p.ok ? { kind: p.kind, minutes: round(p.total / 60, 1), startSec: p.start, durSec: round(p.dur, 1), pieceMB: round(p.bytes / 1048576, 2), keyterms: p.keyterms, ...(p.r2Key ? { r2: 1 } : {}) } : { ok: false },
     s1: S('s1'), s2: S('s2'), ...(res.fallback !== undefined ? { fellBack: res.fallback === 'cfwhisper' ? 1 : 0 } : {}),
   };
 }
@@ -210,27 +279,73 @@ export async function runLab(env, id, deps) {
   const run = await env.DB.prepare('SELECT * FROM lab_runs WHERE id = ?').bind(id).first();
   if (!run || run.status === 'done' || run.status === 'error') return {};
   const spec = JSON.parse(run.spec || '{}'), res = JSON.parse(run.result || '{}');
-  const stt = spec.mode === 'stt', steps = stt ? STT_STEPS : STEPS, win = stt ? sttSec(spec.sec) : WINDOW_SEC;
+  const stt = spec.mode === 'stt', via = stt && LAB_VIA.includes(spec.via) ? spec.via : '';
+  const steps = !stt ? STEPS : via ? VIA_STEPS : STT_STEPS, win = stt ? sttSec(spec.sec) : WINDOW_SEC;
   const save = (status = 'running') => env.DB.prepare('UPDATE lab_runs SET status = ?, result = ?, summary = ?, updated_at = ? WHERE id = ?').bind(status, JSON.stringify(res), JSON.stringify(stt ? summarizeStt(res) : summarize(res)), now(), id).run();
   const step = steps.find(s => !res[s]);
   if (!step) { await save('done'); return {}; }
   const c = await deps.getConfig(env);
   let P0;
   // 第一步選好之後，後面每一步都用同一個檔、同一個起點（中途有人上傳新錄音也不會換）
-  try { P0 = await pick(env, res.pick && res.pick.ok ? { fileId: res.pick.fileId, start: res.pick.reqStart } : spec, win); }
+  try { P0 = stt && spec.r2Key ? await pickR2(env, spec, via) : await pick(env, res.pick && res.pick.ok ? { fileId: res.pick.fileId, start: res.pick.reqStart } : spec, win); }
   catch (e) { res.pick = { ok: false, error: String(e && e.message || e) }; await save('error'); return {}; }
   const { file, info, ref, start, dur } = P0;
-  const type = ref && ref.spec.type === 'meeting' ? 'meeting' : 'message';
+  const type = spec.meeting || (ref && ref.spec.type === 'meeting') ? 'meeting' : 'message';
   const { words: glossary, from: keywordsFrom } = labGlossary(c.sharedVocab, ref && ref.spec.cfg && ref.spec.cfg.glossary);
   const refText = ref ? ref.chunks.filter(x => x.start < start + dur && start < x.start + x.dur).map(x => x.text).join('\n') : '';
   const rec = (provider, model, inTok, outTok) => deps.record(env, { id: file.owner_id }, { ref: `lab:${id}:${step}:${rid(3)}`, provider, model, kind: 'lab', inTok, outTok }).catch(() => {});
   // stt 模式：keyterms／提示詞和正式流程一樣由 sttJobSpec 組（個人詞彙＝這個檔上次流程帶的）
   const sttBody = prov => sttJobSpec({ type, cfg: { glossary: (ref && ref.spec.cfg && ref.spec.cfg.glossary) || [] } }, {}, prov, c).body;
   try {
-    const piece = await sliceAudio(r2Source(env, file.r2_key, Number(file.size) || 0), info, start, dur);
+    // r2Key：整個測試物件就是這一段（whole 模式另外串流送出，這裏不讀）
+    const piece = !P0.r2 ? await sliceAudio(r2Source(env, file.r2_key, Number(file.size) || 0), info, start, dur)
+      : { bytes: via === 'whole' ? null : await r2Bytes(env, file.r2_key), mime: file.mime, ext: file.ext, start: 0, dur };
+    const pieceBytes = piece.bytes ? piece.bytes.length : Number(file.size) || 0;
     if (step === 'pick') {
-      res.pick = { ok: true, fileId: file.id, name: file.name, title: file.title, kind: info.kind, total: info.duration, size: Number(file.size) || 0, reqStart: start, start: round(piece.start, 2), dur: round(piece.dur, 2), bytes: piece.bytes.length, ext: piece.ext,
-        hasRef: !!refText, refText, type, ...(stt ? { sec: win, keyterms: sttBody('scribe').keyterms.length } : { keywords: Math.min(glossary.length, KEYWORDS_SENT), keywordsFrom }) };
+      res.pick = { ok: true, fileId: file.id, name: file.name, title: file.title, kind: info.kind, total: info.duration, size: Number(file.size) || 0, reqStart: start, start: round(piece.start, 2), dur: round(piece.dur, 2), bytes: pieceBytes, ext: piece.ext,
+        hasRef: !!refText, refText, type, ...(stt ? { sec: win, keyterms: sttBody('scribe').keyterms.length } : { keywords: Math.min(glossary.length, KEYWORDS_SENT), keywordsFrom }),
+        ...(P0.r2 ? { r2Key: file.r2_key, mime: file.mime } : {}), ...(via ? { via } : {}) };
+    } else if (step === 's1' && via === 'endpoint') {
+      // 和瀏覽器一樣的 multipart，直接交給 POST /stt/transcribe 的處理函式（記帳也是它記，kind=transcribe）
+      const fd = new FormData();
+      fd.append('file', new Blob([piece.bytes], { type: piece.mime }), 'lab.' + piece.ext);
+      fd.append('name', 'lab.' + piece.ext);
+      fd.append('meeting', type === 'meeting' ? '1' : '0');
+      if (piece.dur > 0) fd.append('sec', String(Math.round(piece.dur)));   // 讀不出長度（WebM、Ogg）就不說，由辨識結果決定計費秒數
+      fd.append('terms', JSON.stringify((ref && ref.spec.cfg && ref.spec.cfg.glossary) || []));
+      // forceFail：和 Worker 設 STT_FORCE_FAIL=scribe 同樣效果（Scribe 當成失敗，走端點自己的 Cloudflare 備援）
+      const forced = spec.forceFail === 'scribe';
+      const ep = forced ? Object.create(env, { STT_FORCE_FAIL: { value: [env.STT_FORCE_FAIL, 'scribe'].filter(Boolean).join(',') } }) : env;
+      let seen = {};
+      const r = await handleSttTranscribe(ep, new Request('https://lab.invalid/stt/transcribe', { method: 'POST', body: fd }), { id: file.owner_id },
+        { getKey: deps.getKey, getConfig: deps.getConfig, record: deps.record, inspect: o => { seen = o; } });
+      const d = await r.json().catch(() => ({}));
+      const base = { engine: 'endpoint', via, ...(forced ? { forced: true } : {}) };
+      if (!r.ok) res.s1 = { ...base, ok: false, status: r.status, error: String((d.error && d.error.message) || 'HTTP ' + r.status).slice(0, 300), retry: !!(d.error && d.error.retry) };
+      else {
+        res.s1 = { ...base, ok: true, provider: d.provider, model: d.model, ...(d.flag ? { flag: d.flag } : {}), ...sttStats(d.text), rawSimplified: seen.rawSimplified, credits: seen.credits || null,
+          ms: d.ms, audioSec: d.audioSec, billedSec: seen.sec, keytermsUsed: d.keyterms || 0 };
+        if (d.provider === 'cfwhisper') res.fallback = 'cfwhisper';
+      }
+    } else if (step === 's1' && via === 'whole') {
+      // 整檔路線（runSegJob 同一個 wholeScribe）：整個物件串流送 Scribe，依時間分到各段；forceFail 就直接回失敗，不送
+      if (spec.forceFail === 'scribe' || forcedFail(env, 'scribe')) res.s1 = { engine: 'scribe', via, ok: false, forced: true, error: 'Scribe 測試：強制失敗（forceFail）', keytermsUsed: 0 };
+      else {
+        const key = await deps.getKey(env, 'elevenlabs');
+        const obj = key && await env.FILES.get(file.r2_key);
+        if (!key) res.s1 = { engine: 'scribe', via, ok: false, error: '還沒有設定 ElevenLabs 金鑰（Worker secret ELEVENLABS_API_KEY）' };
+        else if (!obj) res.s1 = { engine: 'scribe', via, ok: false, error: 'R2 裏沒有這個測試物件了' };
+        else {
+          const ranges = spec.ranges || LAB_RANGES, b = sttBody('scribe');
+          const w = await wholeScribe(env, obj, { key, size: Number(file.size) || 0, mime: file.mime, ext: file.ext, ranges, keyterms: b.keyterms, meeting: !!b.meeting, dur: piece.dur },
+            { record: deps.record, user: { id: file.owner_id }, ref: `lab:${id}:s1:${rid(3)}` });
+          const parts = w.parts.map(p => { const r = ranges.find(x => x.i === p.i) || {}, st = sttStats(p.text);
+            return { i: p.i, start: r.start, dur: r.dur, text: st.text.slice(0, 200), chars: st.chars, han: st.han, simplified: st.simplified, rawSimplified: p.rawSimplified }; });
+          const sum = k => parts.reduce((n, p) => n + (p[k] || 0), 0), all = sttStats(w.parts.map(p => p.text).join('\n'));
+          res.s1 = { engine: 'scribe', via, ok: true, provider: 'scribe', model: SCRIBE_MODEL, ms: w.out.ms, audioSec: round(w.total, 2), keytermsUsed: w.out.keytermsUsed, credits: w.out.credits || null,
+            chars: all.chars, han: all.han, simplified: sum('simplified'), simplifiedRatio: all.simplifiedRatio, rawSimplified: sum('rawSimplified'), parts };
+        }
+      }
     } else if (step === 's1') {
       // 只呼叫 ElevenLabs；forceFail='scribe'（或 env.STT_FORCE_FAIL）就不送，直接當成失敗
       const b = sttBody('scribe');
@@ -240,7 +355,7 @@ export async function runLab(env, id, deps) {
         if (!key) res.s1 = { engine: 'scribe', ok: false, error: '還沒有設定 ElevenLabs 金鑰（Worker secret ELEVENLABS_API_KEY）' };
         else {
           const o = await scribeTranscribe(key, { bytes: piece.bytes, mime: piece.mime, ext: piece.ext, keyterms: b.keyterms, languageCode: 'zh', diarize: true, meeting: !!b.meeting });
-          await rec('elevenlabs', SCRIBE_MODEL, Math.round(piece.dur), 0);
+          await rec('elevenlabs', SCRIBE_MODEL, Math.round(piece.dur || o.audioSec || 0), 0);
           res.s1 = { engine: 'scribe', model: SCRIBE_MODEL, ok: true, ...sttStats(o.text), rawSimplified: o.rawSimplified, ms: o.ms, credits: o.credits || null, keytermsUsed: o.keytermsUsed };
         }
       }
@@ -252,7 +367,7 @@ export async function runLab(env, id, deps) {
       }
       const b = sttBody('cfwhisper');
       const o = await cfWhisperTranscribe(env, { bytes: piece.bytes, prompt: b.prompt, meeting: !!b.meeting });
-      await rec('cloudflare', CF_WHISPER_MODEL, Math.round(piece.dur), 0);
+      await rec('cloudflare', CF_WHISPER_MODEL, Math.round(piece.dur || o.audioSec || 0), 0);
       res.s2 = { engine: 'cfwhisper', model: CF_WHISPER_MODEL, ok: true, ...sttStats(o.text), rawSimplified: o.rawSimplified, ms: o.ms, credits: null, keytermsUsed: 0, promptChars: b.prompt.length };
     } else if (step === 'a1' || step === 'a2') {
       const key = await deps.getKey(env, 'openai');
@@ -292,7 +407,7 @@ export async function runLab(env, id, deps) {
     // 可以重試的錯（限速、伺服器忙）最多再試 2 次；其他就記下來往下做
     const tries = (res._tries = res._tries || {}); tries[step] = (tries[step] || 0) + 1;
     if (e && e.retry && tries[step] <= 2) { await save(); return { retryIn: 20000 }; }
-    res[step] = { ...({ s1: { engine: 'scribe' }, s2: { engine: 'cfwhisper' } })[step], ok: false, error: String(e && e.message || e).slice(0, 300) };
+    res[step] = { ...({ s1: { engine: via === 'endpoint' ? 'endpoint' : 'scribe', ...(via ? { via } : {}) }, s2: { engine: 'cfwhisper' } })[step], ok: false, error: String(e && e.message || e).slice(0, 300) };
     if (step === 'pick') { await save('error'); return {}; }
   }
   const done = steps.every(s => res[s]);
@@ -303,11 +418,14 @@ export async function runLab(env, id, deps) {
 /* ---------- 路由與排程 ---------- */
 export async function startLab(env, spec = {}) {
   await ensureLab(env);
+  // r2Key／via 不合格就拒絕（丟錯，status 400）；這兩個只給 stt 模式用
+  if (spec.mode !== 'stt' && ((spec.r2Key != null && spec.r2Key !== '') || (spec.via != null && spec.via !== ''))) throw bad('r2Key／via 只能用在 mode=stt');
+  const extra = spec.mode === 'stt' ? sttExtra(spec) : {};
   const busy = await env.DB.prepare("SELECT id FROM lab_runs WHERE status IN ('queued', 'running') AND updated_at > ?").bind(now() - 20 * 60e3).first();
   if (busy) return busy.id;
   const id = 'x' + rid(12), t = now();
   const clean = { ...(spec.fileId && /^[0-9a-f]{8,64}$/i.test(String(spec.fileId)) ? { fileId: String(spec.fileId) } : {}), ...(Number(spec.start) >= 0 && spec.start !== '' && spec.start != null ? { start: Number(spec.start) } : {}),
-    ...(spec.mode === 'stt' ? { mode: 'stt', sec: sttSec(spec.sec), ...(spec.forceFail === 'scribe' ? { forceFail: 'scribe' } : {}) } : {}) };
+    ...(spec.mode === 'stt' ? { mode: 'stt', sec: sttSec(spec.sec), ...(spec.forceFail === 'scribe' ? { forceFail: 'scribe' } : {}), ...extra } : {}) };
   await env.DB.prepare('INSERT INTO lab_runs (id, status, spec, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').bind(id, 'queued', JSON.stringify(clean), t, t).run();
   await kick(env, id);
   return id;
@@ -332,7 +450,14 @@ export async function sweepLab(env) {
   if (q != null) {
     await setSetting(env, 'lab:queue', null);
     let spec = {}; try { const o = JSON.parse(q); if (o && typeof o === 'object') spec = o; } catch { /* 不是 JSON 就用預設 */ }
-    await startLab(env, spec);
+    try { await startLab(env, spec); }
+    catch (e) {
+      // 被拒絕（例如 r2Key 不在 lab-test/ 底下）：留一筆 error，部署的人查 lab_runs 就看得到原因
+      if (!(e && e.status === 400)) throw e;
+      const id = 'x' + rid(12), t = now(), msg = String(e.message).slice(0, 200);
+      await env.DB.prepare("INSERT INTO lab_runs (id, status, spec, result, summary, created_at, updated_at) VALUES (?, 'error', '{}', ?, ?, ?, ?)")
+        .bind(id, JSON.stringify({ pick: { ok: false, error: msg } }), JSON.stringify({ rejected: msg }), t, t).run();
+    }
     return;
   }
   await ensureLab(env);

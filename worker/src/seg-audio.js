@@ -207,6 +207,20 @@ export async function wholeSegment(env, b) {
 }
 
 /**
+ * 整個 R2 物件（obj＝FILES.get 的結果）串流送 Scribe、照正式流程記帳，再把 words 依 ranges（[{ i, start, dur }]）分到各段。
+ * 回 { out, total, parts: [{ i, text, segments?, rawSimplified }] }（text 已轉繁體）；Scribe 失敗就丟錯。runWholeScribe 與 lab.js 共用。
+ */
+export async function wholeScribe(env, obj, { key, size = 0, mime, ext, ranges = [], keyterms = [], meeting = false, dur = 0 }, { record, user, ref }) {
+  const src = obj.body ? { stream: obj.body, size: Number(obj.size) || size } : { bytes: new Uint8Array(await obj.arrayBuffer()) };
+  const out = await scribeTranscribe(key, { ...src, mime, ext, keyterms: keyterms || [], languageCode: 'zh', diarize: true, meeting: !!meeting, timeoutMs: SCRIBE_WHOLE_TIMEOUT_MS, raw: true });
+  const total = Math.max(Number(dur) || 0, out.audioSec || 0);
+  try { await record(env, user, { ref, provider: 'elevenlabs', model: SCRIBE_MODEL, kind: 'seg', inTok: Math.round(total), outTok: 0, extra: size }); } catch { /* 記帳失敗不影響結果 */ }
+  const by = splitWords(out.words, ranges), name = speakerNamer();
+  const parts = ranges.map(r => ({ i: r.i, ...scribeOutput({}, { meeting: !!meeting, words: by.get(r.i) || [], name }) }));
+  return { out, total, parts };
+}
+
+/**
  * 1.31.0：整檔 Scribe（切不了的格式，Gemini 音訊又沒開）：整個原檔串流送 Scribe，拿 words 的時間戳依各段的 start／dur 分到各段。
  * 結果 parts: [{ i, text }]；發言者代號整個檔共用（同一人在各段都是同一個 spk_n）。Cloudflare Whisper 一次只收 25MB，不能當這條的備援。
  */
@@ -219,16 +233,11 @@ async function runWholeScribe(env, j, b, key, { record, fail, attempts }) {
   if (!obj) return fail('切段失敗：雲端原檔不見了（可能已被刪除）', false);
   const mime = String(file.mime || 'audio/mp4').toLowerCase().split(';')[0];
   const ext = EXT_OF[mime] || String(file.name || '').split('.').pop().slice(0, 5) || 'm4a';
-  const ranges = Array.isArray(b.ranges) ? b.ranges : [];
-  let out;
-  try {
-    const src = obj.body ? { stream: obj.body, size: Number(obj.size) || size } : { bytes: new Uint8Array(await obj.arrayBuffer()) };
-    out = await scribeTranscribe(key, { ...src, mime, ext, keyterms: b.keyterms || [], languageCode: 'zh', diarize: true, meeting: !!b.meeting, timeoutMs: SCRIBE_WHOLE_TIMEOUT_MS, raw: true });
-  } catch (e) { return fail(String(e && e.message || e), !!(e && e.retry)); }
-  const total = Math.max(Number(b.dur) || 0, out.audioSec || 0);
-  try { await record(env, { id: j.user_id }, { ref: 'seg:' + j.id + ':' + attempts, provider: 'elevenlabs', model: SCRIBE_MODEL, kind: 'seg', inTok: Math.round(total), outTok: 0, extra: size }); } catch { /* 記帳失敗不影響結果 */ }
-  const by = splitWords(out.words, ranges), name = speakerNamer();
-  const parts = ranges.map(r => ({ i: r.i, text: scribeOutput({}, { meeting: !!b.meeting, words: by.get(r.i) || [], name }).text }));
+  let w;
+  try { w = await wholeScribe(env, obj, { key, size, mime, ext, ranges: Array.isArray(b.ranges) ? b.ranges : [], keyterms: b.keyterms, meeting: b.meeting, dur: b.dur }, { record, user: { id: j.user_id }, ref: 'seg:' + j.id + ':' + attempts }); }
+  catch (e) { return fail(String(e && e.message || e), !!(e && e.retry)); }
+  const { out, total } = w;
+  const parts = w.parts.map(p => ({ i: p.i, text: p.text }));
   if (!parts.some(p => String(p.text || '').trim())) return fail('這一段沒有辨識出文字', false);
   const result = { provider: 'scribe', model: SCRIBE_MODEL, wholeFile: 1, parts, dur: total, bytes: size, ms: out.ms, keyterms: out.keytermsUsed, ...(out.credits ? { credits: out.credits } : {}) };
   await env.DB.prepare("UPDATE jobs SET status = 'done', result = ?, finish = 'STOP', error = NULL, finished_at = ?, updated_at = ? WHERE id = ?").bind(JSON.stringify(result), now(), now(), j.id).run();

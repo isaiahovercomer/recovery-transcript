@@ -53,7 +53,7 @@ export async function sttChain(env, { bytes, mime, ext, meeting = false, terms =
         if (forcedFail(env, 'scribe')) throw E('ElevenLabs 測試：STT_FORCE_FAIL 強制失敗');
         const out = await scribeTranscribe(key, { bytes, mime, ext, keyterms, languageCode: 'zh', diarize: !!meeting, meeting: !!meeting });
         if (!String(out.text || '').trim()) throw E('ElevenLabs Scribe 沒有辨識出文字');
-        return { text: out.text, provider: 'scribe', model: SCRIBE_MODEL, ...(out.segments ? { segments: out.segments } : {}), ms: out.ms, audioSec: out.audioSec || 0, keyterms: out.keytermsUsed };
+        return { text: out.text, provider: 'scribe', model: SCRIBE_MODEL, ...(out.segments ? { segments: out.segments } : {}), ms: out.ms, audioSec: out.audioSec || 0, keyterms: out.keytermsUsed, rawSimplified: out.rawSimplified, ...(out.credits ? { credits: out.credits } : {}) };
       } catch (e) {
         scribeQuota = !!(e && e.quota);
         retry = retry || !!(e && (e.retry || e.timeout));
@@ -70,7 +70,7 @@ export async function sttChain(env, { bytes, mime, ext, meeting = false, terms =
     if (!String(out.text || '').trim()) throw E('Cloudflare Whisper 沒有辨識出文字');
     const why = prefer === 'cfwhisper' ? '' : scribeQuota ? SCRIBE_QUOTA_FLAG : `Scribe 失敗（${tried.join('；').slice(0, 80)}），這一段改用 Cloudflare Whisper`;
     const flag = [why, out.flag].filter(Boolean).join('；');
-    return { text: out.text, provider: 'cfwhisper', model: CF_WHISPER_MODEL, ...(out.segments ? { segments: out.segments } : {}), ...(flag ? { flag } : {}), ms: out.ms, audioSec: out.audioSec || 0 };
+    return { text: out.text, provider: 'cfwhisper', model: CF_WHISPER_MODEL, ...(out.segments ? { segments: out.segments } : {}), ...(flag ? { flag } : {}), ms: out.ms, audioSec: out.audioSec || 0, rawSimplified: out.rawSimplified };
   } catch (e) {
     retry = retry || !!(e && e.retry);
     tried.push(String(e && e.message || e).slice(0, 200));
@@ -115,5 +115,8 @@ export async function handleSttTranscribe(env, req, user, deps) {
   try {
     await deps.record(env, user, { provider: out.provider === 'scribe' ? 'elevenlabs' : 'cloudflare', model: out.model, kind: 'transcribe', inTok: sec, outTok: 0, extra: bytes.length });   // inTok 欄位記「秒數」（價格表是每百萬秒）
   } catch { /* 記帳失敗不影響結果 */ }
-  return json({ ...out, audioSec: out.audioSec || sec });
+  // 繁簡指標、額度標頭只給後端的實驗看（lab.js 經 deps.inspect 取），不放進回應
+  const { rawSimplified, credits, ...pub } = out;
+  if (typeof deps.inspect === 'function') deps.inspect({ rawSimplified, credits: credits || null, sec });
+  return json({ ...pub, audioSec: out.audioSec || sec });
 }
