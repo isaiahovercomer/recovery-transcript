@@ -817,3 +817,20 @@ INSERT INTO settings (k, v) VALUES ('lab:queue', '1') ON CONFLICT(k) DO UPDATE S
 | Pages 部署網址 | https://352ccefa.recovery-transcript.pages.dev（前一版 https://e1b63c2c.recovery-transcript.pages.dev，回滾目標） |
 | 部署前 pipelines running | 0 |
 | migration | 無 |
+
+## 2026-12-09 部署 前台 0.42.0／後端 1.31.1（語音辨識改成 ElevenLabs Scribe v3 為主、Cloudflare Workers AI Whisper 備援；Gemini 音訊改為手動開啟）
+
+Isaiah 核准（t504u「幫我申請elevenlab，然後照你的建議把主力跟備援部署好」）。程式由 Claude Code 撰寫，Ibo 核對與部署。
+
+| 項目 | 值 |
+| --- | --- |
+| 分支 | `claude/scribe-cfwhisper-1.31.0`（0eca471、f03839a、18ef759）＋ `claude/scribe-english-space-1.31.1`（d9f6a48），fast-forward 併入 main |
+| 測試 | 955 項全部通過 |
+| Worker secret | `ELEVENLABS_API_KEY`（只限 Speech to Text 的金鑰；不存 D1） |
+| wrangler.toml | 新增 `[ai] binding = "AI"` |
+| 後端版本 | 1.31.0 → Version ID 889fb54b-eece-42ed-9375-1226b2862f3b；1.31.1 → c6118217-7646-424d-a24b-842e92aeaf2f（/health 驗證）；回滾目標 e792f672-6493-45f6-abf6-ef530fe3960d（1.30.4） |
+| 前台版本 | 0.42.0（version.json 驗證）→ https://110a8f06.recovery-transcript.pages.dev（前一版 https://352ccefa.recovery-transcript.pages.dev，回滾目標） |
+| D1 設定 | `config.segMode` 由 `off` 改成 `scribe`（json_set）；`geminiAudio` 未設定＝關閉 |
+| 部署前 pipelines running／jobs queued+running | 0／0 |
+| migration | 無 |
+| 驗收 | 本機以真金鑰呼叫 Scribe（37 秒中文 m4a）：1.8 秒、輸出經 s2t 為繁體、character-cost 26；正式環境實驗 stt 模式（lab:queue）：Scribe 40 秒成功（character-cost 28）、Cloudflare Whisper 成功；forceFail=scribe 時正式流程的引擎鏈判斷下一家為 cfwhisper 並成功 |
