@@ -7,17 +7,17 @@ import { labTotalText, labLangText, labZeroNote } from './lab-view.js';
 import { selfCheckSummary, selfCheckRows, selfCheckNotifyText } from './selfcheck-view.js';
 import { textOrder } from './ai-chain.js';
 
-const ADMIN_VERSION = '1.9.0';
+const ADMIN_VERSION = '1.10.0';
 const $main = () => document.getElementById('main');
 let S = null; // 後端狀態
 
-// 顯示順序：Claude、OpenAI、Grok、Gemini（Groq 只剩語音辨識選項，放最後）
+// 金鑰分三組：文字工作（Claude → OpenAI → Gemini）、錄音辨識（ElevenLabs → Cloudflare，兩個都不在這裏貼）、舊的辨識備用（預設不用）
 const KEYS = [
-  { k: 'anthropic', name: 'Claude（選填，文字工作第一順位＋書報原文搜尋）', ph: 'sk-ant-…', url: 'https://platform.claude.com/settings/keys', hint: '文字工作（校正、翻譯、標註、綱要…）有 Claude 金鑰就先用它；也負責指定網站的書報搜尋。需在 Claude Console 儲值。' },
-  { k: 'openai', name: 'OpenAI（選填，語音辨識 gpt-transcribe＋文字工作第二順位）', ph: 'sk-…', url: 'https://platform.openai.com/api-keys', hint: '逐字辨識第一順位，中文準確度高；也在 Claude 之後處理文字工作。不能分辨發言者（交通會議用 Grok 或 Gemini）。需在 OpenAI 平台綁定付款方式並儲值。' },
-  { k: 'xai', name: 'Grok（選填，語音辨識 grok-voice-transcribe-2.0）', ph: 'xai-…', url: 'https://console.x.ai/', hint: '逐字辨識的第二順位（OpenAI 失敗時接手）；可以分辨發言者，交通會議也能用。到 xAI Console 建立金鑰並儲值。目前還沒設定。' },
-  { k: 'gemini', name: 'Gemini（必填）', ph: 'AIza…', url: 'https://aistudio.google.com/apikey', hint: '綱要辨識、逐字稿備援、文字工作最後備援都用它；交通會議的專用辨識也用它。要用 Gemini 4 Neon 需在 AI Studio 綁定帳單。' },
-  { k: 'groq', name: 'Groq（選填，目前不用）', ph: 'gsk_…', url: 'https://console.groq.com/keys', hint: '免費語音辨識（品質普通）與最後備援，目前不使用。' },
+  { g: 'text', k: 'anthropic', name: 'Claude（文字工作第一順位）', ph: 'sk-ant-…', url: 'https://platform.claude.com/settings/keys', hint: '去贅字、校正、分段、翻譯、標註、綱要都先用它；也負責指定網站的書報原文搜尋。要到 Claude Console 儲值。' },
+  { g: 'text', k: 'openai', name: 'OpenAI（選填，文字工作第二順位）', ph: 'sk-…', url: 'https://platform.openai.com/api-keys', hint: 'Claude 額度不足或出錯時接手；沒有設定就直接跳到 Gemini。需綁付款方式並儲值。' },
+  { g: 'text', k: 'gemini', name: 'Gemini（必填：綱要辨識＋文字工作最後備援）', ph: 'AIza…', url: 'https://aistudio.google.com/apikey', hint: '綱要辨識（OCR）固定用它；文字工作排在 Claude、OpenAI 之後。要用 Gemini 4 Neon 需在 AI Studio 綁定帳單。' },
+  { g: 'old', k: 'xai', name: 'Grok（選填，舊的辨識備用）', ph: 'xai-…', url: 'https://console.x.ai/', hint: '只有在「進階：舊的辨識引擎」手動選 Grok 或打開「手動備援」時才會用；預設不用。' },
+  { g: 'old', k: 'groq', name: 'Groq（選填，舊的辨識備用）', ph: 'gsk_…', url: 'https://console.groq.com/keys', hint: '免費語音辨識（品質普通），只有手動選 Groq 才會用；預設不用。' },
 ];
 const PRESETS = {
   best: { models: { ocr: 'gemini-4-neon', transcribe: 'gemini-3.5-transcribe', light: 'gemini-4-hydrogen', analyze: 'gemini-4-neon' }, engine: 'scribe', quoteEngine: 'auto' },
@@ -51,27 +51,78 @@ function render() {
     h('p.hint', null, '這裏的金鑰與模型會套用到所有使用者；前台不需要貼金鑰、也不能選模型。金鑰加密存在後端，這頁只顯示末 4 碼。'),
     ...(pending ? [h('div.notice.warn', null, `有 ${pending} 位使用者等待核准。`, h('a', { href: '#settings', onclick: e => { e.preventDefault(); const u = document.getElementById('users'); if (u) { u.scrollIntoView({ behavior: 'smooth', block: 'start' }); u.classList.add('flash'); setTimeout(() => u.classList.remove('flash'), 1600); } } }, '前往 →'))] : []),
     ...(S.selfcheck && S.selfcheck.bad ? [h('div.notice.warn', null, `每日自我檢查：${S.selfcheck.bad} 項壞了。`, h('a', { href: '#settings', onclick: e => { e.preventDefault(); const c = document.getElementById('selfcheck'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, '看是哪幾項'))] : []),
-    keysCard(), selfCheckCard(), quotaCard(), modelsCard(), labCard(), vocabCard(), templatesCard(), notifyCard(), usersCard(), pricesCard());
+    rulesCard(), keysCard(), modelsCard(), selfCheckCard(), quotaCard(), labCard(), vocabCard(), templatesCard(), notifyCard(), usersCard(), pricesCard());
   document.getElementById('ver').textContent = `前台 v${APP_VERSION}・管理後台 v${ADMIN_VERSION}・伺服器 v${S.version}`;
 }
 
+/* ---------- 規則檢查（0.43.1）：目前的設定符不符合「錄音 ElevenLabs → Cloudflare；文字 Claude → OpenAI → Gemini」 ---------- */
+const RULE_CONFIG = { engine: 'scribe', segMode: 'scribe', geminiAudio: false, legacyDirectFallback: false, textOrder: 'claude,openai,gemini', quoteEngine: 'auto' };
+const ENGINE_ZH = { scribe: 'ElevenLabs Scribe → Cloudflare', openai: 'OpenAI 語音', xai: 'Grok 語音', transcribe: 'Gemini 專用辨識', llm: 'Gemini 聽寫', groq: 'Groq' };
+const SEG_ZH = { scribe: 'ElevenLabs Scribe → Cloudflare', openai: 'gpt-transcribe 為主', gemini: 'Gemini 聽小段為主', off: '整個原檔交給 Gemini' };
+const ORDER_ZH = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini' };
+function ruleRows() {
+  const c = S.config, stt = S.stt || {};
+  const order = textOrder(c.textOrder);
+  const yn = v => v ? '開' : '關';
+  return [
+    { label: '錄音辨識（網頁裝置切段）', now: ENGINE_ZH[c.engine || 'scribe'] || c.engine, ok: (c.engine || 'scribe') === 'scribe' },
+    { label: '錄音辨識（雲端原檔）', now: SEG_ZH[c.segMode || 'scribe'] || c.segMode, ok: (c.segMode || 'scribe') === 'scribe' },
+    { label: 'ElevenLabs 金鑰（後端）', now: stt.elevenlabs === false ? '沒設定' : '已設定', ok: stt.elevenlabs !== false, key: true },
+    { label: 'Cloudflare Whisper 備援', now: stt.workersAi === false ? '沒綁定' : '已準備好', ok: stt.workersAi !== false, key: true },
+    { label: 'Gemini 聽錄音', now: yn(c.geminiAudio === true), ok: c.geminiAudio !== true },
+    { label: '手動備援（OpenAI／Grok 語音）', now: yn(c.legacyDirectFallback === true), ok: c.legacyDirectFallback !== true },
+    { label: '文字工作順序', now: order.map(x => ORDER_ZH[x] || x).join(' → '), ok: order.join() === RULE_CONFIG.textOrder },
+    { label: 'Claude 金鑰', now: S.keys.anthropic ? '已設定' : '未設定', ok: !!S.keys.anthropic, key: true },
+    { label: 'Gemini 金鑰', now: S.keys.gemini ? '已設定' : '未設定', ok: !!S.keys.gemini, key: true },
+    { label: '書報原文搜尋', now: { auto: '自動（有 Claude 就用 Claude）', claude: 'Claude', gemini: 'Gemini' }[c.quoteEngine] || c.quoteEngine, ok: c.quoteEngine === 'auto' || c.quoteEngine === 'claude' },
+  ];
+}
+function rulesCard() {
+  const rows = ruleRows();
+  const badCfg = rows.filter(r => !r.ok && !r.key).length, badKey = rows.filter(r => !r.ok && r.key).length;
+  return h('div.card', { id: 'rules' }, h('h2.sec.m0', null, '規則檢查'),
+    h('p.hint', null, '規則：錄音辨識先用 ElevenLabs、再用 Cloudflare；文字工作先用 Claude、再用 OpenAI（有金鑰才用）、最後 Gemini。'),
+    h('table.tbl', null, h('tr', null, ['項目', '目前', ''].map(t => h('th', null, t))),
+      rows.map(r => h('tr', null, h('td', null, r.label), h('td', null, r.now), h('td', null, r.ok ? h('span.chip.ok', null, '符合') : h('span.chip', null, r.key ? '要補金鑰／設定' : '不符合'))))),
+    badCfg ? h('div.row.wrap', null,
+      h('button.btn.primary', { type: 'button', onclick: async e => {
+        const btn = e.currentTarget;
+        if (await confirmBox('套用建議設定？', '會把錄音辨識改成 ElevenLabs → Cloudflare、關掉 Gemini 聽錄音與手動備援、文字工作順序改成 Claude → OpenAI → Gemini、書報搜尋改自動。金鑰與模型名稱不動。', '套用'))
+          post('/admin/config', RULE_CONFIG, '已套用建議設定', btn, '正在套用…');
+      } }, `一鍵套用建議設定（${badCfg} 項不符合）`)) : h('p', null, badKey ? '設定都符合規則，只差上面標示的金鑰。' : '全部符合規則。'));
+}
+
 /* ---------- 金鑰 ---------- */
+function keyRow(K) {
+  const inp = h('input.inp', { type: 'password', placeholder: K.ph, autocomplete: 'off' });
+  const cur = S.keys[K.k];
+  return h('div.keyrow', null,
+    // 名稱一行；狀態與申請連結固定在下一行（每個金鑰排版一致）
+    h('b.keyname', null, K.name),
+    h('div.row.wrap', null, cur ? h('span.chip.ok', null, '已設定 ' + cur) : h('span.chip', null, '未設定'),
+      h('a.link', { href: K.url, target: '_blank', rel: 'noopener' }, '申請金鑰 ↗')),
+    h('small.hint', null, K.hint),
+    h('div.row.wrap', null, inp,
+      h('button.btn.sm.primary', { type: 'button', onclick: e => { if (!inp.value.trim()) return toast('請先貼上金鑰', 'err'); post('/admin/keys', { [K.k]: inp.value.trim() }, '金鑰已儲存（已加密）', e.currentTarget, '正在加密儲存金鑰…'); } }, '儲存'),
+      cur ? h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在測試金鑰…', async () => { await api('/admin/test', { method: 'POST', body: { name: K.k } }); }, { ok: `${K.name.replace(/（.*）/, '')} 的金鑰可以用`, err: `${K.name.replace(/（.*）/, '')} 的金鑰有問題：` }) }, '測試') : null,
+      cur ? h('button.btn.sm.danger', { type: 'button', onclick: async e => { const btn = e.currentTarget; if (await confirmBox('刪除金鑰？', `刪除後所有人都不能用 ${K.name}。`, '刪除', { danger: true })) post('/admin/keys', { [K.k]: '' }, '金鑰已刪除', btn, '正在刪除金鑰…'); } }, '刪除') : null));
+}
+/** 錄音辨識的兩家不在這裏貼金鑰：ElevenLabs 是後端的 secret（ELEVENLABS_API_KEY），Cloudflare 是後端內建（Workers AI），只顯示有沒有準備好 */
+function sttStatusRow(name, ok, okText, noText) {
+  return h('div.keyrow', null, h('b.keyname', null, name),
+    h('div.row.wrap', null, ok ? h('span.chip.ok', null, okText) : h('span.chip', null, noText)));
+}
 function keysCard() {
+  const stt = S.stt || {};
   return h('div.card', null, h('h2.sec.m0', null, '金鑰'),
-    KEYS.map(K => {
-      const inp = h('input.inp', { type: 'password', placeholder: K.ph, autocomplete: 'off' });
-      const cur = S.keys[K.k];
-      return h('div.keyrow', null,
-        // 名稱一行；狀態與申請連結固定在下一行（三個金鑰排版一致）
-        h('b.keyname', null, K.name),
-        h('div.row.wrap', null, cur ? h('span.chip.ok', null, '已設定 ' + cur) : h('span.chip', null, '未設定'),
-          h('a.link', { href: K.url, target: '_blank', rel: 'noopener' }, '申請金鑰 ↗')),
-        h('small.hint', null, K.hint),
-        h('div.row.wrap', null, inp,
-          h('button.btn.sm.primary', { type: 'button', onclick: e => { if (!inp.value.trim()) return toast('請先貼上金鑰', 'err'); post('/admin/keys', { [K.k]: inp.value.trim() }, '金鑰已儲存（已加密）', e.currentTarget, '正在加密儲存金鑰…'); } }, '儲存'),
-          cur ? h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在測試金鑰…', async () => { await api('/admin/test', { method: 'POST', body: { name: K.k } }); }, { ok: `${K.name.replace(/（.*）/, '')} 的金鑰可以用`, err: `${K.name.replace(/（.*）/, '')} 的金鑰有問題：` }) }, '測試') : null,
-          cur ? h('button.btn.sm.danger', { type: 'button', onclick: async e => { const btn = e.currentTarget; if (await confirmBox('刪除金鑰？', `刪除後所有人都不能用 ${K.name}。`, '刪除', { danger: true })) post('/admin/keys', { [K.k]: '' }, '金鑰已刪除', btn, '正在刪除金鑰…'); } }, '刪除') : null));
-    }));
+    h('h3.sec', null, '一、文字工作　Claude → OpenAI → Gemini'),
+    h('p.hint', null, '有設定金鑰的才會用；前一家額度不足或出錯，自動換下一家。'),
+    KEYS.filter(K => K.g === 'text').map(keyRow),
+    h('h3.sec', null, '二、錄音辨識　ElevenLabs → Cloudflare'),
+    h('p.hint', null, '這兩家的金鑰不在這頁貼：ElevenLabs 要由後端的 secret 設定（ELEVENLABS_API_KEY），Cloudflare Whisper 是後端內建的、不用金鑰。'),
+    sttStatusRow('ElevenLabs Scribe（錄音辨識第一順位）', stt.elevenlabs !== false, '後端已設定', '後端還沒設定：辨識會直接用 Cloudflare'),
+    sttStatusRow('Cloudflare Whisper（錄音辨識備援）', stt.workersAi !== false, '後端已準備好', '後端沒有綁定 Workers AI'),
+    h('details', null, h('summary', null, '舊的辨識備用金鑰（Grok、Groq；預設不用）'), KEYS.filter(K => K.g === 'old').map(keyRow)));
 }
 
 /* ---------- 額度 ---------- */
@@ -131,24 +182,38 @@ function modelsCard() {
     textOrder: textOrderSel.value, groqTextModel: groqTextModel.value.trim(),
   }, '模型設定已儲存', btn);
   const preset = k => { const p = PRESETS[k]; for (const key in p.models) m[key].value = p.models[key]; engine.value = p.engine; qe.value = p.quoteEngine; toast('已填入，按「儲存」才會生效'); };
-  return h('div.card', null, h('h2.sec.m0', null, '模型（所有使用者共用）'),
+  return h('div.card', null, h('h2.sec.m0', null, '引擎與模型設定（所有使用者共用）'),
     h('datalist', { id: 'gmodels' },   // h() 不認 '#id'：以前寫成 datalist#gmodels，做出來的不是真的 datalist，模型欄位沒有下拉建議
       Object.keys(c.prices).filter(x => x.startsWith('gemini')).map(x => h('option', { value: x }))),
-    h('div.row.wrap', null, h('span.hint', null, '一鍵填入：'),
+    h('div.row.wrap', null, h('span.hint', null, '一鍵填入 Gemini 模型：'),
       h('button.btn.sm', { type: 'button', onclick: () => preset('best') }, '品質優先（建議）'),
       h('button.btn.sm', { type: 'button', onclick: () => preset('free') }, '省錢（Gemini 3.8 Flash）')),
-    fld('綱要 OCR', m.ocr), fld('語音辨識（專用）', m.transcribe, '每次最多 1 小時（會議分辨發言者時 30 分鐘）'),
-    fld('簡單工作（去贅字、分段）', m.light), fld('困難工作（校正、引用、翻譯、標註、聽寫）', m.analyze),
+    h('h3.sec', null, '一、錄音辨識　ElevenLabs Scribe → Cloudflare Whisper'),
+    h('p.hint', null, '第一順位 ElevenLabs Scribe（交通會議也能分辨發言者），失敗才換 Cloudflare Whisper；Gemini 不聽錄音，除非下面「Gemini 音訊」特別打開。'),
     fld('逐字辨識用（網頁在這台裝置切段時）', engine, '建議選 ElevenLabs Scribe：裝置切好的每一段送到後端，用 Scribe 辨識（交通會議也能分辨發言者），失敗自動改用 Cloudflare Whisper；金鑰都在後端。Scribe／Cloudflare 都失敗時，只有下面「手動備援」打開才再試 OpenAI／Grok，只有「Gemini 音訊」打開才交給 Gemini。手動選用其他引擎時照舊：辨識失敗依序換 OpenAI → Grok → Gemini；交通會議選 Grok 用 Grok，其他情況用 Gemini 專用語音辨識（OpenAI 與 Groq 不能分辨發言者）。'),
-    fld('手動備援：Scribe／Cloudflare 都失敗時是否再試 OpenAI 語音／Grok 語音', legacyDirectFallback, '預設關閉。只影響上面選 ElevenLabs Scribe 時；選了其他引擎照舊。'),
     fld('後端語音辨識（雲端原檔的辨識方式）', segMode, '後端把雲端上的原檔無損切成 5 分鐘的小段，每一段只送那一小段聲音去辨識，各段同時進行。建議選 ElevenLabs Scribe：每小時約 0.2 美元，交通會議也能分辨發言者，並帶上職事詞彙當關鍵詞；Scribe 失敗時自動改用 Cloudflare Whisper（每小時約 0.03 美元，不分辨發言者）。辨識完照舊交給「文字工作」的 AI 校正成繁體中文。能切 m4a、mp3、wav；網頁錄的 WebM、影片檔等切不了的格式，整個檔送 Scribe 再依時間分段。ElevenLabs 金鑰放在 Worker secret（ELEVENLABS_API_KEY），不在這頁設定' + (stt.elevenlabs === undefined ? '。' : `（目前：${stt.elevenlabs ? '已設定' : '還沒設定'}；Cloudflare Workers AI：${stt.workersAi ? '可用' : '不可用'}）。`)),
     fld('Gemini 音訊（用 Gemini 聽錄音）', geminiAudio, '預設關閉。關閉時後端辨識完全不會用 Gemini 聽錄音（也不會自動改用 OpenAI 語音）；某一段辨識引擎都失敗就標成失敗，可以在網頁上重做。只有選了上面的 Gemini 方式、而且這裏打開，才會用 Gemini（會花較多錢）。網頁裝置端選 ElevenLabs Scribe 時也一樣：只有這裏打開，Scribe／Cloudflare 都失敗的段落才會交給 Gemini。'),
+    fld('手動備援：Scribe／Cloudflare 都失敗時是否再試 OpenAI 語音／Grok 語音', legacyDirectFallback, '預設關閉。只影響上面選 ElevenLabs Scribe 時；選了其他引擎照舊。'),
     fld('邊錄邊傳（網頁錄音與已有的錄音檔）', liveMode, '開啟後：網頁錄音每 5 分鐘（Gemini 方案選 Tier 1 時是 3.5 分鐘）自動交出一小段，錄好就上傳、傳到就開始辨識，散會時逐字稿已大致完成；已有的 m4a／mp3／wav 也先在裝置上無損切成小段再傳。沒有網路時小段先存在裝置上，恢復後自動補傳。原本的整檔錄音與上傳照常進行（當作保底，重做與播放也用它），所以這個開關出任何狀況都不會影響錄音本身。小段的辨識引擎跟「後端語音辨識」同一個設定（預設 ElevenLabs Scribe、Cloudflare Whisper 備援，交通會議也一樣）。請先選「只有管理者」，用 iPhone 實際錄一次確認沒問題，再開放給全部使用者。'),
-    fld('Gemini 方案', geminiTier, 'Tier 1 的限制是每分鐘 10000 輸入 token（音檔約每秒 32 token）。選 Tier 1 時錄音自動切短、段與段錯開時間送出；碰到 Google 冷卻會自動等到時間到再繼續，不用手動重按。升級到 Tier 2 以上後改選 Tier 2。'),
-    fld('文字工作先用哪一家 AI', textOrderSel, '去贅字、校正、分段、歸納總結、翻譯等純文字工作照這個順序；某一家額度不足、太忙（429）或出錯時，網頁上會自動換下一家繼續處理，並跳出醒目提醒（不用按確認）；後端自動處理也會自動換，並在 LINE 通知裏說明。查原文用 Claude 時額度不足，會自動改用 Gemini 的 Google 搜尋（Groq 不能上網搜尋）。只有設定了金鑰的才會用。錄音辨識、綱要 OCR 仍用 Gemini。'),
-    fld('Groq 模型', groqModel), fld('OpenAI 辨識模型', openaiModel, '用於「逐字辨識用」選 OpenAI 時；每段最多 25MB（預設每段 9 分鐘沒問題）。語言固定中文，輸出轉繁體。舊的 gpt-4o-transcribe 系列 OpenAI 將在 2027-02-26 關閉，已經改用 gpt-transcribe；萬一它不收某一段，後端會自動退回舊模型（到關閉日為止）。' + (c.openaiModel && c.openaiModel !== 'gpt-transcribe' ? `目前存的設定還是 ${c.openaiModel}，按下面的「儲存」就會改掉（不按也已經在用 gpt-transcribe）。` : '')), fld('OpenAI 文字模型', openaiTextModel, '文字工作輪到 OpenAI 時用的模型（Claude 之後、Gemini 之前）'), fld('Groq 文字模型（額度不足時備用）', groqTextModel), fld('書報原文搜尋', qe), fld('Claude 模型', claudeModel),
+    h('h3.sec', null, '二、文字工作　Claude → OpenAI → Gemini'),
+    h('p.hint', null, '去贅字、校正、分段、歸納、翻譯、標註與書報原文搜尋；有設定金鑰的才會用，前一家額度不足就換下一家。'),
+    fld('文字工作先用哪一家 AI', textOrderSel, '去贅字、校正、分段、歸納總結、翻譯等純文字工作照這個順序；某一家額度不足、太忙（429）或出錯時，網頁上會自動換下一家繼續處理，並跳出醒目提醒（不用按確認）；後端自動處理也會自動換，並在 LINE 通知裏說明。查原文用 Claude 時額度不足，會自動改用 Gemini 的 Google 搜尋（Groq 不能上網搜尋）。只有設定了金鑰的才會用。綱要 OCR 固定用 Gemini；錄音辨識走上面第一區的 ElevenLabs → Cloudflare。'),
+    fld('Claude 模型', claudeModel),
+    fld('OpenAI 文字模型', openaiTextModel, '文字工作輪到 OpenAI 時用的模型（Claude 之後、Gemini 之前）'),
+    fld('書報原文搜尋', qe),
     fld('只搜這些網站（每行一個網域）', domains),
-    h('button.btn.primary', { type: 'button', onclick: e => save(e.currentTarget) }, '儲存模型設定'));
+    h('h3.sec', null, '三、Gemini 的模型'),
+    h('p.hint', null, '綱要 OCR 固定用 Gemini；文字工作輪到 Gemini 時，簡單工作與困難工作各用下面的模型。'),
+    fld('綱要 OCR', m.ocr),
+    fld('簡單工作（去贅字、分段）', m.light),
+    fld('困難工作（校正、引用、翻譯、標註、聽寫）', m.analyze),
+    fld('語音辨識（專用）', m.transcribe, '每次最多 1 小時（會議分辨發言者時 30 分鐘）'),
+    fld('Gemini 方案', geminiTier, 'Tier 1 的限制是每分鐘 10000 輸入 token（音檔約每秒 32 token）。選 Tier 1 時錄音自動切短、段與段錯開時間送出；碰到 Google 冷卻會自動等到時間到再繼續，不用手動重按。升級到 Tier 2 以上後改選 Tier 2。'),
+    h('details', null, h('summary', null, '進階：舊的辨識引擎與備用模型（預設不用）'),
+    fld('OpenAI 辨識模型', openaiModel, '用於「逐字辨識用」選 OpenAI 時；每段最多 25MB（預設每段 9 分鐘沒問題）。語言固定中文，輸出轉繁體。舊的 gpt-4o-transcribe 系列 OpenAI 將在 2027-02-26 關閉，已經改用 gpt-transcribe；萬一它不收某一段，後端會自動退回舊模型（到關閉日為止）。' + (c.openaiModel && c.openaiModel !== 'gpt-transcribe' ? `目前存的設定還是 ${c.openaiModel}，按下面的「儲存」就會改掉（不按也已經在用 gpt-transcribe）。` : '')),
+    fld('Groq 模型', groqModel),
+    fld('Groq 文字模型（額度不足時備用）', groqTextModel)),
+    h('button.btn.primary', { type: 'button', onclick: e => save(e.currentTarget) }, '儲存設定'));
 }
 
 /* ---------- 每日自我檢查（後端 1.16.0） ---------- */

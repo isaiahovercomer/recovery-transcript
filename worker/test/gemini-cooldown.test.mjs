@@ -169,15 +169,16 @@ test('Grok：結果轉文字（含發言者分段）、專有名詞上限、錯�
 });
 
 test('audio.js／admin.js 靜態檢查：辨識備援順序、Grok 會議、Tier 分段、金鑰顯示順序', () => {
-  // 0.43.0：引擎選擇與分段長度搬到 raw-engine.js（純函式）
+  // 0.43.1：引擎選擇與分段長度搬到 raw-engine.js（純函式）
   const a = readFileSync(new URL('../../js/audio.js', import.meta.url), 'utf8') + readFileSync(new URL('../../js/raw-engine.js', import.meta.url), 'utf8');
   assert.match(a, /\['openai', 'xai'\]\.filter/);
   assert.match(a, /if \(s\.engine === 'xai'\) return 'xai'/);
   assert.match(a, /tierSec\(s\.geminiTier, want\)/); assert.match(a, /tierSec: segSecFor/);
   assert.match(a, /segSec: chunkSecFor\(p, settings\.get\(\), true\)/);
   const ad = readFileSync(new URL('../../js/admin.js', import.meta.url), 'utf8');
-  const order = [...ad.matchAll(/\{ k: '(\w+)', name/g)].map(m => m[1]);
-  assert.deepEqual(order, ['anthropic', 'openai', 'xai', 'gemini', 'groq']);
-  assert.match(ad, /Grok（選填，語音辨識 grok-voice-transcribe-2\.0）/); assert.ok(!/DeepSeek/.test(ad), '管理頁不再有 DeepSeek');
+  const order = [...ad.matchAll(/\{ g: '(\w+)', k: '(\w+)', name/g)].map(m => m[1] + ':' + m[2]);
+  // 0.43.1：金鑰分組——文字工作（Claude → OpenAI → Gemini）在前，舊的辨識備用（Grok、Groq）在後
+  assert.deepEqual(order, ['text:anthropic', 'text:openai', 'text:gemini', 'old:xai', 'old:groq']);
+  assert.match(ad, /Grok（選填，舊的辨識備用）/); assert.ok(!/DeepSeek/.test(ad), '管理頁不再有 DeepSeek');
   assert.ok(!/[\u2020\u271D\u2719]/.test(ad + a));
 });

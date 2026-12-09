@@ -205,7 +205,7 @@ test('前台：導覽列有「會議範本」、路由、第 5 步入口、sw �
   }
   assert.match(read('js/source.js'), /export async function textFromPdf\(/);
   assert.match(read('js/filenames.js'), /stem = \(title \|\| ''\) \+ '會議記錄'/);
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.43.0'), f);
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.43.1'), f);
   assert.equal(VERSION, '1.32.0');
 });
 

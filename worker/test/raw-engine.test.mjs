@@ -1,4 +1,4 @@
-// 0.43.0：網頁逐字辨識的引擎選擇與備援順序（js/raw-engine.js 是純函式，直接測）
+// 0.43.1：網頁逐字辨識的引擎選擇與備援順序（js/raw-engine.js 是純函式，直接測）
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';

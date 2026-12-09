@@ -1,4 +1,4 @@
-// 0.43.0：前台打包壓縮（esbuild）。原始碼照舊放在 js/（不打包也能直接跑），這支把要上傳 Pages 的內容產生到 dist/：
+// 0.43.1：前台打包壓縮（esbuild）。原始碼照舊放在 js/（不打包也能直接跑），這支把要上傳 Pages 的內容產生到 dist/：
 //   1. 複製網站檔案（排除 worker/、.git、docs、HANDOFF.md、README.md、.nojekyll、DEPLOY-LOG.md、dist；vendor/ 原封不動）
 //   2. js/app.js、js/page.js、js/admin.js 打包＋壓縮成 js/b-*.js（共用部分拆成 js/b-chunk-*.js；動態 import 的模組各自一塊），附 .map 方便除錯
 //   3. css/app.css 壓縮成 css/app-<hash>.css

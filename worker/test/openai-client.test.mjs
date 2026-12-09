@@ -20,7 +20,7 @@ test('openaiErrorInfo：額度不足、頻率限制、金鑰無效', () => {
   assert.match(mod.openaiErrorInfo(502, { error: { code: 'openai_key', message: '金鑰無效' } }).message, /金鑰無效/);
 });
 test('audio.js：openai 引擎的路由與會議後備', () => {
-  const a = readFileSync(new URL('../../js/audio.js', import.meta.url), 'utf8') + readFileSync(new URL('../../js/raw-engine.js', import.meta.url), 'utf8');   // 0.43.0：引擎選擇搬到 raw-engine.js
+  const a = readFileSync(new URL('../../js/audio.js', import.meta.url), 'utf8') + readFileSync(new URL('../../js/raw-engine.js', import.meta.url), 'utf8');   // 0.43.1：引擎選擇搬到 raw-engine.js
   assert.match(a, /s\.engine === 'openai' && p\.type !== 'meeting'\) return 'openai'/);
   assert.match(a, /不能分辨發言者，交通會議這一段改用 Gemini 專用辨識/);
   assert.match(a, /isDirectEngine\(eng\)\) return 0/);

@@ -86,7 +86,7 @@ test('發佈後重畫畫面（發佈狀態跟着更新）', () => {
 
 test('管理後台：辨識引擎選單沒有重複的 OpenAI；退回範本按取消就不退回；已發佈網頁篩選傳到後端', () => {
   const admin = read('js/admin.js');
-  const line = admin.slice(admin.indexOf('const engine = sel(c.engine'), admin.indexOf('const legacyDirectFallback'));   // 0.43.0：選單分成好幾行
+  const line = admin.slice(admin.indexOf('const engine = sel(c.engine'), admin.indexOf('const legacyDirectFallback'));   // 0.43.1：選單分成好幾行
   assert.equal((line.match(/\['openai'/g) || []).length, 1);
   assert.match(admin, /if \(raw === null\) return;/);
   assert.match(read('worker/src/meetings.js'), /pub: url\.searchParams\.get\('pub'\) \|\| 'all', web: url\.searchParams\.get\('web'\) \|\| 'all'/);
@@ -141,6 +141,6 @@ test('退回舊版名稱重複：前台用對話框說明', () => {
 test('管理後台用字一致：頁尾、說明、錯誤訊息都寫「管理後台」', () => {
   for (const f of ['js/admin.js', 'js/app.js', 'admin.html', 'worker/src/live.js', 'worker/src/ingest.js']) assert.ok(!read(f).includes('管理頁'), f);
   assert.match(read('js/admin.js'), /・管理後台 v\$\{ADMIN_VERSION\}/);
-  assert.match(read('js/admin.js'), /const ADMIN_VERSION = '1\.9\.0';/);
+  assert.match(read('js/admin.js'), /const ADMIN_VERSION = '1\.10\.0';/);
   assert.match(read('js/app.js'), /管理者可以在管理後台把逐字辨識改用 Groq/);
 });
