@@ -1,7 +1,9 @@
 // 1.31.0：ElevenLabs Scribe v3 語音辨識（長錄音的主力引擎，每小時約 0.2 美元）。
 // multipart POST https://api.elevenlabs.io/v1/speech-to-text，標頭 xi-api-key；金鑰只放在 Worker secret（ELEVENLABS_API_KEY），不進 D1、不出現在回應或記錄。
 // 交通會議要分辨發言者：diarize=true，回來的 words[] 依 speaker_id 連續合併成「@spk_1：…」一行一位（和 Gemini 交通會議的格式一樣）。
-// 聚會信息輸出純文字，依停頓或句號適度換行。辨識完照舊交給文字鏈（Claude → OpenAI → …）校正成繁體中文。
+// 聚會信息輸出純文字，依停頓或句號適度換行。輸出是簡體：先用 s2t 轉繁體（和 cf-whisper.js 一樣），再交給文字鏈（Claude → OpenAI → …）校正。
+import { s2t } from '../../js/text.js';
+import { s2tChanged } from './cf-whisper.js';   // 也會載入 opencc-global.js
 
 export const SCRIBE_URL = 'https://api.elevenlabs.io/v1/speech-to-text';
 export const SCRIBE_MODEL = 'scribe_v3';
@@ -75,15 +77,23 @@ export function wordsToSegments(words, name = speakerNamer()) {
   return segs;
 }
 export const segmentsText = segs => segs.map(s => `@${s.speaker}：${s.text}`).join('\n');
-/** 從 Scribe 回應整理出這一段的文字（交通會議：一行一位發言者） */
+/**
+ * 從 Scribe 回應整理出這一段的文字（交通會議：一行一位發言者）。
+ * language_code=zh 時 Scribe 回的是簡體：和 Cloudflare Whisper 一樣先用 s2t 轉繁體（白名單照舊保護），再交給文字鏈。
+ * rawSimplified＝原始輸出有幾個字要轉繁（實驗用；runSegJob 不存）
+ */
 export function scribeOutput(d, { meeting = false, words = null, name } = {}) {
   const ws = words || (Array.isArray(d && d.words) ? d.words : []);
   if (meeting && ws.some(w => w && w.speaker_id != null)) {
-    const segments = wordsToSegments(ws, name);
-    if (segments.length) return { text: segmentsText(segments), segments };
+    const raw = wordsToSegments(ws, name);
+    if (raw.length) {
+      const segments = raw.map(s => ({ ...s, text: s2t(s.text) }));
+      return { text: segmentsText(segments), segments, rawSimplified: raw.reduce((n, s, i) => n + s2tChanged(s.text, segments[i].text), 0) };
+    }
   }
-  const text = ws.length ? wordsToText(ws) : String((d && d.text) || '').trim();
-  return { text };
+  const raw = ws.length ? wordsToText(ws) : String((d && d.text) || '').trim();
+  const text = s2t(raw);
+  return { text, rawSimplified: s2tChanged(raw, text) };
 }
 /** 整檔辨識：words 依各段的 start／dur 分到各段（字的開始時間落在哪一段就算哪一段） */
 export function splitWords(words, ranges) {

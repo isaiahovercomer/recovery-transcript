@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { handlePipelines, runPipeline } from '../src/pipeline.js';
 import { runJob } from '../src/jobs.js';
-import { scribeTranscribe, scribeKeyterms, wordsToSegments, wordsToText, splitWords, KEYTERMS_MAX, RECOVERY_TERMS, SCRIBE_MODEL } from '../src/scribe-stt.js';
+import { scribeTranscribe, scribeKeyterms, scribeOutput, speakerNamer, wordsToSegments, wordsToText, splitWords, KEYTERMS_MAX, RECOVERY_TERMS, SCRIBE_MODEL } from '../src/scribe-stt.js';
 import { cfWhisperTranscribe, cfPrompt, CF_WHISPER, CF_NO_SPEAKER } from '../src/cf-whisper.js';
 import { segChain, effectiveSegMode, geminiAudioOn, segKeyterms, engineReady } from '../src/seg-audio.js';
 import { liveEngine, liveJobSpec } from '../src/live.js';
@@ -154,6 +154,33 @@ test('scribeTranscribe：multipart 欄位、金鑰標頭、發言者、額度標
     const msg = await scribeTranscribe('xi-test', { bytes: new Uint8Array(10), meeting: false });
     assert.ok(!msg.text.includes('@spk')); assert.ok(msg.text.includes('主0主1'));
   } finally { globalThis.fetch = orig; }
+});
+
+test('Scribe 回簡體（language_code=zho）：聚會信息、交通會議各發言段、整檔分段後都轉成繁體；@spk_ 格式不變；白名單照舊', async () => {
+  const simpWords = (s, t0 = 0, spk = null) => [...s].map((ch, i) => ({ text: ch, type: 'word', start: t0 + i * 0.3, end: t0 + i * 0.3 + 0.2, ...(spk ? { speaker_id: spk } : {}) }));
+  const A = '他进来时，先在门外把鞋子擦干净。', B = '请把報名表交给召会的同工。';   // 報名表是 s2t 白名單（不會變成「報名錶」）
+  const ws = [...simpWords(A, 0, 'speaker_0'), ...simpWords(B, 10, 'speaker_1')];
+  const orig = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ language_code: 'zho', text: A + B, words: ws }), { status: 200 });
+    const m = await scribeTranscribe('k', { bytes: new Uint8Array(10), meeting: true });
+    assert.equal(m.text, '@spk_1：他進來時，先在門外把鞋子擦乾淨。\n@spk_2：請把報名表交給召會的同工。');
+    assert.deepEqual(m.segments.map(s => [s.speaker, s.start]), [['spk_1', 0], ['spk_2', 10]]);
+    assert.equal(m.segments[0].text, '他進來時，先在門外把鞋子擦乾淨。');
+    assert.equal(m.rawSimplified, 9, '进来时门干净 + 请给会');
+    const msg = await scribeTranscribe('k', { bytes: new Uint8Array(10), meeting: false });
+    assert.ok(msg.text.includes('他進來時') && msg.text.includes('擦乾淨') && msg.text.includes('報名表交給召會'));
+    assert.ok(!/[进来时门干净请给会]/.test(msg.text), '沒有簡體字留下');
+    assert.equal(msg.rawSimplified, 9);
+    // 只有 text、沒有 words 也轉
+    globalThis.fetch = async () => new Response(JSON.stringify({ language_code: 'zho', text: A }), { status: 200 });
+    assert.equal((await scribeTranscribe('k', { bytes: new Uint8Array(10) })).text, '他進來時，先在門外把鞋子擦乾淨。');
+  } finally { globalThis.fetch = orig; }
+  // 整檔路線：字分到各段後再整理，每段都是繁體；發言者代號跨段一致
+  const by = splitWords(ws, [{ i: 0, start: 0, dur: 10 }, { i: 1, start: 10, dur: 10 }]), name = speakerNamer();
+  const parts = [0, 1].map(i => scribeOutput({}, { meeting: true, words: by.get(i), name }).text);
+  assert.deepEqual(parts, ['@spk_1：他進來時，先在門外把鞋子擦乾淨。', '@spk_2：請把報名表交給召會的同工。']);
+  assert.equal(scribeOutput({}, { words: by.get(0) }).text, '他進來時，先在門外把鞋子擦乾淨。');
 });
 
 test('scribeTranscribe 錯誤分類：401 金鑰、402／quota_exceeded 額度、429 與 5xx 重試、連不上、逾時', async () => {

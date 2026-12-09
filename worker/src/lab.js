@@ -241,7 +241,7 @@ export async function runLab(env, id, deps) {
         else {
           const o = await scribeTranscribe(key, { bytes: piece.bytes, mime: piece.mime, ext: piece.ext, keyterms: b.keyterms, languageCode: 'zh', diarize: true, meeting: !!b.meeting });
           await rec('elevenlabs', SCRIBE_MODEL, Math.round(piece.dur), 0);
-          res.s1 = { engine: 'scribe', model: SCRIBE_MODEL, ok: true, ...sttStats(o.text), ms: o.ms, credits: o.credits || null, keytermsUsed: o.keytermsUsed };
+          res.s1 = { engine: 'scribe', model: SCRIBE_MODEL, ok: true, ...sttStats(o.text), rawSimplified: o.rawSimplified, ms: o.ms, credits: o.credits || null, keytermsUsed: o.keytermsUsed };
         }
       }
     } else if (step === 's2') {

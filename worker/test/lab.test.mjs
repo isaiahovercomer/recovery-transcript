@@ -32,6 +32,7 @@ const rows = [];
 const deps = { getKey: async (env, n) => ({ openai: 'sk-o', gemini: 'g-key' })[n] || '', record: async (env, u, row) => { rows.push({ uid: u.id, ...row }); },
   getConfig: async () => ({ cap: 0, models: { analyze: 'gemini-pro' }, sharedVocab: '召會\n神聖的經綸', segOpenaiModel: 'gpt-transcribe' }), monthCost: async () => 0 };
 const SECRET = '主耶穌是神聖的經綸的中心，召會是基督的身體。';
+const SECRET_SIMP = '主耶稣是神圣的经纶的中心，召会是基督的身体。';
 function fakeFetch(log) {
   return async (url, init = {}) => {
     url = String(url);
@@ -198,7 +199,8 @@ function sttFetch(log) {
     url = String(url); log.push(url);
     if (url === 'https://api.elevenlabs.io/v1/speech-to-text') {
       log.push('keyterms:' + init.body.getAll('keyterms').length + ':' + init.body.get('language_code') + ':' + init.body.get('diarize') + ':' + init.headers['xi-api-key']);
-      const words = [...SECRET].map((t, i) => ({ text: t, type: 'word', start: i * 0.5, end: i * 0.5 + 0.4, speaker_id: 'speaker_0' }));
+      // Scribe 用 language_code=zh 回的是簡體（後端要轉成繁體）
+      const words = [...SECRET_SIMP].map((t, i) => ({ text: t, type: 'word', start: i * 0.5, end: i * 0.5 + 0.4, speaker_id: 'speaker_0' }));
       return new Response(JSON.stringify({ language_code: 'zho', words }), { status: 200, headers: { 'character-cost': '24', 'x-region': 'us' } });
     }
     return new Response('not found', { status: 404 });
@@ -227,13 +229,14 @@ test('stt 模式：lab:queue 開始、spec 留 mode／sec；只打 ElevenLabs �
     // 結果
     assert.equal(r.pick.sec, 40); assert.ok(r.pick.dur <= 40 && r.pick.dur > 20); assert.equal(r.pick.keyterms, +kt[1]);
     assert.deepEqual([r.s1.engine, r.s1.ok, r.s1.text, r.s1.han, r.s1.simplified, r.s1.keytermsUsed], ['scribe', true, SECRET, 20, 0, +kt[1]]);
+    assert.equal(r.s1.rawSimplified, 6, 'Scribe 原始輸出是簡體（稣圣经纶会体）');
     assert.deepEqual(r.s1.credits, { 'character-cost': '24' });
     assert.equal(r.s2.engine, 'cfwhisper'); assert.equal(r.s2.ok, true); assert.equal(r.s2.simplified, 0, '輸出已轉成繁體'); assert.ok(r.s2.rawSimplified >= 5, 'Whisper 原始輸出是簡體');
     assert.ok(r.s2.text.includes('這是召會的經綸')); assert.equal(r.fallback, undefined, 'Scribe 成功就沒有換引擎');
     // 記帳：各一次，依秒數
     assert.deepEqual(rows.map(x => [x.provider, x.model, x.kind, x.inTok]), [['elevenlabs', 'scribe_v3', 'lab', Math.round(r.pick.dur)], ['cloudflare', 'cf-whisper-large-v3-turbo', 'lab', Math.round(r.pick.dur)]]);
     // 摘要：沒有文字
-    assert.equal(s.mode, 'stt'); assert.equal(s.s1.han, 20); assert.equal(s.s2.rawSimplified, r.s2.rawSimplified);
+    assert.equal(s.mode, 'stt'); assert.equal(s.s1.han, 20); assert.equal(s.s1.rawSimplified, 6); assert.equal(s.s2.rawSimplified, r.s2.rawSimplified);
     const flat = JSON.stringify(s);
     for (const secret of ['主耶穌', '召會', '召会', '主日信息', 'a.m4a', 'character-cost']) assert.equal(flat.includes(secret), false, '摘要不能含 ' + secret);
   } finally { globalThis.fetch = orig; }
