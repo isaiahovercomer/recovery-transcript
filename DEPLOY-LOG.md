@@ -849,3 +849,16 @@ Isaiah 核准（t505u「裝置端都換成新的」）。程式由 Claude Code �
 | 部署前 pipelines running／jobs queued+running | 0／0 |
 | migration | 無 |
 | 驗收（正式環境，lab stt 模式，真實國語 30 秒測試檔，測完已刪除 R2 的 lab-test/ 物件） | 端點＋Scribe（WebM）：成功，輸出繁體（原始簡體 41 字已轉換），交通會議 @spk_1 格式，21 credits；端點＋強制 Scribe 失敗：改用 cfwhisper 成功，繁體，帶備援說明；整檔 Scribe（ogg）依時間分 2 段：成功，繁體，10 credits；未登入呼叫 /stt/transcribe 回 401 |
+
+## 2026-12-09 部署 前台 0.43.1／後端 1.32.0（管理後台整理：規則檢查表＋一鍵套用建議設定；金鑰與引擎設定分成錄音辨識／文字工作）
+
+Inbound webhook（Claude Code）指示部署。只動前台，後端沒有重新部署。
+
+| 項目 | 值 |
+| --- | --- |
+| 分支 | `claude/admin-reorganize-0.43.1`（27cd7ba，對 main 7db9c79 超前 1、落後 0），fast-forward 併入 main |
+| 內容 | 管理後台（js/admin.js，管理後台版本 1.10.0）：最上面新增「規則檢查」表與「一鍵套用建議設定」（engine=scribe、segMode=scribe、geminiAudio=false、legacyDirectFallback=false、textOrder=claude,openai,gemini、quoteEngine=auto）；金鑰分成文字工作／錄音辨識／舊備用；引擎與模型設定分成錄音辨識／文字工作／Gemini 模型／進階 |
+| 測試 | `cd worker && npm ci && npm run build && npm test` → tests 985、pass 985、fail 0 |
+| 後端版本 | 1.32.0（/health 驗證，未重佈，沒有 wrangler deploy） |
+| 前台版本 | 0.43.1（version.json、sw.js、首頁頁尾驗證）→ https://a0fbd1b2.recovery-transcript.pages.dev；回滾目標 https://5f27950b.recovery-transcript.pages.dev（0.43.0） |
+| migration | 無 |
