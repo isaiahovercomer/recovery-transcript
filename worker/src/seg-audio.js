@@ -2,11 +2,15 @@
 // 不再把整個原檔交給通用模型、靠提示詞說「只聽幾分到幾分」。
 //   OpenAI gpt-transcribe：專用語音模型，可帶提示詞與關鍵詞（職事詞彙），依錄音長度計費，只算這一段。
 //   Gemini（內嵌音訊）：把這一小段直接放進請求裏（不經 Files API），提示詞沿用前台給的聽寫範本。
+//   1.31.0：ElevenLabs Scribe v3（主力，每小時約 0.2 美元，交通會議也能分辨發言者）→ Cloudflare Workers AI Whisper（備援，每小時約 0.03 美元）。
+//   Gemini 音訊（每小時約 8 美元）改成管理者「明確開啟」才用（設定 geminiAudio，預設關）；OpenAI 語音只在管理者選 segMode=openai 時用。
 // 每個工作只用一家；換另一家、或退回舊的整檔路線，由流程（pipeline.js）決定。
 import { probeAudio, sliceAudio } from '../../js/audio-slice.js';
 import { estimateTokens, bodyChars } from '../../js/gemini-tier.js';
 import { fillTemplate } from './orig-pipeline.js';
 import { geminiMime } from './orig-audio.js';
+import { scribeTranscribe, scribeKeyterms, scribeOutput, splitWords, speakerNamer, RECOVERY_TERMS, SCRIBE_MODEL, SCRIBE_WHOLE_TIMEOUT_MS } from './scribe-stt.js';
+import { cfWhisperTranscribe, cfPrompt, CF_WHISPER_MODEL, CF_NO_SPEAKER } from './cf-whisper.js';
 
 export const SEG_SEC = 300;                 // 每段 5 分鐘（Gemini Tier 1 會再縮成 3.5 分鐘，備援才送得出去）
 export const SEG_OVERLAP = 2;               // 每段多帶前 2 秒：接縫不漏字，重複的字由 dedupeHead 去掉
@@ -111,7 +115,56 @@ export async function geminiInline(key, { bytes, mime, model, tpl, dur }) {
   return { text, finish, usage, ms: now() - t0 };
 }
 
-export const altEngine = e => (e === 'openai' ? 'gemini' : 'openai');
+export const altEngine = e => (e === 'openai' ? 'gemini' : 'openai');   // 舊的兩家互為備援（segMode=openai／gemini）；新的順序見 segChain
+
+/* ---------- 1.31.0：引擎順序 ---------- */
+export const SEG_ENGINES = ['scribe', 'cfwhisper', 'openai', 'gemini'];
+// 整檔 Scribe（切不了的格式）：檔案上限。串流送出、不放進記憶體；ElevenLabs 單檔上限遠大於此
+export const SCRIBE_WHOLE_MAX = 1024 * 1024 * 1024;
+/** Gemini 聽音訊（很貴）：管理者在後台明確打開才用 */
+export const geminiAudioOn = conf => !!(conf && conf.geminiAudio === true);
+/** 實際的切段模式：segMode=off 原本是「整個原檔交給 Gemini」，Gemini 音訊沒開時改用 Scribe */
+export function effectiveSegMode(conf) {
+  const m = String((conf && conf.segMode) || 'off');
+  return m === 'off' && !geminiAudioOn(conf) ? 'scribe' : m;
+}
+/**
+ * 這一段可以依序試哪幾家（sg＝spec.orig.seg 或 spec.live）：
+ *   scribe      → Scribe、Cloudflare Whisper（交通會議也一樣，Scribe 能分辨發言者）；Gemini 音訊有開才再加 Gemini
+ *   openai／gemini（舊模式）→ 聚會信息兩家互為備援、交通會議只用 Gemini；但 Gemini 音訊沒開就跳過 Gemini（交通會議改用 Scribe 的順序）
+ *   forced（使用者在畫面上自己選的）→ 只用那一家
+ */
+export function segChain(sg, type, conf = {}) {
+  if (!sg || !sg.engine) return [];
+  if (sg.forced) return [sg.engine];
+  const gem = geminiAudioOn(conf);
+  let list;
+  if (sg.engine === 'scribe' || sg.engine === 'cfwhisper') list = ['scribe', 'cfwhisper', 'gemini'];
+  else if (type === 'meeting') list = gem ? ['gemini'] : ['scribe', 'cfwhisper'];
+  else list = [sg.engine, altEngine(sg.engine)];
+  return list.filter(p => p !== 'gemini' || gem);
+}
+/** 這一家現在能不能用：Scribe 要 Worker secret（經 getKey('elevenlabs')）、Cloudflare Whisper 要 env.AI，其他看 D1 裏的金鑰 */
+export async function engineReady(env, deps, prov) {
+  if (prov === 'cfwhisper') return !!(env && env.AI && typeof env.AI.run === 'function');
+  return !!(await deps.getKey(env, prov === 'scribe' ? 'elevenlabs' : prov).catch(() => ''));
+}
+/** 測試用：env.STT_FORCE_FAIL=scribe（或 cfwhisper、逗號分隔）強制那一家失敗，看備援。只認 env（正式環境不設） */
+export const forcedFail = (env, prov) => String((env && env.STT_FORCE_FAIL) || '').split(/[\s,]+/).includes(prov);
+const MODEL_OF = { scribe: SCRIBE_MODEL, cfwhisper: CF_WHISPER_MODEL };
+/** Scribe 的 keyterms：個人詞彙（前台給的 glossary）＋管理者共用詞彙＋內建主恢復詞彙 */
+export const segKeyterms = (spec, conf = {}) => scribeKeyterms([(spec.cfg && spec.cfg.glossary) || [], String(conf.sharedVocab || ''), RECOVERY_TERMS]);
+/** scribe／cfwhisper 的工作內容（真的切段、邊錄邊傳、整檔共用）；其他家回 null */
+export function sttJobSpec(spec, base, provider, conf = {}) {
+  if (provider === 'scribe') return { kind: 'seg', model: SCRIBE_MODEL, body: { ...base, meeting: spec.type === 'meeting' ? 1 : 0, keyterms: segKeyterms(spec, conf) } };
+  if (provider === 'cfwhisper') return { kind: 'seg', model: CF_WHISPER_MODEL, body: { ...base, meeting: spec.type === 'meeting' ? 1 : 0, prompt: cfPrompt(spec.type, cleanKeywords([...((spec.cfg && spec.cfg.glossary) || []), ...RECOVERY_TERMS])) } };
+  return null;
+}
+/** 切不了的格式（WebM、分段式 MP4、影片…）：整個檔送 Scribe，回來再依各段時間分開（一個工作包辦這幾段） */
+export function wholeJobSpec(spec, chunks, conf = {}) {
+  const ranges = chunks.map(c => ({ i: c.i, start: Number(c.start) || 0, dur: Number(c.dur) || 0 }));
+  return sttJobSpec(spec, { fileId: spec.orig.fileId, wholeFile: 1, ranges, start: 0, dur: ranges.reduce((m, r) => Math.max(m, r.start + r.dur), 0), provider: 'scribe' }, 'scribe', conf);
+}
 /** 這一段要切的時間範圍：往前多帶 overlap 秒 */
 export function segRange(ch) {
   const ov = Math.max(0, Math.min(Number(ch.overlap) || 0, Number(ch.start) || 0));
@@ -121,6 +174,8 @@ export function segRange(ch) {
 export function segJobSpec(spec, ch, provider, conf = {}) {
   const { start, dur } = segRange(ch);
   const base = { fileId: spec.orig.fileId, start, dur, provider };
+  const stt = sttJobSpec(spec, base, provider, conf);
+  if (stt) return stt;
   if (provider === 'gemini') {
     return { kind: 'seg', model: String(spec.orig.llm.model), body: { ...base, tpl: spec.orig.llm },
       est: estimateTokens({ audioSec: dur, chars: bodyChars(spec.orig.llm.body) }) };
@@ -151,6 +206,35 @@ export async function wholeSegment(env, b) {
   return { bytes, mime, ext: EXT_OF[mime] || 'm4a', start: 0, dur: Number(b.dur) || 0 };
 }
 
+/**
+ * 1.31.0：整檔 Scribe（切不了的格式，Gemini 音訊又沒開）：整個原檔串流送 Scribe，拿 words 的時間戳依各段的 start／dur 分到各段。
+ * 結果 parts: [{ i, text }]；發言者代號整個檔共用（同一人在各段都是同一個 spk_n）。Cloudflare Whisper 一次只收 25MB，不能當這條的備援。
+ */
+async function runWholeScribe(env, j, b, key, { record, fail, attempts }) {
+  const file = await env.DB.prepare('SELECT * FROM meeting_files WHERE id = ?').bind(String(b.fileId)).first();
+  if (!file || !env.FILES) return fail('切段失敗：雲端原檔不見了（可能已被刪除）', false);
+  const size = Number(file.size) || 0;
+  if (size > SCRIBE_WHOLE_MAX) return fail(`這個錄音檔太大（${Math.round(size / 1048576)}MB），請先分成兩個檔`, false);
+  const obj = await env.FILES.get(file.r2_key);
+  if (!obj) return fail('切段失敗：雲端原檔不見了（可能已被刪除）', false);
+  const mime = String(file.mime || 'audio/mp4').toLowerCase().split(';')[0];
+  const ext = EXT_OF[mime] || String(file.name || '').split('.').pop().slice(0, 5) || 'm4a';
+  const ranges = Array.isArray(b.ranges) ? b.ranges : [];
+  let out;
+  try {
+    const src = obj.body ? { stream: obj.body, size: Number(obj.size) || size } : { bytes: new Uint8Array(await obj.arrayBuffer()) };
+    out = await scribeTranscribe(key, { ...src, mime, ext, keyterms: b.keyterms || [], languageCode: 'zh', diarize: true, meeting: !!b.meeting, timeoutMs: SCRIBE_WHOLE_TIMEOUT_MS, raw: true });
+  } catch (e) { return fail(String(e && e.message || e), !!(e && e.retry)); }
+  const total = Math.max(Number(b.dur) || 0, out.audioSec || 0);
+  try { await record(env, { id: j.user_id }, { ref: 'seg:' + j.id + ':' + attempts, provider: 'elevenlabs', model: SCRIBE_MODEL, kind: 'seg', inTok: Math.round(total), outTok: 0, extra: size }); } catch { /* 記帳失敗不影響結果 */ }
+  const by = splitWords(out.words, ranges), name = speakerNamer();
+  const parts = ranges.map(r => ({ i: r.i, text: scribeOutput({}, { meeting: !!b.meeting, words: by.get(r.i) || [], name }).text }));
+  if (!parts.some(p => String(p.text || '').trim())) return fail('這一段沒有辨識出文字', false);
+  const result = { provider: 'scribe', model: SCRIBE_MODEL, wholeFile: 1, parts, dur: total, bytes: size, ms: out.ms, keyterms: out.keytermsUsed, ...(out.credits ? { credits: out.credits } : {}) };
+  await env.DB.prepare("UPDATE jobs SET status = 'done', result = ?, finish = 'STOP', error = NULL, finished_at = ?, updated_at = ? WHERE id = ?").bind(JSON.stringify(result), now(), now(), j.id).run();
+  return {};
+}
+
 /** 執行一個段落檔工作（在 Durable Object 的 alarm 裏）。h：jobs.js 的 gate／failJob（避免互相匯入） */
 export async function runSegJob(env, j, deps, h) {
   const { getKey, record, getConfig, monthCost } = deps;
@@ -162,17 +246,29 @@ export async function runSegJob(env, j, deps, h) {
   let b; try { b = JSON.parse(j.body); } catch { return fail('段落工作的內容壞了', false); }
   const c = await getConfig(env);
   if (c.cap > 0 && await monthCost(env) >= c.cap) return fail('本月的總額度已用完，請聯絡管理者。', false);
-  const prov = b.provider === 'gemini' ? 'gemini' : 'openai';
-  const key = await getKey(env, prov);
-  if (!key) return fail(`管理者還沒有設定 ${prov === 'gemini' ? 'Gemini' : 'OpenAI'} 金鑰。`, false);
-  if (prov === 'gemini') { const w = await h.gate(env, j, deps); if (w > 0) return { retryIn: w }; }
+  const prov = SEG_ENGINES.includes(b.provider) ? b.provider : 'openai';
+  const PROV_ZH = { gemini: 'Gemini', openai: 'OpenAI', scribe: 'ElevenLabs', cfwhisper: 'Cloudflare Workers AI' };
+  // 金鑰：Scribe 從 Worker secret（getKey('elevenlabs')）；Cloudflare Whisper 不用金鑰，要 env.AI
+  const key = prov === 'cfwhisper' ? '' : await getKey(env, prov === 'scribe' ? 'elevenlabs' : prov);
+  if (prov === 'cfwhisper' ? !(await engineReady(env, deps, prov)) : !key) return fail(prov === 'cfwhisper' ? '後端還沒有設定 Cloudflare Workers AI（wrangler.toml 的 [ai] binding）。' : `管理者還沒有設定 ${PROV_ZH[prov]} 金鑰。`, false);
+  if (prov === 'gemini') { const w = await h.gate(env, j, deps); if (w > 0) return { retryIn: w }; }   // 限速只對 Gemini
   await env.DB.prepare("UPDATE jobs SET status = 'running', attempts = ?, started_at = ?, updated_at = ?, error = NULL WHERE id = ?").bind(attempts, now(), now(), j.id).run();
+  if (forcedFail(env, prov)) return fail(`${PROV_ZH[prov]} 測試：STT_FORCE_FAIL 強制失敗`, false);
+  if (b.wholeFile) return runWholeScribe(env, j, b, key, { record, fail, attempts });
   let piece;
   try { piece = b.whole ? await wholeSegment(env, b) : await cutSegment(env, b.fileId, Number(b.start) || 0, Number(b.dur) || 0); }
   catch (e) { return fail(String(e && e.message || e), !!(e && e.retry)); }
   try {
     let out;
-    if (prov === 'openai') {
+    const ref = 'seg:' + j.id + ':' + attempts;
+    if (prov === 'scribe') {
+      out = await scribeTranscribe(key, { bytes: piece.bytes, mime: piece.mime, ext: piece.ext, keyterms: b.keyterms || [], languageCode: 'zh', diarize: true, meeting: !!b.meeting });
+      // Scribe 依錄音長度計費：in_tokens 記「秒數」（價格表是每百萬秒；帶 keyterms 多收的 20% 不另計）
+      try { await record(env, { id: j.user_id }, { ref, provider: 'elevenlabs', model: SCRIBE_MODEL, kind: 'seg', inTok: Math.round(piece.dur), outTok: 0, extra: piece.bytes.length }); } catch { /* 記帳失敗不影響結果 */ }
+    } else if (prov === 'cfwhisper') {
+      out = await cfWhisperTranscribe(env, { bytes: piece.bytes, prompt: b.prompt || '', meeting: !!b.meeting });
+      try { await record(env, { id: j.user_id }, { ref, provider: 'cloudflare', model: CF_WHISPER_MODEL, kind: 'seg', inTok: Math.round(piece.dur), outTok: 0, extra: piece.bytes.length }); } catch { /* 同上 */ }
+    } else if (prov === 'openai') {
       out = await openaiTranscribe(key, { bytes: piece.bytes, mime: piece.mime, ext: piece.ext, model: j.model, prompt: b.prompt, keywords: b.keywords, languages: b.languages });
       // gpt-transcribe 依錄音長度計費：in_tokens 記「秒數」，價格表用「每百萬秒」換算（見 index.js 的 prices）
       try { await record(env, { id: j.user_id }, { ref: 'seg:' + j.id + ':' + attempts, provider: 'openai', model: j.model, kind: 'seg', inTok: Math.round(piece.dur), outTok: 0, extra: piece.bytes.length }); } catch { /* 記帳失敗不影響結果 */ }
@@ -182,7 +278,8 @@ export async function runSegJob(env, j, deps, h) {
       try { await record(env, { id: j.user_id }, { ref: 'seg:' + j.id + ':' + attempts, provider: 'gemini', model: j.model, kind: 'seg', inTok: u.promptTokenCount || 0, outTok: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) }); } catch { /* 同上 */ }
     }
     if (!String(out.text || '').trim()) return fail('這一段沒有辨識出文字', false);
-    const result = { text: out.text, provider: prov, model: j.model, start: piece.start, dur: piece.dur, bytes: piece.bytes.length, ms: out.ms, ...(out.keywordsUsed != null ? { keywords: out.keywordsUsed } : {}) };
+    const result = { text: out.text, provider: prov, model: MODEL_OF[prov] || j.model, start: piece.start, dur: piece.dur, bytes: piece.bytes.length, ms: out.ms, ...(out.keywordsUsed != null ? { keywords: out.keywordsUsed } : {}),
+      ...(out.keytermsUsed != null ? { keyterms: out.keytermsUsed } : {}), ...(out.segments ? { segments: out.segments } : {}), ...(out.flag ? { flag: out.flag } : {}), ...(out.credits ? { credits: out.credits } : {}) };
     await env.DB.prepare("UPDATE jobs SET status = 'done', result = ?, finish = 'STOP', error = NULL, finished_at = ?, updated_at = ? WHERE id = ?").bind(JSON.stringify(result), now(), now(), j.id).run();
     return {};
   } catch (e) { return fail(String(e && e.message || e), !!(e && e.retry)); }

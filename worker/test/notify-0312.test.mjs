@@ -34,7 +34,7 @@ function setup() {
 const deps = {
   getKey: async (env, name) => (name === 'gemini' ? 'test-key' : ''),
   record: async () => {},
-  getConfig: async () => ({ cap: 0 }),
+  getConfig: async () => ({ cap: 0, geminiAudio: true }),
   monthCost: async () => 0,
 };
 const sse = obj => new Response('data: ' + JSON.stringify(obj) + '\n\n', { status: 200 });
@@ -126,7 +126,7 @@ async function fixture(sec) {
   db.prepare("INSERT INTO meeting_files (id, meeting_id, kind, name, mime, size, r2_key, uploader_id, created_at) VALUES ('abcdef12', 'm1', 'audio', 'a.m4a', 'audio/mp4', ?, 'k', 'u1', 0)").run(bytes.length);
   const user = { id: 'u1', role: 'user', status: 'approved' };
   const tpl = { kind: 'generate', model: 'gemini-pro', body: { contents: [{ parts: [{ file_data: { file_uri: '__ORIG_URI__', mime_type: '__ORIG_MIME__' } }, { text: '請聽寫 __FROM__ 到 __TO__' }] }] } };
-  const post = orig => handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify({ label: '第三篇', name: '第三篇', type: 'message', localId: 'L9', cfg: { models: { light: 'gemini-light', analyze: 'gemini-pro' } }, orig: { meetingId: 'm1', fileId: 'abcdef12', duration: sec, llm: tpl, ...orig } }) }), user, '/pipelines');
+  const post = orig => handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify({ label: '第三篇', name: '第三篇', type: 'message', localId: 'L9', cfg: { models: { light: 'gemini-light', analyze: 'gemini-pro' } }, orig: { meetingId: 'm1', fileId: 'abcdef12', duration: sec, llm: tpl, ...orig } }) }), user, '/pipelines', { geminiAudio: true });
   const good = Array.from({ length: 100 }, (_, k) => `嗯，第${k}句主耶穌是神聖的經綸。`).join('');
   const finish = id => drain(env, id, { completeJobs: () => {
     db.prepare("UPDATE gemini_files SET status = 'done', uri = 'https://g/files/zz', mime = 'video/mp4', expires_at = ? WHERE file_id = 'abcdef12'").run(Date.now() + 40 * 3600e3);

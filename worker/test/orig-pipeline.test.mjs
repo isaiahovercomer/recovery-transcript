@@ -34,7 +34,7 @@ function setup() {
 const deps = {
   getKey: async (env, name) => (name === 'gemini' ? 'test-key' : ''),
   record: async () => {},
-  getConfig: async () => ({ cap: 0 }),
+  getConfig: async () => ({ cap: 0, geminiAudio: true }),
   monthCost: async () => 0,
 };
 const sse = obj => new Response('data: ' + JSON.stringify(obj) + '\n\n', { status: 200 });
@@ -129,7 +129,7 @@ test('原檔一條龍：後端讀長度、切段、等 AI 備檔、各段剪輯�
     const tpl = { kind: 'generate', model: 'gemini-pro', body: { contents: [{ parts: [{ file_data: { file_uri: '__ORIG_URI__', mime_type: '__ORIG_MIME__' } }, { text: '請聽寫 __FROM__ 到 __TO__' }] }] } };
     const body = { label: '測試', name: '測試', type: 'message', localId: 'L9', cfg: { models: { light: 'gemini-light', analyze: 'gemini-pro' } },
       orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 9999, enhance: true, llm: tpl } };
-    const res = await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines', { geminiTier: '2' });
+    const res = await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines', { geminiTier: '2', geminiAudio: true });
     assert.equal(res.status, 200);
     const out = await res.json();
     assert.equal(out.durationSource, 'server', '用後端讀到的長度，不用前台給的 9999');
@@ -137,7 +137,7 @@ test('原檔一條龍：後端讀長度、切段、等 AI 備檔、各段剪輯�
     assert.deepEqual(out.chunks.map(c => [c.start, c.dur]), [[0, 600], [600, 660]]);
     // 別人的聚會（私密）不能用
     db.prepare("INSERT INTO meetings (id, owner_id, title, is_public, created_at, updated_at) VALUES ('m2', 'zz', '別人', 0, 0, 0)").run();
-    const bad = await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify({ ...body, orig: { ...body.orig, meetingId: 'm2' } }) }), user, '/pipelines');
+    const bad = await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify({ ...body, orig: { ...body.orig, meetingId: 'm2' } }) }), user, '/pipelines', { geminiAudio: true });
     assert.equal(bad.status, 403);
 
     // AI 備檔還沒好：先等
@@ -175,7 +175,7 @@ test('舊版前台送來空的逐字稿段落：清楚標成失敗，不會讓�
   const { env } = setup();
   const user = { id: 'u1', role: 'user' };
   const body = { label: '重跑', type: 'message', cfg: { models: { light: 'a1', analyze: 'a2' } }, chunks: [{ i: 0, start: 0, dur: 540, raw: '' }] };
-  const { id } = await (await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines')).json();
+  const { id } = await (await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines', { geminiAudio: true })).json();
   await drain(env, id);
   const v = await (await handlePipelines(env, new Request('https://x/pipelines/' + id), user, '/pipelines/' + id)).json();
   assert.equal(v.status, 'error');
@@ -186,7 +186,7 @@ test('背景處理出現沒預料到的錯誤：連續 3 次就停下來並寫�
   const { db, env } = setup();
   const user = { id: 'u1', role: 'user' };
   const body = { label: 'x', type: 'message', cfg: { models: { light: 'a1', analyze: 'a2' } }, chunks: [{ i: 0, start: 0, dur: 60, llm: { kind: 'generate', model: 'm1', body: {} } }] };
-  const { id } = await (await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines')).json();
+  const { id } = await (await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines', { geminiAudio: true })).json();
   const broken = { ...deps, getConfig: async () => { throw new Error('D1 壞了'); } };
   for (let k = 0; k < 3; k++) await runPipeline(env, id, broken);
   const pl = db.prepare('SELECT status, error FROM pipelines WHERE id = ?').get(id);
@@ -208,7 +208,7 @@ test('既有聚會只重做空白的那一段：只聽那一段時間，其他�
     const good = Array.from({ length: 200 }, (_, k) => `嗯，第${k}句主耶穌是神聖的經綸。`).join('');
     const body = { label: '測試', name: '測試', type: 'message', cfg: { models: { light: 'gemini-light', analyze: 'gemini-pro' } },
       orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 1620, llm: tpl, chunks: [{ i: 0, start: 0, dur: 540 }, { i: 2, start: 1080, dur: 540, raw: good }] } };
-    const res = await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines');
+    const res = await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines', { geminiAudio: true });
     assert.equal(res.status, 200);
     const out = await res.json();
     assert.deepEqual(out.chunks.map(c => [c.i, c.start, c.dur]), [[0, 0, 540], [2, 1080, 540]]);
@@ -226,7 +226,7 @@ test('既有聚會只重做空白的那一段：只聽那一段時間，其他�
     assert.equal(v.status, 'done', JSON.stringify(v.chunks.map(c => [c.stage, c.error])));
     assert.ok(v.chunks.every(c => c.data.para));
     // 時間區段超過範圍：擋下並說明
-    const bad = await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify({ ...body, orig: { ...body.orig, chunks: [{ i: 0, start: 0, dur: 5000 }] } }) }), user, '/pipelines');
+    const bad = await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify({ ...body, orig: { ...body.orig, chunks: [{ i: 0, start: 0, dur: 5000 }] } }) }), user, '/pipelines', { geminiAudio: true });
     assert.equal(bad.status, 400);
     assert.match(JSON.stringify(await bad.json()), /時間區段不正確/);
   } finally { globalThis.fetch = orig; }
@@ -254,7 +254,7 @@ test('原檔一條龍：Tier 1（預設）每段最長 3.5 分鐘；Tier 2 才�
       const user = { id: 'u1', role: 'user', status: 'approved' };
       const tpl = { kind: 'generate', model: 'gemini-pro', body: { contents: [{ parts: [{ file_data: { file_uri: '__ORIG_URI__', mime_type: '__ORIG_MIME__' } }, { text: '請聽寫 __FROM__ 到 __TO__' }] }] } };
       const body = { label: '測試', name: '測試', type: 'message', cfg: { models: { light: 'gemini-light', analyze: 'gemini-pro' } }, orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 1260, segSec: 540, llm: tpl } };
-      const res = await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines', { geminiTier: tier });
+      const res = await handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines', { geminiTier: tier, geminiAudio: true });
       const out = await res.json();
       assert.equal(out.chunks.length, expectSegs, 'Tier ' + tier);
       assert.ok(out.chunks.every(c => c.dur <= maxDur + 90), JSON.stringify(out.chunks.map(c => c.dur)));

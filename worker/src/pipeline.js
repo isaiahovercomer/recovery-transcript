@@ -18,7 +18,7 @@ import { autoQuoteStep, quoteProgress } from './quote-auto.js';
 import { isTruncatedFinish, truncatedError, classifyAiError, waitFromHeaders } from '../../js/ai-limits.js';
 import { startTranslatePipeline, runTranslateStep, viewTranslate, listTranslatePipelines, absorbTranslate } from './translate-run.js';
 import { probeAudio } from '../../js/audio-slice.js';
-import { SEG_SEC, SEG_OVERLAP, SEG_STAGGER_MS, r2Source, segJobSpec, altEngine } from './seg-audio.js';
+import { SEG_SEC, SEG_OVERLAP, SEG_STAGGER_MS, r2Source, segJobSpec, segChain, engineReady, effectiveSegMode, geminiAudioOn, wholeJobSpec } from './seg-audio.js';
 import { startLivePipeline, handleLive, liveJobSpec, removeLiveObjects } from './live.js';
 import { absorbPipelineRows, captureSlotBase } from './work.js';
 import { mergeServerQuotes } from '../../js/quote-auto.js';
@@ -212,15 +212,26 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
   // 1.23.0：使用者在畫面上選「改用 OpenAI 接著做」（Gemini 額度用完時）→ engine: 'openai'，這一次不管後台開關都用 OpenAI 切段辨識，
   // 而且只用 OpenAI（forced，不再退回 Gemini）；交通會議也照使用者的選擇（畫面上已說明 OpenAI 不分辨發言者）。
   const want = o.engine === 'openai' ? 'openai' : '';
+  // 1.31.0：segMode=scribe（預設）＝ElevenLabs Scribe 為主、Cloudflare Whisper 備援；Gemini 音訊（geminiAudio）沒開時，segMode=off 也照 scribe 做
+  const mode = effectiveSegMode(conf), gem = geminiAudioOn(conf);
   let seg = null, probe = null;
-  if ((want || (conf.segMode && conf.segMode !== 'off')) && env.FILES) {
+  if ((want || mode !== 'off') && env.FILES) {
     try { probe = await probeAudio(r2Source(env, file.r2_key, Number(file.size) || 0)); } catch { probe = null; }
-    // 交通會議要分辨發言者，專用語音模型做不到，所以一律用 Gemini 聽這一小段
-    if (probe && probe.sliceable) seg = want ? { engine: want, kind: probe.kind, forced: true } : { engine: b.type === 'meeting' || conf.segMode === 'gemini' ? 'gemini' : 'openai', kind: probe.kind };
+    if (probe && probe.sliceable) {
+      if (want) seg = { engine: want, kind: probe.kind, forced: true };
+      else {
+        // 舊模式（openai／gemini）：交通會議要分辨發言者，用 Gemini 聽；Gemini 音訊沒開就改用 Scribe（segChain 決定實際順序，這裏記第一家）
+        const first = mode === 'scribe' ? 'scribe' : b.type === 'meeting' || mode === 'gemini' ? 'gemini' : 'openai';
+        seg = { engine: segChain({ engine: first }, b.type, conf)[0] || first, kind: probe.kind };
+      }
+    } else if (!want && (mode === 'scribe' || !gem)) {
+      // 切不了的格式（WebM、分段式 MP4、影片…）：不退回 Gemini 整檔路線，整個檔送 Scribe，回來再依各段時間分開
+      seg = { engine: 'scribe', kind: (probe && probe.kind) || '', whole: true };
+    }
   }
   if (want && !seg) return err(`這個錄音檔的格式不能由後端切成小段（${String((probe && probe.why) || '讀不到檔頭').slice(0, 80)}），所以沒辦法改用 OpenAI 辨識。請等 Gemini 額度恢復後再按「再試一次」。`, 400, { code: 'no_seg' });
   // 長度：後端自己從 R2 讀檔頭；讀不到才用前台量到的
-  const server = env.FILES ? ((await storedDuration(env, file)) || (seg ? probe.duration : 0)) : 0;
+  const server = env.FILES ? ((await storedDuration(env, file)) || (seg && !seg.whole && probe ? probe.duration : 0)) : 0;
   const client = Number(o.duration) || 0;
   const duration = server > 0 ? server : client;
   if (!(duration > 0)) return err('讀不到錄音的長度，無法切時間區段');
@@ -237,11 +248,13 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
       const raw = typeof c.raw === 'string' && c.raw.trim() ? c.raw : null;
       segs.push({ i: c.i | 0, start, dur, overlap: +c.overlap || 0, ...(raw ? { raw } : {}) });
     }
-  } else if (seg) segs = planSegments(duration, segSecFor(conf.geminiTier, SEG_SEC)).map(c => (c.i > 0 ? { ...c, overlap: SEG_OVERLAP } : c));   // 真的切段：每段 5 分鐘（Tier 1 為 3.5 分鐘），多帶前 2 秒
+  } else if (seg && seg.whole) segs = planSegments(duration, SEG_SEC);   // 整檔 Scribe：每段 5 分鐘，依字的時間分段，不必多帶
+  else if (seg) segs = planSegments(duration, segChain(seg, b.type, conf).includes('gemini') ? segSecFor(conf.geminiTier, SEG_SEC) : SEG_SEC).map(c => (c.i > 0 ? { ...c, overlap: SEG_OVERLAP } : c));   // 真的切段：每段 5 分鐘（會用到 Gemini 而且是 Tier 1 時為 3.5 分鐘），多帶前 2 秒
   else segs = planSegments(duration, segSecFor(conf.geminiTier, Math.min(SEG_MAX_SEC, Number(o.segSec) || SEG_MAX_SEC)));   // Tier 1：每段最長 3.5 分鐘（每分鐘 token 上限）
   if (!segs.length || segs.length > 120) return err('段落數不正確');
   // 真的切段、只重做其中幾段時：前一段不在這次的流程裏就不多帶前 2 秒（沒有上一段的文字可以去重，多帶反而會重複幾個字）
-  if (seg && Array.isArray(o.chunks) && o.chunks.length) { const have = new Set(segs.map(c => c.i)); for (const c of segs) if (c.overlap && !have.has(c.i - 1)) c.overlap = 0; }
+  if (seg && seg.whole) for (const c of segs) c.overlap = 0;   // 整檔：各段的字由時間戳分開，不會重複
+  else if (seg && Array.isArray(o.chunks) && o.chunks.length) { const have = new Set(segs.map(c => c.i)); for (const c of segs) if (c.overlap && !have.has(c.i - 1)) c.overlap = 0; }
   // 同一段錄音已經有後端在處理、而且時間區段重疊：不再開第二條（避免重複辨識、重複通知）
   {
     const { results: busy } = await env.DB.prepare("SELECT id, json_extract(spec, '$.chunks') AS ch FROM pipelines WHERE user_id = ? AND status = 'running' AND json_extract(spec, '$.orig.fileId') = ?").bind(user.id, file.id).all();
@@ -454,18 +467,18 @@ async function runPipelineStep(env, id, deps) {
   // 真的切段的段落不需要這一步；只有「切不了、兩家都失敗」而退回整檔路線的段落（_noseg）才需要
   const segOn = !!(spec.orig && spec.orig.seg);
   const usesOrig = r => { if (!segOn) return true; try { return !!JSON.parse(r.data || '{}')._noseg; } catch { return false; } };
-  // 這一段接下來用哪一家聽：照設定的順序，試過的不再試，沒有金鑰的跳過（交通會議只用 Gemini）
+  // 這一段接下來用哪一家聽：照 segChain 的順序（1.31.0：Scribe → Cloudflare Whisper；Gemini 音訊沒開就不會選 Gemini），
+  // 試過的不再試，沒有金鑰（或沒有 Workers AI）的跳過；forced＝使用者自己選的（Gemini 額度用完時改用 OpenAI）只用這一家
   const segProvider = async d => {
     const sg = spec.live || (spec.orig && spec.orig.seg);
     if (!sg) return '';   // Gemini 額度用完而自動改用 OpenAI 的段落（_qfb）：不換第二家
-    const first = sg.engine;
-    // forced＝使用者自己選的（Gemini 額度用完時改用 OpenAI）：只用這一家
-    for (const prov of (sg.forced ? [first] : spec.type === 'meeting' ? ['gemini'] : [first, altEngine(first)])) {
+    for (const prov of segChain(sg, spec.type, c)) {
       if ((d._segTried || []).includes(prov)) continue;
-      if (await deps.getKey(env, prov).catch(() => '')) return prov;
+      if (await engineReady(env, deps, prov)) return prov;
     }
     return '';
   };
+  const gemOn = geminiAudioOn(c);
   let origFile = null;
   if (spec.orig && rows.some(r => r.stage === 'raw' && !r.raw_job && usesOrig(r))) {
     let st = await ingestStatus(env, spec.orig.fileId);
@@ -502,6 +515,13 @@ async function runPipelineStep(env, id, deps) {
           waiting = true; continue;
         }
         if (rs.orig) {
+          if (segOn && spec.orig.seg.whole) {
+            // 整檔 Scribe：還沒交辦的段落一起交一個工作（整個檔只送一次）
+            const todo = rows.filter(x => x.stage === 'raw' && !x.raw_job && /"orig"/.test(x.raw_spec || ''));
+            const jid = await createJob(env, pl.user_id, { ...wholeJobSpec(spec, todo.map(x => spec.chunks.find(ch => ch.i === x.i) || { i: x.i }), c), label: `${pl.label}：整個檔（Scribe）` });
+            for (const x of todo) { await saveChunk(env, id, x.i, { raw_job: jid, raw_mode: 'whole' }); x.raw_job = jid; x.raw_mode = 'whole'; }
+            waiting = true; continue;
+          }
           if (segOn && !d._noseg) {
             const prov = await segProvider(d);
             if (prov) {
@@ -512,6 +532,10 @@ async function runPipelineStep(env, id, deps) {
               waiting = true; continue;
             }
             if (spec.orig.seg.forced) return stop('管理者還沒有設定 OpenAI 金鑰，沒辦法改用 OpenAI 辨識。');
+            if (!gemOn) {   // Gemini 音訊沒開：不退回整檔路線（那是 Gemini），這一段標成失敗
+              await saveChunk(env, id, r.i, { stage: 'error', error: '逐字辨識失敗：管理者還沒有設定語音辨識（ElevenLabs 金鑰或 Cloudflare Workers AI），也沒有開啟 Gemini 音訊。設定好之後可以在網頁上重做這一段。' });
+              continue;
+            }
             d._noseg = 1;   // 沒有可用的辨識金鑰：這一段改走整檔路線
             await saveChunk(env, id, r.i, { data: d });
           }
@@ -533,7 +557,7 @@ async function runPipelineStep(env, id, deps) {
         waiting = true; continue;
       }
       const j = await readJob(env, r.raw_job);
-      let text = null, failMsg = '';
+      let text = null, failMsg = '', segFlag = '';
       if (!j) failMsg = '後端找不到這段的辨識工作';
       else if (j.status === 'done') {
         if (r.raw_mode === 'tx') {
@@ -543,8 +567,11 @@ async function runPipelineStep(env, id, deps) {
           } catch { text = null; }
           if (!text || !text.trim()) { text = null; failMsg = '專用辨識沒有回傳文字'; }
         } else if (r.raw_mode === 'seg') {
-          try { text = JSON.parse(j.result || '{}').text; } catch { text = null; }
+          try { const o = JSON.parse(j.result || '{}'); text = o.text; segFlag = o.flag ? String(o.flag) : ''; } catch { text = null; }   // flag：例如交通會議用備援引擎時「無法分辨發言者」
           if (!text || !String(text).trim()) { text = null; failMsg = '這一段沒有辨識出文字'; }
+        } else if (r.raw_mode === 'whole') {
+          try { const p = (JSON.parse(j.result || '{}').parts || []).find(x => x.i === r.i); text = p ? p.text : null; } catch { text = null; }
+          if (!text || !String(text).trim()) { text = null; failMsg = '這一段沒有辨識出文字（可能是靜音）'; }
         } else text = j.result || '';
       } else if (j.status === 'error') failMsg = j.error || '辨識失敗';
       else if (j.status === 'stalled') {
@@ -572,6 +599,11 @@ async function runPipelineStep(env, id, deps) {
           // 失敗或結果異常：換另一家再聽一次；兩家都失敗（或這個檔根本切不了）就退回原本的整檔路線
           const next = text == null && /^切段失敗/.test(failMsg) ? '' : await segProvider(d);
           if (next || text == null) {
+            if (!next && !rs.live && !gemOn) {
+              // 1.31.0：Gemini 音訊沒開，不能退回整檔路線（那是 Gemini 聽整個檔）：這一段標成失敗，可以在網頁上重做
+              await saveChunk(env, id, r.i, { stage: 'error', error: `逐字辨識失敗：這一小段兩個辨識引擎都沒有成功（${String(why).slice(0, 120)}）。可以在網頁上重做這一段。`, data: d });
+              continue;
+            }
             if (!next) d._noseg = 1;
             delete d._kicked;
             d.flags = { ...(d.flags || {}), ['raw' + r.i]: next ? `這一段第一次辨識${text == null ? '失敗' : '結果異常'}（${String(why).slice(0, 80)}），已自動換另一個辨識引擎重聽` : rs.live ? `這一小段辨識失敗（${String(why).slice(0, 80)}）` : `這一段切段辨識失敗（${String(why).slice(0, 80)}），已改用整檔方式重聽` };
@@ -580,6 +612,13 @@ async function runPipelineStep(env, id, deps) {
           }
           d.flags = { ...(d.flags || {}), ['raw' + r.i]: `這一段換過辨識引擎後仍${why}，請在網頁上聽一下這段` };
         }
+      }
+      if (r.raw_mode === 'whole') {
+        // 整檔 Scribe：沒有別家可以換（Cloudflare Whisper 一次只收 25MB），失敗就標這一段，可以在網頁上重做
+        const ch = spec.chunks.find(x => x.i === r.i) || {};
+        if (text == null) { await saveChunk(env, id, r.i, { stage: 'error', error: '逐字辨識失敗（整個檔送 ElevenLabs Scribe）：' + failMsg.slice(0, 240) + '。可以在網頁上重做這一段。' }); continue; }
+        const why = looksBroken(text, ch.dur);
+        if (why) d.flags = { ...(d.flags || {}), ['raw' + r.i]: `這一段${why}，請在網頁上聽一下這段` };
       }
       if (r.raw_mode === 'orig') {
         const ch = spec.chunks.find(x => x.i === r.i) || {};
@@ -617,6 +656,7 @@ async function runPipelineStep(env, id, deps) {
         await saveChunk(env, id, r.i, { stage: 'error', error: '逐字辨識失敗：' + failMsg.slice(0, 300) });
         continue;
       }
+      if (segFlag) { const k = 'raw' + r.i, old = (d.flags || {})[k]; d.flags = { ...(d.flags || {}), [k]: old && !old.includes(segFlag) ? `${old}；${segFlag}` : old || segFlag }; }
       delete d._kicked; delete d._retried; delete d._noclip; delete d._segTried; delete d._noseg; delete d._qfb;
       d._rawText = text;
       await saveChunk(env, id, r.i, { stage: 'rawwait', data: d });

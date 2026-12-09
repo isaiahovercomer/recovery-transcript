@@ -17,6 +17,10 @@ GOOGLE_CLIENT_ID = "352153104447-72k7qok4gl0omq9sh3f2ee142njrc474.apps.googleuse
 LINE_CHANNEL_ID = "2012817955"
 LIFF_ID = "2012817955-DEjDgBCd"
 
+# 1.31.0：語音辨識備援（Cloudflare Workers AI 的 @cf/openai/whisper-large-v3-turbo），不需要金鑰
+[ai]
+binding = "AI"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "recovery-transcript"
@@ -42,3 +46,5 @@ new_sqlite_classes = ["JobRunner"]
 
 # 密鑰（不放在這裏）：MASTER_KEY（加密金鑰用，wrangler secret put MASTER_KEY）
 # Gemini／Groq／Claude 金鑰由管理後台貼上，加密存在 D1
+# 1.31.0：ElevenLabs 金鑰只放 Worker secret：wrangler secret put ELEVENLABS_API_KEY（不存 D1）
+# 測試備援用（正式環境不要設）：STT_FORCE_FAIL = "scribe"（放在 .dev.vars，強制 Scribe 失敗）

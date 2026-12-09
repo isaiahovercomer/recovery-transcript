@@ -10,7 +10,7 @@ import { kick } from './jobs.js';
 import { captureSlotBase } from './work.js';
 import { pipelineSpecCfg } from './pipeline-notify.js';
 import { canEditContent, sniffKind, acceptBytes } from './meetings.js';
-import { cleanKeywords, segPrompt, OPENAI_SEG_MODEL } from './seg-audio.js';
+import { cleanKeywords, segPrompt, OPENAI_SEG_MODEL, effectiveSegMode, geminiAudioOn, sttJobSpec } from './seg-audio.js';
 import { estimateTokens, bodyChars } from '../../js/gemini-tier.js';
 
 export const LIVE_MAX_BYTES = 24 * 1024 * 1024;   // 一段最大 24MB（OpenAI 語音辨識單檔上限 25MB）
@@ -31,8 +31,16 @@ export function liveAllowed(conf, user) {
   if (m === 'all') return true;
   return m === 'admin' && !!user && user.role === 'admin';
 }
-/** 這條流程的小段先用哪一家聽：交通會議要分辨發言者，只用 Gemini；其餘照「真的切段」的設定，沒設定就以專用語音模型為主 */
-export const liveEngine = (type, conf) => (type === 'meeting' || (conf && conf.segMode === 'gemini') ? 'gemini' : 'openai');
+/**
+ * 這條流程的小段先用哪一家聽。1.31.0：segMode=scribe（Gemini 音訊沒開時 off 也算）→ Scribe（交通會議也是，Scribe 能分辨發言者）；
+ * 舊模式：交通會議用 Gemini（Gemini 音訊沒開就改 Scribe）、segMode=gemini 用 Gemini（沒開就用 OpenAI）、其餘以 OpenAI 為主。實際順序見 segChain。
+ */
+export function liveEngine(type, conf) {
+  const m = effectiveSegMode(conf), gem = geminiAudioOn(conf);
+  if (m === 'scribe') return 'scribe';
+  if (type === 'meeting') return gem ? 'gemini' : 'scribe';
+  return m === 'gemini' && gem ? 'gemini' : 'openai';
+}
 export const cleanMime = m => { const s = String(m || '').toLowerCase().split(';')[0].trim(); return s === 'audio/x-m4a' || s === 'audio/m4a' ? 'audio/mp4' : s === 'audio/mp3' ? 'audio/mpeg' : s; };
 
 export async function startLivePipeline(env, user, b, cfg, conf = {}) {
@@ -149,6 +157,8 @@ export async function handleLive(env, req, pl, sub, url) {
 /** 交給 createJob 的內容：這一小段整段送去辨識（不必再切） */
 export function liveJobSpec(spec, ch, rs, provider, conf = {}) {
   const base = { whole: 1, key: rs.key, mime: rs.mime, dur: (Number(ch.dur) || 0) + (Number(ch.overlap) || 0), provider };
+  const stt = sttJobSpec(spec, base, provider, conf);   // Scribe／Cloudflare Whisper
+  if (stt) return stt;
   if (provider === 'gemini') {
     return { kind: 'seg', model: String(spec.live.llm.model), body: { ...base, tpl: spec.live.llm },
       est: estimateTokens({ audioSec: base.dur, chars: bodyChars(spec.live.llm.body) }) };

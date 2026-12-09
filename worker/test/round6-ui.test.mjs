@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 const read = f => readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
 
-test('版本 0.41.5 五處一致', () => {
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.41.5'), f);
+test('版本 0.42.0 五處一致', () => {
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.42.0'), f);
 });
 
 test('平板寬度導覽列用短標籤、不斷行（以前「工／具」「設／定」一字一行）', () => {

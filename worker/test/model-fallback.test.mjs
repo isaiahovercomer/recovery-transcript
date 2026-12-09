@@ -40,11 +40,11 @@ function setup(bytes, { name = 'a.wav', mime = 'audio/wav' } = {}) {
   db.exec("CREATE TABLE IF NOT EXISTS gemini_files (file_id TEXT PRIMARY KEY, status TEXT, uri TEXT, mime TEXT, name TEXT, error TEXT, upload_url TEXT, sent INTEGER, expires_at INTEGER, created_at INTEGER, updated_at INTEGER, user_id TEXT, job TEXT)");
   return { db, env };
 }
-const mkDeps = keys => ({ getKey: async (env, k) => keys[k] || '', record: async () => {}, getConfig: async () => ({ cap: 0, textOrder: 'gemini', geminiTier: '2' }), monthCost: async () => 0 });
+const mkDeps = keys => ({ getKey: async (env, k) => keys[k] || '', record: async () => {}, getConfig: async () => ({ cap: 0, textOrder: 'gemini', geminiTier: '2', geminiAudio: true }), monthCost: async () => 0 });
 const user = { id: 'u1', role: 'user', status: 'approved' };
 const tpl = { kind: 'generate', model: 'gemini-pro', body: { contents: [{ parts: [{ file_data: { file_uri: '__ORIG_URI__', mime_type: '__ORIG_MIME__' } }, { text: '請聽寫 __FROM__ 到 __TO__' }] }] } };
 const startBody = (extra = {}, orig = {}) => ({ label: '測試', name: '主日信息', type: 'message', localId: 'L9', cfg: { models: { light: 'gemini-light', analyze: 'gemini-pro' }, glossary: ['召會'] }, orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 1, llm: tpl, ...orig }, ...extra });
-const start = (env, body, conf = { geminiTier: '2' }) => handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines', conf);
+const start = (env, body, conf = { geminiTier: '2', geminiAudio: true }) => handlePipelines(env, new Request('https://x/pipelines', { method: 'POST', body: JSON.stringify(body) }), user, '/pipelines', conf);
 const view = async (env, id) => (await handlePipelines(env, new Request('https://x/pipelines/' + id), user, '/pipelines/' + id)).json();
 const sse = obj => new Response('data: ' + JSON.stringify(obj) + '\n\n', { status: 200 });
 const reply = text => sse({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 } });

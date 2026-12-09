@@ -28,7 +28,7 @@ function setup(bytes, { name = 'a.wav', mime = 'audio/wav' } = {}) {
   db.prepare("INSERT INTO meeting_files (id, meeting_id, kind, name, mime, size, r2_key, uploader_id, created_at) VALUES ('abcdef12', 'm1', 'audio', ?, ?, ?, 'k', 'u1', 0)").run(name, mime, bytes.length);
   return { db, env };
 }
-const mkDeps = keys => ({ getKey: async (env, name) => keys[name] || '', record: async (env, u, row) => { (mkDeps.rows = mkDeps.rows || []).push(row); }, getConfig: async () => ({ cap: 0, textOrder: 'gemini', geminiTier: '2' }), monthCost: async () => 0 });
+const mkDeps = keys => ({ getKey: async (env, name) => keys[name] || '', record: async (env, u, row) => { (mkDeps.rows = mkDeps.rows || []).push(row); }, getConfig: async () => ({ cap: 0, textOrder: 'gemini', geminiTier: '2', geminiAudio: true }), monthCost: async () => 0 });
 const user = { id: 'u1', role: 'user', status: 'approved' };
 const tpl = { kind: 'generate', model: 'gemini-pro', body: { contents: [{ parts: [{ file_data: { file_uri: '__ORIG_URI__', mime_type: '__ORIG_MIME__' } }, { text: '請聽寫 __FROM__ 到 __TO__' }] }] } };
 const startBody = (extra = {}) => ({ label: '測試', name: '主日信息', type: 'message', localId: 'L9', cfg: { models: { light: 'gemini-light', analyze: 'gemini-pro' }, glossary: ['神聖的經綸', '分賜', '召會', '壞<詞>'] }, orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 1, llm: tpl }, ...extra });
@@ -115,7 +115,7 @@ test('真的切段：每段 5 分鐘、多帶前 2 秒，各段是真的小聲�
   const log = { openai: [], inline: [] };
   const orig = globalThis.fetch; globalThis.fetch = fakeFetch(log);
   try {
-    const res = await start(env, startBody(), { geminiTier: '2', segMode: 'openai' });
+    const res = await start(env, startBody(), { geminiTier: '2', segMode: 'openai', geminiAudio: true });
     assert.equal(res.status, 200);
     const out = await res.json();
     assert.equal(out.duration, 660); assert.equal(out.durationSource, 'server');
@@ -144,11 +144,11 @@ test('真的切段：每段 5 分鐘、多帶前 2 秒，各段是真的小聲�
     assert.ok(a.size < bytes.length / 2 + 100);
     assert.equal(log.inline.length, 0);
     // 只重做第 2 段：上一段不在這次的流程裏，就不多帶前 2 秒（否則接縫會重複幾個字）
-    const redo = await (await start(env, startBody({ orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 660, llm: tpl, chunks: [{ i: 1, start: 300, dur: 360, overlap: 2 }] } }), { geminiTier: '2', segMode: 'openai' })).json();
+    const redo = await (await start(env, startBody({ orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 660, llm: tpl, chunks: [{ i: 1, start: 300, dur: 360, overlap: 2 }] } }), { geminiTier: '2', segMode: 'openai', geminiAudio: true })).json();
     assert.deepEqual(redo.chunks.map(c => [c.i, c.start, c.overlap]), [[1, 300, 0]]);
     await runPipeline(env, redo.id, deps);
     assert.equal(JSON.parse(db.prepare('SELECT body FROM jobs ORDER BY rowid DESC LIMIT 1').get().body).start, 300);
-    const both = await (await start(env, startBody({ localId: 'L11', orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 660, llm: tpl, chunks: [{ i: 0, start: 0, dur: 300, overlap: 0, raw: '上一段已經有逐字稿。' }, { i: 1, start: 300, dur: 360, overlap: 2 }] } }), { geminiTier: '2', segMode: 'openai' }));
+    const both = await (await start(env, startBody({ localId: 'L11', orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 660, llm: tpl, chunks: [{ i: 0, start: 0, dur: 300, overlap: 0, raw: '上一段已經有逐字稿。' }, { i: 1, start: 300, dur: 360, overlap: 2 }] } }), { geminiTier: '2', segMode: 'openai', geminiAudio: true }));
     assert.equal(both.status, 409, '同一段錄音同一時間範圍還在處理，不會重複開始');
     // 用量：依錄音長度記（秒）
     const segRows = mkDeps.rows.filter(r => r.kind === 'seg');
@@ -163,7 +163,7 @@ test('OpenAI 失敗 → 這一段自動換 Gemini 內嵌音訊重聽；兩家都
   const orig = globalThis.fetch;
   try {
     globalThis.fetch = fakeFetch(log, { openai: () => new Response(JSON.stringify({ error: { message: 'Incorrect API key' } }), { status: 401 }) });
-    const out = await (await start(env, startBody(), { geminiTier: '2', segMode: 'openai' })).json();
+    const out = await (await start(env, startBody(), { geminiTier: '2', segMode: 'openai', geminiAudio: true })).json();
     assert.equal(out.chunks.length, 1); assert.ok(Math.abs(out.duration - 24) < 0.2);
     await drain(env, db, out.id, deps);
     let v = await view(env, out.id);
@@ -176,7 +176,7 @@ test('OpenAI 失敗 → 這一段自動換 Gemini 內嵌音訊重聽；兩家都
 
     // 兩家都失敗：退回整檔路線（這時才把原檔交給 Gemini Files）
     globalThis.fetch = fakeFetch(log, { openai: () => new Response('{"error":{"message":"bad"}}', { status: 400 }), inline: () => new Response('{"error":{"message":"Invalid audio"}}', { status: 400 }) });
-    const out2 = await (await start(env, startBody({ localId: 'L10' }), { geminiTier: '2', segMode: 'gemini' })).json();
+    const out2 = await (await start(env, startBody({ localId: 'L10' }), { geminiTier: '2', segMode: 'gemini', geminiAudio: true })).json();
     for (let k = 0; k < 6; k++) { for (const j of db.prepare("SELECT id FROM jobs WHERE status = 'queued' AND kind = 'seg'").all()) await runJob(env, j.id, deps); await runPipeline(env, out2.id, deps); }
     v = await view(env, out2.id);
     assert.equal(v.orig.seg, 'gemini');
@@ -196,7 +196,7 @@ test('交通會議只用 Gemini（要分辨發言者）；切不了的格式與�
   try {
     const { db, env } = setup(fx('seg-cbr.mp3'), { name: 'a.mp3', mime: 'audio/mpeg' });
     const deps = mkDeps({ openai: 'sk-o', gemini: 'g-key' });
-    const out = await (await start(env, startBody({ type: 'meeting' }), { geminiTier: '1', segMode: 'openai' })).json();
+    const out = await (await start(env, startBody({ type: 'meeting' }), { geminiTier: '1', segMode: 'openai', geminiAudio: true })).json();
     await drain(env, db, out.id, deps);
     assert.equal(log.openai.length, 0); assert.equal(log.inline.length, 1); assert.equal(log.inline[0].mime, 'audio/mp3');
     assert.equal((await view(env, out.id)).orig.seg, 'gemini');
@@ -204,14 +204,14 @@ test('交通會議只用 Gemini（要分辨發言者）；切不了的格式與�
     // WebM：切不了 → 沒有 seg，馬上開始把原檔交給 Gemini（原本的行為）
     const webm = new Uint8Array(4000); webm.set([0x1a, 0x45, 0xdf, 0xa3]);
     const w = setup(webm, { name: 'a.webm', mime: 'audio/webm' });
-    const res = await start(w.env, startBody({ orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 700, llm: tpl } }), { geminiTier: '2', segMode: 'openai' });
+    const res = await start(w.env, startBody({ orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 700, llm: tpl } }), { geminiTier: '2', segMode: 'openai', geminiAudio: true });
     const o2 = await res.json();
     assert.equal(o2.durationSource, 'client');
     assert.equal((await view(w.env, o2.id)).orig.seg, undefined);
     assert.equal(w.db.prepare('SELECT COUNT(*) AS c FROM gemini_files').get().c, 1);
     // 沒開：同一個 mp3 也走整檔路線
     const off = setup(fx('seg-cbr.mp3'), { name: 'a.mp3', mime: 'audio/mpeg' });
-    const o3 = await (await start(off.env, startBody({ orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 24, llm: tpl } }), { geminiTier: '2' })).json();
+    const o3 = await (await start(off.env, startBody({ orig: { meetingId: 'm1', fileId: 'abcdef12', duration: 24, llm: tpl } }), { geminiTier: '2', geminiAudio: true })).json();
     assert.equal((await view(off.env, o3.id)).orig.seg, undefined);
     // 前台直接 POST /jobs kind=seg：拒絕
     const bad = await handleJobs(env, new Request('https://x/jobs', { method: 'POST', body: JSON.stringify({ kind: 'seg', model: 'gpt-transcribe', body: { contents: [], fileId: 'abcdef12' } }) }), user, '/jobs');

@@ -1,3 +1,21 @@
+# 交接報告（2026-12-09，前台 0.42.0／後端 1.31.0；未部署）——語音辨識改成 ElevenLabs Scribe 為主、Cloudflare Whisper 備援
+
+起因：Gemini 聽音訊（每小時約 8 美元）造成 Google Cloud 自動儲值。後端的長錄音辨識改成：
+- **主力 ElevenLabs Scribe v3**（`worker/src/scribe-stt.js`，每小時約 0.2 美元）：`diarize=true`，交通會議把 words 依 speaker_id 合併成「@spk_1：…」一行一位；聚會信息依停頓／句號換行。keyterms＝前台的 glossary＋管理者共用詞彙＋內建約 50 個主恢復詞彙，最多 100 個（`KEYTERMS_MAX`；帶 keyterms 多收 20%、超過 100 個每次至少算 20 秒）。
+- **備援 Cloudflare Workers AI Whisper**（`worker/src/cf-whisper.js`，`@cf/openai/whisper-large-v3-turbo`，每小時約 0.03 美元）：`wrangler.toml` 加了 `[ai] binding = "AI"`；輸出用 OpenCC（`s2t`）轉繁體。不分辨發言者：交通會議整段標成 `@spk_1` 並在該段旗標註明「備援引擎無法分辨發言者」。
+- 辨識完照舊交給文字鏈（ai-chain.js／textOrder 沒改）。
+- **金鑰**：ElevenLabs 只放 Worker secret `ELEVENLABS_API_KEY`（`getKey(env, 'elevenlabs')` 讀 env，不存 D1、不回傳；管理頁只顯示「已設定／還沒設定」）。部署前要 `wrangler secret put ELEVENLABS_API_KEY`。
+- **設定**：`segMode` 新值 `scribe`（預設）；新欄位 **`geminiAudio`**（布林，預設 false，管理頁「Gemini 音訊」下拉）。`geminiAudio` 關閉時：
+  - 引擎順序（`seg-audio.js` 的 `segChain`）：scribe → `['scribe','cfwhisper']`（交通會議也一樣）；舊模式 openai 只剩 OpenAI、gemini 模式跳過 Gemini；交通會議舊模式改走 Scribe。開啟時 scribe 模式最後多一家 Gemini。
+  - **`segMode: 'off'`（線上 D1 目前存的值）在 geminiAudio 關閉時當作 scribe**（`effectiveSegMode`），所以部署後就算還沒改設定，也不會再用 Gemini 聽整個檔。
+  - 某一段兩家都失敗 → 這一段標成錯誤（可在網頁重做），不退回 Gemini 整檔路線（`_noseg`）。
+  - **切不了的格式（WebM、分段式 MP4、影片…）**：整個檔串流送 Scribe 一次（`raw_mode: 'whole'`，一個工作包辦各段，`runWholeScribe`），再依字的時間戳分到各段（不多帶前 2 秒）；Workers 上用 `FixedLengthStream` 串流 R2 內容，不把整個檔讀進記憶體；上限 1GB、逾時 13 分鐘。失敗就各段標錯誤（Cloudflare 一次只收 25MB，不能當這條的備援）。
+  - 「Gemini 額度用完自動改用 OpenAI」（`_qfb`，整檔舊路線）維持原樣。
+- Scribe／CF 切段固定 5 分鐘（`SEG_SEC`），只有順序裏有 Gemini 時才套 Tier 1 的 3.5 分鐘。
+- 記帳：`provider` elevenlabs／cloudflare，`model` scribe_v3／cf-whisper-large-v3-turbo，in 記秒數；兩個都在 `PER_SECOND_MODELS`，預設價格每百萬秒 55.56／8.61 美元。jobs 結果帶 `provider`、`model`、`keyterms`、`credits`（回應標頭名稱含 cost／credit／character 的值）。
+- 測試用：env `STT_FORCE_FAIL=scribe`（或 cfwhisper，可逗號分隔；放 `.dev.vars`，正式環境不要設）強制那一家失敗。
+- 測試 `worker/test/scribe-stt.test.mjs`、`live-pipeline.test.mjs` 最後一項；舊的 Gemini／OpenAI 流程測試改成明確帶 `geminiAudio: true`。
+
 # 交接報告（2026-12-03，前台 0.41.0／後端 1.30.1 不變）——前台打包壓縮（Isaiah card t34s460）
 
 **部署流程改了：Pages 改上傳 `dist/`（打包後的內容），不再用 tar 複製原始檔。**

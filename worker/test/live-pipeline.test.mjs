@@ -37,10 +37,10 @@ function setup() {
   db.prepare("INSERT INTO meetings (id, owner_id, title, is_public, created_at, updated_at) VALUES ('m2', 'u9', '別人的', 0, 0, 0)").run();
   return { db, env };
 }
-const mkDeps = keys => ({ getKey: async (env, name) => keys[name] || '', record: async () => {}, getConfig: async () => ({ cap: 0, textOrder: 'gemini', geminiTier: '2' }), monthCost: async () => 0 });
+const mkDeps = keys => ({ getKey: async (env, name) => keys[name] || '', record: async () => {}, getConfig: async () => ({ cap: 0, textOrder: 'gemini', geminiTier: '2', geminiAudio: true }), monthCost: async () => 0 });
 const user = { id: 'u1', role: 'user', status: 'approved' };
 const admin = { id: 'u1', role: 'admin', status: 'approved' };
-const ON = { liveMode: 'all', segMode: 'off' };
+const ON = { liveMode: 'all', segMode: 'off', geminiAudio: true };
 const tpl = { kind: 'generate', model: 'gemini-pro', body: { contents: [{ parts: [{ file_data: { file_uri: '__ORIG_URI__', mime_type: '__ORIG_MIME__' } }, { text: '請聽寫 __FROM__ 到 __TO__' }] }] } };
 const startBody = (extra = {}) => ({ label: '測試', name: '主日信息', type: 'message', localId: 'L9', cfg: { models: { light: 'gemini-light', analyze: 'gemini-pro' }, glossary: ['神聖的經綸', '召會'] }, live: { meetingId: 'm1', sid: 'sess-0001', llm: tpl }, ...extra });
 const call = (env, method, path, { body, conf = ON, who = user, headers = {} } = {}) => handlePipelines(env, new Request('https://x' + path, { method, ...(body != null ? { body } : {}), headers }), who, path.split('?')[0], conf);
@@ -90,8 +90,8 @@ test('開關與小工具：預設關閉；admin 只給管理者；引擎；交�
   assert.equal(liveAllowed({}, user), false); assert.equal(liveAllowed({ liveMode: 'off' }, admin), false);
   assert.equal(liveAllowed({ liveMode: 'admin' }, user), false); assert.equal(liveAllowed({ liveMode: 'admin' }, admin), true);
   assert.equal(liveAllowed({ liveMode: 'all' }, user), true);
-  assert.equal(liveEngine('message', { segMode: 'off' }), 'openai'); assert.equal(liveEngine('message', { segMode: 'gemini' }), 'gemini');
-  assert.equal(liveEngine('meeting', { segMode: 'openai' }), 'gemini', '交通會議要分辨發言者，只用 Gemini');
+  assert.equal(liveEngine('message', { segMode: 'off', geminiAudio: true }), 'openai'); assert.equal(liveEngine('message', { segMode: 'gemini', geminiAudio: true }), 'gemini');
+  assert.equal(liveEngine('meeting', { segMode: 'openai', geminiAudio: true }), 'gemini', '交通會議要分辨發言者，只用 Gemini');
   assert.equal(cleanMime('audio/webm;codecs=opus'), 'audio/webm'); assert.equal(cleanMime('audio/x-m4a'), 'audio/mp4');
   const spec = { type: 'message', name: '主日信息', cfg: { glossary: ['召會', '壞<詞>'] }, live: { llm: tpl } };
   const rs = { live: 1, key: 'live/p1/1', mime: 'audio/mp4' };
@@ -218,7 +218,7 @@ test('交通會議只用 Gemini；m4a 小段照 audio/mp4 送', async () => {
   const { env, db } = setup();
   const log = { openai: [], inline: [] };
   await withFetch(fakeFetch(log), async () => {
-    const { id } = await (await start(env, startBody({ type: 'meeting' }), { liveMode: 'all', segMode: 'openai' })).json();
+    const { id } = await (await start(env, startBody({ type: 'meeting' }), { liveMode: 'all', segMode: 'openai', geminiAudio: true })).json();
     const m4a = new Uint8Array(3000); m4a.set([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]);
     await putSeg(env, id, 0, m4a, { mime: 'audio/mp4', dur: 120 });
     await call(env, 'POST', `/pipelines/${id}/finish`, { body: JSON.stringify({ n: 1, duration: 120 }) });
@@ -264,4 +264,35 @@ test('一段都沒有就結束：直接收掉、不通知；過期清理連小�
   await call(env, 'POST', `/pipelines/${c.id}/finish`, { body: JSON.stringify({ n: 0 }) });
   const again = await start(env, startBody({ live: { meetingId: 'm1', sid: 'sess-0003', llm: tpl } }));
   assert.equal(again.status, 409); assert.equal((await again.json()).error.code, 'closed');
+});
+
+test('1.31.0 邊錄邊傳：Gemini 音訊沒開 → 小段用 Scribe；Scribe 失敗換 Cloudflare Whisper；兩家都失敗標成失敗；絕不用 Gemini／OpenAI 聽', async () => {
+  const { env, db } = setup();
+  const log = { openai: [], inline: [], scribe: 0, ai: 0 };
+  env.AI = { run: async () => { log.ai++; if (log.ai === 2) throw new Error('AiError: invalid input'); return { text: '', segments: [{ text: long('CF') }] }; } };
+  const keys = { openai: 'sk-test', gemini: 'g-test', elevenlabs: 'xi-test' };
+  const deps = { ...mkDeps(keys), getConfig: async () => ({ cap: 0, textOrder: 'gemini', geminiTier: '1', geminiAudio: false, segMode: 'off' }) };
+  const base = fakeFetch(log);
+  await withFetch(async (url, init) => {
+    if (String(url).includes('api.elevenlabs.io')) {
+      log.scribe++;
+      assert.equal(init.body.get('model_id'), 'scribe_v3');
+      // 第 1 段成功；第 2、3 段 Scribe 額度不足 → 換 Cloudflare（第 2 段 CF 成功、第 3 段 CF 也失敗）
+      if (log.scribe > 1) return new Response(JSON.stringify({ detail: { status: 'quota_exceeded', message: 'quota' } }), { status: 401 });
+      return new Response(JSON.stringify({ text: long('S'), words: [{ text: long('S'), type: 'word', start: 0, end: 299, speaker_id: 'speaker_0' }] }), { status: 200 });
+    }
+    return base(url, init);
+  }, async () => {
+    const { id } = await (await start(env, startBody(), { liveMode: 'all', segMode: 'off', geminiAudio: false })).json();
+    for (let i = 0; i < 3; i++) await putSeg(env, id, i, webm(4000, i + 1));
+    await call(env, 'POST', `/pipelines/${id}/finish`, { body: JSON.stringify({ n: 3, duration: 900 }) });
+    await drain(env, db, id, deps);
+    const v = await view(env, id);
+    assert.equal(v.live.engine, 'scribe');
+    assert.deepEqual(v.chunks.map(c => c.stage), ['done', 'done', 'error']);
+    assert.match(v.chunks[1].data.flags.raw1, /換另一個辨識引擎/);
+    assert.match(v.chunks[2].error, /兩個辨識引擎都沒有成功/);
+    assert.equal(log.openai.length, 0); assert.equal(log.inline.length, 0);
+    assert.deepEqual(db.prepare('SELECT model FROM jobs ORDER BY rowid').all().map(j => j.model).sort(), ['cf-whisper-large-v3-turbo', 'cf-whisper-large-v3-turbo', 'scribe_v3', 'scribe_v3', 'scribe_v3']);
+  });
 });
