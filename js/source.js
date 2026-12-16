@@ -56,14 +56,14 @@ async function requireUser() {
   return true;
 }
 
-function b64ToFile(b64, name, mime) {
+export function b64ToFile(b64, name, mime) {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return new File([bytes], name || 'download.pdf', { type: mime || 'application/pdf' });
 }
 
-async function ocrImage(blob) {
+export async function ocrImage(blob) {
   await loadOpenCC();   // 這裏面會做簡繁轉換
   const data = await fileToBase64(blob);
   const { text } = await generate([

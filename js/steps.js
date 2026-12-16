@@ -47,6 +47,8 @@ export function stepUnlocked(p, id) {
   const steps = stepsOf(p);
   const i = steps.findIndex(st => st[0] === id);
   if (i <= 0) return true;
+  // 0.44.0：聚會信息的第 3 步「綱要」不必等錄音：可以先放綱目，之後再補錄音
+  if (id === 'outline' && p?.type !== 'meeting' && !p?.audio) return true;
   return stepDone(p, steps[i - 1][0]);
 }
 

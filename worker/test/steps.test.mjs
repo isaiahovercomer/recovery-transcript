@@ -22,7 +22,7 @@ describe('stepUnlocked 步驟鎖定', () => {
     const p = project();
     assert.equal(stepUnlocked(p, 'audio'), true);
     assert.equal(stepUnlocked(p, 'transcript'), false);
-    assert.equal(stepUnlocked(p, 'outline'), false);
+    assert.equal(stepUnlocked(p, 'outline'), true);   // 0.44.0：還沒有錄音的聚會信息可以先放綱要
     assert.equal(stepUnlocked(p, 'merge'), false);
     assert.equal(stepUnlocked(p, 'analyze'), false);
   });

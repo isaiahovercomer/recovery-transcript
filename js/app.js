@@ -11,6 +11,7 @@ import { bindProject, publishBlocks } from './publish.js';
 import { shareBar } from './share-bar.js';
 import { processBox } from './process-box.js';
 import { viewPublicList, viewPublicRead } from './public.js';
+import { materialBox, MATERIAL_MAX_CHARS } from './material-intake.js';
 import { urlField, importUrlInto, piecesFromOutline, createProjectsFromPieces, shareOf } from './source.js';
 import { withHelpHeadingIds, helpTocHtml } from './help-toc.js';
 import { clearLocalCaches, MODEL_CACHE } from './local-cache.js';
@@ -485,6 +486,17 @@ async function viewHome() {
           finally { busyEnd(); }
         } }),
         h('button.btn', { type: 'button', onclick: () => start(null) }, '先建立，稍後再上傳')),
+      h('details.other-ways.from-material', null,
+        h('summary', null, '先放資料，之後再補錄音（綱目、提案、議程）'),
+        materialBox({
+          note: '貼上文字、上傳 PDF／Word／照片或貼網址，會先建立聚會再補錄音。「聚會信息」的資料放進第 3 步綱要；「交通會議」的資料當作預定議程。上面選好的類型、名稱、日期會一起帶入。',
+          onAdd: async (text) => {
+            if (!await requireApprovedUser()) throw new Error('請先登入並經管理者核准');
+            const p = withTpl(await projects.create({ name: name.value.trim() || '未命名聚會', date: date.value, type: type.value }));
+            attachMaterial(p, text);
+            await projects.save(p);
+            location.hash = p.type === 'meeting' ? `#/p/${p.id}/audio` : `#/p/${p.id}/outline`;
+          } })),
       h('p.hint', null, '已有錄音檔請按「選擇錄音檔」；在現場可按「直接錄音」。錄音時可換頁（iPhone 請用 Safari 開本網站）。誰可以看見這場聚會，到第 1 步或最後匯出、發佈時再選。'),
       currentUser() ? null : h('p.hint', null, '還沒登入也可以先選錄音檔：會先記在這裏，登入並經管理者核准後回到首頁就能接著用（用 LINE 登入會跳到 LINE 再回來，回來後要再選一次檔）。先看範例不必登入。'));
     bindDropZone(startCard, { accept: AUDIO_ACCEPT, onFiles: (fs, ev, sk) => {
@@ -1057,6 +1069,20 @@ function tabOutline(body) {
         }
       } : null,
   });
+}
+
+/** 聚會資料（0.44.0）：還沒有錄音時先放進來的綱目／提案文字。聚會信息 → 綱要；交通會議 → 預定議程（已有的內容後面接上） */
+export function attachMaterial(p, text) {
+  const t = String(text || '').trim();
+  if (!t) return p;
+  if (p.type === 'meeting') {
+    p.meeting = p.meeting || {};
+    p.meeting.agenda = [p.meeting.agenda, t].filter(Boolean).join('\n\n').slice(0, MATERIAL_MAX_CHARS);
+  } else {
+    p.outline = p.outline || { text: '', lang: 'zh', withVerses: false };
+    p.outline.text = [p.outline.text, t].filter(Boolean).join('\n\n');
+  }
+  return p;
 }
 
 const OUTLINE_IMG = /^image\//;
@@ -1831,6 +1857,16 @@ function tabAudio(body, mode = 'audio') {
     const rec = recording();
     const recHere = rec && rec.pid === p.id;
     const hasAudioNow = !!(p.audio || p.recording);
+    const materialCard = () => {
+      const isMtg = p.type === 'meeting';
+      const have = isMtg ? String(p.meeting?.agenda || '').trim() : String(p.outline?.text || '').trim();
+      return h('details.card.helpbox.material-card', { open: !hasAudioNow && !have },
+        h('summary', null, h('b', null, isMtg ? '聚會資料（提案、議程）' : '聚會綱目'), have ? h('span.muted', null, `　已放 ${have.length.toLocaleString()} 字`) : null),
+        h('p.hint', null, isMtg ? '可以先放會議提案或議程，錄音之後再補。資料會當作「預定議程」，產生歸納總結時照它的架構整理。' : '可以先放聚會綱目，錄音之後再補。放進去的是第 3 步「綱要」，可到那裏編輯。'),
+        materialBox({ onAdd: async text => { attachMaterial(p, text); await projects.save(p); route(); } }),
+        !isMtg && have ? h('a.btn.sm', { href: `#/p/${p.id}/outline` }, '前往綱要 →') : null);
+    };
+    if (!recHere && !p.sample) body.append(materialCard());
     body.append(
       recHere ? stepCard('錄音中', '畫面下方的錄音列會一直顯示。可以換頁、切到別的 App；按「結束並處理」後，照選好的處理方式處理。', liveInfo(), qBox)
       : stepCard('錄音', '直接在網頁錄音，或選擇已有的錄音檔。選一次就好：原始錄音直接上傳到雲端（一條進度），上傳中可以切換網頁或別的 App，斷線會自動續傳；上傳完成後會自動開始轉逐字稿（後端處理），做完用 LINE 通知你。現場很吵時可勾選「雲端加強辨識」。',
