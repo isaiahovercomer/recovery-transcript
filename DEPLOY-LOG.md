@@ -862,3 +862,20 @@ Inbound webhook（Claude Code）指示部署。只動前台，後端沒有重新
 | 後端版本 | 1.32.0（/health 驗證，未重佈，沒有 wrangler deploy） |
 | 前台版本 | 0.43.1（version.json、sw.js、首頁頁尾驗證）→ https://a0fbd1b2.recovery-transcript.pages.dev；回滾目標 https://5f27950b.recovery-transcript.pages.dev（0.43.0） |
 | migration | 無 |
+
+## 2026-12-16 部署 前台 0.44.0／後端 1.32.0 不變（先放聚會資料，之後再補錄音）
+
+Inbound webhook（Claude Code）指示：把 `claude/start-from-material`（0.44.0）合併到 main 並部署上線，只動前台 Cloudflare Pages，後端沒有變動。
+
+| 項目 | 值 |
+| --- | --- |
+| 分支 | `claude/start-from-material`（08ad377，對 main 48a78ac 超前 1、落後 0），部署後 fast-forward 併入 main |
+| 內容 | 首頁新增「先放資料，之後再補錄音（綱目、提案、議程）」：可貼文字、上傳 PDF／Word／文字檔／照片或貼網址；聚會信息的資料放進第 3 步綱要，交通會議的資料當作預定議程。第 1 步錄音頁新增聚會資料卡；聚會信息沒有錄音時也可開綱要步驟。只改前台與測試，worker/src、wrangler.toml、migrations 都沒改 |
+| 測試 | `cd worker && npm ci && npm run build && npm test` → tests 988、pass 988、fail 0（/workspace 空間不足，npm ci 在 /tmp 安裝後以 bind mount 掛到 worker/node_modules，lockfile 相同） |
+| 部署前 pipelines running／jobs queued+running | 0／0（兩表皆 0 筆） |
+| 後端版本 | 1.32.0（/health 驗證，未重佈，沒有 wrangler deploy）；未登入 /me 回 401 |
+| 前台版本 | 0.44.0（正式網址 version.json、sw.js、首頁與 page 頁尾驗證；首頁打包檔 js/b-app-QLDBLTNQ.js 含新功能文字）→ https://709dc1e3.recovery-transcript.pages.dev；回滾目標 https://06921d89.recovery-transcript.pages.dev（0.43.2，部署 06921d89-d33a-4287-b638-29a375fbc9c2） |
+| 預覽 | 正式部署前先佈到預覽分支 preview-0440 → https://d825886e.recovery-transcript.pages.dev，做版面檢查 |
+| migration | 無 |
+| 版面檢查 | 預覽網址：桌機（約 1920 寬）首頁、展開的新資料區、說明、設定、工具、會議範本、範例 ⋯ 選單、聚會信息範例各步驟、交通會議範例各步驟；手機寬 400 首頁、展開的新資料區、範例錄音／綱要／歸納總結。未見橫向溢出、互相遮蓋或文字截斷。本站沒有深色模式，介面只有繁體中文 |
+| 沒驗證 | 登入後實際加入資料（需登入並經核准）；專案內第 1 步的新資料卡（範例不顯示）；360px 寬與 1280px 桌機寬；iOS Safari 實機。小地方：頁尾日期仍是（2026/12/13），version.json 是 2026-12-16；桌機展開的新資料區中，選檔按鈕、網址欄、「加入資料」之間沒有間距（未重疊） |
