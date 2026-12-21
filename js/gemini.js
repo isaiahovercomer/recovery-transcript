@@ -321,6 +321,8 @@ export function waitCountdown(ms, signal, tick) {
     iv = setInterval(step, 1000); step();
   });
 }
+/** 0.45.0：指定用 Claude 看圖／PDF（辨識掃描檔用；不走備援，失敗讓呼叫端決定） */
+export async function generateClaude(parts, opts = {}) { return generateWith('claude', parts, opts); }
 export async function generate(parts, opts = {}) {
   // 有錄音、圖片、PDF 或要上網搜尋的工作只能用 Gemini
   if (!textOnly(parts, opts)) return generateGemini(parts, opts);
@@ -433,3 +435,9 @@ export const usage = {
   },
   reset() { localStorage.removeItem('rt.usage'); },
 };
+
+/** 0.45.0：哪幾家有金鑰（辨識掃描檔時決定能不能雙引擎比對）。注意：這裡的金鑰是前台設定的；用後端代管金鑰的站台由 /claude 代理處理，失敗時呼叫端會改用另一家 */
+export function visionEngines() {
+  const s = settings.get();
+  return { claude: !!s.anthropicKey, gemini: !!s.apiKey };
+}

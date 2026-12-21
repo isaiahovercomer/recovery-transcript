@@ -92,12 +92,13 @@ export async function ocrOutlineFile(file) {
   return data;
 }
 
-export async function textFromPdf(file, { prefer, onProgress }) {
+export async function textFromPdf(file, { prefer, onProgress, ocrFn }) {
   await loadOpenCC();   // 這裏面會做簡繁轉換
   let extracted = null;
   try { extracted = await extractPdfText(file, (v, t) => onProgress && onProgress(0.35 + v * 0.25, t)); }
   catch { extracted = null; }
   if (extracted && !extracted.thin) return { text: normalizeChinese(extracted.text, { wording: false }), pages: extracted.pages };
+  if (ocrFn) return { text: '', ocr: await ocrFn(file, onProgress) };   // 0.45.0：由呼叫端指定掃描檔的辨識方式（雙引擎比對）
   if (prefer === 'outline') {
     onProgress && onProgress(0.7, '正在用 Gemini 辨識綱要（可能要 1～3 分鐘）…');
     const data = await ocrOutlineFile(file);

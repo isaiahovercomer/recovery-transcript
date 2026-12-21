@@ -64,10 +64,20 @@ export function claudeAcceptsTemperature(model) {
   if (/^claude-instant/.test(m)) return true;
   return !!g && Number(g[1]) <= 4;
 }
+/** 0.45.0：含圖片／PDF（inline: {mime, data(base64)}）時，送 Claude 的 content blocks；其他零件的文字照順序接在後面 */
+export function claudeContent(parts) {
+  return parts.map(p => {
+    if (!p.inline) return { type: 'text', text: String(p.text || '') };
+    const mime = p.inline.mime || 'image/jpeg';
+    return mime === 'application/pdf'
+      ? { type: 'document', source: { type: 'base64', media_type: mime, data: p.inline.data } }
+      : { type: 'image', source: { type: 'base64', media_type: mime, data: p.inline.data } };
+  });
+}
 export function claudeRequest(parts, opts, model) {
   const b = {
     model, max_tokens: Math.min(opts.maxTokens || 32000, 32000),
-    messages: [{ role: 'user', content: textOf(parts) + (opts.json ? jsonNote : '') }],
+    messages: [{ role: 'user', content: parts.some(p => p.inline) ? claudeContent(parts) : textOf(parts) + (opts.json ? jsonNote : '') }],
   };
   if (opts.system) b.system = opts.system;
   if (opts.temperature != null && claudeAcceptsTemperature(model)) b.temperature = Math.min(1, Math.max(0, opts.temperature));
