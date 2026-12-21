@@ -1,3 +1,16 @@
+# 部署紀錄：v0.45.1（綱要轉成綱目時自動刪除 Markdown 格式記號，只留內文；後端不變 1.32.0；不需要 migration）
+
+日期：2026-12-22 08:0x（Asia/Taipei，UTC+8）。Inbound webhook（Claude Code）指示合併並部署。
+
+- 分支：`claude/outline-strip-md`；部署 commit：`897d7b7`（對 main 8a357a5 超前 1、落後 0；已 fast-forward 併入 main）
+- 內容：綱要的 Markdown 記號（** > --- 等）轉成綱目時自動刪除，只留內文。只動前台與測試。
+- 測試：`cd worker && npm run build && npm test` → tests 998、pass 998、fail 0
+- D1 migration：無；後端：沒改、沒部署
+- 前台：`npx wrangler pages deploy ../dist --project-name recovery-transcript --branch production --commit-dirty=true` → https://5bfc3c02.recovery-transcript.pages.dev
+- 驗收（cache-busting）：正式網址 version.json＝0.45.1
+- 回滾目標：b79e9255（0.45.0，https://b79e9255.recovery-transcript.pages.dev）
+- 沒驗證：登入後實際操作、手機實機版面。
+
 # 部署紀錄：v0.45.0（掃描檔雙引擎辨識、只轉成文字可下載、手機選檔分成檔案與照片；後端不變 1.32.0；不需要 migration）
 
 日期：2026-12-22 07:5x（Asia/Taipei，UTC+8）。Inbound webhook（Claude Code）指示合併並部署。
