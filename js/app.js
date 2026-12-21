@@ -6,6 +6,7 @@ import { generateJSON, uploadFile, buildBody, parseJSONLoose, currentTextProvide
 import { submitJob, getJob, retryJob, deleteJob, jobText, waitText, pipelineApi } from './jobs.js';
 import { P } from './prompts.js';
 import { outlineToMarkup, mergeOutlineParts, blocksToHtml, paintBlocks, parseTranscript, minutesBlocks, HL } from './doc.js';
+import { stripMarkdownMarks } from './outline-parse.js';
 import { exportBar } from './export.js';
 import { bindProject, publishBlocks } from './publish.js';
 import { shareBar } from './share-bar.js';
@@ -1128,6 +1129,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
   const commitOutline = async () => { o.text = ta.value; await doSave(); await refresh(); syncOutlineStep(); };
   ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(commitOutline, 400); });
   ta.addEventListener('paste', () => { clearTimeout(t); t = setTimeout(async () => {
+    { const clean = stripMarkdownMarks(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.45.1：貼上帶有 Markdown 記號的文字時一併清掉
     if (!standalone) {
       const pieces = splitMessages(ta.value);
       if (pieces && pieces.length > 1) {
@@ -1300,6 +1302,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     }
   }
   async function finishOutline(md, lang, doneText, data) {
+    md = stripMarkdownMarks(md);   // 0.45.1：.md 檔的格式記號（** > --- 等）不要進綱要
     if (!standalone) {
       const pieces = (data && piecesFromOutline(data)) || splitMessages(md);
       if (pieces && pieces.length > 1) {

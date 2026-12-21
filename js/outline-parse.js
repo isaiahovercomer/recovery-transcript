@@ -41,10 +41,33 @@ export function joinOutlineContinuations(rows) {
 }
 
 
+/** Markdown 格式記號 → 只留內文（0.45.1）。
+ *  保留本程式自己的標記：行首「# 」「## 」（文件標題、篇題）。
+ *  刪除：分隔線（--- ***）、引用「> 」、粗體／斜體／刪除線／行內程式碼的記號、更深的 ### 標題記號、項目符號「- 」「* 」、
+ *  連結 [字](網址) 只留字、圖片整個拿掉、反斜線跳脫。 */
+export function stripMarkdownMarks(src) {
+  const out = [];
+  for (let line of String(src || '').replace(/\r/g, '').split('\n')) {
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) continue;                 // 分隔線
+    line = line.replace(/^(\s*>\s?)+/, '');                                   // 引用
+    line = line.replace(/^(\s*)#{3,6}\s+/, '$1');                              // ### 以上的標題記號
+    line = line.replace(/^(\s*)[-*+]\s+(?=\S)/, '$1');                         // 項目符號
+    line = line.replace(/!\[[^\]]*\]\([^)]*\)/g, '');                          // 圖片
+    line = line.replace(/\[([^\]]+)\]\((?:[^)]*)\)/g, '$1');                   // 連結
+    line = line.replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, '$2');              // 粗體
+    line = line.replace(/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, '$1');   // 斜體 *x*
+    line = line.replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '$1');                     // 刪除線
+    line = line.replace(/`([^`]+)`/g, '$1');                                  // 行內程式碼
+    line = line.replace(/\\([\\`*_{}\[\]()#+\-.!>~])/g, '$1');                // 跳脫
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
 /** 解析綱要標記文字，回傳 {k, text, level?, label?} 列 */
 export function parseOutlineRows(src) {
   const rows = []; let lastL4 = null, depth = 0, lastL2en = null;
-  for (let raw of String(src || '').split('\n')) {
+  for (let raw of stripMarkdownMarks(src).split('\n')) {
     const line = raw.replace(/^[ 　\t]+/, '').replace(/\s+$/, '');
     if (!line) continue;
     if (line.startsWith('# ')) { rows.push({ k: 'doctitle', text: line.slice(2) }); continue; }
