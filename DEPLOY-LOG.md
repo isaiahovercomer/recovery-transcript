@@ -1,3 +1,16 @@
+# 部署紀錄：v0.45.0（掃描檔雙引擎辨識、只轉成文字可下載、手機選檔分成檔案與照片；後端不變 1.32.0；不需要 migration）
+
+日期：2026-12-22 07:5x（Asia/Taipei，UTC+8）。Inbound webhook（Claude Code）指示合併並部署。
+
+- 分支：`claude/ocr-dual`；部署 commit：`ab8e91b`（對 main 4df5c91 超前 1、落後 0；已 fast-forward 併入 main）
+- 內容：掃描檔 PDF／照片改用 Claude＋Gemini 雙引擎辨識並標〔?〕；可只轉成文字下載 TXT／Word；手機選檔分成「檔案」與「照片」兩個按鈕。只動前台與測試。
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 995、pass 995、fail 0
+- D1 migration：無；後端：沒改、沒部署
+- 前台：`wrangler pages deploy ../dist --project-name recovery-transcript --branch production` → https://b79e9255.recovery-transcript.pages.dev
+- 驗收（cache-busting）：正式網址 version.json＝0.45.0
+- 回滾目標：709dc1e3-75f1-4989-9521-ad8e51cba693（0.44.0，https://709dc1e3.recovery-transcript.pages.dev）
+- 沒驗證：登入後實際操作、手機實機版面。
+
 # 部署紀錄：v0.41.0（前台打包壓縮；後端不變 1.30.1；不需要 migration）
 
 日期：2026-12-03 00:25～00:26（Asia/Taipei，UTC+8）。Isaiah 核准「做打包壓縮，完成後直接部署」（card t34s460）。
