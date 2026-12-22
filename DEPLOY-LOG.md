@@ -1,3 +1,16 @@
+# 部署紀錄：v0.45.3（Android 選錄音檔改開系統檔案選擇；後端不變 1.32.0；不需要 migration）
+
+日期：2026-12-21 17:4x（America/Los_Angeles）。Inbound webhook（Claude Code）指示合併並部署。
+
+- 分支：`claude/audio-picker`；部署 commit：`3574e98`（對 main 52ff902 超前 1、落後 0；已 fast-forward 併入 main）
+- 內容：Android 選錄音檔改開系統檔案選擇（不設 accept），選完再檢查是不是錄音／影片檔。只動前台與測試。
+- 測試：`cd worker && npm run build && npm test` → tests 1004、pass 1004、fail 0
+- D1 migration：無；後端：沒改、沒部署
+- 前台：`wrangler pages deploy ../dist --project-name recovery-transcript --branch production --commit-dirty=true` → https://bed808d6.recovery-transcript.pages.dev
+- 驗收（cache-busting）：正式網址 version.json 與 sw.js＝0.45.3
+- 回滾目標：bc6343b0（0.45.2，https://bc6343b0.recovery-transcript.pages.dev）
+- 沒驗證：Android 實機選檔、登入後實際操作。
+
 # 部署紀錄：v0.45.2（Md 檔裡已附好的經文直接使用，轉成綱目的經節格式；後端不變 1.32.0；不需要 migration）
 
 日期：2026-12-22（Asia/Taipei，UTC+8）。Inbound webhook（Claude Code）指示合併並部署。
