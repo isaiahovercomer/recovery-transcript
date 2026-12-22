@@ -1,3 +1,13 @@
+# 部署紀錄：v0.45.5（手機分享選單可把錄音檔分享到本網站；含 0.45.4 Android 提示；後端不變 1.32.0；不需要 migration）
+
+日期：2026-12-21 18:1x（America/Los_Angeles）。Inbound webhook（Claude Code）指示合併並部署。
+
+- 分支：`claude/share-target`；部署 commit：`1ad7430`（對 main ba66ae2 超前 3，fast-forward 併入 main）
+- 測試：`cd worker && npm run build && npm test` → tests 1006、pass 1006、fail 0
+- 前台：Cloudflare Pages `recovery-transcript`（branch production）→ https://8cdf5d9a.recovery-transcript.pages.dev；正式網址 version.json 為 0.45.5，manifest 含 share_target
+- 回滾目標：bed808d6-8233-4e66-bc62-c32b920cc3aa（0.45.3，https://bed808d6.recovery-transcript.pages.dev）
+- 後端：沒有部署（1.32.0 不變）
+
 # 部署紀錄：v0.45.3（Android 選錄音檔改開系統檔案選擇；後端不變 1.32.0；不需要 migration）
 
 日期：2026-12-21 17:4x（America/Los_Angeles）。Inbound webhook（Claude Code）指示合併並部署。
