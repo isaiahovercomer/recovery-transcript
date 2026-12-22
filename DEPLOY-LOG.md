@@ -1,3 +1,13 @@
+# 部署紀錄：v0.45.6（修正 0.45.5 js/app.js 漏掉 import，造成首頁一直「載入中」；後端不變 1.32.0；不需要 migration）
+
+日期：2026-12-21 18:4x（America/Los_Angeles）。Inbound webhook（Claude Code）指示緊急合併並部署。
+
+- 分支：`claude/fix-share-import`；部署 commit：`960abca`（對 main 96594d6 超前 1、落後 0，fast-forward 併入 main）
+- 測試：`cd worker && npm run build && npm test` → tests 1007、pass 1007、fail 0
+- 前台：Cloudflare Pages `recovery-transcript`（branch production）→ https://ea2d26e0.recovery-transcript.pages.dev；正式網址 version.json 與 sw.js 為 0.45.6，首頁打包檔 js/b-app-WXWAUNG5.js
+- 回滾目標：8cdf5d9a-07d2-4751-bfa5-1195bfbe7e60（0.45.5，https://8cdf5d9a.recovery-transcript.pages.dev；此版首頁卡在載入中，若要回滾建議回 bed808d6-8233-4e66-bc62-c32b920cc3aa 的 0.45.3）
+- 後端：沒有部署（/health 1.32.0 不變）
+
 # 部署紀錄：v0.45.5（手機分享選單可把錄音檔分享到本網站；含 0.45.4 Android 提示；後端不變 1.32.0；不需要 migration）
 
 日期：2026-12-21 18:1x（America/Los_Angeles）。Inbound webhook（Claude Code）指示合併並部署。
