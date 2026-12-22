@@ -1,6 +1,7 @@
 // 所有給模型的指示集中在這裏，方便日後調整
 import { minutesTemplatePrompt } from './template-prompt.js';
 import { templateGenPrompt } from './template-schema.js';
+import { parseOutlineRows } from './outline-parse.js';
 // 譯文要貼近對照綱目的用字：綱目語言與譯文語言一致時才附上（en2zh 附中文綱目；zh2en 附英文綱目）
 export const OUTLINE_GUIDE_MAX = 6000;
 export function outlineGuide(dir, outline) {
@@ -11,17 +12,52 @@ export function outlineGuide(dir, outline) {
   const zhOutline = cjk > latin;
   const numbering = outlineNumberingRule(dir);
   // 綱目語言和譯文不同：不附綱目全文（逐字引用沒有意義），只要求編號照層級譯（0.30.32）
-  if ((dir === 'zh2en') === zhOutline) return `8. ${numbering}\n`;
+  const mapNote = numberMapNote(t);
+  if ((dir === 'zh2en') === zhOutline) return `8. ${numbering}${mapNote}\n`;
   const body = t.length > OUTLINE_GUIDE_MAX ? t.slice(0, OUTLINE_GUIDE_MAX) + '\n…（以下略）' : t;
-  return `8. 下面是這篇信息的正式綱目（${zhOutline ? '中文' : '英文'}）。翻譯要跟著綱目的點走：講者念到綱目的點、經文出處、專有名詞時，譯文的用字與譯名請跟綱目一致，綱目的句子逐字引用，不要另外改寫成不同的說法；每一層（含 a、b、c 這一層）都一樣，講者念到哪一點，就用綱目那一點的原句。${numbering}其餘照原意翻譯，不要把綱目的內容硬加進原文沒說的地方。\n【綱目】\n${body}\n【綱目結束】\n`;
+  return `8. 下面是這篇信息的正式綱目（${zhOutline ? '中文' : '英文'}）。翻譯要跟著綱目的點走：講者念到綱目的點、經文出處、專有名詞時，譯文的用字與譯名請跟綱目一致，綱目的句子逐字引用，不要另外改寫成不同的說法；每一層（含 a、b、c 這一層）都一樣，講者念到哪一點，就用綱目那一點的原句。${numbering}${mapNote}其餘照原意翻譯，不要把綱目的內容硬加進原文沒說的地方。\n【綱目】\n${body}\n【綱目結束】\n`;
 }
 
-/** 講者念綱目編號時的譯法（含第四層 a、b、c＝「第一分點」「第二分點」） */
+/** 講者念綱目編號時的譯法（0.46.0：譯成中文時用固定稱呼：壹貳叁大點、第一中點、第1小點、a小點） */
 export function outlineNumberingRule(dir) {
   if (dir === 'zh2en') {
-    return '講者念綱目編號時照層級譯，不要省略也不要改成符號：「第一大點」譯 Roman numeral I／the first main point，「第一中點」譯 point A，「第一小點」譯 point 1，「第一分點」「第一小分點」（a、b、c 這一層，a＝第一分點）譯 point lowercase a，「第二分點」譯 point lowercase b，依此類推（要寫出 lowercase，免得和中點的 point A 混在一起）。';
+    return '講者念綱目編號時照層級譯，不要省略也不要改成符號：「第壹大點」「第一大點」譯 Roman numeral I／the first main point，「第貳大點」譯 Roman numeral II，依此類推；「第一中點」譯 point A，「第二中點」譯 point B；「第1小點」「第一小點」譯 point 1；「a小點」「b小點」（也可能說成「第一分點」「第二分點」）譯 point lowercase a、point lowercase b，依此類推（要寫出 lowercase，免得和中點的 point A 混在一起）。';
   }
-  return '講者念綱目編號（first main point、Roman numeral II、point A、point 1、point a…）時，照層級譯成「第一大點」「羅馬數字二」「第一中點」「第一小點」；a、b、c 這一層（point a、sub-point a、little a）譯成「第一分點」「第二分點」「第三分點」（a＝第一分點、b＝第二分點），不要省略也不要改成符號。';
+  return '講者念綱目編號（Roman numeral I／II／III、first main point、point A、point 1、point a…）時，照層級一律譯成下面固定的稱呼，不要省略、不要改成符號、不要混用層級：羅馬數字 I、II、III… 譯「第壹大點」「第貳大點」「第叁大點」「第肆大點」（大點用壹貳叁肆伍陸柒捌玖拾，不用一二三）；大寫字母 A、B、C… 譯「第一中點」「第二中點」「第三中點」；阿拉伯數字 1、2、3… 譯「第1小點」「第2小點」「第3小點」；小寫字母 a、b、c… 譯「a小點」「b小點」「c小點」（point A 是中點，不是 a 小點；point a 才是 a 小點）。';
+}
+
+const ZH_UP = ['', '壹', '貳', '叁', '肆', '伍', '陸', '柒', '捌', '玖', '拾'];
+const ZH_LO = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+function zhNum(n, T) {
+  if (n <= 10) return T[n];
+  if (n < 20) return T[10] + T[n - 10];
+  if (n < 100) return T[Math.floor(n / 10)] + T[10] + (n % 10 ? T[n % 10] : '');
+  return String(n);
+}
+/** 這個層級、第 n 個點的中文稱呼：1→第壹大點、2→第一中點、3→第1小點、4→a小點 */
+export function pointName(level, n) {
+  if (level === 1) return `第${zhNum(n, ZH_UP)}大點`;
+  if (level === 2) return `第${zhNum(n, ZH_LO)}中點`;
+  if (level === 3) return `第${n}小點`;
+  if (level === 4) return `${n <= 26 ? String.fromCharCode(96 + n) : n}小點`;
+  return '';
+}
+/** 綱目編號對照表：每個點（第一到第四層）的「中文稱呼＝綱目上的編號＋開頭幾個字」。給模型對照，避免念錯層級或編號。 */
+export function outlineNumberMap(outline, { maxLines = 120, maxChars = 4000 } = {}) {
+  const rows = parseOutlineRows(outline).filter(r => r.k === 'point' && r.level >= 1 && r.level <= 4);
+  const count = [0, 0, 0, 0, 0]; const lines = [];
+  for (const r of rows) {
+    count[r.level]++; for (let l = r.level + 1; l <= 4; l++) count[l] = 0;
+    const head = String(r.text || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    lines.push(`${'　'.repeat(r.level - 1)}${pointName(r.level, count[r.level])}＝${r.label}　${head}`);
+    if (lines.length >= maxLines) { lines.push('…（以下略）'); break; }
+  }
+  const out = lines.join('\n');
+  return out.length > maxChars ? out.slice(0, maxChars) + '\n…（以下略）' : out;
+}
+function numberMapNote(outline) {
+  const m = outlineNumberMap(outline);
+  return m ? `\n編號對照表（依這篇信息的綱目整理）：講者念到哪個編號，先對照下表確定是哪一層、哪一點，再用表上的稱呼翻譯；如果講者念的編號和表上對不起來，照講者實際念的翻，不要自己改。\n${m}\n` : '';
 }
 
 export const P = {

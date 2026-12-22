@@ -130,7 +130,7 @@ test('手動指定仍強制保留，改為跳過也尊重', () => {
 test('翻譯提示：中文綱目附進 en2zh，語言不符不附，過長截斷', () => {
   const ol = '壹 愛慕基督乃是尋求者的起點（歌一2）\n一 願祂用口與我親嘴';
   const sys = P.translate('en2zh', 'g', ol);
-  assert.ok(sys.includes('【綱目】') && sys.includes('願祂用口與我親嘴') && sys.includes('第一大點'));
+  assert.ok(sys.includes('【綱目】') && sys.includes('願祂用口與我親嘴') && sys.includes('第壹大點'));
   assert.ok(!P.translate('zh2en', 'g', ol).includes('【綱目】'));
   assert.ok(!P.translate('en2zh', 'g').includes('【綱目】'));
   assert.ok(P.translate('zh2en', 'g', 'I. Longing for Christ\nA. The kiss').includes('【綱目】'));

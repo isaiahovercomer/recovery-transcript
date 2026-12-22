@@ -103,14 +103,14 @@ test('逐字稿完整：合併後講者的話一句都沒少', () => {
   for (const u of units) assert.ok(out.includes(u.t.slice(0, 12)), u.t);
 });
 
-test('翻譯提示：跟著綱目的點走，a、b、c 譯成「第一分點」…', () => {
+test('翻譯提示：跟著綱目的點走，a、b、c 譯成「a小點」…', () => {
   const sys = P.translate('en2zh', 'g', OUTLINE);
   assert.ok(sys.includes('【綱目】') && sys.includes('百姓阿，你們當時時信靠祂'));
-  assert.ok(sys.includes('第一分點') && sys.includes('a＝第一分點') && sys.includes('跟著綱目的點走'));
+  assert.ok(sys.includes('a小點') && sys.includes('第1小點') && sys.includes('跟著綱目的點走'));
   // 中文綱目、譯成英文：不附全文，但編號照層級譯，第一分點＝point lowercase a
   const en = P.translate('zh2en', 'g', OUTLINE);
   assert.ok(!en.includes('【綱目】'));
-  assert.ok(en.includes('point lowercase a') && en.includes('第一分點'));
+  assert.ok(en.includes('point lowercase a') && en.includes('a小點'));
   assert.ok(parseSpokenAnchors('Now point lowercase a.').some(x => x.level === 4 && x.n === 1));
   assert.equal(outlineGuide('en2zh', ''), '');
 });
