@@ -71,7 +71,7 @@ import { VERSION } from './version.js';
 import { friendlyErrorMessage, friendlyWithReason, isNetworkError } from './friendly-error.js';
 import { setupUpdateBanner, forceUpdate } from './update-banner.js';
 import { bindDropZone, installDocumentDropGuard, yieldPaint } from './drop-zone.js';
-import { AUDIO_FILE_ACCEPT, nextFileInputId, pickerAccept, onlyMedia } from './media-accept.js';
+import { AUDIO_FILE_ACCEPT, nextFileInputId, pickerAccept, onlyMedia, isAndroid } from './media-accept.js';
 import { estimateStorage, storageUsageText } from './storage-space.js';
 import { bindAutosave, flushAllDrafts, detachAllDrafts, setAutosaveErrorHandler } from './autosave.js';
 import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwitchLabel,
@@ -500,6 +500,7 @@ async function viewHome() {
             await projects.save(p);
             location.hash = p.type === 'meeting' ? `#/p/${p.id}/audio` : `#/p/${p.id}/outline`;
           } })),
+      isAndroid() ? h('p.hint.android-pick', null, '手機選錄音檔：跳出的視窗請按最右邊的「更多」（⋯），再選「檔案」或「下載」，就能從手機裡的資料夾選。') : null,
       h('p.hint', null, '已有錄音檔請按「選擇錄音檔」；在現場可按「直接錄音」。錄音時可換頁（iPhone 請用 Safari 開本網站）。誰可以看見這場聚會，到第 1 步或最後匯出、發佈時再選。'),
       currentUser() ? null : h('p.hint', null, '還沒登入也可以先選錄音檔：會先記在這裏，登入並經管理者核准後回到首頁就能接著用（用 LINE 登入會跳到 LINE 再回來，回來後要再選一次檔）。先看範例不必登入。'));
     bindDropZone(startCard, { accept: AUDIO_ACCEPT, onFiles: (fs, ev, sk) => {
@@ -1131,7 +1132,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
   const commitOutline = async () => { o.text = ta.value; await doSave(); await refresh(); syncOutlineStep(); };
   ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(commitOutline, 400); });
   ta.addEventListener('paste', () => { clearTimeout(t); t = setTimeout(async () => {
-    { const clean = stripMarkdownMarks(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.45.3：貼上帶有 Markdown 記號的文字時一併清掉
+    { const clean = stripMarkdownMarks(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.45.4：貼上帶有 Markdown 記號的文字時一併清掉
     if (!standalone) {
       const pieces = splitMessages(ta.value);
       if (pieces && pieces.length > 1) {
@@ -1304,7 +1305,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     }
   }
   async function finishOutline(md, lang, doneText, data) {
-    md = stripMarkdownMarks(md);   // 0.45.3：.md 檔的格式記號（** > --- 等）不要進綱要
+    md = stripMarkdownMarks(md);   // 0.45.4：.md 檔的格式記號（** > --- 等）不要進綱要
     if (!standalone) {
       const pieces = (data && piecesFromOutline(data)) || splitMessages(md);
       if (pieces && pieces.length > 1) {
