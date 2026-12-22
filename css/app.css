@@ -1191,6 +1191,7 @@ body.doc-editing .doc-edit-bar button { opacity: 1; pointer-events: auto; min-he
 .audio-q-hint { margin: 6px 0 0; }
 .merge-jump-foot { display: flex; justify-content: flex-end; margin: 8px 0 4px; }
 .outline-text, .outline-preview { margin: 10px 0 14px; }
+.outline-preview .doc.paper { max-height: 60vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 @media (max-width: 560px) {
   .merge-jump-foot { justify-content: stretch; }
   .merge-jump-foot .merge-jump { width: 100%; }

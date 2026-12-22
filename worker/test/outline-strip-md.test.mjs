@@ -58,3 +58,44 @@ test('整份帶記號的 md：記號去掉、經節行轉成我們的格式', ()
   assert.ok(b.some(x => x.k === 'verses'));
   assert.ok(b.every(x => !x.runs.some(r => /\*\*|^>/.test(r.t))));
 });
+
+import { keepOutlineEssentials } from '../../js/outline-parse.js';
+const MESSY = `# 2026年十二月半年度訓練主題: 信徒（二）
+
+這是一段前言，說明這份資料怎麼來的。
+
+## 第一篇 他們的已往、現在和將來——命定要得祝福
+
+作者：某某　整理日期：2026/12/01
+
+**讀經**：弗一3～6，彼前一2
+
+> **弗1:3** 我們主耶穌基督的神與父，是當受頌讚的，
+
+壹　他們的已往，是在神永遠的計畫裏
+　　（備註：此處請再確認）
+　一　神揀選了我們
+補充說明：這一段與綱目無關。
+貳　他們的現在`;
+test('keepOutlineEssentials：只留訓練名稱、篇題、讀經、綱目點、經文，不相干的文字刪掉', () => {
+  const r = keepOutlineEssentials(MESSY).split('\n');
+  assert.deepEqual(r, [
+    '# 2026年十二月半年度訓練主題: 信徒（二）',
+    '## 第一篇 他們的已往、現在和將來——命定要得祝福',
+    '讀經：弗一3～6，彼前一2',
+    '弗1:3　我們主耶穌基督的神與父，是當受頌讚的，',
+    '壹　他們的已往，是在神永遠的計畫裏',
+    '一　神揀選了我們',
+    '貳　他們的現在',
+  ].map(x => x));
+});
+test('keepOutlineEssentials：沒有任何綱目點時不刪；折行的綱目標題接回同一行', () => {
+  assert.equal(keepOutlineEssentials('隨便一段文字\n第二段'), '隨便一段文字\n第二段');
+  const r = keepOutlineEssentials('壹　神的經綸是要把祂自己作到人裏面，\n使人成為祂的擴大─弗三16～19。\n貳　第二點');
+  assert.equal(r.split('\n').length, 2);
+});
+
+test('keepOutlineEssentials：YAML 檔頭只留訓練名稱、主題、篇題，tags 丟掉', () => {
+  const r = keepOutlineEssentials('---\n訓練名稱: 2026年十二月半年度訓練\n主題: 信徒（二）\n篇數: 第一篇\n篇題: 他們的已往\ntags:\n  - 半年度訓練\n  - 信徒\n---\n壹　甲\n貳　乙').split('\n');
+  assert.deepEqual(r, ['# 2026年十二月半年度訓練　主題：信徒（二）', '## 第一篇 他們的已往', '壹　甲', '貳　乙']);
+});

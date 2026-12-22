@@ -33,6 +33,7 @@ export function joinOutlineContinuations(rows) {
     const prev = out[out.length - 1];
     if (prev && shouldJoinOutline(prev, row)) {
       prev.text = String(prev.text || '') + String(row.text || '');
+      if (prev.raw != null) prev.raw += String(row.raw ?? row.text ?? '');   // 折行接回同一行
       continue;
     }
     out.push({ ...row });
@@ -75,12 +76,12 @@ export function parseOutlineRows(src) {
   for (let raw of stripMarkdownMarks(src).split('\n')) {
     const line = raw.replace(/^[ 　\t]+/, '').replace(/\s+$/, '');
     if (!line) continue;
-    if (VERSE_LINE_RE.test(line)) { rows.push({ k: 'verse', text: line }); continue; }   // 已附好的經節行，直接使用
-    if (line.startsWith('# ')) { rows.push({ k: 'doctitle', text: line.slice(2) }); continue; }
-    if (line.startsWith('## ')) { rows.push({ k: 'msgtitle', text: line.slice(3) }); continue; }
-    if (/^(總題|GENERAL SUBJECT)[：:]/i.test(line)) { rows.push({ k: 'subject', text: line }); continue; }
-    if (/^第[一二三四五六七八九十]+篇$|^Message [A-Z][a-z]+/.test(line)) { rows.push({ k: 'msgno', text: line }); continue; }
-    if (/^(讀經|Scripture Reading)[：:]/i.test(line)) { rows.push({ k: 'reading', text: line }); continue; }
+    if (VERSE_LINE_RE.test(line)) { rows.push({ k: 'verse', text: line, raw: line }); continue; }   // 已附好的經節行，直接使用
+    if (line.startsWith('# ')) { rows.push({ k: 'doctitle', text: line.slice(2), raw: line }); continue; }
+    if (line.startsWith('## ')) { rows.push({ k: 'msgtitle', text: line.slice(3), raw: line }); continue; }
+    if (/^(總題|主題|訓練主題|GENERAL SUBJECT)[：:]/i.test(line)) { rows.push({ k: 'subject', text: line, raw: line }); continue; }
+    if (/^第[一二三四五六七八九十]+篇$|^Message [A-Z][a-z]+/.test(line)) { rows.push({ k: 'msgno', text: line, raw: line }); continue; }
+    if (/^(讀經|Scripture Reading)[：:]/i.test(line)) { rows.push({ k: 'reading', text: line, raw: line }); continue; }
     let level = 0, label = '', text = line, m;
     const tryRe = (re, lv) => { const mm = line.match(re); if (mm) { level = lv; label = mm[1]; text = line.slice(mm[0].length); return true; } return false; };
     if (tryRe(ZH_L1_RE, 1) || tryRe(ZH_L2, 2) || tryRe(ZH_L3, 3)) {}
@@ -93,10 +94,41 @@ export function parseOutlineRows(src) {
     else if (tryRe(EN_L5, 5)) label = `(${label})`;
     if (level) {
       depth = level; if (level < 4) lastL4 = null;
-      rows.push({ k: 'point', level, label, text });
+      rows.push({ k: 'point', level, label, text, raw: line });
     } else {
-      rows.push({ k: 'text', text: line });
+      rows.push({ k: 'text', text: line, raw: line });
     }
   }
   return joinOutlineContinuations(rows);
+}
+
+/** 匯入文字時只留綱目需要的部分（0.46.1）：訓練名稱（# 標題）、主題／總題、篇序、篇題、讀經、綱目點（含折行接回）、已附好的經節行。
+ *  其餘夾在中間的不相干文字（前言、說明、作者、備註、整段散文…）整行刪掉。
+ *  保險：整份沒有任何綱目點時不刪（可能是別種格式，刪了就什麼都不剩）。 */
+export function keepOutlineEssentials(src) {
+  const text = stripMarkdownMarks(frontMatterToOutline(src));
+  const rows = parseOutlineRows(text);
+  if (!rows.some(r => r.k === 'point')) return text;
+  const KEEP = new Set(['doctitle', 'subject', 'msgno', 'msgtitle', 'reading', 'point', 'verse']);
+  return rows.filter(r => KEEP.has(r.k)).map(r => r.raw ?? r.text).join('\n');
+}
+
+/** 檔頭的 YAML front matter（--- 到 ---）：留 訓練名稱／主題／篇數／篇題，轉成「# 標題」「## 篇題」；tags 等其餘欄位丟掉。 */
+export function frontMatterToOutline(src) {
+  const m = String(src || '').replace(/\r/g, '').match(/^\s*---\n([\s\S]*?)\n---[ \t]*(\n|$)/);
+  if (!m) return String(src || '');
+  const f = {};
+  for (const l of m[1].split('\n')) {
+    const kv = l.match(/^([^\s:：-][^:：]*)[:：]\s*(.*)$/);
+    if (kv && !(kv[1] in f)) f[kv[1].trim()] = kv[2].trim();
+  }
+  const rest = String(src).replace(/\r/g, '').slice(m[0].length);
+  const name = f['訓練名稱'] || f['名稱'] || f['title'] || f['標題'] || '';
+  const subj = f['主題'] || f['總題'] || '';
+  const no = f['篇數'] || f['篇次'] || '';
+  const mt = f['篇題'] || '';
+  const head = [];
+  if (name || subj) head.push('# ' + name + (name && subj ? '　主題：' : '') + subj);
+  if (no || mt) head.push('## ' + [no, mt].filter(Boolean).join(' '));
+  return head.concat(rest).join('\n');
 }
