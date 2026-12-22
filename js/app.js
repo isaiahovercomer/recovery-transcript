@@ -71,7 +71,7 @@ import { VERSION } from './version.js';
 import { friendlyErrorMessage, friendlyWithReason, isNetworkError } from './friendly-error.js';
 import { setupUpdateBanner, forceUpdate } from './update-banner.js';
 import { bindDropZone, installDocumentDropGuard, yieldPaint } from './drop-zone.js';
-import { AUDIO_FILE_ACCEPT, nextFileInputId } from './media-accept.js';
+import { AUDIO_FILE_ACCEPT, nextFileInputId, pickerAccept, onlyMedia } from './media-accept.js';
 import { estimateStorage, storageUsageText } from './storage-space.js';
 import { bindAutosave, flushAllDrafts, detachAllDrafts, setAutosaveErrorHandler } from './autosave.js';
 import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwitchLabel,
@@ -401,9 +401,11 @@ async function viewHome() {
   syncType();
   const withTpl = p => (p.type === 'meeting' && homeTpl ? applyTemplate(p, homeTpl) : p);
   const homeFileId = nextFileInputId('home-audio');
-  const file = h('input.file-inv', { type: 'file', accept: AUDIO_ACCEPT, id: homeFileId, onchange: () => {
-    const f = file.files[0];
+  const file = h('input.file-inv', { type: 'file', accept: pickerAccept(), id: homeFileId, onchange: () => {
+    const { ok, skipped } = onlyMedia(file.files);
+    const f = ok[0];
     file.value = '';
+    if (!f && skipped.length) { toast(`「${skipped[0].name}」不是錄音或影片檔，沒有處理。`, 'err'); return; }
     if (f) { trace(`首頁選檔：${f.name} ${f.size}B`); start(f); }
   } });
   async function start(f) {
@@ -1129,7 +1131,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
   const commitOutline = async () => { o.text = ta.value; await doSave(); await refresh(); syncOutlineStep(); };
   ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(commitOutline, 400); });
   ta.addEventListener('paste', () => { clearTimeout(t); t = setTimeout(async () => {
-    { const clean = stripMarkdownMarks(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.45.2：貼上帶有 Markdown 記號的文字時一併清掉
+    { const clean = stripMarkdownMarks(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.45.3：貼上帶有 Markdown 記號的文字時一併清掉
     if (!standalone) {
       const pieces = splitMessages(ta.value);
       if (pieces && pieces.length > 1) {
@@ -1302,7 +1304,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     }
   }
   async function finishOutline(md, lang, doneText, data) {
-    md = stripMarkdownMarks(md);   // 0.45.2：.md 檔的格式記號（** > --- 等）不要進綱要
+    md = stripMarkdownMarks(md);   // 0.45.3：.md 檔的格式記號（** > --- 等）不要進綱要
     if (!standalone) {
       const pieces = (data && piecesFromOutline(data)) || splitMessages(md);
       if (pieces && pieces.length > 1) {
@@ -1558,7 +1560,7 @@ function tabAudio(body, mode = 'audio') {
     return true;
   };
   const audioPickId = nextFileInputId('step-audio');
-  const input = h('input.file-inv', { type: 'file', accept: AUDIO_ACCEPT, id: audioPickId, onchange: () => { const f = input.files[0]; input.value = ''; pickSafe(f, '選檔'); } });
+  const input = h('input.file-inv', { type: 'file', accept: pickerAccept(), id: audioPickId, onchange: () => { const { ok, skipped } = onlyMedia(input.files); input.value = ''; if (!ok[0] && skipped.length) { toast(`「${skipped[0].name}」不是錄音或影片檔，沒有處理。`, 'err'); return; } pickSafe(ok[0], '選檔'); } });
   const compress = { checked: true }; // 本機壓縮只剩「高品質降噪」與無法直傳時使用
   // 雲端加強辨識（選用）：錄音一律直接上傳原檔；現場吵雜時勾選，後端交給 AI 時會請它專心聽講者、忽略背景，並多想一下。不改音檔本身
   let quality = readAudioQuality(typeof localStorage !== 'undefined' ? localStorage : null);

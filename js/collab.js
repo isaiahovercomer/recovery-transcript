@@ -6,7 +6,7 @@ import { addPhoto } from './photos.js';
 import { audioDuration } from './audio.js';
 import { fmtTime } from './text.js';
 import { bindDropZone, fileMatches, yieldPaint } from './drop-zone.js';
-import { AUDIO_FILE_ACCEPT, nextFileInputId } from './media-accept.js';
+import { AUDIO_FILE_ACCEPT, nextFileInputId, pickerAccept, onlyMedia } from './media-accept.js';
 import { api, apiRaw, currentUser, API, authHeader } from './auth.js';
 import { isOwnerOrAdmin } from './publish-access.js';
 import { linkOrCreateLocal, planCollabHydrate, applyCollabHydrate, summarizeHydrate, attachSourceMarks, findCachedMedia, isMediaCached, rememberCachedMedia, forgetCachedMedia, shareBlobKey } from './collab-hydrate.js';
@@ -426,7 +426,7 @@ function fileLists(m, { onChange, upload = true, onAttach = null, project = null
   const status = h('div');
   const shareAudioId = nextFileInputId('share-audio');
   const sharePhotoId = nextFileInputId('share-photo');
-  const audioInput = h('input.file-inv', { type: 'file', accept: AUDIO_ACCEPT, multiple: true, id: shareAudioId });
+  const audioInput = h('input.file-inv', { type: 'file', accept: pickerAccept(), multiple: true, id: shareAudioId });
   const photoInput = h('input.file-inv', { type: 'file', accept: PHOTO_ACCEPT, multiple: true, id: sharePhotoId });
   const upBtns = [];
   async function send(list, kind) {
@@ -446,7 +446,7 @@ function fileLists(m, { onChange, upload = true, onAttach = null, project = null
     } catch (e) { st.remove(); toast('上傳失敗：' + e.message, 'err'); }
     finally { upBtns.forEach(b => { b.style.pointerEvents = ''; }); audioInput.disabled = false; photoInput.disabled = false; }
   }
-  audioInput.onchange = () => { const fs = [...audioInput.files]; audioInput.value = ''; send(fs, 'audio'); };
+  audioInput.onchange = () => { const { ok, skipped } = onlyMedia(audioInput.files); audioInput.value = ''; if (skipped.length) toast(`「${skipped[0].name}」不是錄音或影片檔，沒有上傳。`, 'err'); send(ok, 'audio'); };
   photoInput.onchange = () => { const fs = [...photoInput.files]; photoInput.value = ''; send(fs, 'photo'); };
   const remove = async (f, btn) => {
     const ok = await modal('刪除' + kindLabel(f.kind), h('p', null, '確定刪除「', f.name || kindLabel(f.kind), '」？刪除後可以立刻重新上傳。'), [['取消', false], ['刪除', true, 'danger']]);

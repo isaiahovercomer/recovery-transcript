@@ -9,6 +9,18 @@ export const AUDIO_FILE_ACCEPT = [
   '.mp4', '.m4v', '.webm', '.mov', '.mkv',
 ].join(',');
 
+// 0.45.3：Android 的選檔視窗只要 accept 全是錄音／影片類型，就只跳「攝影機／錄音／相片和影片／更多」，
+// 找不到「檔案」。所以 Android 上不設 accept，直接開系統的檔案選擇（文件、下載、錄音資料夾都看得到），選完再自己檢查是不是錄音／影片檔。
+export const isAndroid = () => typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '');
+export const pickerAccept = () => (isAndroid() ? '' : AUDIO_FILE_ACCEPT);
+const MEDIA_EXT = /\.(m4a|mp3|wav|aac|ogg|oga|opus|flac|wma|amr|3gp|3gpp|mka|mp4|m4v|webm|mov|mkv)$/i;
+export const isMediaFile = f => !!f && (/^(audio|video)\//.test(f.type || '') || MEDIA_EXT.test(f.name || ''));
+/** 只留錄音／影片檔；有被擋掉的回傳 skipped 供提示 */
+export function onlyMedia(files) {
+  const all = [...(files || [])]; const ok = all.filter(isMediaFile);
+  return { ok, skipped: all.filter(f => !isMediaFile(f)) };
+}
+
 export function acceptHasMediaWildcard(accept) {
   return /(^|,)\s*(audio|video)\/\*\s*(,|$)/.test(String(accept || ''));
 }

@@ -7,7 +7,7 @@ import { dfnRun, dfnSupported } from './dfn.js';
 import { projects } from './store.js';
 import { fmtTime } from './text.js';
 import { bindDropZone } from './drop-zone.js';
-import { AUDIO_FILE_ACCEPT, nextFileInputId } from './media-accept.js';
+import { AUDIO_FILE_ACCEPT, nextFileInputId, pickerAccept, onlyMedia } from './media-accept.js';
 
 const DENOISE = {
   auto: { name: '自動判斷（建議）', f: null },
@@ -64,7 +64,7 @@ async function autoFilters(ff, file, duration) {
 export function viewTools(main) {
   let file = null, result = null, duration = 0, running = false;
   const toolsPickId = nextFileInputId('tools-audio');
-  const pick = h('input.file-inv', { type: 'file', accept: AUDIO_FILE_ACCEPT, id: toolsPickId, onchange: () => { setFile(pick.files[0]); pick.value = ''; } });
+  const pick = h('input.file-inv', { type: 'file', accept: pickerAccept(), id: toolsPickId, onchange: () => { const { ok, skipped } = onlyMedia(pick.files); pick.value = ''; if (!ok[0] && skipped.length) { toast(`「${skipped[0].name}」不是錄音或影片檔，沒有處理。`, 'err'); return; } setFile(ok[0]); } });
   const info = h('div.ainfo');
   const den = h('select.inp', null, Object.entries(DENOISE).map(([k, v]) => h('option', { value: k, selected: k === 'auto' }, v.name)));
   const voice = h('input', { type: 'checkbox', checked: true });
