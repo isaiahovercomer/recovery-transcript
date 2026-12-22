@@ -41,6 +41,9 @@ export function joinOutlineContinuations(rows) {
 }
 
 
+/** 經節行：「弗3:16　經文」＝出處（書名簡稱＋章:節，可有 ,-～~ 範圍）＋全形空白＋經文 */
+export const VERSE_REF_RE = /^[\u4e00-\u9fff]{1,6}\d{1,3}:\d{1,3}[\d,，\-－～~、a-c上下半]*$/;
+export const VERSE_LINE_RE = /^([\u4e00-\u9fff]{1,6}\d{1,3}:\d{1,3}[\d,，\-－～~、a-c上下半]*)　(.+)$/;
 /** Markdown 格式記號 → 只留內文（0.45.1）。
  *  保留本程式自己的標記：行首「# 」「## 」（文件標題、篇題）。
  *  刪除：分隔線（--- ***）、引用「> 」、粗體／斜體／刪除線／行內程式碼的記號、更深的 ### 標題記號、項目符號「- 」「* 」、
@@ -50,6 +53,8 @@ export function stripMarkdownMarks(src) {
   for (let line of String(src || '').replace(/\r/g, '').split('\n')) {
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) continue;                 // 分隔線
     line = line.replace(/^(\s*>\s?)+/, '');                                   // 引用
+    { const mv = line.match(/^\s*\*\*([^*]+)\*\*[ 　]*(.+)$/);                   // 「> **弗1:3** 經文」→「弗1:3　經文」（我們的經節行格式）
+      if (mv && VERSE_REF_RE.test(mv[1].trim())) { out.push(mv[1].trim() + '　' + mv[2].trim()); continue; } }
     line = line.replace(/^(\s*)#{3,6}\s+/, '$1');                              // ### 以上的標題記號
     line = line.replace(/^(\s*)[-*+]\s+(?=\S)/, '$1');                         // 項目符號
     line = line.replace(/!\[[^\]]*\]\([^)]*\)/g, '');                          // 圖片
@@ -70,6 +75,7 @@ export function parseOutlineRows(src) {
   for (let raw of stripMarkdownMarks(src).split('\n')) {
     const line = raw.replace(/^[ 　\t]+/, '').replace(/\s+$/, '');
     if (!line) continue;
+    if (VERSE_LINE_RE.test(line)) { rows.push({ k: 'verse', text: line }); continue; }   // 已附好的經節行，直接使用
     if (line.startsWith('# ')) { rows.push({ k: 'doctitle', text: line.slice(2) }); continue; }
     if (line.startsWith('## ')) { rows.push({ k: 'msgtitle', text: line.slice(3) }); continue; }
     if (/^(總題|GENERAL SUBJECT)[：:]/i.test(line)) { rows.push({ k: 'subject', text: line }); continue; }

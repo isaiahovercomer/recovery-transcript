@@ -20,6 +20,7 @@ export { assembleMergedBlocks, transcriptPlainFromBlocks, sourceTranscriptPlain,
 export async function outlineBlocks(outlineText, { withVerses = false } = {}) {
   const blocks = parseOutline(outlineText);
   if (!withVerses) return blocks;
+  if (blocks.some(b => b.k === 'verses')) return blocks;   // 0.45.2：文字裡已經附好經文就直接用，不再重複生成
   const out = []; let lastBook = null;
   const fails0 = corpusStatus().fails; let missed = 0;
   for (const b of blocks) {

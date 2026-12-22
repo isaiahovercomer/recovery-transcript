@@ -69,6 +69,12 @@ export function suppliedBlocks(blocks) {
 export function parseOutline(src) {
   const blocks = [];
   for (const row of parseOutlineRows(src)) {
+    if (row.k === 'verse') {   // 0.45.2：文字裡已附好的經節行（一節一行）併成一塊，掛在前一點（或讀經）下面
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev.k === 'verses') prev.runs[0].t += '\n' + row.text;
+      else blocks.push({ k: 'verses', level: prev && prev.k === 'point' ? prev.level : 0, runs: [{ t: row.text, color: settings.get().colors.verse }] });
+      continue;
+    }
     if (row.k === 'point') blocks.push({ k: 'point', level: row.level, label: row.label, runs: refRuns(row.text) });
     else if (row.k === 'reading') blocks.push({ k: 'reading', runs: [{ t: row.text, color: settings.get().colors.verse }] });
     else if (row.k === 'text') blocks.push({ k: 'text', runs: refRuns(row.text) });
