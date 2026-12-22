@@ -500,7 +500,7 @@ async function viewHome() {
             await projects.save(p);
             location.hash = p.type === 'meeting' ? `#/p/${p.id}/audio` : `#/p/${p.id}/outline`;
           } })),
-      isAndroid() ? h('p.hint.android-pick', null, '手機選錄音檔：跳出的視窗請按最右邊的「更多」（⋯），再選「檔案」或「下載」，就能從手機裡的資料夾選。') : null,
+      isAndroid() ? h('p.hint.android-pick', null, '手機選錄音檔：跳出的視窗請按最右邊的「更多」（⋯），再選「檔案」或「下載」，就能從手機裏的資料夾選。') : null,
       h('p.hint', null, '已有錄音檔請按「選擇錄音檔」；在現場可按「直接錄音」。錄音時可換頁（iPhone 請用 Safari 開本網站）。誰可以看見這場聚會，到第 1 步或最後匯出、發佈時再選。'),
       currentUser() ? null : h('p.hint', null, '還沒登入也可以先選錄音檔：會先記在這裏，登入並經管理者核准後回到首頁就能接著用（用 LINE 登入會跳到 LINE 再回來，回來後要再選一次檔）。先看範例不必登入。'));
     bindDropZone(startCard, { accept: AUDIO_ACCEPT, onFiles: (fs, ev, sk) => {
