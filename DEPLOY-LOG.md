@@ -1,3 +1,19 @@
+# 部署紀錄：v0.46.0／後端 1.33.0（翻譯時綱目編號固定稱呼，並附綱目編號對照表；不需要 migration）
+
+日期：2026-12-21 19:5x（America/Los_Angeles）。Inbound webhook（Claude Code）指示合併並部署前台與後端。
+
+- 分支：`claude/translate-outline-labels`；部署 commit：`809e914`（對 main 7e284e7 超前 1、落後 0；已 fast-forward 併入 main）
+- 內容：翻譯提示詞改為綱目編號固定稱呼（羅馬數字→第壹大點…、A→第一中點、1→第1小點、a→a小點），並附綱目編號對照表。提示詞在前台 `js/prompts.js`。
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 1012、pass 1012、fail 0
+- 部署前 D1（唯讀）：pipelines running 0；jobs done 50、error 2，無 queued/running
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID 23511e55-c8fc-4dfd-9c4d-ce23fac857ba；`/health` 回 1.33.0；未登入 `/me` 回 401
+- 後端回滾目標：0a365cc5-0c77-4060-a411-79899f3ba67e（1.32.0）
+- 前台：`wrangler pages deploy ../dist --project-name recovery-transcript --branch production --commit-dirty=true` → https://9f037186.recovery-transcript.pages.dev（deployment 9f037186-11ee-4362-b588-d7e3e65c3595）
+- 驗收（cache-busting）：正式網址 version.json 與 sw.js＝0.46.0，首頁打包檔 js/b-app-FQVEV2WP.js；線上 js/b-chunk-3UWS2H3R.js 含「編號對照表」
+- 前台回滾目標：ea2d26e0-a3d3-4078-a855-834daeecfa76（0.45.6，https://ea2d26e0.recovery-transcript.pages.dev）
+- 沒驗證：登入後實際跑一次翻譯、瀏覽器畫面操作。
+
 # 部署紀錄：v0.45.6（修正 0.45.5 js/app.js 漏掉 import，造成首頁一直「載入中」；後端不變 1.32.0；不需要 migration）
 
 日期：2026-12-21 18:4x（America/Los_Angeles）。Inbound webhook（Claude Code）指示緊急合併並部署。
