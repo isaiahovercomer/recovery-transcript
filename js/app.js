@@ -374,6 +374,15 @@ async function offerBackup(file, sec) {
 /* ================= 首頁 ================= */
 /** 首頁：還沒登入時選的錄音檔，先記在這裏（同一個分頁、不重新整理時有效） */
 let homeHeldFile = null;
+// 0.45.5：從 Android「分享」選單分享進來的錄音檔：放到首頁的「剛選的錄音檔還在」卡片，按一下就開始
+if (hasSharedFlag()) {
+  takeSharedFiles().then(fs => {
+    try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* 網址清不掉也不影響 */ }
+    const f = onlyMedia(fs).ok[0];
+    if (f) { homeHeldFile = f; if (!location.hash || location.hash === '#/') route(); else location.hash = '#/'; toast(`已收到分享的「${f.name}」，按「用剛選的錄音檔開始」就會開始處理。`); }
+    else if (fs.length) toast('分享來的不是錄音或影片檔，沒有處理。', 'err');
+  });
+}
 let homeSeq = 0;
 async function viewHome() {
   const seq = ++homeSeq;   // 0.39.0：登入後補回「我的聚會」會再畫一次首頁；兩次畫面重疊時只留最新的一次，不再整頁重複
@@ -500,7 +509,7 @@ async function viewHome() {
             await projects.save(p);
             location.hash = p.type === 'meeting' ? `#/p/${p.id}/audio` : `#/p/${p.id}/outline`;
           } })),
-      isAndroid() ? h('p.hint.android-pick', null, '手機選錄音檔：跳出的視窗請按最右邊的「更多」（⋯），再選「檔案」或「下載」，就能從手機裏的資料夾選。') : null,
+      isAndroid() ? h('p.hint.android-pick', null, '手機選錄音檔：跳出的視窗按最右邊的「更多」，再選「檔案」或「下載」。如果「更多」裏沒有檔案，請先把本網站「安裝到手機主畫面」，之後在錄音程式或檔案管理員裏長按錄音檔，按「分享」→「逐字稿生成器」，就會送到這裏。') : null,
       h('p.hint', null, '已有錄音檔請按「選擇錄音檔」；在現場可按「直接錄音」。錄音時可換頁（iPhone 請用 Safari 開本網站）。誰可以看見這場聚會，到第 1 步或最後匯出、發佈時再選。'),
       currentUser() ? null : h('p.hint', null, '還沒登入也可以先選錄音檔：會先記在這裏，登入並經管理者核准後回到首頁就能接著用（用 LINE 登入會跳到 LINE 再回來，回來後要再選一次檔）。先看範例不必登入。'));
     bindDropZone(startCard, { accept: AUDIO_ACCEPT, onFiles: (fs, ev, sk) => {
@@ -1132,7 +1141,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
   const commitOutline = async () => { o.text = ta.value; await doSave(); await refresh(); syncOutlineStep(); };
   ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(commitOutline, 400); });
   ta.addEventListener('paste', () => { clearTimeout(t); t = setTimeout(async () => {
-    { const clean = stripMarkdownMarks(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.45.4：貼上帶有 Markdown 記號的文字時一併清掉
+    { const clean = stripMarkdownMarks(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.45.5：貼上帶有 Markdown 記號的文字時一併清掉
     if (!standalone) {
       const pieces = splitMessages(ta.value);
       if (pieces && pieces.length > 1) {
@@ -1305,7 +1314,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     }
   }
   async function finishOutline(md, lang, doneText, data) {
-    md = stripMarkdownMarks(md);   // 0.45.4：.md 檔的格式記號（** > --- 等）不要進綱要
+    md = stripMarkdownMarks(md);   // 0.45.5：.md 檔的格式記號（** > --- 等）不要進綱要
     if (!standalone) {
       const pieces = (data && piecesFromOutline(data)) || splitMessages(md);
       if (pieces && pieces.length > 1) {
