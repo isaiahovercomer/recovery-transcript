@@ -72,6 +72,7 @@ import { friendlyErrorMessage, friendlyWithReason, isNetworkError } from './frie
 import { setupUpdateBanner, forceUpdate } from './update-banner.js';
 import { bindDropZone, installDocumentDropGuard, yieldPaint } from './drop-zone.js';
 import { AUDIO_FILE_ACCEPT, nextFileInputId, pickerAccept, onlyMedia, isAndroid } from './media-accept.js';
+import { hasSharedFlag, takeSharedFiles } from './share-target.js';
 import { estimateStorage, storageUsageText } from './storage-space.js';
 import { bindAutosave, flushAllDrafts, detachAllDrafts, setAutosaveErrorHandler } from './autosave.js';
 import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwitchLabel,
@@ -374,7 +375,7 @@ async function offerBackup(file, sec) {
 /* ================= 首頁 ================= */
 /** 首頁：還沒登入時選的錄音檔，先記在這裏（同一個分頁、不重新整理時有效） */
 let homeHeldFile = null;
-// 0.45.5：從 Android「分享」選單分享進來的錄音檔：放到首頁的「剛選的錄音檔還在」卡片，按一下就開始
+// 0.45.6：從 Android「分享」選單分享進來的錄音檔：放到首頁的「剛選的錄音檔還在」卡片，按一下就開始
 if (hasSharedFlag()) {
   takeSharedFiles().then(fs => {
     try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* 網址清不掉也不影響 */ }
@@ -1141,7 +1142,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
   const commitOutline = async () => { o.text = ta.value; await doSave(); await refresh(); syncOutlineStep(); };
   ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(commitOutline, 400); });
   ta.addEventListener('paste', () => { clearTimeout(t); t = setTimeout(async () => {
-    { const clean = stripMarkdownMarks(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.45.5：貼上帶有 Markdown 記號的文字時一併清掉
+    { const clean = stripMarkdownMarks(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.45.6：貼上帶有 Markdown 記號的文字時一併清掉
     if (!standalone) {
       const pieces = splitMessages(ta.value);
       if (pieces && pieces.length > 1) {
@@ -1314,7 +1315,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     }
   }
   async function finishOutline(md, lang, doneText, data) {
-    md = stripMarkdownMarks(md);   // 0.45.5：.md 檔的格式記號（** > --- 等）不要進綱要
+    md = stripMarkdownMarks(md);   // 0.45.6：.md 檔的格式記號（** > --- 等）不要進綱要
     if (!standalone) {
       const pieces = (data && piecesFromOutline(data)) || splitMessages(md);
       if (pieces && pieces.length > 1) {

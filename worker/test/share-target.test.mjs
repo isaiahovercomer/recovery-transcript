@@ -20,3 +20,10 @@ test('manifest 有 share_target（POST、multipart、audio 檔），sw.js 攔 /s
   assert.ok(sw.includes("k !== SHARE"));
   assert.ok(sw.includes('js/share-target.js'));
 });
+
+test('app.js 有 import 它用到的分享函式（0.45.5 漏了 import，整個網站一直「載入中」）', () => {
+  const app = fs.readFileSync(new URL('../../js/app.js', import.meta.url), 'utf8');
+  assert.match(app, /import\s*\{[^}]*\bhasSharedFlag\b[^}]*\}\s*from\s*'\.\/share-target\.js'/);
+  assert.match(app, /import\s*\{[^}]*\btakeSharedFiles\b[^}]*\}\s*from\s*'\.\/share-target\.js'/);
+  assert.match(app, /import\s*\{[^}]*\bisAndroid\b[^}]*\}\s*from\s*'\.\/media-accept\.js'/);
+});
