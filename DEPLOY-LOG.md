@@ -1,3 +1,16 @@
+# 部署紀錄：v0.45.2（Md 檔裡已附好的經文直接使用，轉成綱目的經節格式；後端不變 1.32.0；不需要 migration）
+
+日期：2026-12-22（Asia/Taipei，UTC+8）。Inbound webhook（Claude Code）指示合併並部署。
+
+- 分支：`claude/outline-md-verses`；部署 commit：`03f5a93`（對 main de18f8a 超前 1、落後 0；已 fast-forward 併入 main）
+- 內容：Md 檔裡已附好的經文去記號後直接轉成「弗1:3　經文」格式，不必再勾生成綱目附經文。只動前台與測試。
+- 測試：`cd worker && npm run build && npm test` → tests 1001、pass 1001、fail 0
+- D1 migration：無；後端：沒改、沒部署
+- 前台：`wrangler pages deploy ../dist --project-name recovery-transcript --branch production --commit-dirty=true` → https://bc6343b0.recovery-transcript.pages.dev
+- 驗收（cache-busting）：正式網址 version.json＝0.45.2
+- 回滾目標：5bfc3c02-f932-4855-a50a-461519b8565b（0.45.1，https://5bfc3c02.recovery-transcript.pages.dev）
+- 沒驗證：登入後實際操作、手機實機版面。
+
 # 部署紀錄：v0.45.1（綱要轉成綱目時自動刪除 Markdown 格式記號，只留內文；後端不變 1.32.0；不需要 migration）
 
 日期：2026-12-22 08:0x（Asia/Taipei，UTC+8）。Inbound webhook（Claude Code）指示合併並部署。
