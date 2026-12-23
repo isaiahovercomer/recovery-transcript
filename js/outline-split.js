@@ -1,5 +1,6 @@
 // 全套綱目智慧分篇：依篇數配對本場、既有聚會或新開聚會。純資料邏輯，不依賴畫面層。
 import { extractMessageNo, gatheringName, toZhInt } from './filenames.js';
+import { keepOutlineEssentials, parseOutlineRows } from './outline-parse.js';
 
 const FOLD_PUNCT = /[\s　、，。．·．.‧\-–—＿_（）()［］\[\]【】「」『』《》]/g;
 const VARIANT = {
@@ -253,4 +254,31 @@ export async function restoreMissingOwnerMeetings({ local, remote, createProject
     added++;
   }
   return { added, linked, kept: list.length };
+}
+
+/** 0.46.5：聚會還沒有名字（空白、「未命名聚會」、「綱要」）才算預設名稱。 */
+export function isDefaultMeetingName(n) {
+  const t = String(n || '').trim();
+  return !t || t === '未命名聚會' || t === '綱要';
+}
+
+/**
+ * 0.46.5：從綱要文字（或錄音檔名）自動取聚會名稱：「XXXX特會訓練 第X篇」。
+ * 綱要的 # 標題（沒有就用總題）當特會訓練名稱，第N篇來自綱要的篇序，沒有再看檔名。
+ * 只在名稱還是預設名稱時才取；使用者自己取過的名字不動。回傳新名稱，不需要改就回傳空字串。
+ */
+export function autoMeetingName(p, { outlineText = '', fileName = '' } = {}) {
+  if (!p || !isDefaultMeetingName(p.name)) return '';
+  const text = outlineText || (p.outline && p.outline.text) || '';
+  let gathering = '', msg = null;
+  if (text.trim()) {
+    const rows = parseOutlineRows(keepOutlineEssentials(text));
+    const pick = k => (rows.find(r => r.k === k) || {}).text || '';
+    gathering = pick('doctitle').trim() || pick('subject').replace(/^(總題|主題|訓練主題|GENERAL SUBJECT)[：:]\s*/i, '').trim();
+    msg = extractMessageNo(pick('msgno'), pick('msgtitle'));
+  }
+  if (!msg && fileName) msg = extractMessageNo(fileName);
+  if (!gathering && fileName) gathering = gatheringName({ name: String(fileName).replace(/\.[^.]+$/, '') });
+  if (!gathering && !msg) return '';
+  return msg ? projectNameFor(gathering, msg.n) : gathering;
 }

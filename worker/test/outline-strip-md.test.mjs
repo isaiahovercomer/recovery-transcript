@@ -124,3 +124,12 @@ test('keepOutlineEssentials：讀經之前只留一組標題，tags、前置文�
   const src = '---\ntags: [訓練, 信息]\n訓練名稱: 2026年十二月半年度訓練\n主題: 信徒（二）\n篇數: 第一篇\n篇題: 神的深奧\n---\n#訓練 #信息\n作者：某某\n本篇為逐字稿摘要。\n## 信息大綱\n讀經：弗一3～6\n壹　神揀選了我們\n弗1:3　願頌讚歸與我們主耶穌基督的父神';
   assert.equal(keepOutlineEssentials(src), '# 2026年十二月半年度訓練\n總題：信徒（二）\n第一篇\n## 神的深奧\n讀經：弗一3～6\n壹　神揀選了我們\n弗1:3　願頌讚歸與我們主耶穌基督的父神');
 });
+
+test('autoMeetingName：從綱要或錄音檔名自動取「特會訓練名稱 第N篇」，已取過名的不動', async () => {
+  const { autoMeetingName } = await import('../../js/outline-split.js');
+  const ol = '---\ntags: [訓練]\n訓練名稱: 2026年十二月半年度訓練\n主題: 信徒（二）\n篇數: 第六篇\n篇題: 在基督裏的新造\n---\n讀經：林後五17\n壹　在基督裏';
+  assert.equal(autoMeetingName({ name: '未命名聚會' }, { outlineText: ol }), '2026年十二月半年度訓練 第六篇');
+  assert.equal(autoMeetingName({ name: '' }, { outlineText: '# 冬季特會\n第三篇\n## 題\n讀經：弗一3\n壹　甲' }), '冬季特會 第三篇');
+  assert.equal(autoMeetingName({ name: '未命名聚會' }, { fileName: '2026年十二月半年度訓練 第六篇.m4a' }), '2026年十二月半年度訓練 第六篇');
+  assert.equal(autoMeetingName({ name: '我自己取的名' }, { outlineText: ol }), '');
+});
