@@ -80,8 +80,10 @@ const MESSY = `# 2026年十二月半年度訓練主題: 信徒（二）
 test('keepOutlineEssentials：只留訓練名稱、篇題、讀經、綱目點、經文，不相干的文字刪掉', () => {
   const r = keepOutlineEssentials(MESSY).split('\n');
   assert.deepEqual(r, [
-    '# 2026年十二月半年度訓練主題: 信徒（二）',
-    '## 第一篇 他們的已往、現在和將來——命定要得祝福',
+    '# 2026年十二月半年度訓練',
+    '總題：信徒（二）',
+    '第一篇',
+    '## 他們的已往、現在和將來——命定要得祝福',
     '讀經：弗一3～6，彼前一2',
     '弗1:3　我們主耶穌基督的神與父，是當受頌讚的，',
     '壹　他們的已往，是在神永遠的計畫裏',
@@ -97,5 +99,22 @@ test('keepOutlineEssentials：沒有任何綱目點時不刪；折行的綱目�
 
 test('keepOutlineEssentials：YAML 檔頭只留訓練名稱、主題、篇題，tags 丟掉', () => {
   const r = keepOutlineEssentials('---\n訓練名稱: 2026年十二月半年度訓練\n主題: 信徒（二）\n篇數: 第一篇\n篇題: 他們的已往\ntags:\n  - 半年度訓練\n  - 信徒\n---\n壹　甲\n貳　乙').split('\n');
-  assert.deepEqual(r, ['# 2026年十二月半年度訓練　主題：信徒（二）', '## 第一篇 他們的已往', '壹　甲', '貳　乙']);
+  assert.deepEqual(r, ['# 2026年十二月半年度訓練', '總題：信徒（二）', '第一篇', '## 他們的已往', '壹　甲', '貳　乙']);
+});
+
+import { normalizeTitleBlock } from '../../js/outline-parse.js';
+test('normalizeTitleBlock：四種亂標題都統一成 LSM 格式', () => {
+  const want = (name, subj, no, title) => ['# ' + name, '總題：' + subj, no, '## ' + title];
+  const rest = '\n讀經：弗一3～6\n壹　甲';
+  const f = x => normalizeTitleBlock(x + rest).split('\n').slice(0, 4);
+  assert.deepEqual(f('2026年十二月半年度訓練主題: 信徒（二）第一篇 他們的已往'), want('2026年十二月半年度訓練', '信徒（二）', '第一篇', '他們的已往'));
+  assert.deepEqual(f('訓練名稱: 2026年十二月半年度訓練\n信徒（二）\n第二篇 羅馬書中的神'), want('2026年十二月半年度訓練', '信徒（二）', '第二篇', '羅馬書中的神'));
+  assert.deepEqual(f('訓練名稱: 2026年十二月半年度訓練主題: 信徒（二）\n第三篇 他們的已往——神創造我們的心意'), want('2026年十二月半年度訓練', '信徒（二）', '第三篇', '他們的已往——神創造我們的心意'));
+  assert.deepEqual(f('訓練名稱: 2026年十二月半年度訓練信徒（二）第四篇 神的深奧'), want('2026年十二月半年度訓練', '信徒（二）', '第四篇', '神的深奧'));
+});
+test('normalizeTitleBlock：已經是 # 開頭的標題、沒有篇序的文字都不動', () => {
+  const ok = '# 名稱\n總題：甲\n第一篇\n## 題\n壹　甲';
+  assert.equal(normalizeTitleBlock(ok), ok);
+  const plain = '壹　甲\n貳　乙';
+  assert.equal(normalizeTitleBlock(plain), plain);
 });
