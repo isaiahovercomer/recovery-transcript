@@ -375,7 +375,7 @@ async function offerBackup(file, sec) {
 /* ================= 首頁 ================= */
 /** 首頁：還沒登入時選的錄音檔，先記在這裏（同一個分頁、不重新整理時有效） */
 let homeHeldFile = null;
-// 0.46.3：從 Android「分享」選單分享進來的錄音檔：放到首頁的「剛選的錄音檔還在」卡片，按一下就開始
+// 0.46.4：從 Android「分享」選單分享進來的錄音檔：放到首頁的「剛選的錄音檔還在」卡片，按一下就開始
 if (hasSharedFlag()) {
   takeSharedFiles().then(fs => {
     try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* 網址清不掉也不影響 */ }
@@ -1142,7 +1142,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
   const commitOutline = async () => { o.text = ta.value; await doSave(); await refresh(); syncOutlineStep(); };
   ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(commitOutline, 400); });
   ta.addEventListener('paste', () => { clearTimeout(t); t = setTimeout(async () => {
-    { const clean = keepOutlineEssentials(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.46.3：貼上帶有 Markdown 記號的文字時一併清掉
+    { const clean = keepOutlineEssentials(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.46.4：貼上帶有 Markdown 記號的文字時一併清掉
     if (!standalone) {
       const pieces = splitMessages(ta.value);
       if (pieces && pieces.length > 1) {
@@ -1169,7 +1169,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
         h('li', null, 'PDF、照片用 AI 辨識（模型：', settings.get().models.ocr, '），請對照原稿檢查；看不清楚的字會標成〔?〕。Word、文字檔直接讀取文字，不用 AI。'),
         h('li', null, 'Word 檔若用「自動編號」（壹、一、1 是 Word 自己產生的），編號讀不到；請另存成 PDF 再上傳，或在「可編輯文字」補上編號。'),
         h('li', null, '也可以不上傳，直接把綱要文字貼到「可編輯文字」。'),
-        h('li', null, '匯入文字（上傳檔案、貼上）時會自動整理：去掉 Markdown 記號（** > --- 等），只留訓練名稱、主題、篇序與篇題、讀經、綱目點和已附好的經文，夾在中間不相干的文字（前言、說明、備註等）整行刪掉。整份找不到綱目點時不刪。'),
+        h('li', null, '匯入文字（上傳檔案、貼上）時會自動整理：去掉 Markdown 記號（** > --- 等），只留訓練名稱、主題、篇序與篇題、讀經、綱目點和已附好的經文，夾在中間不相干的文字（前言、說明、備註等）整行刪掉。讀經之前除了標題（訓練名稱、總題、篇序、篇題）以外的文字、tag、多餘標題也會自動刪掉。整份找不到綱目點時不刪。'),
         h('li', null, '每行開頭：「# 」文件標題、「總題：」、「第一篇」、「## 」篇題、「讀經：」；綱目點以 壹／一／1／a／i 開頭（英文 I. A. 1. a.）。'),
         h('li', null, '經節出處（如 弗三16～19，或「腓立比書一章二十一節上半」「羅馬書八章一至二節」）會自動標成暗紅色。勾「生成綱目附經文」，經文取自恢復本，依「綱目附經文」格式：一節一行「弗3:16　經文」，一個出處 40 節以內逐節列出，超過 40 節寫「從畧。」。'))));
   refresh();
@@ -1316,7 +1316,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     }
   }
   async function finishOutline(md, lang, doneText, data) {
-    md = keepOutlineEssentials(md);   // 0.46.3：去掉 Markdown 記號，只留訓練名稱、主題、篇題、讀經、綱目點、經文，中間不相干的文字刪掉
+    md = keepOutlineEssentials(md);   // 0.46.4：去掉 Markdown 記號，只留訓練名稱、主題、篇題、讀經、綱目點、經文，中間不相干的文字刪掉
     if (!standalone) {
       const pieces = (data && piecesFromOutline(data)) || splitMessages(md);
       if (pieces && pieces.length > 1) {
@@ -1521,7 +1521,7 @@ function cloudCard(p) {
           h('button.btn.sm.primary', { type: 'button', onclick: () => { resumeCloud(p, { manual: true }); render(); } }, '繼續上傳'))));
       return;
     }
-    // 0.46.3：進度只留畫面下方的圈圈進度條（progressDock），這裏不再重複畫一條，只留「取消上傳」
+    // 0.46.4：進度只留畫面下方的圈圈進度條（progressDock），這裏不再重複畫一條，只留「取消上傳」
     pr = { set() {} };
     box.append(h('div.row.wrap', null, h('span.muted', null, '正在上傳原檔，進度顯示在畫面下方。'), h('button.btn.sm', { type: 'button', onclick: () => stopOriginalUpload(p.id) }, '取消上傳')));
     box.append(h('div.hint', null, '可以切換到別的網頁或 App；回到這裏會從中斷處接著傳。手機若在背景被系統暫停，回來後會自動續傳。'));

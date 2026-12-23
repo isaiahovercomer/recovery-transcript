@@ -110,7 +110,16 @@ export function keepOutlineEssentials(src) {
   const rows = parseOutlineRows(text);
   if (!rows.some(r => r.k === 'point')) return text;
   const KEEP = new Set(['doctitle', 'subject', 'msgno', 'msgtitle', 'reading', 'point', 'verse']);
-  return rows.filter(r => KEEP.has(r.k)).map(r => r.raw ?? r.text).join('\n');
+  // 0.46.4：讀經（或第一個綱目點）之前只留一組標題（訓練名稱、總題、篇序、篇題各一行），其餘前置文字、tag、多餘的 ## 標題都刪掉
+  const HEAD = new Set(['doctitle', 'subject', 'msgno', 'msgtitle']);
+  const seen = new Set();
+  let body = false;
+  return rows.filter(r => {
+    if (!KEEP.has(r.k)) return false;
+    if (!body && HEAD.has(r.k)) { if (seen.has(r.k)) return false; seen.add(r.k); return true; }
+    body = true;
+    return true;
+  }).map(r => r.raw ?? r.text).join('\n');
 }
 
 /** 檔頭的 YAML front matter（--- 到 ---）：只留 訓練名稱／主題／篇數／篇題 四個欄位（改成一般的「欄位: 值」行），tags 等其餘欄位丟掉。 */
@@ -132,7 +141,7 @@ export function frontMatterToOutline(src) {
   return head.concat(rest).join('\n');
 }
 
-/** 標題區統一成 LSM 格式（0.46.3）：
+/** 標題區統一成 LSM 格式（0.46.4）：
  *    # 訓練名稱
  *    總題：主題
  *    第N篇

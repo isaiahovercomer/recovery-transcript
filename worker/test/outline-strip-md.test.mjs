@@ -118,3 +118,9 @@ test('normalizeTitleBlock：已經是 # 開頭的標題、沒有篇序的文字�
   const plain = '壹　甲\n貳　乙';
   assert.equal(normalizeTitleBlock(plain), plain);
 });
+
+test('keepOutlineEssentials：讀經之前只留一組標題，tags、前置文字、多餘的 ## 標題都刪掉', async () => {
+  const { keepOutlineEssentials } = await import('../../js/outline-parse.js');
+  const src = '---\ntags: [訓練, 信息]\n訓練名稱: 2026年十二月半年度訓練\n主題: 信徒（二）\n篇數: 第一篇\n篇題: 神的深奧\n---\n#訓練 #信息\n作者：某某\n本篇為逐字稿摘要。\n## 信息大綱\n讀經：弗一3～6\n壹　神揀選了我們\n弗1:3　願頌讚歸與我們主耶穌基督的父神';
+  assert.equal(keepOutlineEssentials(src), '# 2026年十二月半年度訓練\n總題：信徒（二）\n第一篇\n## 神的深奧\n讀經：弗一3～6\n壹　神揀選了我們\n弗1:3　願頌讚歸與我們主耶穌基督的父神');
+});
