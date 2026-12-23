@@ -1,5 +1,5 @@
 // Service Worker：程式外殼預先快取；語料（經文、詩歌）看過就快取；OpenCC／docx／ffmpeg／pdfjs 第一次用到才快取；Gemini 不經過快取
-const VERSION = '0.46.1';
+const VERSION = '0.46.2';
 const SHELL = `shell-${VERSION}`, DATA = 'corpus-v1', MODELS = 'models-dfn3-v1', SHARE = 'rt-share-v1';
 const LEGACY_PDF_ASSETS = /\/vendor\/pdf-lib\/|NotoSerifTC-(?:Regular|Bold)\.otf/; // 只用來清掉舊快取（0.30.36）
 const FILES = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'favicon.ico',
@@ -32,7 +32,7 @@ self.addEventListener('activate', e => {
 });
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
-  // 0.46.1：分享到本網站（Android「分享」選單 → 逐字稿生成器）：把收到的錄音檔暫存起來，再回首頁由頁面取走
+  // 0.46.2：分享到本網站（Android「分享」選單 → 逐字稿生成器）：把收到的錄音檔暫存起來，再回首頁由頁面取走
   if (e.request.method === 'POST' && u.origin === location.origin && u.pathname.endsWith('/share-target')) {
     e.respondWith((async () => {
       try {
