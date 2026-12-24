@@ -1,3 +1,18 @@
+# 部署紀錄：後端 1.35.2（main 59562c2，翻譯規則 10 人名用通用譯名；不需要 migration；前台未由本次部署）
+
+日期：2026-12-24 16:14（Asia/Taipei）。Inbound webhook 指示把 isaiahovercomer/recovery-transcript 的 main 最新 commit（59562c2，後端 1.35.2）部署後端 Worker recovery-transcript-api，部署後確認 /health 回 1.35.2，並在 DEPLOY-LOG.md 記一筆。
+
+- 分支與 commit：main `59562c2`（0.47.2/1.35.2：翻譯規則10 人名用通用譯名（Barber＝和受恩））。本機 main 由 `2d4cd3b` fast-forward 到 `59562c2`。Worker 原始碼 `worker/src` 與上一筆 1.35.2 相同；翻譯規則 10 在 `js/prompts.js`，由 Worker 的 `translate-run.js`／`lab.js` 引用，所以這次後端部署會帶上該規則。
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 1046、pass 1046、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 172、error 2，無 queued/running
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID 1a124d31-58c1-401d-b6c7-9be0b1fff260
+- 後端回滾目標：ff055dc4-9ba9-4bfb-8a1e-d41b03306c5b（部署前線上版本，同為 1.35.2）
+- 驗收：`/health` HTTP 200 回 1.35.2；未登入 `/me` 回 401。前台本次未部署；查驗時 https://recovery-transcript.pages.dev/version.json 已是 0.47.2（Pages production 243878a1-1829-4168-aea0-cd5e0b7f2c29，約 1 分鐘前，非本次操作）
+- 沒驗證：登入後實際翻譯是否套用規則 10（需要登入與翻譯流程）
+
+---
+
 # 部署紀錄：後端 1.35.2（合併本機 LINE 額度提醒與 origin/main 76a4053 術語表／翻譯規則 9；不需要 migration；前台未部署）
 
 日期：2026-12-23 22:41（America/Los_Angeles）／2026-12-24 14:41（Asia/Taipei）。Isaiah 指示「先把本機 LINE 額度修改與 76a4053 合併、升版為 1.35.2、跑完測試後再部署與推送」。
