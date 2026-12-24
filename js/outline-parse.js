@@ -110,7 +110,7 @@ export function keepOutlineEssentials(src) {
   const rows = parseOutlineRows(text);
   if (!rows.some(r => r.k === 'point')) return text;
   const KEEP = new Set(['doctitle', 'subject', 'msgno', 'msgtitle', 'reading', 'point', 'verse']);
-  // 0.46.5：讀經（或第一個綱目點）之前只留一組標題（訓練名稱、總題、篇序、篇題各一行），其餘前置文字、tag、多餘的 ## 標題都刪掉
+  // 0.46.6：讀經（或第一個綱目點）之前只留一組標題（訓練名稱、總題、篇序、篇題各一行），其餘前置文字、tag、多餘的 ## 標題都刪掉
   const HEAD = new Set(['doctitle', 'subject', 'msgno', 'msgtitle']);
   const seen = new Set();
   let body = false;
@@ -141,7 +141,7 @@ export function frontMatterToOutline(src) {
   return head.concat(rest).join('\n');
 }
 
-/** 標題區統一成 LSM 格式（0.46.5）：
+/** 標題區統一成 LSM 格式（0.46.6）：
  *    # 訓練名稱
  *    總題：主題
  *    第N篇
