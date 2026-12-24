@@ -1,3 +1,14 @@
+# 部署紀錄：v0.46.5（前端；後端不變 1.33.0）
+
+日期：2026-12-24（Asia/Taipei）。使用者指示部署；Grok Bot 三次都沒真的合併／部署，改由 Claude 用 Chrome 在 Cloudflare Pages 上傳 dist zip（production）。
+
+- main：`53d74d6`（合併 claude/lsm-title-block：0.46.1～0.46.5）
+- 內容：0.46.1 匯入文字整理與預覽限高｜0.46.2 上傳進度只留下方｜0.46.3 標題區統一成 LSM 格式｜0.46.4 讀經之前只留一組標題｜0.46.5 聚會名稱由綱要／錄音檔名自動取「特會訓練名稱 第N篇」
+- 測試：`cd worker && npm test` → pass 1019、fail 0
+- 上線確認：https://recovery-transcript.pages.dev/version.json 顯示 0.46.5
+
+---
+
 # 部署紀錄：v0.46.0／後端 1.33.0（翻譯時綱目編號固定稱呼，並附綱目編號對照表；不需要 migration）
 
 日期：2026-12-21 19:5x（America/Los_Angeles）。Inbound webhook（Claude Code）指示合併並部署前台與後端。
