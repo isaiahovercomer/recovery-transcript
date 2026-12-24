@@ -1,3 +1,18 @@
+# 部署紀錄：後端 1.36.0（main 698d7f2，新增 Deepgram 辨識備援；不需要 migration；前台未由本次部署）
+
+日期：2026-12-25 02:54（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（commit 698d7f2，後端 1.36.0）部署後端 Worker recovery-transcript-api，沒有 migration，部署後用 /health 確認版本是 1.36.0，並寫進 DEPLOY-LOG.md。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
+
+- 分支與 commit：main `698d7f2`（1.36.0/0.47.4: Deepgram 錄音辨識第二備援（Scribe → Deepgram → Cloudflare）、後台金鑰）。本機 main 由 `63fd2df` fast-forward 到 `698d7f2`，與 origin/main 相同。Worker `VERSION` 為 1.36.0。
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 1054、pass 1054、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 139，無 queued/running
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID 0edaf59a-fb41-4db6-8322-c2e42bef0b15
+- 後端回滾目標：9f1f9359-f6ce-4ca1-af81-4053e4b12e97（部署前線上版本，1.35.3）
+- 驗收：`/health` 連續 3 次 HTTP 200 回 1.36.0；未登入 `/me` 回 401。前台本次未部署；查驗時 https://recovery-transcript.pages.dev/version.json 為 0.47.3（非本次操作）
+- 沒驗證：Deepgram 實際辨識（Worker secret 目前只有 ELEVENLABS_API_KEY、MASTER_KEY，未見 DEEPGRAM_API_KEY；金鑰也可在後台設定，本次未設定也未檢查後台）；登入後的辨識流程
+
+---
+
 # 部署紀錄：後端 1.35.3（main 7c47f8c，體檢修正：翻譯學習未核准帳號不可送、已處理不可重複確認、待確認上限；不需要 migration；前台未由本次部署）
 
 日期：2026-12-24 17:11（Asia/Taipei）。Inbound webhook 指示把 isaiahovercomer/recovery-transcript 的 main 最新 commit（7c47f8c，後端 1.35.3）部署後端 Worker recovery-transcript-api，部署後確認 /health 回 1.35.3，並在 DEPLOY-LOG.md 記一筆。
