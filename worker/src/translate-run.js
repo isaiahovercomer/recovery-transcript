@@ -197,7 +197,7 @@ export async function runTranslateStep(env, pl, spec, { deps, conf, makeAI, save
   }
   const d = JSON.parse(todo.data || '{}');
   const first = await firstProvider(env, deps, conf);
-  const system = P.translate(dir, translateGlossary(dir), spec.translate.outline || '');
+  const system = P.translate(dir, translateGlossary(dir, d.src || ''), spec.translate.outline || '');
   const plan = planTranslate(first.prov, first.model, dir, { sysTokens: estTokens(system), capChars: translateUnitLimit(d.src || ''), tier: first.tier });
   if (!Array.isArray(d.todo)) {   // 第一次輪到這個單位：依這一家的限制切成小片段
     d.todo = (d.src || '').length > plan.maxChars ? splitTranslateUnits(d.src, plan.maxChars) : [d.src];

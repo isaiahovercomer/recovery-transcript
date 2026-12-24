@@ -1,4 +1,4 @@
-// 1.39.0：LINE 本月推播額度（自我檢查一項＋lineQuota＋推播 429 的中文說明）。LINE 都用假的，不會真的打出去
+// 1.39.1：LINE 本月推播額度（自我檢查一項＋lineQuota＋推播 429 的中文說明）。LINE 都用假的，不會真的打出去
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';

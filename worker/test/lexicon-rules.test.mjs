@@ -1,4 +1,4 @@
-// 0.48.0：主恢復用語庫與逐字稿規則（用戶以「第五篇信息」逐字稿 PDF 為例提出的規則）
+// 0.48.1：主恢復用語庫與逐字稿規則（用戶以「第五篇信息」逐字稿 PDF 為例提出的規則）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyZhFixes, lexiconGlossary, LEX_ASR_ZH } from '../../js/ministry-lexicon.js';
@@ -55,4 +55,17 @@ test('出處一律暗紅：只到章（羅馬八章）、第三節、詩歌第52
   // 沒說完的段落接起來
   const bl = parseTranscript('他發覺還有另一個──\n\n在他肉體裏運行。\n\n新的一段開始。');
   assert.equal(bl.filter(b => b.k === 'p').length, 2);
+});
+
+test('語料統計對照詞：只挑出現在原文的，用語庫已有的不重複', async () => {
+  const { corpusGlossary, translateGlossary } = await import('../../js/translate-units.js');
+  const { CORPUS_TERMS } = await import('../../js/corpus-terms.js');
+  assert.ok(CORPUS_TERMS.length > 1000);
+  const g = corpusGlossary('zh2en', '我們要享受基督的寶座和耶和華的恩典，建造召會。');
+  assert.match(g, /寶座＝throne/); assert.ok(!/召會＝/.test(g), '用語庫已有的不重複');
+  const g2 = corpusGlossary('en2zh', 'We sit on the throne and enjoy the riches.');
+  assert.match(g2, /throne＝寶座/);
+  assert.equal(corpusGlossary('zh2en', ''), '');
+  assert.ok(translateGlossary('zh2en', '寶座').includes('throne'));
+  assert.ok(corpusGlossary('zh2en', CORPUS_TERMS.map(t => t[0]).join('')).split('；').length <= 83, '最多 80 筆');
 });

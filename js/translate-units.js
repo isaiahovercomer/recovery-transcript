@@ -1,7 +1,8 @@
 // 翻譯切段與斷點續翻：把長稿切成可快速完成的單位，逐段存檔，原稿不變就可從中斷處繼續。
 import { friendlyErrorMessage, friendlyWithReason, isRequestTooLarge } from './friendly-error.js';
 import { textSig, plainSecondPersonYou } from './merge-source.js';
-import { lexiconGlossary } from './ministry-lexicon.js';
+import { lexiconGlossary, LEX } from './ministry-lexicon.js';
+import { CORPUS_TERMS } from './corpus-terms.js';
 import { classifyAiError, backoffMs, MAX_WAIT_MS, MIN_SPLIT_CHARS } from './ai-limits.js';
 
 /** 中文每段約 12,000 字、英文約 24,000 字元，一篇通常 1～3 大段即可翻完。 */
@@ -392,12 +393,32 @@ export function translationResumeHint(info) {
 }
 
 
-/** 翻譯用的固定譯法對照（前台與後端共用，兩邊譯法一致）。0.48.0：改用「主恢復用語庫」（js/ministry-lexicon.js），內容大幅擴充 */
-export function translateGlossary(dir) {
+/** 翻譯用的固定譯法對照（前台與後端共用，兩邊譯法一致）。0.48.1：改用「主恢復用語庫」（js/ministry-lexicon.js），內容大幅擴充 */
+export function translateGlossary(dir, src = '') {
   const extra = dir === 'zh2en'
     ? '；長子＝the firstborn Son／the firstborn son；一個創造（綱目標題）＝one creation；舊造＝the old creation；新造＝the new creation'
     : '；the firstborn Son／firstborn son＝長子（一律翻「長子」，不要翻成「首生子」）；one creation＝一個創造（綱目標題，不是「一個受造」）；the old creation＝舊造；the new creation＝新造';
-  return lexiconGlossary(dir) + extra;
+  return lexiconGlossary(dir) + extra + corpusGlossary(dir, src);
+}
+
+/** 0.48.1：語料統計出來的對照詞（歷年特會中英綱要＋詩歌逐行對照）。只挑「出現在這次要翻的原文裏」的，依次數排前面，最多 max 筆；用語庫已有的不重複。 */
+export function corpusGlossary(dir, src = '', max = 80) {
+  const text = String(src || '');
+  if (!text) return '';
+  const known = new Set(LEX.map(p => (dir === 'zh2en' ? p[1] : p[0]).toLowerCase()));
+  const low = text.toLowerCase();
+  const hit = [];
+  for (const [zh, en, n] of CORPUS_TERMS) {
+    const key = dir === 'zh2en' ? zh : en;
+    if (known.has(key.toLowerCase()) || known.has((dir === 'zh2en' ? en : zh).toLowerCase())) continue;
+    if (dir === 'zh2en') { if (!text.includes(zh)) continue; }
+    else if (!new RegExp('(^|[^a-z])' + en.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z]|$)').test(low)) continue;
+    hit.push([zh, en, n]);
+  }
+  hit.sort((a, b) => b[2] - a[2]);
+  const pick = hit.slice(0, max);
+  if (!pick.length) return '';
+  return '；（語料統計的慣用譯法，綱目與上面的固定譯法沒有時才參考）' + pick.map(([zh, en]) => (dir === 'zh2en' ? zh + '＝' + en : en + '＝' + zh)).join('；');
 }
 
 /** 一段內最多對半再切幾次（翻譯單位被截斷、逾時時）；每切一次長度減半，所以 8 層足以從 24,000 字切到 100 字以下 */

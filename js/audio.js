@@ -985,7 +985,7 @@ export async function translateUnit(p, unitSrc, dir, index, opts = {}) {
   const s = settings.get();
   const src = cleanupVerseArtifacts((unitSrc || '').trim());
   if (!src) throw new Error('這一段沒有可以翻譯的逐字稿');
-  const system = P.translate(dir, translateGlossary(dir), (p && p.outline && p.outline.text) || '');
+  const system = P.translate(dir, translateGlossary(dir, src), (p && p.outline && p.outline.text) || '');
   const model = translateModelName(s.models) || s.models.analyze;
   // 依「現在會先用的那一家」的限制算每次請求最多幾個字，一個單位太大就切成幾次請求（逐次累積）
   const cur = currentTextProviderInfo();
