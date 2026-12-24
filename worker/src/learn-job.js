@@ -63,7 +63,10 @@ export async function handleLearnJobs(req, env, user, path, url) {
 
   if (!id) {
     if (req.method === 'GET') {
-      const { results } = await env.DB.prepare("SELECT * FROM translate_learn_jobs WHERE user_id = ? AND status != 'uploading' ORDER BY created_at DESC LIMIT 8").bind(user.id).all();
+      // 0.47.10：依聚會分開——只列這場聚會上傳的（不帶 meeting 就列全部，給舊版畫面用）
+      const mid = String(new URL(req.url).searchParams.get('meeting') || '').slice(0, 80);
+      const st = env.DB.prepare(`SELECT * FROM translate_learn_jobs WHERE user_id = ? AND status != 'uploading'${mid ? ' AND meeting_id = ?' : ''} ORDER BY created_at DESC LIMIT 8`);
+      const { results } = await (mid ? st.bind(user.id, mid) : st.bind(user.id)).all();
       return json({ jobs: (results || []).map(view) });
     }
     if (req.method !== 'POST') return err('不允許的方法', 405);

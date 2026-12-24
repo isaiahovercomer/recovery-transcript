@@ -203,9 +203,9 @@ export async function uploadLearnJob(file, { dir, text, meetingId, onProgress = 
   return job.id;
 }
 
-export async function listLearnJobs() {
+export async function listLearnJobs(meetingId) {
   const { api } = await import('./auth.js');
-  return (await api('/translate/learn-jobs')).jobs || [];
+  return (await api('/translate/learn-jobs' + (meetingId ? '?meeting=' + encodeURIComponent(meetingId) : ''))).jobs || [];
 }
 export async function retryLearnJob(id) {
   const { api } = await import('./auth.js');

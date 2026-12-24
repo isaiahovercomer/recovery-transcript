@@ -1,4 +1,4 @@
-// 0.47.9／1.38.0：翻譯學習改成先上傳、後端慢慢辨識與比對
+// 0.47.10／1.38.1：翻譯學習改成先上傳、後端慢慢辨識與比對
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -108,7 +108,7 @@ test('英文錄音（中翻英）：辨識用英文；frontend 不再整段在�
   assert.match(sp, /languageCode: en \? 'en' : 'zh'/);
 });
 
-test('0.47.9 協作確認者：管理者指定後，確認者可以在前台看差異與確認；沒被指定的一般使用者不行；只有管理者能指定', async () => {
+test('0.47.10 協作確認者：管理者指定後，確認者可以在前台看差異與確認；沒被指定的一般使用者不行；只有管理者能指定', async () => {
   const { handleLessons, isReviewer } = await import('../src/lessons.js');
   const { env } = setup();
   const db2 = new DatabaseSync(':memory:'); db2.exec(schema);
@@ -145,4 +145,11 @@ test('0.47.9 協作確認者：管理者指定後，確認者可以在前台看�
   await go('a1', 'POST', '/admin/lesson-reviewers', { userId: 'r1', on: false });
   assert.equal((await go('r1', 'GET', '/admin/lessons?status=pending')).status, 403);
   void env;
+});
+
+test('0.47.10 口譯學習進度依聚會分開：列表帶 meeting 只回這場聚會上傳的', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../src/learn-job.js', import.meta.url), 'utf8');
+  assert.match(src, /meeting_id = \?/);
+  const ui = (await import('node:fs')).readFileSync(new URL('../../js/translate-learn-ui.js', import.meta.url), 'utf8');
+  assert.match(ui, /listLearnJobs\(mid\)/);
 });
