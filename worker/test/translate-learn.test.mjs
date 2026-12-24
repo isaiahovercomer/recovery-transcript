@@ -49,7 +49,7 @@ function fakeDB() {
         return { meta: { changes: 1 } };
       }
       if (/INSERT INTO translate_rules/.test(sql)) { rules.push({ id: rules.length + 1, dir: a[0], kind: a[1], text: a[2], enabled: 1 }); return { meta: { last_row_id: rules.length } }; }
-      if (/UPDATE translate_lessons/.test(sql)) { const l = lessons.find(x => x.id === a[6]); Object.assign(l, { status: a[0], choice: a[1], final_text: a[2], rule_id: a[3] }); return {}; }
+      if (/UPDATE translate_lessons/.test(sql)) { const l = lessons.find(x => x.id === a[7]); Object.assign(l, { status: a[0], choice: a[1], final_text: a[2], rule_id: a[3] }); return {}; }
       return {};
     },
     async first() {

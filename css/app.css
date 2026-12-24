@@ -1646,3 +1646,4 @@ textarea.inp { max-height: 46vh; overflow-y: auto; }
 .settings-grid { display: block; column-count: 2; column-gap: 16px; }
 .settings-grid > .card { break-inside: avoid; -webkit-column-break-inside: avoid; margin: 0 0 16px; display: block; }
 @media (max-width: 860px) { .settings-grid { column-count: 1; } }
+.nav a[hidden] { display: none; }

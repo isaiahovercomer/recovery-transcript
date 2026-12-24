@@ -26,9 +26,24 @@ export function ensureLessonTables(env) {
       await env.DB.prepare(`CREATE TABLE IF NOT EXISTS translate_rules (
         id INTEGER PRIMARY KEY AUTOINCREMENT, dir TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
         enabled INTEGER NOT NULL DEFAULT 1, lesson_id INTEGER, created_at INTEGER NOT NULL)`).run();
+      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS translate_review_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, user_id TEXT, user_name TEXT, action TEXT NOT NULL,
+        lesson_id INTEGER, rule_id INTEGER, detail TEXT)`).run();
+      for (const col of ['created_by TEXT', 'created_by_name TEXT', 'changed_by TEXT', 'changed_by_name TEXT', 'changed_at INTEGER']) {
+        try { await env.DB.prepare(`ALTER TABLE translate_rules ADD COLUMN ${col}`).run(); } catch { /* 已經有了 */ }
+      }
+      try { await env.DB.prepare('ALTER TABLE translate_lessons ADD COLUMN decided_by_name TEXT').run(); } catch { /* 已經有了 */ }
+      await env.DB.prepare('CREATE TABLE IF NOT EXISTS translate_reviewers (user_id TEXT PRIMARY KEY, added_at INTEGER NOT NULL)').run();
     })().catch(e => { ready = null; throw e; });
   }
   return ready;
+}
+
+/** 0.47.9：每一次確認、開關、刪除規則都記下是哪個帳號、什麼時候（稽核紀錄，刪掉規則後也查得到） */
+const who = u => ({ id: u && u.id != null ? String(u.id) : null, name: clip(u && (u.name || u.email) || (u && u.id) || '', 80) });
+async function logReview(env, user, action, lessonId, ruleId, detail) {
+  const w = who(user);
+  try { await env.DB.prepare('INSERT INTO translate_review_log (at, user_id, user_name, action, lesson_id, rule_id, detail) VALUES (?,?,?,?,?,?,?)').bind(Date.now(), w.id, w.name, action, lessonId || null, ruleId || null, clip(detail, 400)).run(); } catch { /* 紀錄失敗不影響確認 */ }
 }
 
 const clip = (s, n = MAX_TEXT) => String(s == null ? '' : s).trim().slice(0, n);
@@ -38,6 +53,35 @@ async function sha(s) {
   const b = new TextEncoder().encode(s);
   const h = await crypto.subtle.digest('SHA-256', b);
   return [...new Uint8Array(h)].slice(0, 12).map(x => x.toString(16).padStart(2, '0')).join('');
+}
+
+/** 0.47.9：管理者或「協作確認者」（管理者在後台勾選的已核准使用者）可以在前台確認差異、管理規則 */
+export async function isReviewer(env, user) {
+  if (!user || user.status !== 'approved') return false;
+  if (user.role === 'admin') return true;
+  try {
+    await ensureLessonTables(env);
+    return !!(await env.DB.prepare('SELECT 1 x FROM translate_reviewers WHERE user_id = ?').bind(String(user.id)).first());
+  } catch { return false; }
+}
+
+/** 管理者：列出已核准的使用者與誰是確認者；設定／取消確認者 */
+export async function listReviewers(env) {
+  await ensureLessonTables(env);
+  const users = (await env.DB.prepare("SELECT id, name, picture, role FROM users WHERE status = 'approved' ORDER BY name").all()).results || [];
+  const on = new Set(((await env.DB.prepare('SELECT user_id FROM translate_reviewers').all()).results || []).map(r => String(r.user_id)));
+  return json({ users: users.map(u => ({ id: u.id, name: u.name, picture: u.picture, admin: u.role === 'admin', reviewer: on.has(String(u.id)) })) });
+}
+export async function setReviewer(env, b, user) {
+  await ensureLessonTables(env);
+  const id = String(b && b.userId || '').slice(0, 80);
+  if (!id) return err('缺少使用者', 400);
+  const u = await env.DB.prepare("SELECT id FROM users WHERE id = ? AND status = 'approved'").bind(id).first();
+  if (!u) return err('找不到這位已核准的使用者', 404);
+  await logReview(env, user, b.on ? 'reviewer-add' : 'reviewer-remove', null, null, id);
+  if (b.on) await env.DB.prepare('INSERT OR IGNORE INTO translate_reviewers (user_id, added_at) VALUES (?, ?)').bind(id, Date.now()).run();
+  else await env.DB.prepare('DELETE FROM translate_reviewers WHERE user_id = ?').bind(id).run();
+  return json({ ok: true });
 }
 
 /** 一般使用者：送出比對學到的差異（只會進「待確認」，不會直接影響任何翻譯） */
@@ -68,7 +112,7 @@ export async function listLessons(env, url) {
   await ensureLessonTables(env);
   const status = LESSON_STATUS.includes(url.searchParams.get('status')) ? url.searchParams.get('status') : 'pending';
   const dir = okDir(url.searchParams.get('dir'));
-  const q = `SELECT id, dir, src, ai_text, interp_text, better, reason, term_from, term_to, style_text, status, choice, final_text, created_at FROM translate_lessons WHERE status = ?${dir ? ' AND dir = ?' : ''} ORDER BY id DESC LIMIT 100`;
+  const q = `SELECT id, dir, src, ai_text, interp_text, better, reason, term_from, term_to, style_text, status, choice, final_text, created_at, decided_at, decided_by, decided_by_name FROM translate_lessons WHERE status = ?${dir ? ' AND dir = ?' : ''} ORDER BY id DESC LIMIT 100`;
   const st = env.DB.prepare(q);
   const rows = (await (dir ? st.bind(status, dir) : st.bind(status)).all()).results || [];
   const counts = {};
@@ -105,28 +149,31 @@ export async function decideLesson(env, admin, b) {
     const dupe = await env.DB.prepare('SELECT id FROM translate_rules WHERE dir = ? AND kind = ? AND text = ?').bind(les.dir, addAs, text).first();
     if (dupe) ruleId = dupe.id;
     else {
-      const r = await env.DB.prepare('INSERT INTO translate_rules (dir, kind, text, enabled, lesson_id, created_at) VALUES (?,?,?,1,?,?)').bind(les.dir, addAs, text, id, Date.now()).run();
-      ruleId = r.meta && r.meta.last_row_id;
+      const r = await env.DB.prepare('INSERT INTO translate_rules (dir, kind, text, enabled, lesson_id, created_at, created_by, created_by_name) VALUES (?,?,?,1,?,?,?,?)').bind(les.dir, addAs, text, id, Date.now(), who(admin).id, who(admin).name).run();
+      ruleId = (r.meta && r.meta.last_row_id) || null;
     }
   }
   const status = choice === 'skip' || choice === 'ai' ? (choice === 'skip' ? 'rejected' : 'approved') : 'approved';
-  await env.DB.prepare('UPDATE translate_lessons SET status = ?, choice = ?, final_text = ?, rule_id = ?, decided_at = ?, decided_by = ? WHERE id = ?')
-    .bind(status, choice, final, ruleId, Date.now(), admin ? admin.id : null, id).run();
+  await env.DB.prepare('UPDATE translate_lessons SET status = ?, choice = ?, final_text = ?, rule_id = ?, decided_at = ?, decided_by = ?, decided_by_name = ? WHERE id = ?')
+    .bind(status, choice, final, ruleId, Date.now(), who(admin).id, who(admin).name, id).run();
+  await logReview(env, admin, 'decide:' + choice, id, ruleId, (final || '').slice(0, 200));
   return json({ ok: true, ruleId });
 }
 
 export async function listRules(env, url) {
   await ensureLessonTables(env);
-  const rows = (await env.DB.prepare('SELECT id, dir, kind, text, enabled, lesson_id, created_at FROM translate_rules ORDER BY id DESC LIMIT 300').all()).results || [];
+  const rows = (await env.DB.prepare('SELECT id, dir, kind, text, enabled, lesson_id, created_at, created_by_name, changed_by_name, changed_at FROM translate_rules ORDER BY id DESC LIMIT 300').all()).results || [];
   return json({ rules: rows });
 }
 
-export async function toggleRule(env, b) {
+export async function toggleRule(env, b, user) {
   await ensureLessonTables(env);
   const id = b && b.id | 0;
   if (!id) return err('缺少規則編號', 400);
+  const old = await env.DB.prepare('SELECT text, dir, kind FROM translate_rules WHERE id = ?').bind(id).first();
   if (b.remove) await env.DB.prepare('DELETE FROM translate_rules WHERE id = ?').bind(id).run();
-  else await env.DB.prepare('UPDATE translate_rules SET enabled = ? WHERE id = ?').bind(b.enabled ? 1 : 0, id).run();
+  else await env.DB.prepare('UPDATE translate_rules SET enabled = ?, changed_by = ?, changed_by_name = ?, changed_at = ? WHERE id = ?').bind(b.enabled ? 1 : 0, who(user).id, who(user).name, Date.now(), id).run();
+  await logReview(env, user, b.remove ? 'rule-delete' : (b.enabled ? 'rule-on' : 'rule-off'), null, id, old ? `${old.dir}/${old.kind}：${old.text}` : '');
   return json({ ok: true });
 }
 
@@ -151,12 +198,22 @@ export async function handleLessons(req, env, user, path, url, b) {
     if (!dir) return err('方向不對', 400);
     return json(await activeRules(env, dir));
   }
-  if (path.startsWith('/admin/lessons') || path.startsWith('/admin/rules')) {
+  if (path === '/admin/review-log' && req.method === 'GET') {
+    if (!(await isReviewer(env, user))) return err('只有管理者或被指定的確認者可以使用', 403);
+    await ensureLessonTables(env);
+    return json({ log: (await env.DB.prepare('SELECT at, user_name, action, lesson_id, rule_id, detail FROM translate_review_log ORDER BY id DESC LIMIT 200').all()).results || [] });
+  }
+  if (path === '/admin/lesson-reviewers') {
     if (!user || user.role !== 'admin' || user.status !== 'approved') return err('只有管理者可以使用', 403);
+    if (req.method === 'GET') return listReviewers(env);
+    if (req.method === 'POST') return setReviewer(env, b || {}, user);
+  }
+  if (path.startsWith('/admin/lessons') || path.startsWith('/admin/rules')) {
+    if (!(await isReviewer(env, user))) return err('只有管理者或被指定的確認者可以使用', 403);
     if (path === '/admin/lessons' && req.method === 'GET') return listLessons(env, url);
     if (path === '/admin/lessons/decide' && req.method === 'POST') return decideLesson(env, user, b || {});
     if (path === '/admin/rules' && req.method === 'GET') return listRules(env, url);
-    if (path === '/admin/rules' && req.method === 'POST') return toggleRule(env, b || {});
+    if (path === '/admin/rules' && req.method === 'POST') return toggleRule(env, b || {}, user);
   }
   return null;
 }

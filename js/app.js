@@ -169,6 +169,7 @@ async function route() {
     if (a === 'read' && b) return await viewPublicRead(main(), decodeURIComponent(b));
     if (a === 'settings') return viewSettings();
     if (a === 'help') return viewHelp();
+    if (a === 'review') return await viewReview();
     if (a === 'tools') return viewToolsHub(b);
     if (a === 'templates') {
       current = null; const el = main();
@@ -3945,7 +3946,18 @@ onAuthChange(me => {
     restoreOwnerMeetingsIfNeeded().then(() => { const hh = location.hash || '#/'; if (hh === '#/' || hh === '#') route(); }).catch(() => { restoredFor = ''; });
   }
 });
+/** 0.47.9：「確認」頁——管理者與被指定的確認者在前台確認翻譯學習的差異（同後台的翻譯學習） */
+async function viewReview() {
+  current = null; const el = main();
+  const u = currentUser();
+  if (!u) { el.replaceChildren(h('div.notice.warn', null, '請先登入。', h('a', { href: '#/settings' }, '登入 →'))); return; }
+  if (!u.canReview) { el.replaceChildren(h('div.notice.warn', null, '這個頁面只給管理者與被指定的確認者。需要的話請向管理者說。')); return; }
+  const { lessonsPanel } = await import('./admin-lessons.js');
+  el.replaceChildren(lessonsPanel());
+}
 function paintNavAccount() {
+  const rv = document.getElementById('navReview');
+  if (rv) rv.hidden = !(currentUser() && currentUser().canReview);
   const a = document.getElementById('navAccount');
   if (!a) return;
   const u = currentUser();

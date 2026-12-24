@@ -1,4 +1,4 @@
-// 0.47.8／1.37.0：翻譯學習改成先上傳、後端慢慢辨識與比對
+// 0.47.9／1.38.0：翻譯學習改成先上傳、後端慢慢辨識與比對
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -106,4 +106,43 @@ test('英文錄音（中翻英）：辨識用英文；frontend 不再整段在�
   assert.doesNotMatch(ui, /transcribeRecording|findLessons/); assert.match(ui, /uploadLearnJob/);
   const sp = readFileSync(new URL('../src/stt-proxy.js', import.meta.url), 'utf8');
   assert.match(sp, /languageCode: en \? 'en' : 'zh'/);
+});
+
+test('0.47.9 協作確認者：管理者指定後，確認者可以在前台看差異與確認；沒被指定的一般使用者不行；只有管理者能指定', async () => {
+  const { handleLessons, isReviewer } = await import('../src/lessons.js');
+  const { env } = setup();
+  const db2 = new DatabaseSync(':memory:'); db2.exec(schema);
+  db2.exec('CREATE TABLE IF NOT EXISTS translate_reviewers (user_id TEXT PRIMARY KEY, added_at INTEGER NOT NULL)');
+  db2.exec('CREATE TABLE IF NOT EXISTS translate_lessons (id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT UNIQUE, dir TEXT NOT NULL, src TEXT, ai_text TEXT, interp_text TEXT, better TEXT, reason TEXT, term_from TEXT, term_to TEXT, style_text TEXT, status TEXT NOT NULL DEFAULT \'pending\', choice TEXT, final_text TEXT, rule_id INTEGER, meeting_id TEXT, user_id INTEGER, created_at INTEGER NOT NULL, decided_at INTEGER, decided_by INTEGER, decided_by_name TEXT)');
+  db2.exec('CREATE TABLE IF NOT EXISTS translate_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, dir TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, lesson_id INTEGER, created_at INTEGER NOT NULL, created_by TEXT, created_by_name TEXT, changed_by TEXT, changed_by_name TEXT, changed_at INTEGER)');
+  db2.exec('CREATE TABLE IF NOT EXISTS translate_review_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, user_id TEXT, user_name TEXT, action TEXT NOT NULL, lesson_id INTEGER, rule_id INTEGER, detail TEXT)');
+  for (const [id, role] of [['a1', 'admin'], ['r1', 'user'], ['n1', 'user']]) db2.prepare("INSERT INTO users (id, name, picture, status, role, note, created_at, last_seen) VALUES (?,?,?,?,?,?,1,1)").run(id, id, '', 'approved', role, '');
+  const e2 = { DB: d1(db2) };
+  const U = { a1: { id: 'a1', role: 'admin', status: 'approved' }, r1: { id: 'r1', role: 'user', status: 'approved' }, n1: { id: 'n1', role: 'user', status: 'approved' } };
+  const go = (u, method, path, b) => { const url = new URL('https://api.test' + path); return handleLessons(new Request(url, { method }), e2, U[u], url.pathname, url, b || {}); };
+  assert.equal((await go('r1', 'GET', '/admin/lessons?status=pending')).status, 403);
+  assert.equal((await go('r1', 'POST', '/admin/lesson-reviewers', { userId: 'r1', on: true })).status, 403);   // 確認者自己不能指定別人
+  const lst = await (await go('a1', 'GET', '/admin/lesson-reviewers')).json();
+  assert.deepEqual(lst.users.map(u => [u.id, u.reviewer]).sort(), [['a1', false], ['n1', false], ['r1', false]]);
+  assert.equal((await go('a1', 'POST', '/admin/lesson-reviewers', { userId: 'r1', on: true })).status, 200);
+  assert.equal(await isReviewer(e2, U.r1), true); assert.equal(await isReviewer(e2, U.n1), false); assert.equal(await isReviewer(e2, U.a1), true);
+  assert.equal((await go('r1', 'GET', '/admin/lessons?status=pending')).status, 200);
+  assert.equal((await go('r1', 'GET', '/admin/rules')).status, 200);
+  assert.equal((await go('n1', 'GET', '/admin/lessons?status=pending')).status, 403);
+  // 稽核：確認者確認一筆，旁邊記下帳號與時間，規則也記加入者；開關／刪除都寫進操作紀錄
+  db2.prepare("INSERT INTO translate_lessons (hash, dir, src, ai_text, interp_text, status, created_at) VALUES ('h1','en2zh','s','a','b','pending',1)").run();
+  U.r1.name = '小明';
+  const dr = await go('r1', 'POST', '/admin/lessons/decide', { id: 1, choice: 'interp', addAs: 'style', text: '寫法X' });
+  assert.equal(dr.status, 200);
+  const ls = await (await go('a1', 'GET', '/admin/lessons?status=approved')).json();
+  assert.equal(ls.lessons[0].decided_by_name, '小明'); assert.ok(ls.lessons[0].decided_at);
+  const rl = (await (await go('a1', 'GET', '/admin/rules')).json()).rules[0];
+  assert.equal(rl.created_by_name, '小明'); assert.equal(rl.lesson_id, 1);
+  await go('r1', 'POST', '/admin/rules', { id: rl.id, enabled: false });
+  await go('r1', 'POST', '/admin/rules', { id: rl.id, remove: true });
+  const lg = (await (await go('a1', 'GET', '/admin/review-log')).json()).log;
+  assert.deepEqual(lg.filter(x => x.user_name === '小明').map(x => x.action).sort(), ['decide:interp', 'rule-delete', 'rule-off']);
+  await go('a1', 'POST', '/admin/lesson-reviewers', { userId: 'r1', on: false });
+  assert.equal((await go('r1', 'GET', '/admin/lessons?status=pending')).status, 403);
+  void env;
 });
