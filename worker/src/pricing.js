@@ -4,7 +4,7 @@
 // 都沒有就用價格表裏最貴的文字模型價錢估（寧可多估，不要漏算）；管理者在後台補上價格後就照實際價格算。
 // 依「秒數」計價的語音模型（in 欄位是每百萬秒）不拿來當最貴的估價，不然會變成天價。
 // 1.31.0：ElevenLabs Scribe（scribe_v3）、Cloudflare Workers AI Whisper（cf-whisper-large-v3-turbo）也依秒數記
-export const PER_SECOND_MODELS = new Set(['gpt-transcribe', 'grok-voice-transcribe-2.0', 'scribe_v3', 'cf-whisper-large-v3-turbo']);
+export const PER_SECOND_MODELS = new Set(['gpt-transcribe', 'grok-voice-transcribe-2.0', 'scribe_v3', 'cf-whisper-large-v3-turbo', 'deepgram-nova-3']);
 
 export function maxKnownPrice(prices) {
   let inP = 0, outP = 0, web = 0;

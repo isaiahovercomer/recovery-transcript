@@ -22,7 +22,7 @@ import { wantsStream, withStreamUsage, teeAndBill } from './stream-usage.js';
 import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
 import { claudeAcceptsTemperature } from '../../js/ai-chain.js';
 
-export const VERSION = '1.35.3';
+export const VERSION = '1.36.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -73,6 +73,8 @@ const DEFAULT_CONFIG = {
     'gpt-transcribe': { in: 75, out: 0 },
     // 1.31.0：ElevenLabs Scribe v3 每小時約 0.20 美元 → 每百萬秒 0.20 ÷ 3600 × 1e6（帶 keyterms 會多收 20%，這裏不另加，月底以 ElevenLabs 帳單為準）
     'scribe_v3': { in: 55.56, out: 0 },
+    // 1.36.0：Deepgram Nova-3 依秒數記，約每分鐘 0.0077 美元（估計值，以 Deepgram 帳單為準）→ 每百萬秒 0.0077 ÷ 60 × 1e6
+    'deepgram-nova-3': { in: 128.3, out: 0 },
     // Cloudflare Workers AI Whisper 每小時約 0.031 美元 → 每百萬秒 0.031 ÷ 3600 × 1e6（和上面 Groq 的 whisper-large-v3-turbo 分開）
     'cf-whisper-large-v3-turbo': { in: 8.61, out: 0 },
     'gpt-6.2-astra': { in: 8, out: 40 },   // OpenAI 文字模型（估計值）
@@ -120,10 +122,11 @@ function configFrom(v) {
 async function getConfig(env) {
   return configFrom(await getSetting(env, 'config'));
 }
-const KEY_NAMES = ['gemini', 'groq', 'anthropic', 'openai', 'xai', 'deepseek'];
+const KEY_NAMES = ['gemini', 'groq', 'anthropic', 'openai', 'xai', 'deepseek', 'deepgram'];
 async function getKey(env, name) {
   // 1.31.0：ElevenLabs 金鑰只放在 Worker secret（wrangler secret put ELEVENLABS_API_KEY），不存 D1、不回傳給前台
   if (name === 'elevenlabs') return String((env && env.ELEVENLABS_API_KEY) || '').trim();
+  if (name === 'deepgram' && env && env.DEEPGRAM_API_KEY) return String(env.DEEPGRAM_API_KEY).trim();   // 1.36.0：Deepgram 金鑰可放 Worker secret，或在後台貼（存 D1）
   const v = await getSetting(env, 'key:' + name);
   return v ? decrypt(env, v) : '';
 }
@@ -524,7 +527,7 @@ async function adminState(env, url) {
   const { results: months } = await env.DB.prepare('SELECT month, SUM(cost) AS cost FROM usage GROUP BY month ORDER BY month DESC LIMIT 12').all();
   const perMap = Object.fromEntries(per.map(p => [p.user_id, p]));
   return {
-    version: VERSION, month, config: c, keys, stt: { elevenlabs: !!(env.ELEVENLABS_API_KEY), workersAi: !!env.AI }, total: await monthCost(env, month), byModel, months,
+    version: VERSION, month, config: c, keys, stt: { elevenlabs: !!(env.ELEVENLABS_API_KEY), deepgram: !!(env.DEEPGRAM_API_KEY), workersAi: !!env.AI }, total: await monthCost(env, month), byModel, months,
     notify: await notifyPublicState(env),
     selfcheck: await lastSelfCheck(env),
     users: users.map(u => ({ ...u, identities: ids.filter(i => i.user_id === u.id), usage: perMap[u.id] || { calls: 0, cost: 0 } })),
@@ -538,6 +541,7 @@ async function testKey(env, name) {
     : name === 'openai' ? await fetch(OPENAI + '/models', { headers: { Authorization: 'Bearer ' + key } })
     : name === 'xai' ? await fetch(XAI + '/models', { headers: { Authorization: 'Bearer ' + key } })
     : name === 'deepseek' ? await fetch(DEEPSEEK + '/models', { headers: { Authorization: 'Bearer ' + key } })
+    : name === 'deepgram' ? await fetch('https://api.deepgram.com/v1/projects', { headers: { Authorization: 'Token ' + key } })
     : await fetch(CLAUDE + '/v1/models?limit=1', { headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } });
   if (!r.ok) { const d = await r.json().catch(() => ({})); throw Object.assign(new Error((d.error && d.error.message) || 'HTTP ' + r.status), { status: r.status }); }   // status 給每日自我檢查分辨「被拒絕」和「暫時連不上」
   return true;

@@ -12,7 +12,7 @@ export const LAST_KEY = 'selfcheck:last';    // 最近一次檢查的結果（JS
 export const ALERT_KEY = 'selfcheck:alert';  // 已經通知過、還沒恢復的異常（JSON）；恢復後刪掉
 export const CHECK_HOUR = 8;                 // 台北時間幾點以後才做每日檢查
 const TZ = 'Asia/Taipei';
-const KEY_ZH = { gemini: 'Gemini', groq: 'Groq', anthropic: 'Claude', openai: 'OpenAI', xai: 'xAI（Grok）', deepseek: 'DeepSeek' };
+const KEY_ZH = { gemini: 'Gemini', groq: 'Groq', anthropic: 'Claude', openai: 'OpenAI', xai: 'xAI（Grok）', deepseek: 'DeepSeek', deepgram: 'Deepgram' };
 
 const short = e => String((e && e.message) || e || '').replace(/\s+/g, ' ').slice(0, 140);
 /** 台北時間「11/30 08:05」。自己組字串：Intl 直接排出來的會夾特殊空白，而且各執行環境不一樣。 */

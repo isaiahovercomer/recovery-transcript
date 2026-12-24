@@ -17,6 +17,7 @@ const KEYS = [
   { g: 'text', k: 'anthropic', name: 'Claude（文字工作第一順位）', ph: 'sk-ant-…', url: 'https://platform.claude.com/settings/keys', hint: '去贅字、校正、分段、翻譯、標註、綱要都先用它；也負責指定網站的書報原文搜尋。要到 Claude Console 儲值。' },
   { g: 'text', k: 'openai', name: 'OpenAI（選填，文字工作第二順位）', ph: 'sk-…', url: 'https://platform.openai.com/api-keys', hint: 'Claude 額度不足或出錯時接手；沒有設定就直接跳到 Gemini。需綁付款方式並儲值。' },
   { g: 'text', k: 'gemini', name: 'Gemini（必填：綱要辨識＋文字工作最後備援）', ph: 'AIza…', url: 'https://aistudio.google.com/apikey', hint: '綱要辨識（OCR）固定用它；文字工作排在 Claude、OpenAI 之後。要用 Gemini 4 Neon 需在 AI Studio 綁定帳單。' },
+  { g: 'stt', k: 'deepgram', name: 'Deepgram（選填，錄音辨識第二備援）', ph: '金鑰（一長串英數字）', url: 'https://console.deepgram.com/', hint: 'ElevenLabs 失敗或額度不足時，先換 Deepgram，再不行才用 Cloudflare Whisper；沒有設定就直接用 Cloudflare。也可以改放後端 secret（DEEPGRAM_API_KEY）。' },
   { g: 'old', k: 'xai', name: 'Grok（選填，舊的辨識備用）', ph: 'xai-…', url: 'https://console.x.ai/', hint: '只有在「進階：舊的辨識引擎」手動選 Grok 或打開「手動備援」時才會用；預設不用。' },
   { g: 'old', k: 'groq', name: 'Groq（選填，舊的辨識備用）', ph: 'gsk_…', url: 'https://console.groq.com/keys', hint: '免費語音辨識（品質普通），只有手動選 Groq 才會用；預設不用。' },
 ];
@@ -60,7 +61,7 @@ function render() {
 
 /* ---------- 規則檢查（0.43.1）：目前的設定符不符合「錄音 ElevenLabs → Cloudflare；文字 Claude → OpenAI → Gemini」 ---------- */
 const RULE_CONFIG = { engine: 'scribe', segMode: 'scribe', geminiAudio: false, legacyDirectFallback: false, textOrder: 'claude,openai,gemini', quoteEngine: 'auto' };
-const ENGINE_ZH = { scribe: 'ElevenLabs Scribe → Cloudflare', openai: 'OpenAI 語音', xai: 'Grok 語音', transcribe: 'Gemini 專用辨識', llm: 'Gemini 聽寫', groq: 'Groq' };
+const ENGINE_ZH = { scribe: 'ElevenLabs Scribe → Deepgram → Cloudflare', openai: 'OpenAI 語音', xai: 'Grok 語音', transcribe: 'Gemini 專用辨識', llm: 'Gemini 聽寫', groq: 'Groq' };
 const SEG_ZH = { scribe: 'ElevenLabs Scribe → Cloudflare', openai: 'gpt-transcribe 為主', gemini: 'Gemini 聽小段為主', off: '整個原檔交給 Gemini' };
 const ORDER_ZH = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini' };
 function ruleRows() {
@@ -121,10 +122,12 @@ function keysCard() {
     h('h3.sec', null, '一、文字工作　Claude → OpenAI → Gemini'),
     h('p.hint', null, '有設定金鑰的才會用；前一家額度不足或出錯，自動換下一家。'),
     KEYS.filter(K => K.g === 'text').map(keyRow),
-    h('h3.sec', null, '二、錄音辨識　ElevenLabs → Cloudflare'),
+    h('h3.sec', null, '二、錄音辨識　ElevenLabs → Deepgram → Cloudflare'),
     h('p.hint', null, '這兩家的金鑰不在這頁貼：ElevenLabs 要由後端的 secret 設定（ELEVENLABS_API_KEY），Cloudflare Whisper 是後端內建的、不用金鑰。'),
     sttStatusRow('ElevenLabs Scribe（錄音辨識第一順位）', stt.elevenlabs !== false, '後端已設定', '後端還沒設定：辨識會直接用 Cloudflare'),
-    sttStatusRow('Cloudflare Whisper（錄音辨識備援）', stt.workersAi !== false, '後端已準備好', '後端沒有綁定 Workers AI'),
+    sttStatusRow('Deepgram（錄音辨識第二備援，選填）', !!(S.keys && S.keys.deepgram) || stt.deepgram === true, '已設定', '還沒設定：ElevenLabs 失敗時直接用 Cloudflare'),
+    sttStatusRow('Cloudflare Whisper（錄音辨識最後備援）', stt.workersAi !== false, '後端已準備好', '後端沒有綁定 Workers AI'),
+    KEYS.filter(K => K.g === 'stt').map(keyRow),
     h('details', null, h('summary', null, '舊的辨識備用金鑰（Grok、Groq；預設不用）'), KEYS.filter(K => K.g === 'old').map(keyRow)));
 }
 

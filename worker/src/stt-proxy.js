@@ -13,6 +13,7 @@
 // 回應：{ text, provider: 'scribe'|'cfwhisper', model, flag?, segments?, ms, audioSec?, keyterms? }（text 已轉繁體）
 import { json, err } from './http.js';
 import { scribeTranscribe, scribeKeyterms, RECOVERY_TERMS, SCRIBE_MODEL } from './scribe-stt.js';
+import { deepgramTranscribe, DG_MODEL } from './deepgram-stt.js';
 import { cfWhisperTranscribe, cfPrompt, CF_WHISPER_MODEL, CF_MAX_BYTES } from './cf-whisper.js';
 import { cleanKeywords, forcedFail } from './seg-audio.js';
 import { audioSeconds } from './openai-stt.js';
@@ -37,7 +38,7 @@ export function parseTerms(v) {
 }
 
 /**
- * 辨識一段聲音：Scribe → Cloudflare Whisper。成功回 { text, provider, model, flag?, segments?, ms, audioSec, keyterms? }；
+ * 辨識一段聲音：Scribe → Deepgram（有設金鑰才用）→ Cloudflare Whisper。成功回 { text, provider, model, flag?, segments?, ms, audioSec, keyterms? }；
  * 兩家都失敗丟錯（retry：暫時性的，前台可以稍後再試）。
  */
 export async function sttChain(env, { bytes, mime, ext, meeting = false, terms = [], prefer = '' }, { getKey, getConfig }) {
@@ -57,6 +58,21 @@ export async function sttChain(env, { bytes, mime, ext, meeting = false, terms =
       } catch (e) {
         scribeQuota = !!(e && e.quota);
         retry = retry || !!(e && (e.retry || e.timeout));
+        tried.push(String(e && e.message || e).slice(0, 200));
+      }
+    }
+  }
+  // 1.36.0：第二備援 Deepgram（金鑰沒設定就跳過；使用者按「改用備援」重跑時 prefer='cfwhisper' 也直接走 Cloudflare）
+  if (prefer !== 'cfwhisper') {
+    const dgKey = await getKey(env, 'deepgram').catch(() => '');
+    if (dgKey) {
+      try {
+        if (forcedFail(env, 'deepgram')) throw E('Deepgram 測試：STT_FORCE_FAIL 強制失敗');
+        const out = await deepgramTranscribe(dgKey, { bytes, mime, meeting: !!meeting });
+        const why = scribeQuota ? SCRIBE_QUOTA_FLAG.replace('Cloudflare', 'Deepgram') : tried.length ? `Scribe 失敗（${tried.join('；').slice(0, 80)}），這一段改用 Deepgram` : '這一段改用 Deepgram 辨識';
+        return { text: out.text, provider: 'deepgram', model: DG_MODEL, ...(out.segments ? { segments: out.segments } : {}), flag: why, ms: out.ms, audioSec: out.audioSec || 0 };
+      } catch (e) {
+        retry = retry || !!(e && e.retry);
         tried.push(String(e && e.message || e).slice(0, 200));
       }
     }
@@ -113,7 +129,7 @@ export async function handleSttTranscribe(env, req, user, deps) {
   catch (e) { return err(String(e && e.message || e).slice(0, 600), e.status === 413 ? 413 : 502, { code: 'stt_failed', retry: !!(e && e.retry) }); }
   const sec = await billSeconds(bytes, fd.get('sec'), out.audioSec);
   try {
-    await deps.record(env, user, { provider: out.provider === 'scribe' ? 'elevenlabs' : 'cloudflare', model: out.model, kind: 'transcribe', inTok: sec, outTok: 0, extra: bytes.length });   // inTok 欄位記「秒數」（價格表是每百萬秒）
+    await deps.record(env, user, { provider: out.provider === 'scribe' ? 'elevenlabs' : out.provider === 'deepgram' ? 'deepgram' : 'cloudflare', model: out.model, kind: 'transcribe', inTok: sec, outTok: 0, extra: bytes.length });   // inTok 欄位記「秒數」（價格表是每百萬秒）
   } catch { /* 記帳失敗不影響結果 */ }
   // 繁簡指標、額度標頭只給後端的實驗看（lab.js 經 deps.inspect 取），不放進回應
   const { rawSimplified, credits, ...pub } = out;

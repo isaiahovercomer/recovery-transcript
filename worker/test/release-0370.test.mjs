@@ -53,9 +53,9 @@ function setup() {
 }
 
 /* ---------- 版本 ---------- */
-test('版本：前台 0.47.3 五處一致、Worker 1.30.1（原為 0.37.0／1.28.1）', () => {
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.47.3'), f);
-  assert.equal(VERSION, '1.35.3');
+test('版本：前台 0.47.4 五處一致、Worker 1.30.1（原為 0.37.0／1.28.1）', () => {
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.47.4'), f);
+  assert.equal(VERSION, '1.36.0');
   for (const f of ['js/template-copy.js', 'js/manual-notes.js']) assert.ok(read('sw.js').includes(f), 'sw 快取有 ' + f);
 });
 

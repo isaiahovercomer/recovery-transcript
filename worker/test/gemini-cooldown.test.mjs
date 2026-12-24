@@ -178,7 +178,7 @@ test('audio.js／admin.js 靜態檢查：辨識備援順序、Grok 會議、Tier
   const ad = readFileSync(new URL('../../js/admin.js', import.meta.url), 'utf8');
   const order = [...ad.matchAll(/\{ g: '(\w+)', k: '(\w+)', name/g)].map(m => m[1] + ':' + m[2]);
   // 0.43.1：金鑰分組——文字工作（Claude → OpenAI → Gemini）在前，舊的辨識備用（Grok、Groq）在後
-  assert.deepEqual(order, ['text:anthropic', 'text:openai', 'text:gemini', 'old:xai', 'old:groq']);
+  assert.deepEqual(order, ['text:anthropic', 'text:openai', 'text:gemini', 'stt:deepgram', 'old:xai', 'old:groq']);
   assert.match(ad, /Grok（選填，舊的辨識備用）/); assert.ok(!/DeepSeek/.test(ad), '管理頁不再有 DeepSeek');
   assert.ok(!/[\u2020\u271D\u2719]/.test(ad + a));
 });

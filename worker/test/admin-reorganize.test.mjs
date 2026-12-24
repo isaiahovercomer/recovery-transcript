@@ -18,7 +18,7 @@ test('一鍵套用建議設定：每個欄位後端 /admin/config 都收，值�
 
 test('後台依序是：規則檢查、金鑰、引擎與模型；金鑰與設定都分成「錄音辨識」「文字工作」', () => {
   assert.match(ad, /rulesCard\(\), keysCard\(\), modelsCard\(\)/);
-  for (const t of ['一、文字工作　Claude → OpenAI → Gemini', '二、錄音辨識　ElevenLabs → Cloudflare', '一、錄音辨識　ElevenLabs Scribe → Cloudflare Whisper', '二、文字工作　Claude → OpenAI → Gemini', '三、Gemini 的模型'])
+  for (const t of ['一、文字工作　Claude → OpenAI → Gemini', '二、錄音辨識　ElevenLabs → Deepgram → Cloudflare', '一、錄音辨識　ElevenLabs Scribe → Cloudflare Whisper', '二、文字工作　Claude → OpenAI → Gemini', '三、Gemini 的模型'])
     assert.ok(ad.includes(t), t);
   assert.ok(!/錄音辨識、綱要 OCR 仍用 Gemini/.test(ad), '舊的過時說明不再出現');
 });
