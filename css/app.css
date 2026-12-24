@@ -1639,3 +1639,10 @@ textarea.inp { max-height: 46vh; overflow-y: auto; }
 /* 0.47.7：口譯學習的後端工作進度 */
 .learn-jobs { display: grid; gap: .4rem; margin-top: .6rem; }
 .learn-job { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; font-size: 14px; }
+.learn-status { margin: .5rem 0 0; padding: .55rem .8rem; border-radius: 10px; background: var(--surface-raised); border: 1px solid var(--line); font-weight: 600; }
+.learn-badge { color: var(--accent); font-weight: 700; }
+
+/* 0.47.8：設定頁兩欄改成「瀑布式」——左右各自往下排，不再因為某一張卡比較高，另一欄就空一大塊 */
+.settings-grid { display: block; column-count: 2; column-gap: 16px; }
+.settings-grid > .card { break-inside: avoid; -webkit-column-break-inside: avoid; margin: 0 0 16px; display: block; }
+@media (max-width: 860px) { .settings-grid { column-count: 1; } }

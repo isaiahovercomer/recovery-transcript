@@ -1,4 +1,4 @@
-// 0.47.7／1.37.0：翻譯學習改成先上傳、後端慢慢辨識與比對
+// 0.47.8／1.37.0：翻譯學習改成先上傳、後端慢慢辨識與比對
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
