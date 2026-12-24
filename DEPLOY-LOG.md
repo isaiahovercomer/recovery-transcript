@@ -1,3 +1,16 @@
+# 部署紀錄：後端 1.38.0（main 3adfae6，翻譯學習協作確認者與稽核紀錄；不需要 migration；前台未由本次部署）
+
+日期：2026-12-25 04:23（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（後端 1.38.0，翻譯學習協作確認者與稽核紀錄）部署後端 Worker recovery-transcript-api，並確認 /health 回 1.38.0。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
+
+- 分支與 commit：main `3adfae6`（0.47.9/1.38.0: 翻譯學習協作確認者＋前台確認頁＋確認帳號稽核紀錄）。本機 main 由 `2c1c65e` fast-forward 到 `3adfae6`（含 `15fd6a7` 0.47.8），與 origin/main 相同。Worker `VERSION` 為 1.38.0。`worker/migrations/` 無新增；確認者表與稽核紀錄由 `worker/src/lessons.js` 以 `CREATE TABLE IF NOT EXISTS` 自行建立。
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 1060、pass 1060、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 139，無 queued/running
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID eba8322d-45e1-4c0a-8827-5afbf0194799
+- 後端回滾目標：504cffa1-0690-4fe7-ba37-091e52c52db5（部署前線上版本，1.37.0）
+- 驗收：`/health` 連續 3 次 HTTP 200 回 1.38.0；未登入 `/me` 回 401。前台本次未部署；查驗時 https://recovery-transcript.pages.dev/version.json 為 0.47.9（非本次操作）
+- 沒驗證：登入後指定翻譯學習確認者、前台確認頁與確認帳號稽核紀錄的實際操作
+
 # 部署紀錄：後端 1.37.0（main 46015e7，翻譯學習改成後端背景辨識；不需要 migration；前台未由本次部署）
 
 日期：2026-12-25 03:53（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（commit 46015e7，後端 1.37.0）部署後端 Worker recovery-transcript-api，沒有 migration，部署後用 /health 確認版本是 1.37.0，並寫進 DEPLOY-LOG.md。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
