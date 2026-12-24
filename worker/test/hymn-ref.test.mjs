@@ -1,0 +1,32 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { findHymnRefs, lookupHymn, hymnNotesFor, lyricsText } from '../../js/hymn-ref.js';
+
+test('找詩歌首數：Hymns 724 and 725、New Songs、中文詩歌第N首', () => {
+  assert.deepEqual(findHymnRefs('Let us turn to Hymns 724 and 725. Listen.', 'en2zh'), [{ kind: 'h', n: 724 }, { kind: 'h', n: 725 }]);
+  assert.deepEqual(findHymnRefs('In hymn number 724, verse one', 'en2zh'), [{ kind: 'h', n: 724 }]);
+  assert.deepEqual(findHymnRefs('New Songs 526', 'en2zh'), [{ kind: 'ns', n: 526 }]);
+  assert.deepEqual(findHymnRefs('沒有詩歌', 'en2zh'), []);
+  assert.deepEqual(findHymnRefs('請看詩歌第524首', 'zh2en'), [{ kind: 'ch', n: 524 }]);
+});
+
+test('首數對照：英文 724 ＝ 中文詩歌 524《我是一隻籠中小鳥》', () => {
+  const h = lookupHymn({ kind: 'h', n: 724 }, 'en2zh');
+  assert.equal(h.otherNum, '524'); assert.equal(h.otherKind, 'ch'); assert.equal(h.otherTitle, '我是一隻籠中小鳥'); assert.equal(h.file, 'h_724');
+  const r = lookupHymn({ kind: 'ch', n: 524 }, 'zh2en');
+  assert.equal(r.otherNum, '724'); assert.equal(r.otherTitle, 'A little bird I am');
+  assert.equal(lookupHymn({ kind: 'h', n: 99999 }, 'en2zh'), null);
+});
+
+test('附給模型的詩歌對照：首數寫中文、歌詞取中文原文；取不到歌詞時只附首數', async () => {
+  const data = { stanzas: [{ s: '1', en: ['A little bird I am,'], zh: ['我是一隻籠中小鳥，', '被關離了空中田野。'] }] };
+  assert.equal(lyricsText(data, 'en2zh'), '1　我是一隻籠中小鳥， 被關離了空中田野。');
+  const urls = [];
+  const ok = await hymnNotesFor('Turn to Hymns 724.', 'en2zh', async u => { urls.push(u); return { ok: true, json: async () => data }; }, new Map());
+  assert.match(ok, /英文 Hymns 724 ＝ 中文《詩歌》第 524 首「我是一隻籠中小鳥」/);
+  assert.match(ok, /1　我是一隻籠中小鳥/);
+  assert.equal(urls[0], 'https://hymn-translation.pages.dev/data/hymn/h_724.json');
+  const bad = await hymnNotesFor('Hymns 724', 'en2zh', async () => { throw new Error('down'); }, new Map());
+  assert.match(bad, /第 524 首/); assert.match(bad, /詩歌原文待核對/);
+  assert.equal(await hymnNotesFor('no hymn here', 'en2zh', async () => { throw new Error('x'); }, new Map()), '');
+});
