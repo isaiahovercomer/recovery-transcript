@@ -134,7 +134,7 @@ test('autoMeetingName：從綱要或錄音檔名自動取「特會訓練名稱 �
   assert.equal(autoMeetingName({ name: '我自己取的名' }, { outlineText: ol }), '');
 });
 
-test('翻譯提示：詩歌首數改成中文首數、歌詞取中文詩歌原文（0.47.1）', async () => {
+test('翻譯提示：詩歌首數改成中文首數、歌詞取中文詩歌原文（0.47.2）', async () => {
   const P = await import('../../js/prompts.js');
   const en2zh = P.P.translate('en2zh', '', '');
   assert.match(en2zh, /8\. 若下方附有【本段提到的詩歌對照】.*講者念英文詩歌（Hymns）的首數/);
@@ -142,7 +142,7 @@ test('翻譯提示：詩歌首數改成中文首數、歌詞取中文詩歌原�
   assert.match(en2zh, /中文詩歌的原文，一字不差，不要依你自己的意思翻譯/);
   assert.match(en2zh, /中文首數待查/);
   assert.match(P.P.translate('zh2en', '', ''), /英文 Hymns 的原文逐字照抄/);
-  assert.match(P.P.translate('en2zh', '', '# 題\n壹　甲'), /\n10\. /);
+  assert.match(P.P.translate('en2zh', '', '# 題\n壹　甲'), /\n11\. /);
 });
 
 test('翻譯規則 9：語音辨識同音字要依上下文更正', async () => {
@@ -151,4 +151,10 @@ test('翻譯規則 9：語音辨識同音字要依上下文更正', async () => 
   assert.match(en, /9\. 原文是語音辨識的逐字稿/);
   assert.match(en, /sun's／son's/);
   assert.match(P.P.translate('zh2en', '', ''), /9\. 原文是語音辨識/);
+});
+
+test('翻譯規則 10：人名用通用譯名（Barber＝和受恩）', async () => {
+  const P = await import('../../js/prompts.js');
+  assert.match(P.P.translate('en2zh', '', ''), /10\. 人名一律用主恢復職事書報通用的中文譯名[^]*和受恩/);
+  assert.match(P.P.translate('zh2en', '', ''), /10\. 人名要用職事書報通用的英文名/);
 });

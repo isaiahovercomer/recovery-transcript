@@ -13,9 +13,9 @@ export function outlineGuide(dir, outline) {
   const numbering = outlineNumberingRule(dir);
   // 綱目語言和譯文不同：不附綱目全文（逐字引用沒有意義），只要求編號照層級譯（0.30.32）
   const mapNote = numberMapNote(t);
-  if ((dir === 'zh2en') === zhOutline) return `10. ${numbering}${mapNote}\n`;
+  if ((dir === 'zh2en') === zhOutline) return `11. ${numbering}${mapNote}\n`;
   const body = t.length > OUTLINE_GUIDE_MAX ? t.slice(0, OUTLINE_GUIDE_MAX) + '\n…（以下略）' : t;
-  return `10. 下面是這篇信息的正式綱目（${zhOutline ? '中文' : '英文'}）。翻譯要跟著綱目的點走：講者念到綱目的點、經文出處、專有名詞時，譯文的用字與譯名請跟綱目一致，綱目的句子逐字引用，不要另外改寫成不同的說法；每一層（含 a、b、c 這一層）都一樣，講者念到哪一點，就用綱目那一點的原句。${numbering}${mapNote}其餘照原意翻譯，不要把綱目的內容硬加進原文沒說的地方。\n【綱目】\n${body}\n【綱目結束】\n`;
+  return `11. 下面是這篇信息的正式綱目（${zhOutline ? '中文' : '英文'}）。翻譯要跟著綱目的點走：講者念到綱目的點、經文出處、專有名詞時，譯文的用字與譯名請跟綱目一致，綱目的句子逐字引用，不要另外改寫成不同的說法；每一層（含 a、b、c 這一層）都一樣，講者念到哪一點，就用綱目那一點的原句。${numbering}${mapNote}其餘照原意翻譯，不要把綱目的內容硬加進原文沒說的地方。\n【綱目】\n${body}\n【綱目結束】\n`;
 }
 
 /**
@@ -28,6 +28,13 @@ export function asrRule(dir) {
   return dir === 'zh2en'
     ? '原文是語音辨識的逐字稿，可能有同音字、近音字或斷句錯誤（例：「事奉」被聽成「侍奉」、「召會」被聽成「照會」、「分賜」被聽成「分四」）。翻譯前先依上下文、聖經與職事用語判斷講者真正要說的詞，用正確的詞來翻；只在上下文明顯不通、而改後明顯通順時才改，沒把握就照原文翻，不要硬猜；不必在譯文裡註明有改。'
     : '原文是語音辨識的逐字稿，可能有同音字、近音字或斷句錯誤（例：sun／son、their／there、Lord\'s／Lord is、holy／wholly、grace／grays、the Spirit／the spirit 大小寫）。翻譯前先依上下文、聖經與職事用語判斷講者真正要說的詞，用正確的詞來翻：例如講到 birthday 的 sun\'s／son\'s，若整段在說太陽或季節，就是「太陽的」，不是「兒子的」；講到神、基督時的 son 才是「子」。只在上下文明顯不通、而改後明顯通順時才改，沒把握就照原文翻，不要硬猜；不必在譯文裡註明有改。';
+}
+/** 人名：職事書報有固定中文譯名，不可音譯；同音姓氏要看上下文判斷是不是那位人物 */
+export function namesRule(dir) {
+  const list = '和受恩（Margaret E. Barber，倪柝聲的屬靈老師）、倪柝聲（Watchman Nee）、李常受（Witness Lee）、蓋恩夫人（Madame Guyon）、戴德生（Hudson Taylor）、達祕（J. N. Darby）、勞倫斯弟兄（Brother Lawrence）';
+  return dir === 'zh2en'
+    ? `人名要用職事書報通用的英文名（如 ${list}），不要自己音譯。`
+    : `人名一律用主恢復職事書報通用的中文譯名，不要自己音譯：${list}。遇到姓氏相同或相近的人名，先依上下文判斷是不是這些人物（例：講到倪柝聲弟兄的導師、姊妹、早期在福州的教導，Barber 就是「和受恩」，不是「巴伯」）；其他不確定的人名保留英文原名，不要硬音譯。`;
 }
 export function hymnRule(dir) {
   if (dir === 'zh2en') {
@@ -155,6 +162,7 @@ ${ctx}
 7. 段落數與原文一致，用空行分段。
 8. ${hymnRule(dir)}
 9. ${asrRule(dir)}
+10. ${namesRule(dir)}
 ${outlineGuide(dir, outline)}直接輸出譯文。`,
 
   analyze: `你是主恢復信息的研讀助手。下面是編號的句子 [1] [2] …。請把「值得標註」的句子分類（不是每句都要標，大約標出 15%～35% 的句子）：
