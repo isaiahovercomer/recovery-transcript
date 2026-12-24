@@ -993,7 +993,7 @@ export async function translateUnit(p, unitSrc, dir, index, opts = {}) {
   const pieces = src.length > plan.maxChars ? splitTranslateUnits(src, plan.maxChars) : [src];
   const raws = [];
   for (let k = 0; k < pieces.length; k++) {
-    const hymnNotes = await import('./hymn-ref.js').then(m => m.hymnNotesFor(pieces[k], dir)).catch(() => '');   // 0.46.8：這一小段提到的詩歌：附首數對照與歌詞原文
+    const hymnNotes = await import('./hymn-ref.js').then(m => m.hymnNotesFor(pieces[k], dir)).catch(() => '');   // 0.46.9：這一小段提到的詩歌：附首數對照與歌詞原文
     const ctx = { dir, system: system + hymnNotes, model, signal, onProvider, onWait: opts.onWait, index, total,
       onStream: onStream ? t => onStream([...raws, t].filter(Boolean).join('\n\n')) : null };
     raws.push(await translateRawPiece(pieces[k], ctx, 0));

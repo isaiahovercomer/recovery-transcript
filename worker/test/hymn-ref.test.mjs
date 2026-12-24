@@ -20,7 +20,7 @@ test('首數對照：英文 724 ＝ 中文詩歌 524《我是一隻籠中小鳥�
 
 test('附給模型的詩歌對照：首數寫中文、歌詞取中文原文；取不到歌詞時只附首數', async () => {
   const data = { stanzas: [{ s: '1', en: ['A little bird I am,'], zh: ['我是一隻籠中小鳥，', '被關離了空中田野。'] }] };
-  assert.equal(lyricsText(data, 'en2zh'), '1　我是一隻籠中小鳥， 被關離了空中田野。');
+  assert.equal(lyricsText(data, 'en2zh'), '1　我是一隻籠中小鳥，被關離了空中田野。');
   const urls = [];
   const ok = await hymnNotesFor('Turn to Hymns 724.', 'en2zh', async u => { urls.push(u); return { ok: true, json: async () => data }; }, new Map());
   assert.match(ok, /英文 Hymns 724 ＝ 中文《詩歌》第 524 首「我是一隻籠中小鳥」/);
@@ -36,4 +36,21 @@ test('找詩歌首數：hymnbook, in numbers 724 and 725 這類講法也認得�
   assert.deepEqual(findHymnRefs('Hymns #724 and #725', 'en2zh'), [{ kind: 'h', n: 724 }, { kind: 'h', n: 725 }]);
   assert.deepEqual(findHymnRefs('Let me read from Hymns 724, verse 1.', 'en2zh'), [{ kind: 'h', n: 724 }]);
   assert.deepEqual(findHymnRefs('In 2020 hymns were few.', 'en2zh'), []);
+});
+
+test('比對講者唸了哪幾節：只附唸到的節，講者字句和詩歌本有小出入也對得上', async () => {
+  const { spokenStanzas } = await import('../../js/hymn-ref.js');
+  const data = { stanzas: [
+    { s: '1', en: ['A little bird I am,', 'Shut from the fields of air,', 'And in my cage I sit and sing', 'To Him who placed me there;'], zh: ['我是一隻籠中小鳥，'] },
+    { s: '2', en: ['Nought have I else to do,', 'I sing the whole day long;', 'And He whom most I love to please', 'Doth listen to my song;'], zh: ['禁中我無他事可作，'] },
+    { s: '3', en: ['Thou hast an ear to hear', 'A heart to love and bless;', 'And though my notes were e’er so rude,'], zh: ['哦神，你是有耳能聽，'] },
+  ] };
+  const said = 'She says, "A little bird I am, shut from the fields of air, and in my cage I sit and sing to Him who placed me there." Amen. "Naught have I else to do, I sing the whole day long, and He whom most I love to please doth listen to my song."';
+  assert.deepEqual(spokenStanzas(said, data, 'en2zh').map(s => s.s), ['1', '2']);
+  const n = await hymnNotesFor('In hymnal numbers 724. ' + said, 'en2zh', async () => ({ ok: true, json: async () => data }), new Map());
+  assert.match(n, /已比對出來/); assert.match(n, /1　我是一隻籠中小鳥/); assert.doesNotMatch(n, /哦神，你是有耳能聽/);
+});
+
+test('實際講法：in our hymnal there are a couple of hymns by Madame Guyon in 724 and 725', () => {
+  assert.deepEqual(findHymnRefs('I think in our hymnal there are a couple of hymns by Madame Guyon in 724 and 725. I will read.', 'en2zh'), [{ kind: 'h', n: 724 }, { kind: 'h', n: 725 }]);
 });
