@@ -1,3 +1,16 @@
+# 部署紀錄：後端 1.39.0（main e5c92d8，主恢復用語庫等；不需要 migration；前台未由本次部署）
+
+日期：2026-12-25 05:53（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（版本 1.39.0）部署到後端 Cloudflare Worker recovery-transcript-api（worker 資料夾 wrangler deploy），部署後確認 /health 版本是 1.39.0。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
+
+- 分支與 commit：main `e5c92d8`（0.48.0/1.39.0: 主恢復用語庫、出處一律暗紅、引文斜體、分段修正、綱目預覽前言、訓練名稱標題）。本機 main 由 `909d4d6` fast-forward 到 `e5c92d8`，與 origin/main 相同。Worker `VERSION` 為 1.39.0。後端 `worker/src/index.js`、`worker/src/learn-job.js` 這次只有版本註解與 VERSION 字串變更；功能改動主要在前台。`worker/migrations/` 無新增。
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 1068、pass 1068、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 139，無 queued/running；translate_learn_jobs done 5
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID eb98255e-e446-4772-bcc6-fb2564de22a3
+- 後端回滾目標：23d8c532-673e-4fbe-98e6-46c5b33d8e8e（部署前線上版本，1.38.1）
+- 驗收：部署後 `/health` 起初在 1.38.1 與 1.39.0 之間交替（剛切換），約兩分鐘後連續 20 次 HTTP 200 回 1.39.0；未登入 `/me` 回 401。前台本次未部署；查驗時 https://recovery-transcript.pages.dev/version.json 已是 0.48.0（非本次操作）
+- 沒驗證：登入後的用語庫、出處顏色、引文與綱目預覽等前台功能
+
 # 部署紀錄：後端 1.38.1（main 50aa311，口譯學習進度依聚會分開；不需要 migration；前台未由本次部署）
 
 日期：2026-12-25 04:37（Asia/Taipei）。Inbound webhook 指示 recovery-transcript 專案 main 分支已推送後端 1.38.1，部署 Worker recovery-transcript-api，並確認 /health 回 1.38.1。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
