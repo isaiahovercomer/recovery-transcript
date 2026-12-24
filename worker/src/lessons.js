@@ -12,6 +12,7 @@ const MAX_TEXT = 1200;
 export const GLOSSARY_SENT = 80;   // 一次翻譯最多帶幾筆術語
 export const STYLE_SENT = 25;      // 一次翻譯最多帶幾條寫法規則
 const RULE_MAX = 200;
+const MAX_PENDING = 500;   // 待確認累積上限，避免被灌爆
 
 let ready = null;
 export function ensureLessonTables(env) {
@@ -45,6 +46,8 @@ export async function submitLessons(env, user, b) {
   const dir = okDir(b && b.dir);
   if (!dir) return err('方向不對', 400);
   const list = Array.isArray(b.lessons) ? b.lessons.slice(0, MAX_PER_POST) : [];
+  const pend = await env.DB.prepare("SELECT COUNT(*) n FROM translate_lessons WHERE status = 'pending'").first();
+  if (pend && pend.n >= MAX_PENDING) return err('待確認的差異已經很多了，請等管理者處理後再送', 429);
   let added = 0, dup = 0;
   for (const x of list) {
     const ai = clip(x.ai), interp = clip(x.interp);
@@ -83,6 +86,7 @@ export async function decideLesson(env, admin, b) {
   const id = b && b.id | 0;
   const les = id ? await env.DB.prepare('SELECT * FROM translate_lessons WHERE id = ?').bind(id).first() : null;
   if (!les) return err('找不到這一筆', 404);
+  if (les.status !== 'pending') return err('這一筆已經處理過了', 409);
   const choice = ['ai', 'interp', 'custom', 'skip'].includes(b.choice) ? b.choice : '';
   if (!choice) return err('請選擇採用哪一個版本', 400);
   const addAs = ['glossary', 'style', 'none'].includes(b.addAs) ? b.addAs : 'none';
@@ -140,6 +144,7 @@ export async function activeRules(env, dir) {
 
 /** 路由：回傳 Response，不是這一類路徑就回傳 null */
 export async function handleLessons(req, env, user, path, url, b) {
+  if ((path === '/translate/lessons' || path === '/translate/rules') && (!user || user.status !== 'approved')) return err('帳號尚未核准', 403);
   if (path === '/translate/lessons' && req.method === 'POST') return submitLessons(env, user, b || {});
   if (path === '/translate/rules' && req.method === 'GET') {
     const dir = okDir(url.searchParams.get('dir'));

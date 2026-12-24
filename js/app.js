@@ -3108,7 +3108,7 @@ function tabAudio(body, mode = 'audio') {
       h('div.row.wrap.trans-toolbar', null, dir, transBtn, pauseBtn, freshBtn, jump, tools),
       jumpHint,
       out,
-      interpLearnCard({ getDir: () => dir.value, getText: () => translationText(p), meetingId: () => p.serverId || p.id }),
+      interpLearnCard({ getDir: () => dir.value, getText: () => translationText(p), meetingId: () => p.serverId || p.id, holdKey: p.id }),
       h('div.merge-jump-foot', null, jumpBottom),
       exportBar(() => { const t = translationText(p); const b = t ? parseTranscript(t) : []; return b && b.length ? b : (t ? [{ k: 'p', runs: [{ t }] }] : []); }, () => exportBasename(p, 'translation'), { compact: true }));
     draw();

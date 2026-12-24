@@ -59,11 +59,12 @@ db.exec(readFileSync(path.join(ROOT, 'worker/schema.sql'), 'utf8'));
 const fix = a => a.map(v => (v === undefined ? null : typeof v === 'boolean' ? (v ? 1 : 0) : v));
 function d1() {
   const runWith = (sql, args) => ({
+    isSelect: /^\s*select/i.test(sql),
     async first() { return db.prepare(sql).get(...fix(args)) || null; },
     async all() { return { results: db.prepare(sql).all(...fix(args)) }; },
     async run() { const info = db.prepare(sql).run(...fix(args)); return { success: true, meta: { changes: Number(info.changes) || 0 } }; },
   });
-  return { prepare(sql) { return { ...runWith(sql, []), bind: (...args) => runWith(sql, args) }; }, async batch(stmts) { const out = []; for (const s of stmts) out.push(await s.run()); return out; } };
+  return { prepare(sql) { return { ...runWith(sql, []), bind: (...args) => runWith(sql, args) }; }, async batch(stmts) { const out = []; for (const s of stmts) out.push(await (s.isSelect ? s.all() : s.run())); return out; } };
 }
 const r2m = new Map(); const mps = new Map();
 const toU8 = async v => (v instanceof Uint8Array ? v : v instanceof ArrayBuffer ? new Uint8Array(v) : v && v.getReader ? new Uint8Array(await new Response(v).arrayBuffer()) : new Uint8Array(await new Blob([v]).arrayBuffer()));
@@ -104,6 +105,10 @@ const ctx = { waitUntil: p => { Promise.resolve(p).catch(() => {}); }, passThrou
 const t0 = Date.now();
 db.prepare("INSERT INTO users (id, name, status, role, created_at, last_seen) VALUES ('u1', '測試者', 'approved', 'admin', ?, ?)").run(t0, t0);
 db.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES ('toke2e', 'u1', ?)").run(t0 + 86400e3);
+db.prepare("INSERT INTO users (id, name, status, role, created_at, last_seen) VALUES ('u2', '一般使用者', 'approved', 'user', ?, ?)").run(t0, t0);
+db.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES ('toke2u', 'u2', ?)").run(t0 + 86400e3);
+db.prepare("INSERT INTO users (id, name, status, role, created_at, last_seen) VALUES ('u3', '待核准者', 'pending', 'user', ?, ?)").run(t0, t0);
+db.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES ('tokepen', 'u3', ?)").run(t0 + 86400e3);
 const call = (method, p, body) => worker.default.fetch(new Request('http://localhost:8788' + p, { method, headers: { Authorization: 'Bearer toke2e', 'content-type': 'application/json', Origin: 'http://localhost:8787' }, body: body ? JSON.stringify(body) : undefined }), env, ctx);
 console.log('keys', (await call('POST', '/admin/keys', { openai: 'sk-e2e', gemini: 'g-e2e' })).status);
 console.log('config', (await call('POST', '/admin/config', { liveMode: process.env.LIVE || 'all', geminiTier: '2', textOrder: 'gemini', segMode: 'off' })).status);

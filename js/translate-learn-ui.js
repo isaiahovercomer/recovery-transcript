@@ -5,17 +5,22 @@ import { session } from './auth.js';
 import { transcribeRecording, findLessons, submitLessons } from './translate-learn.js';
 import { settings } from './store.js';
 
-export function interpLearnCard({ getDir, getText, meetingId }) {
+const held = new Map();   // 畫面重畫（翻譯完成、背景同步）時，保留已選的口譯錄音檔
+
+export function interpLearnCard({ getDir, getText, meetingId, holdKey }) {
   const file = h('input', { type: 'file', accept: 'audio/*,video/mp4,.m4a,.mp3,.wav,.mp4', hidden: true });
   const pick = h('button.btn.sm', { type: 'button' }, '選擇口譯錄音檔');
   const name = h('span.muted', null, '');
   const go = h('button.btn.sm.primary', { type: 'button', disabled: true }, '開始比對學習');
   const status = h('div.hint', null, '');
+  const key = String(holdKey || (meetingId ? meetingId() : ''));
+  const setFile = f => { if (f) held.set(key, f); else held.delete(key); name.textContent = f ? f.name : ''; go.disabled = !f; };
   pick.onclick = () => file.click();
-  file.onchange = () => { const f = file.files && file.files[0]; name.textContent = f ? f.name : ''; go.disabled = !f; };
+  file.onchange = () => setFile(file.files && file.files[0]);
+  if (held.get(key)) setFile(held.get(key));
   go.onclick = async () => {
-    const f = file.files && file.files[0];
-    if (!f) return;
+    const f = held.get(key) || (file.files && file.files[0]);
+    if (!f) { toast('請先選擇口譯錄音檔'); return; }
     if (!session.get()) { toast('請先登入'); return; }
     const text = String(getText() || '').trim();
     if (!text) { toast('這場還沒有譯文，請先翻譯'); return; }
