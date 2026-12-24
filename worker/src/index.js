@@ -22,7 +22,7 @@ import { wantsStream, withStreamUsage, teeAndBill } from './stream-usage.js';
 import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
 import { claudeAcceptsTemperature } from '../../js/ai-chain.js';
 
-export const VERSION = '1.35.0';
+export const VERSION = '1.35.1';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
