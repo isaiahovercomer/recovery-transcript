@@ -654,22 +654,30 @@ export function publicMeetingCard(m, locals = []) {
       : ('接著做：' + next[1] + ' ›')));
 }
 
+
+/** 0.47.5：首頁的「我的聚會」「公開協作」預設收闔，點標題展開；展開狀態記在這個分頁裏（重畫首頁、背景更新清單時不會又收起來） */
+const foldOpen = { mine: false, collab: false };
+export function homeFold(key, title, attrs, ...kids) {
+  const d = h('details.home-fold', { ...(attrs || {}), open: !!foldOpen[key] }, h('summary', null, h('h2.sec', null, title)), ...kids);
+  d.addEventListener('toggle', () => { foldOpen[key] = d.open; });
+  return d;
+}
+
 export async function publicSection() {
-  const head = h('h2.sec', null, '公開協作');
   const u = currentUser();
   const authReason = autoSyncAuthReason(u);
   if (!u || u.status !== 'approved') {
-    return h('section', { 'data-public-collab': '1' }, head, h('p.hint', null, '登入並經管理者核准後，可以看見公開協作的聚會。這份清單與只存在這台裝置的私人聚會分開。' + (authReason ? ' ' + authReason : '')));
+    return homeFold('collab', '公開協作', { 'data-public-collab': '1' }, h('p.hint', null, '登入並經管理者核准後，可以看見公開協作的聚會。這份清單與只存在這台裝置的私人聚會分開。' + (authReason ? ' ' + authReason : '')));
   }
   let meetings = [];
   try { meetings = (await api('/meetings/public')).meetings || []; }
-  catch (e) { return h('section', { 'data-public-collab': '1' }, head, h('p.hint', null, '公開協作清單暫時讀不到：' + e.message)); }
+  catch (e) { return homeFold('collab', '公開協作', { 'data-public-collab': '1' }, h('p.hint', null, '公開協作清單暫時讀不到：' + e.message)); }
   let locals = [];
   try { locals = await projects.list(); } catch { locals = []; }
   const cards = meetings.length
     ? h('div.plist', null, meetings.map(m => publicMeetingCard(m, locals)))
     : h('p.hint', null, '目前沒有公開協作的聚會。');
-  return h('section', { 'data-public-collab': '1' }, head,
+  return homeFold('collab', '公開協作', { 'data-public-collab': '1' },
     h('p.hint', null, '已開放公開協作的聚會，卡片顯示雲端上的步驟進度（錄音、逐字稿、綱要、合併、標註匯出），與「我的聚會」同一套。已連結的場次會在打開 App 或回到首頁時，以及本機存檔後，自動把較新的工作稿傳到雲端；「立即上傳本機變更」仍可手動補傳。只有離線、失敗或與雲端衝突時，卡片才會顯示「本機有未上傳」。'),
     cards);
 }

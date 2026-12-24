@@ -1614,3 +1614,11 @@ textarea.inp { min-height: 96px; line-height: 1.65; resize: vertical; }
 .type-opt small { opacity: .75; }
 .type-opt.on { border-color: var(--accent, #8a6234); background: var(--accent-soft, rgba(196,147,86,.16)); box-shadow: 0 0 0 1px var(--accent, #8a6234); }
 .type-opt:focus-visible { outline: 3px solid var(--accent, #8a6234); outline-offset: 2px; }
+
+/* 0.47.5：首頁「我的聚會」「公開協作」預設收闔 */
+details.home-fold { margin-top: 18px; }
+details.home-fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 4px; }
+details.home-fold > summary::-webkit-details-marker { display: none; }
+details.home-fold > summary::before { content: '▸'; color: var(--accent); width: 1.1em; transition: transform .2s var(--ease); }
+details.home-fold[open] > summary::before { transform: rotate(90deg); }
+details.home-fold > summary > h2 { margin: 0; }

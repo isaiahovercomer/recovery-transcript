@@ -62,7 +62,7 @@ import { finiteDuration, deleteWebRecording, audioComesFromRecording } from './r
 import { pipelineEtaSec, etaText } from './eta-progress.js';
 import { withNetResume, createResumeCtl, createXfer, xferMarkDone, xferClear, xferIsActive, xferHint, waitForNetwork, isTransientNetError, cancelledError } from './net-resume.js';
 import { session, loadMe, cachedUser, lineResumeKind, currentUser, onAuthChange, googleButton, lineLogin, resumeLineLogin, lineFriendship, logout, unlink, api } from './auth.js';
-import { publicSection, projectCollabCard, viewCollab, localForServerMeeting, pullMeta, pushMeta, ensureMeeting, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject, projectCloudBar, refreshMountedCloudBars, maybePromptCloudSync, enqueueLocalMedia, startBackgroundWorkSync } from './collab.js';
+import { homeFold, publicSection, projectCollabCard, viewCollab, localForServerMeeting, pullMeta, pushMeta, ensureMeeting, deleteBackend, revokeCollabUrls, uploadMeetingFile, applyShareMode, hydrateLinkedProject, projectCloudBar, refreshMountedCloudBars, maybePromptCloudSync, enqueueLocalMedia, startBackgroundWorkSync } from './collab.js';
 
 import { chooseAudioRoute, cloudStatusText, cloudPercent, cloudPending, cloudReady, needsResume, onUploadState, isUploading, stopOriginalUpload, adoptUploadState } from './orig-upload.js';
 import { startCloudUpload, getOriginalFile, abandonCloudUpload } from './orig-upload-net.js';
@@ -449,7 +449,7 @@ async function viewHome() {
   const sharedP = publicSection();
   const needNet = isApprovedUser();
   const shared = needNet
-    ? h('section', { 'data-public-collab': '1' }, h('h2.sec', null, '公開協作'), h('p.hint', { role: 'status' }, '載入中…'))
+    ? homeFold('collab', '公開協作', { 'data-public-collab': '1' }, h('p.hint', { role: 'status' }, '載入中…'))
     : await sharedP;
   if (needNet) sharedP.then(sec => { if (seq === homeSeq && shared.isConnected) shared.replaceWith(sec); }).catch(() => {});
   if (seq !== homeSeq || !el.isConnected) return;
@@ -524,10 +524,10 @@ async function viewHome() {
       h('button.btn.sm', { type: 'button', onclick: async () => { const { openSample } = await import('./samples.js'); location.hash = `#/p/${await openSample('message')}/merge`; } }, icon('book'), '聚會信息範例'),
       h('button.btn.sm', { type: 'button', onclick: async () => { const { openSample } = await import('./samples.js'); location.hash = `#/p/${await openSample('meeting')}/minutes`; } }, icon('notes'), '交通會議範例'),
       h('small.hint', null, '不必登入，每一步的結果與匯出（Word／PDF／TXT）都能先看到。')),
-    h('h2.sec', null, '我的聚會'),
+    homeFold('mine', list.length ? `我的聚會（${list.length}）` : '我的聚會', null,
     h('p.hint', null, '這裏是這台裝置上的聚會。選擇「只給自己參看」的，綱要與逐字稿會備份到後端（換手機或清除瀏覽器資料後，登入就能載回來），不會出現在公開協作的清單，也不會出現在免登入的公開列表。'),
     list.length ? h('div.plist', null, list.map(projectCard)) : h('div.empty-state', null, h('p', null, '還沒有聚會。'), h('button.btn', { type: 'button', onclick: () => document.querySelector('.startcard input')?.focus() }, '開始整理一場聚會')),
-    storageHintEl(),
+    storageHintEl()),
     shared,
     h('details.howto', null, h('summary', null, '整個流程怎麼走？'),
       h('section.flow', null,
