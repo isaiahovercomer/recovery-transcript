@@ -1,3 +1,18 @@
+# 部署紀錄：後端 1.35.3（main 7c47f8c，體檢修正：翻譯學習未核准帳號不可送、已處理不可重複確認、待確認上限；不需要 migration；前台未由本次部署）
+
+日期：2026-12-24 17:11（Asia/Taipei）。Inbound webhook 指示把 isaiahovercomer/recovery-transcript 的 main 最新 commit（7c47f8c，後端 1.35.3）部署後端 Worker recovery-transcript-api，部署後確認 /health 回 1.35.3，並在 DEPLOY-LOG.md 記一筆。
+
+- 分支與 commit：main `7c47f8c`（0.47.3/1.35.3：體檢修正（翻譯學習：未核准帳號不可送、已處理不可重複確認、待確認上限、重畫保留已選錄音；e2e 測試台修正））。本機 main 由 `819476e` fast-forward 到 `7c47f8c`，與 origin/main 相同。Worker `VERSION` 為 1.35.3。
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 1047、pass 1047、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 172、error 2，無 queued/running
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID 9f1f9359-f6ce-4ca1-af81-4053e4b12e97
+- 後端回滾目標：1a124d31-58c1-401d-b6c7-9be0b1fff260（部署前線上版本，1.35.2）
+- 驗收：`/health` HTTP 200 回 1.35.3；未登入 `/me` 回 401。前台本次未部署；查驗時 https://recovery-transcript.pages.dev/version.json 已是 0.47.3（非本次操作）
+- 沒驗證：登入後翻譯學習的送出、重複確認與待確認上限（需要登入與實際資料）
+
+---
+
 # 部署紀錄：後端 1.35.2（main 59562c2，翻譯規則 10 人名用通用譯名；不需要 migration；前台未由本次部署）
 
 日期：2026-12-24 16:14（Asia/Taipei）。Inbound webhook 指示把 isaiahovercomer/recovery-transcript 的 main 最新 commit（59562c2，後端 1.35.2）部署後端 Worker recovery-transcript-api，部署後確認 /health 回 1.35.2，並在 DEPLOY-LOG.md 記一筆。
