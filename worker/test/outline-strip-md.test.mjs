@@ -137,7 +137,7 @@ test('autoMeetingName：從綱要或錄音檔名自動取「特會訓練名稱 �
 test('翻譯提示：詩歌首數改成中文首數、歌詞取中文詩歌原文（0.46.7）', async () => {
   const P = await import('../../js/prompts.js');
   const en2zh = P.P.translate('en2zh', '', '');
-  assert.match(en2zh, /8\. 講者念英文詩歌（Hymns）的首數/);
+  assert.match(en2zh, /8\. 若下方附有【本段提到的詩歌對照】.*講者念英文詩歌（Hymns）的首數/);
   assert.match(en2zh, /hymnal\.net/);
   assert.match(en2zh, /中文詩歌的原文，一字不差，不要依你自己的意思翻譯/);
   assert.match(en2zh, /中文首數待查/);
