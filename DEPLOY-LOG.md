@@ -1,3 +1,19 @@
+# 部署紀錄：後端 1.35.2（合併本機 LINE 額度提醒與 origin/main 76a4053 術語表／翻譯規則 9；不需要 migration；前台未部署）
+
+日期：2026-12-23 22:41（America/Los_Angeles）／2026-12-24 14:41（Asia/Taipei）。Isaiah 指示「先把本機 LINE 額度修改與 76a4053 合併、升版為 1.35.2、跑完測試後再部署與推送」。
+
+- 合併：本機未提交的 LINE 額度修改（每日自我檢查「LINE 本月推播額度」、LINE 推播 429 中文說明、`notify.js` `lineQuota`、`selfcheck.js`、`worker/test/line-quota.test.mjs`、DEPLOY-LOG／HANDOFF 的 1.35.1 紀錄）先存在暫存分支 `tmp/line-quota-local`，再 rebase 到 `origin/main`（`76a4053`）。衝突只有 5 個測試檔的前台版本字串（0.47.0／0.47.1），保留 `76a4053` 的 0.47.1；兩邊改動都完整保留。
+- 版本：Worker `VERSION` 與 10 個測試檔的後端版本斷言改為 1.35.2；前台維持 0.47.1，未改、未部署。
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 1045、pass 1045、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 172、error 2，無 queued/running
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID ff055dc4-9ba9-4bfb-8a1e-d41b03306c5b
+- 後端回滾目標：f385c6c7-0fd1-4318-9555-3ceb7fb7b0e3（線上前一版 1.35.1，即下方 LINE 額度提醒版）
+- 驗收：`/health` 回 1.35.2；未登入 `/me`、`/admin/selfcheck` 回 401；前台 version.json 仍 0.47.1（未部署前台）
+- 沒驗證：登入後實際翻譯（術語表／規則 9）、登入後台看自我檢查的 LINE 額度數字；沒有送出任何真實 LINE 訊息。
+
+---
+
 # 部署紀錄：後端 1.35.1（每日自我檢查加上 LINE 本月推播額度；LINE 推播 429 改成中文說明；不需要 migration；前台未改、未部署）
 
 日期：2026-12-23 21:34（America/Los_Angeles）／2026-12-24 13:34（Asia/Taipei）。Isaiah 要求「減少消耗，加上提醒」：逐字稿網站加上 LINE 額度提醒。
