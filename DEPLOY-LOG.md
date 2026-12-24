@@ -1,3 +1,18 @@
+# 部署紀錄：後端 1.37.0（main 46015e7，翻譯學習改成後端背景辨識；不需要 migration；前台未由本次部署）
+
+日期：2026-12-25 03:53（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（commit 46015e7，後端 1.37.0）部署後端 Worker recovery-transcript-api，沒有 migration，部署後用 /health 確認版本是 1.37.0，並寫進 DEPLOY-LOG.md。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
+
+- 分支與 commit：main `46015e7`（1.37.0/0.47.7: 翻譯學習改成先上傳、後端辨識與比對（手機不用停在網頁））。本機 main 由 `989fdad` fast-forward 到 `46015e7`，與 origin/main 相同。Worker `VERSION` 為 1.37.0。新增 `worker/src/learn-job.js`；`worker/migrations/` 相對 1.36.0 無新增，翻譯學習資料表由程式 `CREATE TABLE IF NOT EXISTS` 自行建立。
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 1059、pass 1059、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 139，無 queued/running
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID 504cffa1-0690-4fe7-ba37-091e52c52db5
+- 後端回滾目標：0edaf59a-fb41-4db6-8322-c2e42bef0b15（部署前線上版本，1.36.0）
+- 驗收：`/health` 連續 3 次 HTTP 200 回 1.37.0；未登入 `/me` 回 401。前台本次未部署；查驗時 https://recovery-transcript.pages.dev/version.json 為 0.47.7（非本次操作）
+- 沒驗證：翻譯學習上傳後的後端背景辨識與比對實際流程；登入後的其他功能
+
+---
+
 # 部署紀錄：後端 1.36.0（main 698d7f2，新增 Deepgram 辨識備援；不需要 migration；前台未由本次部署）
 
 日期：2026-12-25 02:54（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（commit 698d7f2，後端 1.36.0）部署後端 Worker recovery-transcript-api，沒有 migration，部署後用 /health 確認版本是 1.36.0，並寫進 DEPLOY-LOG.md。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
