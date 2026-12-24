@@ -33,6 +33,7 @@ export function joinOutlineContinuations(rows) {
     const prev = out[out.length - 1];
     if (prev && shouldJoinOutline(prev, row)) {
       prev.text = String(prev.text || '') + String(row.text || '');
+      if (prev.raw != null) prev.raw += String(row.raw ?? row.text ?? '');   // 折行接回同一行
       continue;
     }
     out.push({ ...row });
@@ -75,12 +76,12 @@ export function parseOutlineRows(src) {
   for (let raw of stripMarkdownMarks(src).split('\n')) {
     const line = raw.replace(/^[ 　\t]+/, '').replace(/\s+$/, '');
     if (!line) continue;
-    if (VERSE_LINE_RE.test(line)) { rows.push({ k: 'verse', text: line }); continue; }   // 已附好的經節行，直接使用
-    if (line.startsWith('# ')) { rows.push({ k: 'doctitle', text: line.slice(2) }); continue; }
-    if (line.startsWith('## ')) { rows.push({ k: 'msgtitle', text: line.slice(3) }); continue; }
-    if (/^(總題|GENERAL SUBJECT)[：:]/i.test(line)) { rows.push({ k: 'subject', text: line }); continue; }
-    if (/^第[一二三四五六七八九十]+篇$|^Message [A-Z][a-z]+/.test(line)) { rows.push({ k: 'msgno', text: line }); continue; }
-    if (/^(讀經|Scripture Reading)[：:]/i.test(line)) { rows.push({ k: 'reading', text: line }); continue; }
+    if (VERSE_LINE_RE.test(line)) { rows.push({ k: 'verse', text: line, raw: line }); continue; }   // 已附好的經節行，直接使用
+    if (line.startsWith('# ')) { rows.push({ k: 'doctitle', text: line.slice(2), raw: line }); continue; }
+    if (line.startsWith('## ')) { rows.push({ k: 'msgtitle', text: line.slice(3), raw: line }); continue; }
+    if (/^(總題|主題|訓練主題|GENERAL SUBJECT)[：:]/i.test(line)) { rows.push({ k: 'subject', text: line, raw: line }); continue; }
+    if (/^第[一二三四五六七八九十]+篇$|^Message [A-Z][a-z]+/.test(line)) { rows.push({ k: 'msgno', text: line, raw: line }); continue; }
+    if (/^(讀經|Scripture Reading)[：:]/i.test(line)) { rows.push({ k: 'reading', text: line, raw: line }); continue; }
     let level = 0, label = '', text = line, m;
     const tryRe = (re, lv) => { const mm = line.match(re); if (mm) { level = lv; label = mm[1]; text = line.slice(mm[0].length); return true; } return false; };
     if (tryRe(ZH_L1_RE, 1) || tryRe(ZH_L2, 2) || tryRe(ZH_L3, 3)) {}
@@ -93,10 +94,92 @@ export function parseOutlineRows(src) {
     else if (tryRe(EN_L5, 5)) label = `(${label})`;
     if (level) {
       depth = level; if (level < 4) lastL4 = null;
-      rows.push({ k: 'point', level, label, text });
+      rows.push({ k: 'point', level, label, text, raw: line });
     } else {
-      rows.push({ k: 'text', text: line });
+      rows.push({ k: 'text', text: line, raw: line });
     }
   }
   return joinOutlineContinuations(rows);
+}
+
+/** 匯入文字時只留綱目需要的部分（0.46.1）：訓練名稱（# 標題）、主題／總題、篇序、篇題、讀經、綱目點（含折行接回）、已附好的經節行。
+ *  其餘夾在中間的不相干文字（前言、說明、作者、備註、整段散文…）整行刪掉。
+ *  保險：整份沒有任何綱目點時不刪（可能是別種格式，刪了就什麼都不剩）。 */
+export function keepOutlineEssentials(src) {
+  const text = normalizeTitleBlock(stripMarkdownMarks(frontMatterToOutline(src)));
+  const rows = parseOutlineRows(text);
+  if (!rows.some(r => r.k === 'point')) return text;
+  const KEEP = new Set(['doctitle', 'subject', 'msgno', 'msgtitle', 'reading', 'point', 'verse']);
+  // 0.46.5：讀經（或第一個綱目點）之前只留一組標題（訓練名稱、總題、篇序、篇題各一行），其餘前置文字、tag、多餘的 ## 標題都刪掉
+  const HEAD = new Set(['doctitle', 'subject', 'msgno', 'msgtitle']);
+  const seen = new Set();
+  let body = false;
+  return rows.filter(r => {
+    if (!KEEP.has(r.k)) return false;
+    if (!body && HEAD.has(r.k)) { if (seen.has(r.k)) return false; seen.add(r.k); return true; }
+    body = true;
+    return true;
+  }).map(r => r.raw ?? r.text).join('\n');
+}
+
+/** 檔頭的 YAML front matter（--- 到 ---）：只留 訓練名稱／主題／篇數／篇題 四個欄位（改成一般的「欄位: 值」行），tags 等其餘欄位丟掉。 */
+export function frontMatterToOutline(src) {
+  const m = String(src || '').replace(/\r/g, '').match(/^\s*---\n([\s\S]*?)\n---[ \t]*(\n|$)/);
+  if (!m) return String(src || '');
+  const f = {};
+  for (const l of m[1].split('\n')) {
+    const kv = l.match(/^([^\s:：-][^:：]*)[:：]\s*(.*)$/);
+    if (kv && !(kv[1].trim() in f)) f[kv[1].trim()] = kv[2].trim();
+  }
+  const rest = String(src).replace(/\r/g, '').slice(m[0].length);
+  const head = [];
+  const name = f['訓練名稱'] || f['名稱'] || f['title'] || f['標題'];
+  if (name) head.push('訓練名稱: ' + name);
+  if (f['主題'] || f['總題']) head.push('主題: ' + (f['主題'] || f['總題']));
+  if (f['篇數'] || f['篇次']) head.push('篇數: ' + (f['篇數'] || f['篇次']));
+  if (f['篇題']) head.push('篇題: ' + f['篇題']);
+  return head.concat(rest).join('\n');
+}
+
+/** 標題區統一成 LSM 格式（0.46.5）：
+ *    # 訓練名稱
+ *    總題：主題
+ *    第N篇
+ *    ## 篇題
+ *  來源常見的亂法：「訓練名稱: …」「主題: …」「篇數: …」「篇題: …」分行或全擠在一行、名稱與主題黏在一起、「第N篇 篇題」同一行。
+ *  已經有「總題：」行（已是 LSM 格式）就不動。 */
+export function normalizeTitleBlock(src) {
+  const lines = String(src || '').replace(/\r/g, '').split('\n');
+  const head = [];
+  let i = 0, seenNo = false;
+  for (; i < lines.length && head.length < 6; i++) {
+    const t = lines[i].trim();
+    if (!t) { continue; }
+    if (seenNo && !t.startsWith('## ') && !/^篇題\s*[:：]/.test(t)) break;   // 篇序之後只再收一行「## 篇題」／「篇題:」
+    if (!seenNo && head.length && !/[:：]/.test(t) && (t.length > 30 || /[。！？]/.test(t))) continue;   // 夾在中間的前言、說明不算標題
+    const r = parseOutlineRows(t)[0];
+    if (!r || r.k === 'point' || r.k === 'reading' || r.k === 'verse') break;
+    head.push(t.replace(/^#{1,2}\s+/, ''));
+    if (seenNo) { i++; break; }
+    if (/第[一二三四五六七八九十]+篇/.test(t)) seenNo = true;
+    if (seenNo && !/第[一二三四五六七八九十]+篇\s*$/.test(t)) { i++; break; }   // 篇序和篇題在同一行就收完
+  }
+  if (!head.length || !seenNo || head.some(t => /^總題[：:]/.test(t))) return lines.join('\n');
+  let S = head.join('\n');
+  S = S.replace(/(?:訓練名稱|名稱)\s*[:：]\s*/g, '').replace(/(?:篇數|篇題)\s*[:：]\s*/g, '')
+       .replace(/(?:總題|主題)\s*[:：]\s*/g, '\u0001');
+  const m = S.match(/第[一二三四五六七八九十]+篇/);
+  const before = S.slice(0, m.index).replace(/\s+$/, '');
+  const title = S.slice(m.index + m[0].length).replace(/\s+/g, '').trim();
+  let name = '', subj = '';
+  if (before.includes('\u0001')) { [name, subj] = before.split('\u0001'); }
+  else if (before.includes('\n')) { const p = before.split('\n').filter(Boolean); name = p[0]; subj = p.slice(1).join(''); }
+  else { const g = before.match(/^(.*?(?:訓練|特會|大會|聚會))(.+)$/); if (g) { name = g[1]; subj = g[2]; } else name = before; }
+  name = name.replace(/\s+/g, ' ').trim(); subj = subj.replace(/\s+/g, '').trim();
+  const out = [];
+  if (name) out.push('# ' + name);
+  if (subj) out.push('總題：' + subj);
+  out.push(m[0]);
+  if (title) out.push('## ' + title);
+  return out.concat(lines.slice(i)).join('\n');
 }

@@ -6,7 +6,7 @@ import { generateJSON, uploadFile, buildBody, parseJSONLoose, currentTextProvide
 import { submitJob, getJob, retryJob, deleteJob, jobText, waitText, pipelineApi } from './jobs.js';
 import { P } from './prompts.js';
 import { outlineToMarkup, mergeOutlineParts, blocksToHtml, paintBlocks, parseTranscript, minutesBlocks, HL } from './doc.js';
-import { stripMarkdownMarks } from './outline-parse.js';
+import { keepOutlineEssentials } from './outline-parse.js';
 import { exportBar } from './export.js';
 import { bindProject, publishBlocks } from './publish.js';
 import { shareBar } from './share-bar.js';
@@ -79,7 +79,7 @@ import { readAudioQuality, writeAudioQuality, audioQualityHint, audioQualitySwit
   translationAdvance, quoteEntryLabel, quoteEntryView, analysisRerunIsPrimary, shouldConfirmDiscardEdited,
   matchPointInPreviewItems, alignChip, analyzeLead, lineNotifyText, minutesGenView, REGEN_CONFIRM } from './flow-ui.js';
 import { rememberLoginReturn, takeLoginReturn } from './login-return.js';
-import { planOutlineDistribution, applyOutlinePlan, summarizeApplyResult, restoreMissingOwnerMeetings, messageLabel } from './outline-split.js';
+import { planOutlineDistribution, applyOutlinePlan, summarizeApplyResult, restoreMissingOwnerMeetings, messageLabel, autoMeetingName } from './outline-split.js';
 import { configureWorkSync, scheduleWorkPush, flushWorkPushes, syncWorkOnOpen, pushProjectWork, applyWorkToProject, decideWorkSync, shouldHoldWorkPush, tryMergeRemote, isWorkDirty, ensureTextOnlyAudio, isBlankNeverSynced, canSyncWork } from './collab-work.js';
 import { markAudioSynced, markPhotoSynced, setCloudSyncError } from './cloud-sync.js';
 import { sourceMarksOf } from './collab-hydrate.js';
@@ -375,7 +375,7 @@ async function offerBackup(file, sec) {
 /* ================= 首頁 ================= */
 /** 首頁：還沒登入時選的錄音檔，先記在這裏（同一個分頁、不重新整理時有效） */
 let homeHeldFile = null;
-// 0.46.0：從 Android「分享」選單分享進來的錄音檔：放到首頁的「剛選的錄音檔還在」卡片，按一下就開始
+// 0.46.5：從 Android「分享」選單分享進來的錄音檔：放到首頁的「剛選的錄音檔還在」卡片，按一下就開始
 if (hasSharedFlag()) {
   takeSharedFiles().then(fs => {
     try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* 網址清不掉也不影響 */ }
@@ -1137,12 +1137,21 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
   let t, cachedOutline = [];
   const upd = async () => { cachedOutline = await outlineBlocks(ta.value, { withVerses: withV.checked }); };
   const corpusWarn = h('div.notice.warn', { hidden: true }, '恢復本經文語料暫時連不上，所以經文沒有附上。請確認網路後，把「生成綱目附經文」取消再勾一次（或稍後再開這一頁）。');
-  const refresh = async () => { await upd(); corpusWarn.hidden = !(withV.checked && cachedOutline.corpusFailed); await paintBlocks(preview, cachedOutline, '<p class="hint">（預覽）</p>'); };
+  // 0.46.5：辨識或貼上綱要後，聚會還沒取名就自動取「特會訓練名稱 第N篇」
+  const autoName = async () => {
+    if (standalone || !host || host.sample) return;
+    const nm = autoMeetingName(host, { outlineText: ta.value });
+    if (!nm) return;
+    host.name = nm; await doSave();
+    const hd = document.querySelector('h1.ptitle'); if (hd) hd.textContent = nm;
+    if (host.serverId) { try { await pushMeta(host); } catch { /* 公開協作更新失敗不擋 */ } }
+  };
+  const refresh = async () => { await autoName(); await upd(); corpusWarn.hidden = !(withV.checked && cachedOutline.corpusFailed); await paintBlocks(preview, cachedOutline, '<p class="hint">（預覽）</p>'); };
   const syncOutlineStep = () => { if (!standalone) refreshStepbar(host, 'outline'); };
   const commitOutline = async () => { o.text = ta.value; await doSave(); await refresh(); syncOutlineStep(); };
   ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(commitOutline, 400); });
   ta.addEventListener('paste', () => { clearTimeout(t); t = setTimeout(async () => {
-    { const clean = stripMarkdownMarks(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.46.0：貼上帶有 Markdown 記號的文字時一併清掉
+    { const clean = keepOutlineEssentials(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.46.5：貼上帶有 Markdown 記號的文字時一併清掉
     if (!standalone) {
       const pieces = splitMessages(ta.value);
       if (pieces && pieces.length > 1) {
@@ -1169,6 +1178,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
         h('li', null, 'PDF、照片用 AI 辨識（模型：', settings.get().models.ocr, '），請對照原稿檢查；看不清楚的字會標成〔?〕。Word、文字檔直接讀取文字，不用 AI。'),
         h('li', null, 'Word 檔若用「自動編號」（壹、一、1 是 Word 自己產生的），編號讀不到；請另存成 PDF 再上傳，或在「可編輯文字」補上編號。'),
         h('li', null, '也可以不上傳，直接把綱要文字貼到「可編輯文字」。'),
+        h('li', null, '匯入文字（上傳檔案、貼上）時會自動整理：去掉 Markdown 記號（** > --- 等），只留訓練名稱、主題、篇序與篇題、讀經、綱目點和已附好的經文，夾在中間不相干的文字（前言、說明、備註等）整行刪掉。讀經之前除了標題（訓練名稱、總題、篇序、篇題）以外的文字、tag、多餘標題也會自動刪掉。整份找不到綱目點時不刪。'),
         h('li', null, '每行開頭：「# 」文件標題、「總題：」、「第一篇」、「## 」篇題、「讀經：」；綱目點以 壹／一／1／a／i 開頭（英文 I. A. 1. a.）。'),
         h('li', null, '經節出處（如 弗三16～19，或「腓立比書一章二十一節上半」「羅馬書八章一至二節」）會自動標成暗紅色。勾「生成綱目附經文」，經文取自恢復本，依「綱目附經文」格式：一節一行「弗3:16　經文」，一個出處 40 節以內逐節列出，超過 40 節寫「從畧。」。'))));
   refresh();
@@ -1315,7 +1325,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     }
   }
   async function finishOutline(md, lang, doneText, data) {
-    md = stripMarkdownMarks(md);   // 0.46.0：.md 檔的格式記號（** > --- 等）不要進綱要
+    md = keepOutlineEssentials(md);   // 0.46.5：去掉 Markdown 記號，只留訓練名稱、主題、篇題、讀經、綱目點、經文，中間不相干的文字刪掉
     if (!standalone) {
       const pieces = (data && piecesFromOutline(data)) || splitMessages(md);
       if (pieces && pieces.length > 1) {
@@ -1520,8 +1530,9 @@ function cloudCard(p) {
           h('button.btn.sm.primary', { type: 'button', onclick: () => { resumeCloud(p, { manual: true }); render(); } }, '繼續上傳'))));
       return;
     }
-    pr = progress(box, { onCancel: () => stopOriginalUpload(p.id), text: cloudStatusText(c) });
-    pr.set(cloudPercent(c) / 100, cloudStatusText(c));
+    // 0.46.5：進度只留畫面下方的圈圈進度條（progressDock），這裏不再重複畫一條，只留「取消上傳」
+    pr = { set() {} };
+    box.append(h('div.row.wrap', null, h('span.muted', null, '正在上傳原檔，進度顯示在畫面下方。'), h('button.btn.sm', { type: 'button', onclick: () => stopOriginalUpload(p.id) }, '取消上傳')));
     box.append(h('div.hint', null, '可以切換到別的網頁或 App；回到這裏會從中斷處接著傳。手機若在背景被系統暫停，回來後會自動續傳。'));
   };
   const off = onUploadState(p.id, (c, running) => {
@@ -1729,6 +1740,7 @@ function tabAudio(body, mode = 'audio') {
     if (!file) return;
     if (window.__picking) { toast('這段錄音正在處理中，請稍候'); return; }
     if (!await canRun()) return;
+    { const nm = autoMeetingName(p, { fileName: file.name }); if (nm) { p.name = nm; await save(); const hd = document.querySelector('h1.ptitle'); if (hd) hd.textContent = nm; } }   // 0.46.5：錄音檔名帶特會名稱、篇數就自動取名
     if (file._liveFresh) { /* 剛錄完、邊錄邊傳過：只是把整個原檔附上去，不會清掉逐字稿，不必問 */ }
     else if (hasDownstreamWork(p) && !await confirmBox(PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK)) return;
     else if (p.audio && Object.keys(p.stages || {}).length && !await confirmBox('換一個音檔？', '換音檔會清除這場聚會目前的逐字稿結果。', '換')) return;
