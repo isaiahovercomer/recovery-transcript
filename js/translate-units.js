@@ -394,8 +394,8 @@ export function translationResumeHint(info) {
 /** 翻譯用的固定譯法對照（前台與後端共用，兩邊譯法一致） */
 export function translateGlossary(dir) {
   return dir === 'zh2en'
-    ? '神聖的經綸＝the divine economy；神聖的分賜＝the divine dispensing；召會＝the church；基督的身體＝the Body of Christ；那靈＝the Spirit；賜生命的靈＝the life-giving Spirit；調和的靈＝the mingled spirit；生機的救恩＝organic salvation；變化＝transformation；新耶路撒冷＝the New Jerusalem；神人＝God-man；職事＝the ministry；恢復本＝the Recovery Version；生命讀經＝Life-study；長子＝the firstborn Son／the firstborn son'
-    : 'the divine economy＝神聖的經綸；dispensing＝分賜；the church＝召會；the Body of Christ＝基督的身體；the Spirit＝那靈；the mingled spirit＝調和的靈；organic salvation＝生機的救恩；transformation＝變化；God-man＝神人；Life-study＝生命讀經；the firstborn Son／firstborn son＝長子（一律翻「長子」，不要翻成「首生子」）';
+    ? '神聖的經綸＝the divine economy；神聖的分賜＝the divine dispensing；召會＝the church；基督的身體＝the Body of Christ；那靈＝the Spirit；賜生命的靈＝the life-giving Spirit；調和的靈＝the mingled spirit；生機的救恩＝organic salvation；變化＝transformation；新耶路撒冷＝the New Jerusalem；神人＝God-man；職事＝the ministry；恢復本＝the Recovery Version；生命讀經＝Life-study；長子＝the firstborn Son／the firstborn son；一個創造（綱目標題）＝one creation；舊造＝the old creation；新造＝the new creation'
+    : 'the divine economy＝神聖的經綸；dispensing＝分賜；the church＝召會；the Body of Christ＝基督的身體；the Spirit＝那靈；the mingled spirit＝調和的靈；organic salvation＝生機的救恩；transformation＝變化；God-man＝神人；Life-study＝生命讀經；the firstborn Son／firstborn son＝長子（一律翻「長子」，不要翻成「首生子」）；one creation＝一個創造（綱目標題，不是「一個受造」）；the old creation＝舊造；the new creation＝新造';
 }
 
 /** 一段內最多對半再切幾次（翻譯單位被截斷、逾時時）；每切一次長度減半，所以 8 層足以從 24,000 字切到 100 字以下 */
