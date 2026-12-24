@@ -1,3 +1,19 @@
+# 部署紀錄：後端 1.35.0（翻譯學習：口譯錄音比對→後台確認→術語／寫法規則；資料表第一次用到時自動建立，不需要手動 migration；前台未部署）
+
+日期：2026-12-23 20:54（America/Los_Angeles）／2026-12-24 12:54（Asia/Taipei）。Inbound webhook（Claude Code）指示部署後端 Worker recovery-transcript-api，並確認 /health 回 1.35.0。
+
+- main：`a727902`（0.47.0/1.35.0：翻譯學習（口譯錄音比對→後台確認→術語／寫法規則））
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 1031、pass 1031、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 158、error 2，無 queued/running
+- D1 migration：無（未執行）。translate_lessons／translate_rules 由程式在第一次用到時 CREATE TABLE IF NOT EXISTS
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID 89a75684-37a3-462a-b4cf-265cc7d92688
+- 後端回滾目標：70adc4ad-67d5-4c24-86a4-c40a720abec0（1.34.2）
+- 驗收（cache-busting）：`/health` 回 1.35.0；未登入 `/me` 回 401
+- 前台：沒有部署（指令只要求後端）
+- 沒驗證：登入後實際送一筆翻譯學習差異、後台確認規則。
+
+---
+
 # 部署紀錄：後端 1.34.2（詩歌：比對講者唸了哪幾節，只附唸到的節；不需要 migration；前台由使用者自行部署）
 
 日期：2026-12-23 19:18（America/Los_Angeles）／2026-12-24 11:18（Asia/Taipei）。Inbound webhook（Claude Code）指示部署後端，前台由使用者用 Chrome 自行部署。
