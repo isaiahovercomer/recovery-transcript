@@ -1,3 +1,19 @@
+# 部署紀錄：後端 1.34.1（詩歌首數偵測放寬；不需要 migration；前台由使用者自行部署）
+
+日期：2026-12-23 19:08（America/Los_Angeles）／2026-12-24 11:08（Asia/Taipei）。Inbound webhook（Claude Code）指示部署後端，前台由使用者用 Chrome 自行部署。
+
+- main：`c200bdc`（0.46.8／1.34.1：詩歌首數偵測放寬（hymnbook, in numbers 724 and 725 等講法）；前台本機翻譯也附詩歌對照（延遲載入））
+- 測試：`cd worker && npm ci && npm test` → tests 1024、pass 1024、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 158、error 2，無 queued/running
+- D1 migration：無（未執行）
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID 31f9356b-04e6-49fb-9b2c-a25645f2be13
+- 後端回滾目標：c34ed647-c5c5-433a-9430-34c16c531ffb（1.34.0）
+- 驗收（cache-busting）：`/health` 回 1.34.1；未登入 `/me` 回 401
+- 前台：沒有部署。正式網址 version.json 當時仍顯示 0.46.7（repo 內為 0.46.8）
+- 沒驗證：登入後實際跑一次翻譯（詩歌首數偵測）。
+
+---
+
 # 部署紀錄：後端 1.34.0（翻譯接上詩歌對照資料；不需要 migration；前台由使用者自行部署）
 
 日期：2026-12-23 18:38（America/Los_Angeles）／2026-12-24 10:38（Asia/Taipei）。Inbound webhook（Claude Code）指示部署後端，前台由使用者用 Chrome 自行部署。
