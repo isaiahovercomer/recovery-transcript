@@ -1,3 +1,19 @@
+# 部署紀錄：後端 1.34.0（翻譯接上詩歌對照資料；不需要 migration；前台由使用者自行部署）
+
+日期：2026-12-23 18:38（America/Los_Angeles）／2026-12-24 10:38（Asia/Taipei）。Inbound webhook（Claude Code）指示部署後端，前台由使用者用 Chrome 自行部署。
+
+- main：`3e47a1f`（0.46.7／1.34.0：翻譯規則講者念英文詩歌首數→寫中文詩歌首數，歌詞取中文詩歌原文；翻譯接上詩歌對照資料）
+- 測試：`cd worker && npm ci && npm test` → tests 1023、pass 1023、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 158、error 2，無 queued/running
+- D1 migration：無（未執行）
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID c34ed647-c5c5-433a-9430-34c16c531ffb
+- 後端回滾目標：23511e55-c8fc-4dfd-9c4d-ce23fac857ba（1.33.0）
+- 驗收（cache-busting）：`/health` 回 1.34.0；未登入 `/me` 回 401
+- 前台：沒有部署。正式網址 version.json 當時已顯示 0.46.7
+- 沒驗證：登入後實際跑一次翻譯（詩歌首數對照）。
+
+---
+
 # 部署紀錄：v0.46.5（前端；後端不變 1.33.0）
 
 日期：2026-12-24（Asia/Taipei）。使用者指示部署；Grok Bot 三次都沒真的合併／部署，改由 Claude 用 Chrome 在 Cloudflare Pages 上傳 dist zip（production）。
