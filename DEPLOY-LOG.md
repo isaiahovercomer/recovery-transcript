@@ -1,3 +1,19 @@
+# 部署紀錄：後端 1.34.2（詩歌：比對講者唸了哪幾節，只附唸到的節；不需要 migration；前台由使用者自行部署）
+
+日期：2026-12-23 19:18（America/Los_Angeles）／2026-12-24 11:18（Asia/Taipei）。Inbound webhook（Claude Code）指示部署後端，前台由使用者用 Chrome 自行部署。
+
+- main：`8f75cca`（0.46.9／1.34.2：詩歌：比對講者唸了哪幾節，只附唸到的節；規則補上整段換成中文詩歌原文、Stanza N→第N節、Amen→阿們）
+- 測試：`cd worker && npm ci && npm test` → tests 1026、pass 1026、fail 0
+- 部署前 D1（唯讀）：起初有 1 筆 pipeline running（19:12 開始，期間仍在更新）；等到該筆從資料表消失、pipelines 只剩 done 4、無 running 後才部署。jobs done 158、error 2，無 queued/running
+- D1 migration：無（未執行）
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID 70adc4ad-67d5-4c24-86a4-c40a720abec0
+- 後端回滾目標：31f9356b-04e6-49fb-9b2c-a25645f2be13（1.34.1）
+- 驗收（cache-busting）：`/health` 回 1.34.2；未登入 `/me` 回 401
+- 前台：沒有部署。正式網址 version.json 當時已顯示 0.46.9
+- 沒驗證：登入後實際跑一次翻譯（詩歌節數比對）。
+
+---
+
 # 部署紀錄：後端 1.34.1（詩歌首數偵測放寬；不需要 migration；前台由使用者自行部署）
 
 日期：2026-12-23 19:08（America/Los_Angeles）／2026-12-24 11:08（Asia/Taipei）。Inbound webhook（Claude Code）指示部署後端，前台由使用者用 Chrome 自行部署。
