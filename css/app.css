@@ -1635,3 +1635,7 @@ textarea.inp { max-height: 46vh; overflow-y: auto; }
   .split > .col > .split-pane > textarea.doc-edit, .split > .col > .split-pane > .doc.paper { max-height: none; }
 }
 @media print { .doc.paper, .report, textarea.editor { max-height: none !important; overflow: visible !important; } }
+
+/* 0.47.7：口譯學習的後端工作進度 */
+.learn-jobs { display: grid; gap: .4rem; margin-top: .6rem; }
+.learn-job { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; font-size: 14px; }

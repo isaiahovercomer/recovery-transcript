@@ -13,6 +13,7 @@ import { handleJobs, sweepJobs, makeJobRunner } from './jobs.js';
 import { handlePipelines, runPipeline, sweepPipelines } from './pipeline.js';
 import { runGeminiIngest, sweepGeminiFiles } from './orig-audio.js';
 import { handleAdminLab, runLab, sweepLab } from './lab.js';
+import { handleLearnJobs, runLearnJob, sweepLearnJobs } from './learn-job.js';
 import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice, sendAdminNotice, pushLine, adminUrl, lineQuota } from './notify.js';
 import { sweepSelfCheck, handleAdminSelfCheck, lastSelfCheck } from './selfcheck.js';
 import { proxyTranscribe, STT_NEW } from './openai-stt.js';
@@ -22,7 +23,7 @@ import { wantsStream, withStreamUsage, teeAndBill } from './stream-usage.js';
 import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
 import { claudeAcceptsTemperature } from '../../js/ai-chain.js';
 
-export const VERSION = '1.36.0';
+export const VERSION = '1.37.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -73,7 +74,7 @@ const DEFAULT_CONFIG = {
     'gpt-transcribe': { in: 75, out: 0 },
     // 1.31.0：ElevenLabs Scribe v3 每小時約 0.20 美元 → 每百萬秒 0.20 ÷ 3600 × 1e6（帶 keyterms 會多收 20%，這裏不另加，月底以 ElevenLabs 帳單為準）
     'scribe_v3': { in: 55.56, out: 0 },
-    // 1.36.0：Deepgram Nova-3 依秒數記，約每分鐘 0.0077 美元（估計值，以 Deepgram 帳單為準）→ 每百萬秒 0.0077 ÷ 60 × 1e6
+    // 1.37.0：Deepgram Nova-3 依秒數記，約每分鐘 0.0077 美元（估計值，以 Deepgram 帳單為準）→ 每百萬秒 0.0077 ÷ 60 × 1e6
     'deepgram-nova-3': { in: 128.3, out: 0 },
     // Cloudflare Workers AI Whisper 每小時約 0.031 美元 → 每百萬秒 0.031 ÷ 3600 × 1e6（和上面 Groq 的 whisper-large-v3-turbo 分開）
     'cf-whisper-large-v3-turbo': { in: 8.61, out: 0 },
@@ -126,7 +127,7 @@ const KEY_NAMES = ['gemini', 'groq', 'anthropic', 'openai', 'xai', 'deepseek', '
 async function getKey(env, name) {
   // 1.31.0：ElevenLabs 金鑰只放在 Worker secret（wrangler secret put ELEVENLABS_API_KEY），不存 D1、不回傳給前台
   if (name === 'elevenlabs') return String((env && env.ELEVENLABS_API_KEY) || '').trim();
-  if (name === 'deepgram' && env && env.DEEPGRAM_API_KEY) return String(env.DEEPGRAM_API_KEY).trim();   // 1.36.0：Deepgram 金鑰可放 Worker secret，或在後台貼（存 D1）
+  if (name === 'deepgram' && env && env.DEEPGRAM_API_KEY) return String(env.DEEPGRAM_API_KEY).trim();   // 1.37.0：Deepgram 金鑰可放 Worker secret，或在後台貼（存 D1）
   const v = await getSetting(env, 'key:' + name);
   return v ? decrypt(env, v) : '';
 }
@@ -592,6 +593,10 @@ export async function handle(req, env, ctx) {
   const templateRes = await handleTemplates(req, env, user);   // 1.25.0：會議記錄範本
   if (templateRes) return templateRes;
   // 翻譯學習（1.35.0）：送差異／讀規則（登入即可）；管理者確認（/admin/lessons*、/admin/rules*）
+  if (user && path.startsWith('/translate/learn-jobs')) {
+    const lj = await handleLearnJobs(req, env, user, path, url);
+    if (lj) return lj;
+  }
   if (user && (path === '/translate/lessons' || path === '/translate/rules' || path.startsWith('/admin/lessons') || path.startsWith('/admin/rules'))) {
     let lb = {};
     if (req.method === 'POST') { try { lb = await req.json(); } catch { lb = {}; } }
@@ -739,6 +744,7 @@ export default {
     catch (x) { console.log(JSON.stringify({ level: 'error', event: 'sweep_gemini_files', error: String(x && x.message || x) })); }
     try { await sweepPipelines(env); }
     catch (x) { console.log(JSON.stringify({ level: 'error', event: 'sweep_pipelines', error: String(x && x.message || x) })); }
+    try { await sweepLearnJobs(env); } catch { /* 下一輪再清 */ }
     try { await sweepLab(env); }
     catch (x) { console.log(JSON.stringify({ level: 'error', event: 'sweep_lab', error: String(x && x.message || x) })); }
     if (e && e.cron && e.cron !== '17 19 * * *') return;
@@ -749,4 +755,4 @@ export default {
 };
 
 /** 背景工作的 Durable Object（綱要辨識在這裏跑，不受前台連線影響） */
-export const JobRunner = makeJobRunner({ getKey, record, getConfig, monthCost, pipeline: runPipeline, ingest: runGeminiIngest, lab: runLab });
+export const JobRunner = makeJobRunner({ getKey, record, getConfig, monthCost, pipeline: runPipeline, ingest: runGeminiIngest, lab: runLab, learn: runLearnJob });

@@ -285,7 +285,7 @@ async function startOrigPipeline(env, user, b, cfg, conf = {}) {
 }
 
 /* ---------- 後端呼叫 Gemini（串流，不會被 100 秒上限切斷） ---------- */
-function makeAI(env, deps, pl, tag, conf = {}, notes = []) {
+export function makeAI(env, deps, pl, tag, conf = {}, notes = []) {
   let k = 0;
   const rec = (provider, model, inTok, outTok) => deps.record(env, { id: pl.user_id }, { ref: `pl:${pl.id}:${tag}:${k++}:${rid(4)}`, provider, model, kind: 'pipeline', inTok, outTok }).catch(() => {});
   const gemini = async (parts, opts = {}) => {

@@ -349,6 +349,7 @@ export function makeJobRunner(deps) {
       // g 開頭的是「錄音原檔交給 Gemini」（R2 → Gemini Files）
       const r = id.startsWith('g') && deps.ingest ? await deps.ingest(this.env, id, deps)
         : id.startsWith('p') && deps.pipeline ? await deps.pipeline(this.env, id, deps)
+        : id.startsWith('l') && deps.learn ? await deps.learn(this.env, id, deps)
         : id.startsWith('x') && deps.lab ? await deps.lab(this.env, id, deps) : await runJob(this.env, id, deps);   // x 開頭：管理後台的小實驗
       if (r.retryIn) await this.state.storage.setAlarm(Date.now() + r.retryIn);
     }

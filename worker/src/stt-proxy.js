@@ -41,18 +41,19 @@ export function parseTerms(v) {
  * 辨識一段聲音：Scribe → Deepgram（有設金鑰才用）→ Cloudflare Whisper。成功回 { text, provider, model, flag?, segments?, ms, audioSec, keyterms? }；
  * 兩家都失敗丟錯（retry：暫時性的，前台可以稍後再試）。
  */
-export async function sttChain(env, { bytes, mime, ext, meeting = false, terms = [], prefer = '' }, { getKey, getConfig }) {
+export async function sttChain(env, { bytes, mime, ext, meeting = false, terms = [], prefer = '', lang = 'zh' }, { getKey, getConfig }) {
+  const en = lang === 'en';   // 0.47.7：口譯學習的錄音可能是英文（中翻英）：三家都改用英文辨識
   const conf = await getConfig(env);
   const tried = [];
   let scribeQuota = false, retry = false;
   if (prefer !== 'cfwhisper') {
     const key = await getKey(env, 'elevenlabs').catch(() => '');
-    const keyterms = scribeKeyterms([terms, String(conf.sharedVocab || ''), RECOVERY_TERMS]);
+    const keyterms = en ? [] : scribeKeyterms([terms, String(conf.sharedVocab || ''), RECOVERY_TERMS]);
     if (!key) tried.push('ElevenLabs 金鑰還沒設定');
     else {
       try {
         if (forcedFail(env, 'scribe')) throw E('ElevenLabs 測試：STT_FORCE_FAIL 強制失敗');
-        const out = await scribeTranscribe(key, { bytes, mime, ext, keyterms, languageCode: 'zh', diarize: !!meeting, meeting: !!meeting });
+        const out = await scribeTranscribe(key, { bytes, mime, ext, keyterms, languageCode: en ? 'en' : 'zh', diarize: !!meeting, meeting: !!meeting });
         if (!String(out.text || '').trim()) throw E('ElevenLabs Scribe 沒有辨識出文字');
         return { text: out.text, provider: 'scribe', model: SCRIBE_MODEL, ...(out.segments ? { segments: out.segments } : {}), ms: out.ms, audioSec: out.audioSec || 0, keyterms: out.keytermsUsed, rawSimplified: out.rawSimplified, ...(out.credits ? { credits: out.credits } : {}) };
       } catch (e) {
@@ -68,7 +69,7 @@ export async function sttChain(env, { bytes, mime, ext, meeting = false, terms =
     if (dgKey) {
       try {
         if (forcedFail(env, 'deepgram')) throw E('Deepgram 測試：STT_FORCE_FAIL 強制失敗');
-        const out = await deepgramTranscribe(dgKey, { bytes, mime, meeting: !!meeting });
+        const out = await deepgramTranscribe(dgKey, { bytes, mime, meeting: !!meeting, lang: en ? 'en' : 'zh' });
         const why = scribeQuota ? SCRIBE_QUOTA_FLAG.replace('Cloudflare', 'Deepgram') : tried.length ? `Scribe 失敗（${tried.join('；').slice(0, 80)}），這一段改用 Deepgram` : '這一段改用 Deepgram 辨識';
         return { text: out.text, provider: 'deepgram', model: DG_MODEL, ...(out.segments ? { segments: out.segments } : {}), flag: why, ms: out.ms, audioSec: out.audioSec || 0 };
       } catch (e) {
@@ -82,7 +83,7 @@ export async function sttChain(env, { bytes, mime, ext, meeting = false, terms =
   }
   try {
     if (forcedFail(env, 'cfwhisper')) throw E('Cloudflare Whisper 測試：STT_FORCE_FAIL 強制失敗');
-    const out = await cfWhisperTranscribe(env, { bytes, prompt: cfPrompt(meeting ? 'meeting' : 'message', cleanKeywords([...terms, ...RECOVERY_TERMS])), meeting: !!meeting });
+    const out = await cfWhisperTranscribe(env, { bytes, prompt: en ? '' : cfPrompt(meeting ? 'meeting' : 'message', cleanKeywords([...terms, ...RECOVERY_TERMS])), meeting: !!meeting, language: en ? 'en' : 'zh' });
     if (!String(out.text || '').trim()) throw E('Cloudflare Whisper 沒有辨識出文字');
     const why = prefer === 'cfwhisper' ? '' : scribeQuota ? SCRIBE_QUOTA_FLAG : `Scribe 失敗（${tried.join('；').slice(0, 80)}），這一段改用 Cloudflare Whisper`;
     const flag = [why, out.flag].filter(Boolean).join('；');

@@ -37,12 +37,12 @@ export function dgParse(d, { meeting = false } = {}) {
 }
 
 /** 呼叫 Deepgram。錯誤帶 status／retry／quota（餘額不足）／badKey（金鑰無效） */
-export async function deepgramTranscribe(key, { bytes, mime = 'audio/ogg', meeting = false } = {}, fetchFn = fetch) {
+export async function deepgramTranscribe(key, { bytes, mime = 'audio/ogg', meeting = false, lang = 'zh' } = {}, fetchFn = fetch) {
   if (!key) throw E('Deepgram 金鑰還沒設定');
   if (!bytes || !bytes.length) throw E('這一段是空的');
   const t0 = Date.now();
   let lastErr;
-  for (const [model, language] of [['nova-3', 'zh-TW'], ['nova-2', 'zh-TW']]) {
+  for (const [model, language] of (lang === 'en' ? [['nova-3', 'en'], ['nova-2', 'en']] : [['nova-3', 'zh-TW'], ['nova-2', 'zh-TW']])) {
     let r;
     try {
       r = await fetchFn(`${DG_URL}?${dgQuery({ meeting, model, language })}`, { method: 'POST', headers: { Authorization: 'Token ' + key, 'Content-Type': mime || 'audio/ogg' }, body: bytes });

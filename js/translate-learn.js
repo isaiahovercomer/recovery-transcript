@@ -171,3 +171,56 @@ export async function rulesNotesFor(dir) {
   rulesCache.set(dir, { t: Date.now(), v });
   return v;
 }
+
+/* ---------- 0.47.7：先上傳、後端慢慢辨識與比對 ---------- */
+export const LEARN_PART = 8 * 1024 * 1024;
+
+/** 登記工作、分段上傳錄音、通知後端開始。回傳工作 id；上傳完手機就可以離開網頁 */
+export async function uploadLearnJob(file, { dir, text, meetingId, onProgress = () => {}, signal } = {}) {
+  const { api, apiRaw } = await import('./auth.js');
+  const job = await api('/translate/learn-jobs', { method: 'POST', body: { dir, text, name: file.name || '口譯錄音', mime: file.type || 'audio/mpeg', size: file.size, meetingId: meetingId || '' } });
+  const part = job.partSize || LEARN_PART;
+  const total = Math.ceil(file.size / part);
+  try {
+    for (let n = 1; n <= total; n++) {
+      if (signal && signal.aborted) throw new Error('已取消');
+      onProgress({ sent: (n - 1) * part, total: file.size });
+      let lastErr;
+      for (let k = 0; k < 4; k++) {   // 每一段最多試 4 次（手機網路不穩時）
+        try {
+          await apiRaw(`/translate/learn-jobs/${encodeURIComponent(job.id)}/part?part=${n}`, { method: 'PUT', body: file.slice((n - 1) * part, n * part), headers: { 'Content-Type': 'application/octet-stream' } });
+          lastErr = null; break;
+        } catch (e) { lastErr = e; if (e && e.status && e.status < 500 && e.status !== 429) break; await new Promise(r => setTimeout(r, 1500 * (k + 1))); }
+      }
+      if (lastErr) throw lastErr;
+    }
+    onProgress({ sent: file.size, total: file.size });
+    await api(`/translate/learn-jobs/${encodeURIComponent(job.id)}/complete`, { method: 'POST', body: {} });
+  } catch (e) {
+    try { const { apiRaw: raw } = await import('./auth.js'); await raw(`/translate/learn-jobs/${encodeURIComponent(job.id)}`, { method: 'DELETE' }); } catch { /* 清不掉就留給後端 12 小時後自動清 */ }
+    throw e;
+  }
+  return job.id;
+}
+
+export async function listLearnJobs() {
+  const { api } = await import('./auth.js');
+  return (await api('/translate/learn-jobs')).jobs || [];
+}
+export async function retryLearnJob(id) {
+  const { api } = await import('./auth.js');
+  return api(`/translate/learn-jobs/${encodeURIComponent(id)}/retry`, { method: 'POST', body: {} });
+}
+export async function deleteLearnJob(id) {
+  const { apiRaw } = await import('./auth.js');
+  return apiRaw(`/translate/learn-jobs/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/** 一個工作現在的說明文字 */
+export function learnJobText(j) {
+  if (j.status === 'done') return j.found ? `完成：找到 ${j.found} 處口譯較好的地方，已送到後台待確認（新增 ${j.added}）。` : '完成：沒有找到口譯明顯比較好的地方。';
+  if (j.status === 'error') return '沒做成：' + (j.error || '原因不明');
+  if (j.status === 'queued') return '已上傳，排隊等後端處理…';
+  if (j.stage === 'judge') return `比對譯文與口譯（${j.judgeI}／${j.judgeN || '…'}）…`;
+  return `辨識口譯錄音（${j.segI}／${j.segN || '…'}）…`;
+}

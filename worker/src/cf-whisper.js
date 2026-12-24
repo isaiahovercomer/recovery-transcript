@@ -48,14 +48,14 @@ function segText(d) {
  * 呼叫 Workers AI。回傳 { text, segments?, ms, audioSec, flag? }；交通會議整段標成一位發言者。
  * 錯誤帶 retry（暫時性的：連不上、5xx、太忙）。
  */
-export async function cfWhisperTranscribe(env, { bytes, prompt = '', meeting = false } = {}) {
+export async function cfWhisperTranscribe(env, { bytes, prompt = '', meeting = false, language = 'zh' } = {}) {
   if (!env || !env.AI || typeof env.AI.run !== 'function') throw E('後端還沒有設定 Cloudflare Workers AI（wrangler.toml 的 [ai] binding）');
   if (!bytes || !bytes.length) throw E('這一段是空的');
   if (bytes.length > CF_MAX_BYTES) throw E(`這一段太大（${Math.round(bytes.length / 1048576)}MB），Cloudflare Whisper 一次最多 25MB`);
   const t0 = Date.now();
   let d;
   try {
-    d = await env.AI.run(CF_WHISPER, { audio: b64(bytes), task: 'transcribe', language: 'zh', vad_filter: true, ...(prompt ? { initial_prompt: prompt } : {}), condition_on_previous_text: false });
+    d = await env.AI.run(CF_WHISPER, { audio: b64(bytes), task: 'transcribe', language, vad_filter: true, ...(prompt ? { initial_prompt: prompt } : {}), condition_on_previous_text: false });
   } catch (e) {
     const msg = String(e && e.message || e).slice(0, 300);
     throw E('Cloudflare Whisper：' + msg, { retry: /timeout|timed out|\b5\d\d\b|overloaded|capacity|temporar|network|unavailable|\b429\b|rate limit/i.test(msg) });
