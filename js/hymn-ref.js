@@ -1,4 +1,4 @@
-// 0.46.7：翻譯時，講者念到詩歌首數／唸詩歌歌詞：找出本段提到的詩歌，附上「首數對照＋中文（或英文）歌詞原文」給模型，
+// 0.46.8：翻譯時，講者念到詩歌首數／唸詩歌歌詞：找出本段提到的詩歌，附上「首數對照＋中文（或英文）歌詞原文」給模型，
 // 譯文才能寫對首數、歌詞直接取詩歌原文，不是模型自己意譯。資料：js/hymn-map.js（hymnal.net）；歌詞：hymn-translation 站的 data/hymn/<代號>.json。
 import { EN_TO_ZH, ZH_TO_EN } from './hymn-map.js';
 
@@ -33,8 +33,11 @@ export function findHymnRefs(text, dir) {
       add(/補充/.test(m[1]) ? 'ts' : 'ch', numbersIn(m[2]));
     }
   } else {
-    for (const m of t.matchAll(/\b(new\s+songs?|hymns?|hymnal)\b[^\d\n.]{0,18}((?:\d{1,4}\s*(?:,|and|&|or|to|through|-|–)?\s*(?:hymns?\s*)?(?:number\s*|no\.?\s*|#)?)+)/gi)) {
-      add(/new\s+song/i.test(m[1]) ? 'ns' : 'h', numbersIn(m[2]));
+    // 0.46.8：講到 hymn(s)／hymnal／hymnbook／new songs 之後，同一句（最多 90 字）裏第一串首數都算（例：in our hymnbook, in numbers 724 and 725）
+    for (const m of t.matchAll(/\b(new\s+songs?|hymns?|hymnals?|hymn\s?books?)\b/gi)) {
+      const win = t.slice(m.index + m[0].length, m.index + m[0].length + 90).split(/[.!?]\s|\n/)[0];
+      const nm = win.match(/\d{1,4}(?:\s*(?:,|and|&|or|to|through|-|–)\s*(?:hymns?\s*)?(?:numbers?\s*|nos?\.?\s*|#)?\d{1,4})*/i);
+      if (nm) add(/new\s+song/i.test(m[1]) ? 'ns' : 'h', numbersIn(nm[0]));
     }
   }
   return refs.slice(0, MAX_HYMNS);

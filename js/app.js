@@ -375,7 +375,7 @@ async function offerBackup(file, sec) {
 /* ================= 首頁 ================= */
 /** 首頁：還沒登入時選的錄音檔，先記在這裏（同一個分頁、不重新整理時有效） */
 let homeHeldFile = null;
-// 0.46.7：從 Android「分享」選單分享進來的錄音檔：放到首頁的「剛選的錄音檔還在」卡片，按一下就開始
+// 0.46.8：從 Android「分享」選單分享進來的錄音檔：放到首頁的「剛選的錄音檔還在」卡片，按一下就開始
 if (hasSharedFlag()) {
   takeSharedFiles().then(fs => {
     try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* 網址清不掉也不影響 */ }
@@ -1153,7 +1153,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
   const commitOutline = async () => { o.text = ta.value; await doSave(); await refresh(); syncOutlineStep(); };
   ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(commitOutline, 400); });
   ta.addEventListener('paste', () => { clearTimeout(t); t = setTimeout(async () => {
-    { const clean = keepOutlineEssentials(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.46.7：貼上帶有 Markdown 記號的文字時一併清掉
+    { const clean = keepOutlineEssentials(ta.value); if (clean !== ta.value) ta.value = clean; }   // 0.46.8：貼上帶有 Markdown 記號的文字時一併清掉
     if (!standalone) {
       const pieces = splitMessages(ta.value);
       if (pieces && pieces.length > 1) {
@@ -1327,7 +1327,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     }
   }
   async function finishOutline(md, lang, doneText, data) {
-    md = keepOutlineEssentials(md);   // 0.46.7：去掉 Markdown 記號，只留訓練名稱、主題、篇題、讀經、綱目點、經文，中間不相干的文字刪掉
+    md = keepOutlineEssentials(md);   // 0.46.8：去掉 Markdown 記號，只留訓練名稱、主題、篇題、讀經、綱目點、經文，中間不相干的文字刪掉
     if (!standalone) {
       const pieces = (data && piecesFromOutline(data)) || splitMessages(md);
       if (pieces && pieces.length > 1) {
@@ -1532,7 +1532,7 @@ function cloudCard(p) {
           h('button.btn.sm.primary', { type: 'button', onclick: () => { resumeCloud(p, { manual: true }); render(); } }, '繼續上傳'))));
       return;
     }
-    // 0.46.7：進度只留畫面下方的圈圈進度條（progressDock），這裏不再重複畫一條，只留「取消上傳」
+    // 0.46.8：進度只留畫面下方的圈圈進度條（progressDock），這裏不再重複畫一條，只留「取消上傳」
     pr = { set() {} };
     box.append(h('div.row.wrap', null, h('span.muted', null, '正在上傳原檔，進度顯示在畫面下方。'), h('button.btn.sm', { type: 'button', onclick: () => stopOriginalUpload(p.id) }, '取消上傳')));
     box.append(h('div.hint', null, '可以切換到別的網頁或 App；回到這裏會從中斷處接著傳。手機若在背景被系統暫停，回來後會自動續傳。'));

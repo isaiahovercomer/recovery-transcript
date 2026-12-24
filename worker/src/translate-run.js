@@ -207,7 +207,7 @@ export async function runTranslateStep(env, pl, spec, { deps, conf, makeAI, save
   const ai = makeAI(env, deps, pl, `${todo.i}:trans`, conf, notes);
   const model = spec.cfg.models.light || spec.cfg.models.analyze;
   try {
-    const hymnNotes = await hymnNotesFor(piece, dir).catch(() => '');   // 0.46.7：這一小段提到的詩歌：附首數對照與歌詞原文
+    const hymnNotes = await hymnNotesFor(piece, dir).catch(() => '');   // 0.46.8：這一小段提到的詩歌：附首數對照與歌詞原文
     const res = await ai.generate([{ text: piece }], { system: system + hymnNotes, model, thinking: 'low', failOnTruncate: true, rateAware: true });
     const text = String((res && res.text) || '').trim();
     const chk = checkTranslated(piece, text, dir);

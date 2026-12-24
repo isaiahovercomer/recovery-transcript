@@ -30,3 +30,10 @@ test('附給模型的詩歌對照：首數寫中文、歌詞取中文原文；�
   assert.match(bad, /第 524 首/); assert.match(bad, /詩歌原文待核對/);
   assert.equal(await hymnNotesFor('no hymn here', 'en2zh', async () => { throw new Error('x'); }, new Map()), '');
 });
+
+test('找詩歌首數：hymnbook, in numbers 724 and 725 這類講法也認得；不把年份當首數', () => {
+  assert.deepEqual(findHymnRefs('We have several hymns by Madame Guyon in our hymnbook, in numbers 724 and 725. I will read some.', 'en2zh'), [{ kind: 'h', n: 724 }, { kind: 'h', n: 725 }]);
+  assert.deepEqual(findHymnRefs('Hymns #724 and #725', 'en2zh'), [{ kind: 'h', n: 724 }, { kind: 'h', n: 725 }]);
+  assert.deepEqual(findHymnRefs('Let me read from Hymns 724, verse 1.', 'en2zh'), [{ kind: 'h', n: 724 }]);
+  assert.deepEqual(findHymnRefs('In 2020 hymns were few.', 'en2zh'), []);
+});
