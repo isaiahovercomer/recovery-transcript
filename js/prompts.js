@@ -15,7 +15,7 @@ export function outlineGuide(dir, outline) {
   const mapNote = numberMapNote(t);
   if ((dir === 'zh2en') === zhOutline) return `11. ${numbering}${mapNote}\n`;
   const body = t.length > OUTLINE_GUIDE_MAX ? t.slice(0, OUTLINE_GUIDE_MAX) + '\n…（以下略）' : t;
-  return `11. 下面是這篇信息的正式綱目（${zhOutline ? '中文' : '英文'}）。翻譯要跟著綱目的點走：講者念到綱目的點、經文出處、專有名詞時，譯文的用字與譯名請跟綱目一致，綱目的句子逐字引用，不要另外改寫成不同的說法；每一層（含 a、b、c 這一層）都一樣，講者念到哪一點，就用綱目那一點的原句。${numbering}${mapNote}其餘照原意翻譯，不要把綱目的內容硬加進原文沒說的地方。\n【綱目】\n${body}\n【綱目結束】\n`;
+  return `11. 下面是這篇信息的正式綱目（${zhOutline ? '中文' : '英文'}）。翻譯要跟著綱目的點走：講者念到綱目的點、經文出處、專有名詞時，譯文的用字與譯名請跟綱目一致，綱目的句子逐字引用，不要另外改寫成不同的說法；綱目裏有的詞，一律優先採用綱目的說法（例：講者說 identified／identification 時，若綱目用「聯合」，譯文就用「聯合」，不要寫「認同」）；綱目沒有的詞，才用上面的固定譯法；兩者都沒有，才用恢復本與職事書報的慣用譯法，不要自己造詞；每一層（含 a、b、c 這一層）都一樣，講者念到哪一點，就用綱目那一點的原句。${numbering}${mapNote}其餘照原意翻譯，不要把綱目的內容硬加進原文沒說的地方。\n【綱目】\n${body}\n【綱目結束】\n`;
 }
 
 /**
@@ -122,9 +122,9 @@ ${mode === 'meeting' ? '保留每一行開頭的「@發言者：」標記。' : 
 
   detect: `下面是一段主恢復聚會的逐字稿。請找出：
 1. verses：講者「宣讀」或「引用」的聖經經節（有說出出處的，或聽得出是在念某處經文的）。給 OSIS 書卷代碼（Gen Exod … Matt Mark Luke John Acts Rom 1Cor 2Cor Gal Eph Phil Col 1Thess 2Thess 1Tim 2Tim Titus Phlm Heb Jas 1Pet 2Pet 1John 2John 3John Jude Rev）、章、起訖節，以及逐字稿中念這段經文內文的「精確原文片段」spoken（必須能在逐字稿裏一字不差找到）。spoken 只能是講者念出的經文內文，不可包含「Isaiah 54:5」「賽五四5」「it says」這類出處或引導語；同一處經文只列一筆。沒有念出內文、只提到出處時，spoken 給空字串。
-2. hymns：提到的詩歌編號，kind 用 ch（大本詩歌）或 ts（補充本），num 為數字。
+2. hymns：提到的詩歌編號，kind 用 ch（大本詩歌）或 ts（補充本），num 為數字；講者若唱或念了歌詞，spoken 給逐字稿中那段歌詞的精確原文片段（一字不差），沒有念歌詞就給空字串。
 3. books：講者宣讀職事書報的地方：title（書名，盡量完整，例：「羅馬書生命讀經」「李常受文集一九七八年第一冊」）、hint（篇、頁、章等線索）、spoken（逐字稿中宣讀內容的精確原文片段，一字不差）。只列真的在「念書報」的，講者自己的發揮不算。
-只輸出 JSON：{"verses":[{"osis":"John","ch":3,"from":16,"to":16,"spoken":"…"}],"hymns":[{"kind":"ch","num":298}],"books":[{"title":"…","hint":"…","spoken":"…"}]}`,
+只輸出 JSON：{"verses":[{"osis":"John","ch":3,"from":16,"to":16,"spoken":"…"}],"hymns":[{"kind":"ch","num":298,"spoken":""}],"books":[{"title":"…","hint":"…","spoken":"…"}]}`,
 
   correct: (ctx, lang = 'zh') => `你是主恢復文字的校對員，熟悉聖經恢復本、李常受與倪柝聲的職事書報、大本詩歌與補充本的用語。
 下面的逐字稿是語音辨識產生的，可能有同音錯字（例：「經倫」應為「經綸」、「分次」應為「分賜」、「教會」在此應為「召會」）。

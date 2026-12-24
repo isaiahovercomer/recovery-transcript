@@ -83,7 +83,7 @@ export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
   for (const b of suppliedBlocks(blocks)) {
     const lv = b.level || 0;
     switch (b.k) {
-      case 'doctitle': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 120 }, children: runs(b, { font: '微軟正黑體', size: 28, bold: true }) })); break;
+      case 'doctitle': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 160 }, children: runs(b, { font: s.fontTitle, size: 36 }) })); break;   // 0.48.0：和總題同字型、大小
       case 'subject': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 160 }, children: runs(b, { font: s.fontTitle, size: 36 }) })); break;
       case 'msgno': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, children: runs(b, { font: s.fontTitle, size: 31 }) })); break;
       case 'msgtitle': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 160 }, children: runs(b, { font: s.fontTitle, size: 31, bold: isEn }) })); break;

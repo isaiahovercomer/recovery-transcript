@@ -88,10 +88,15 @@ const revBook = { b: 'Rev', c: { 22: [[21, 'The grace of the Lord Jesus be with 
 test('校正：語料連得上時，宣讀的經文換成恢復本原文', async () => {
   await withFetch(url => (url === NEW + 'bible/Rev.json' ? jsonRes(revBook) : htmlRes(404)), async () => {
     const p = newProject('最後我們來念，願主耶穌的恩與眾聖徒同在阿們，這是聖經的最後一節。');
-    await coreCorrect(p, 0, { ai: fakeAI(spokenDet), cfg, attempt: 0 });
+    await coreCorrect(p, 0, { ai: fakeAI(spokenDet), cfg: { ...cfg, verseFill: true }, attempt: 0 });
     assert.match(p.stages.correct[0], /願主耶穌的恩與眾聖徒同在。阿們。/);
     assert.ok(p.corrections[0].edits.some(e => e.type === 'verse'));
     assert.ok(!p.flags.correct0);
+    // 0.48.0：預設照講者原話，不補滿整節、不另起一行
+    const q = newProject('最後我們來念，願主耶穌的恩與眾聖徒同在阿們，這是聖經的最後一節。');
+    await coreCorrect(q, 0, { ai: fakeAI(spokenDet), cfg, attempt: 0 });
+    assert.ok(!q.corrections[0].edits.some(e => e.type === 'verse'));
+    assert.ok(!/\n/.test(q.stages.correct[0].trim()));
   });
 });
 

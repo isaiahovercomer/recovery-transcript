@@ -2502,7 +2502,7 @@ function tabAudio(body, mode = 'audio') {
     return h('details.corr', { open: true }, h('summary', null, `校正建議 ${c.edits.length} 條（取消勾選＝不採用）`),
       h('ul', null, c.edits.map(e => h('li' + (e.type === 'verse' ? '.verse' : ''), null,
         h('label', null, h('input', { type: 'checkbox', checked: e.on, onchange: async ev => { e.on = ev.target.checked; applyCorrections(p, vChunk); await save(); switchViewer(); } }),
-          h('del', null, e.from.length > 60 ? e.from.slice(0, 60) + '…' : e.from), ' → ', h('ins', null, e.to.replace(/\n/g, ' ').replace(/\[([^\[\]\n]{1,40})\]/g, '$1').trim().slice(0, 80)),
+          h('del', null, e.from.length > 60 ? e.from.slice(0, 60) + '…' : e.from), ' → ', h('ins', null, e.to.replace(/[\uE010\uE011]/g, '').replace(/\n/g, ' ').replace(/\[([^\[\]\n]{1,40})\]/g, '$1').trim().slice(0, 80)),
           h('span.muted', null, '　' + e.why))))));
   }
   function speakersEditor() {

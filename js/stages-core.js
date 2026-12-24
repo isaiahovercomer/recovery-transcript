@@ -146,7 +146,8 @@ export async function coreCorrect(p, i, { ai, cfg, attempt = null }) {
     if (v.spoken && src.includes(v.spoken) && !isCitationSpoken(v.spoken)) rec.spokens.push(v.spoken);
   }
   const usedFrom = new Set();
-  for (const rec of byRef.values()) {
+  // 0.48.0：宣讀的經文預設「照講者原話」，不補滿整節、也不另起一行（cfg.verseFill 打開才換成恢復本整段）
+  for (const rec of (cfg.verseFill ? byRef.values() : [])) {
     const line = formatVerseLine(rec.ref, rec, lang);
     if (!line) continue; // 沒有該語言正文就不動原稿
     const to = `\n\n${line}\n\n`;
@@ -162,10 +163,26 @@ export async function coreCorrect(p, i, { ai, cfg, attempt = null }) {
       edits.push({ type: 'verse', from, to, why, on: true, ref: rec.ref });
     }
   }
+  // 0.48.0：書報原文、詩歌原文用「」括起來，字與後面的（出處）用斜體標記；出處之後的括號也是斜體
+  for (const hm of (det.hymns || []).slice(0, 6)) {
+    const sp = String(hm.spoken || '').trim();
+    if (sp.length < 8 || !src.includes(sp) || edits.some(e => e.from.includes(sp) || sp.includes(e.from))) continue;
+    edits.push({ type: 'mark', from: sp, to: markQuote(sp, `${hm.kind === 'ts' ? '補充本' : '大本'}詩歌${hm.num}首`), why: '詩歌原文：加「」並用斜體標出處', on: true });
+  }
+  for (const b of (det.books || []).slice(0, 20)) {
+    const sp = String(b.spoken || '').trim();
+    if (sp.length < 10 || !src.includes(sp) || edits.some(e => e.from.includes(sp) || sp.includes(e.from))) continue;
+    edits.push({ type: 'mark', from: sp, to: markQuote(sp, [b.title, b.hint].filter(Boolean).join('，')), why: '書報原文：加「」並用斜體標出處', on: true });
+  }
   p.corrections[i] = { base: src, edits };
   p.quotes = (p.quotes || []).filter(q => q.chunk !== i).concat((det.books || []).filter(b => b.spoken && b.spoken.length > 10)
     .map(b => ({ chunk: i, title: b.title || '', hint: b.hint || '', spoken: b.spoken, status: 'todo' })));
   applyCorrections(p, i);
+}
+/** 引文標記：「引文」（出處），引文與出處都用斜體記號（\uE010 \uE011，顯示與匯出時變成斜體） */
+export function markQuote(spoken, cite) {
+  const body = String(spoken).replace(/^[「『"“]+|[」』"”]+$/g, '');
+  return `「\uE010${body}\uE011」` + (cite ? `\uE010（${cite}）\uE011` : '');
 }
 /** 把同一處經文、位置靠近的 spoken 片段合成一段，並把兩側殘留引號一併納入，免得留下孤立的 " */
 export function mergeSpokenSpans(src, spokens, gap = 16) {

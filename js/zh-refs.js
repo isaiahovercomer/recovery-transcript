@@ -252,3 +252,20 @@ export async function linesForOutlineRefs(refs, getVerses, label, cap = MAX_OUTL
   }
   return lines;
 }
+
+/* ---------- 0.48.0：逐字稿裏「指引到經文」的說法，一律標暗紅（只到章、第N節、詩歌首數也算） ---------- */
+const ZNUM = '(?:[一二三四五六七八九十百○〇零兩]+|\\d+)';
+/** 「羅馬八章」「羅馬書第八章」「約翰福音三章」（只到章，沒有節） */
+const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// 口語常說「羅馬八章」「以弗所二章」「馬太五章」：書名去掉最後一個字（書、福音、記、傳、紀）也算；簡稱（羅、林前）也算
+const SPOKEN_NAMES = [...new Set([
+  ...BOOKS.flatMap(b => [b.zh, b.zh.length >= 3 && /[書記傳紀]$/.test(b.zh) ? b.zh.slice(0, -1) : '', b.zh.endsWith('福音') ? b.zh.slice(0, -2) : '']),
+  ...allAbbrs(), '啟示錄', '啓示錄', '啟示', '啓示', '詩篇', '詩',
+])].filter(x => x && x.length >= 1).sort((a, b) => b.length - a.length).map(esc).join('|');
+export const CHAPTER_ONLY_SOURCE = `(?:${SPOKEN_NAMES})(?:第)?${ZNUM}章(?:(?:第)?${ZNUM}(?:節)?(?:${RANGE_SEP}(?:第)?${ZNUM}(?:節)?)?(?:${HALF})?)?`;
+export const CHAPTER_ONLY_RE = new RegExp(CHAPTER_ONLY_SOURCE, 'g');
+/** 「在第三節」「第十一節」「第四章」（上下文已經在談某卷書時的指引） */
+export const BARE_VERSE_SOURCE = `第${ZNUM}[節章](?:${RANGE_SEP}${ZNUM}[節章]?)?`;
+/** 詩歌首數：「詩歌第524首」「大本詩歌四四四首」「第524首和第525首」 */
+export const HYMN_REF_SOURCE = `(?:(?:大本|補充本|中文|英文)?詩歌|補充本)?第?${ZNUM}首(?:[和與及、，,]第?${ZNUM}首)*`;
+export const HYMN_REF_RE = new RegExp(HYMN_REF_SOURCE, 'g');

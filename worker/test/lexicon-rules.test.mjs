@@ -1,0 +1,58 @@
+// 0.48.0：主恢復用語庫與逐字稿規則（用戶以「第五篇信息」逐字稿 PDF 為例提出的規則）
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { applyZhFixes, lexiconGlossary, LEX_ASR_ZH } from '../../js/ministry-lexicon.js';
+import { ministryWording, MINISTRY_TERMS } from '../../js/text.js';
+import { translateGlossary } from '../../js/translate-units.js';
+import { markQuote } from '../../js/stages-core.js';
+import { endsOpen, ITALIC_ON, ITALIC_OFF } from '../../js/doc.js';
+import { keepOutlineEssentials } from '../../js/outline-parse.js';
+import { outlineGuide } from '../../js/prompts.js';
+
+test('哈利路亞一律改阿利路亞；經倫、分次、巴伯姊妹也改', () => {
+  assert.equal(applyZhFixes('哈利路亞！神聖的分次與經倫'), '阿利路亞！神聖的分賜與經綸');
+  assert.equal(ministryWording('哈利路亞，那位巴伯姊妹').text, '阿利路亞，那位和受恩姊妹');
+});
+test('英翻中固定譯法：identified→聯合、Hallelujah→阿利路亞，並帶進翻譯指示與辨識詞彙', () => {
+  const g = translateGlossary('en2zh');
+  assert.match(g, /identified＝聯合/); assert.match(g, /Hallelujah＝阿利路亞/); assert.match(g, /the processed Triune God＝經過過程的三一神/);
+  assert.match(translateGlossary('zh2en'), /阿利路亞＝Hallelujah/);
+  assert.ok(MINISTRY_TERMS.includes('和受恩') && MINISTRY_TERMS.includes('安那翰') && LEX_ASR_ZH.includes('蓋恩夫人'));
+  assert.ok(lexiconGlossary('en2zh').length > 2000);
+});
+test('綱目優先：翻譯指示要求先採用綱目的說法（聯合不寫認同）', () => {
+  const guide = outlineGuide('en2zh', '壹 我們與基督聯合——羅六3');
+  assert.match(guide, /優先採用綱目的說法/); assert.match(guide, /聯合/);
+});
+test('引文：書報、詩歌原文加「」，引文與（出處）用斜體記號', () => {
+  assert.equal(markQuote('我是一隻籠中小鳥', '大本詩歌524首'), `「${ITALIC_ON}我是一隻籠中小鳥${ITALIC_OFF}」${ITALIC_ON}（大本詩歌524首）${ITALIC_OFF}`);
+  assert.equal(markQuote('某段原文', ''), `「${ITALIC_ON}某段原文${ITALIC_OFF}」`);
+});
+test('分段：前一段沒說完（停在破折號、逗號、沒有句號）就接起來', () => {
+  const p = t => ({ runs: [{ t }] });
+  assert.equal(endsOpen(p('他發覺還有另一個──')), true);
+  assert.equal(endsOpen(p('這乃是看見我們與這位經過過程的三一神聯合的問題，')), true);
+  assert.equal(endsOpen(p('我們活出基督徒的生活，不是')), true);
+  assert.equal(endsOpen(p('這是一件親密的事。')), false);
+  assert.equal(endsOpen(p('你喜歡嗎？')), false);
+  assert.equal(endsOpen(p('他說：「好。」')), false);
+});
+test('綱目預覽：標題區之後保留讀經、讀經下的經節行與第壹大點以前的前言，標籤行刪掉', () => {
+  const out = keepOutlineEssentials(`訓練名稱: 2026年十二月半年度訓練\n信徒（二）\n第五篇 他們的現在\n讀經：太二八19\n太28:19　所以你們要去\n綱要與經文\n這美好的過去，我們已經看過了。現在我們來看信徒的現在。\n壹 經過過程的三一神——羅八2：`);
+  assert.match(out, /^# 2026年十二月半年度訓練\n總題：信徒（二）\n第五篇\n## 他們的現在\n讀經：/);
+  assert.match(out, /這美好的過去/); assert.doesNotMatch(out, /綱要與經文/);
+});
+
+test('出處一律暗紅：只到章（羅馬八章）、第三節、詩歌第524首也標，書報引文斜體', async () => {
+  const { transRuns, parseTranscript } = await import('../../js/doc.js');
+  const { settings } = await import('../../js/store.js');
+  const verse = settings.get().colors.verse;
+  const runs = transRuns(`保羅在羅馬八章作了發現，成為肉體在第三節，我給你們念詩歌第524首。林前六章十七節也是。${ITALIC_ON}我是一隻籠中小鳥${ITALIC_OFF}`, '#1F3A68');
+  const red = runs.filter(r => r.color === verse).map(r => r.t);
+  assert.ok(red.includes('羅馬八章') && red.includes('第三節') && red.includes('詩歌第524首') && red.includes('林前六章十七節'), JSON.stringify(red));
+  assert.ok(runs.some(r => r.italic && r.t.includes('籠中小鳥')));
+  assert.ok(!runs.some(r => /[\uE010\uE011]/.test(r.t)));
+  // 沒說完的段落接起來
+  const bl = parseTranscript('他發覺還有另一個──\n\n在他肉體裏運行。\n\n新的一段開始。');
+  assert.equal(bl.filter(b => b.k === 'p').length, 2);
+});

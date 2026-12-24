@@ -4,6 +4,7 @@
 // 後端收尾時語料讀不到就不存 fin，交回前台照舊處理。
 import { parseRefs, parseRefsEn, getVerses, formatRefEn, formatRefZh, cleanupVerseArtifacts, normalizeChinese, loadOpenCC } from './text.js';
 import { plainSecondPersonYou } from './merge-source.js';
+import { applyZhFixes } from './ministry-lexicon.js';
 
 /** 送去翻之前的原文整理（前台自己翻與交給後端翻都用同一個，收回來才對得上） */
 export const prepTranslateSrc = unit => cleanupVerseArtifacts(String(unit || '').trim());
@@ -35,7 +36,7 @@ export async function finishTranslationText(src, rawText, dir, { wording } = {})
     if (parts.length) outBlocks[k] = '~ ' + parts.join(dir === 'zh2en' ? ' ' : '');
   }
   let out = cleanupVerseArtifacts(outBlocks.join('\n\n').trim());
-  if (dir === 'en2zh') out = normalizeChinese(out, { wording }).trim();
+  if (dir === 'en2zh') out = applyZhFixes(normalizeChinese(out, { wording }).trim());   // 0.48.0：阿利路亞等固定用字，不論模型怎麼翻都照用語庫改
   out = plainSecondPersonYou(out);
   out = out.replace(/^> (.*)$/gm, (m, t2) => `> ${t2}${dir === 'zh2en' ? ' [published English text to be verified]' : '（已出版中文原文待核對）'}`).trim();
   out = cleanupVerseArtifacts(out);

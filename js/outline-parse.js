@@ -110,11 +110,17 @@ export function keepOutlineEssentials(src) {
   const rows = parseOutlineRows(text);
   if (!rows.some(r => r.k === 'point')) return text;
   const KEEP = new Set(['doctitle', 'subject', 'msgno', 'msgtitle', 'reading', 'point', 'verse']);
+  // 0.48.0：讀經（含它的經節行）之後、第一個綱目點之前的前言要留下（像「綱要與經文」這種標籤行不算前言）
+  const firstPt = rows.findIndex(r => r.k === 'point');
+  const readAt = rows.findIndex(r => r.k === 'reading');
+  const isTagLine = t => /^(?:綱要(?:與經文)?|經文|綱目|大綱|outline)$/i.test(String(t || '').trim()) || (String(t || '').trim().length <= 8 && !/[。，！？；：]/.test(String(t || '')));
+  const keepPreface = (r, i) => readAt >= 0 && i > readAt && i < firstPt && r.k === 'text' && !isTagLine(r.text);
   // 0.46.9：讀經（或第一個綱目點）之前只留一組標題（訓練名稱、總題、篇序、篇題各一行），其餘前置文字、tag、多餘的 ## 標題都刪掉
   const HEAD = new Set(['doctitle', 'subject', 'msgno', 'msgtitle']);
   const seen = new Set();
   let body = false;
-  return rows.filter(r => {
+  return rows.filter((r, i) => {
+    if (keepPreface(r, i)) return true;
     if (!KEEP.has(r.k)) return false;
     if (!body && HEAD.has(r.k)) { if (seen.has(r.k)) return false; seen.add(r.k); return true; }
     body = true;

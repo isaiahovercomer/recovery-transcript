@@ -2,7 +2,7 @@
 // block: {k, level?, label?, runs:[{t, color?, italic?, bold?, bg?, u?}], meta?}
 // k: doctitle subject msgno msgtitle reading point p verse quote heading speaker
 import { escapeHtml } from './text.js';
-import { ZH_FULL_REF_RE, SHORT_REF_RE, NOTE_REF_RE } from './zh-refs.js';
+import { ZH_FULL_REF_RE, SHORT_REF_RE, NOTE_REF_RE, CHAPTER_ONLY_SOURCE, BARE_VERSE_SOURCE, HYMN_REF_SOURCE } from './zh-refs.js';
 import { settings } from './store.js';
 import { parseOutlineRows, isContPunctStart } from './outline-parse.js';
 import { ZH_CAP_CHARS } from './zh-cap-num.js';
@@ -17,7 +17,7 @@ export const HL = {
 };
 
 /** 把一段文字切成 runs，經節出處上暗紅色 */
-function collectRefSpans(text) {
+function collectRefSpans(text, opts) {
   const hits = [];
   const add = re => {
     for (const m of String(text || '').matchAll(new RegExp(re.source, 'g'))) {
@@ -29,13 +29,15 @@ function collectRefSpans(text) {
   add(ZH_FULL_REF_RE);
   add(SHORT_REF_RE);
   add(NOTE_REF_RE);
+  // 0.48.0：只到章（羅馬八章）、第N節、詩歌首數，也算「指引到經文」，和完整出處同一個暗紅色（逐字稿才加，綱要不動）
+  if (opts && opts.loose) { add(new RegExp(CHAPTER_ONLY_SOURCE, 'g')); add(new RegExp(HYMN_REF_SOURCE, 'g')); add(new RegExp(BARE_VERSE_SOURCE, 'g')); }
   hits.sort((a, b) => a.start - b.start);
   return hits;
 }
-export function refRuns(text, base = {}) {
+export function refRuns(text, base = {}, opts = null) {
   const c = settings.get().colors;
   const out = []; let i = 0;
-  for (const m of collectRefSpans(text)) {
+  for (const m of collectRefSpans(text, opts)) {
     if (m.start > i) out.push({ ...base, t: text.slice(i, m.start) });
     out.push({ ...base, t: m.t, color: c.verse });
     i = m.end;
@@ -102,6 +104,14 @@ export function outlineToMarkup(data) {
 }
 
 /* ---------- 逐字稿標記文字 → blocks ---------- */
+/** 0.48.0：前一段還沒說完（沒有句號、問號、驚嘆號、結束引號，或停在破折號、逗號、頓號、冒號、「是」「就」等），下一段是接下去的，不是新段 */
+const SENT_END = /[。！？!?…」』）)；;]\s*$/;
+export function endsOpen(prev) {
+  const t = (prev.runs || []).map(r => r.t).join('').replace(/\s+$/, '');
+  if (!t) return false;
+  if (/[─—–]{1,3}\s*$/.test(t) || /[，、：,:]\s*$/.test(t)) return true;   // 講到一半、換氣、被切斷
+  return !SENT_END.test(t);
+}
 // 空行分段；「~ 」開頭＝宣讀經文；「> 」開頭＝宣讀書報；「## 」＝小標；「@名字：」＝會議發言人
 export function parseTranscript(src, { color } = {}) {
   const c = settings.get().colors; const col = color || c.transcript;
@@ -113,19 +123,31 @@ export function parseTranscript(src, { color } = {}) {
     else if (t.startsWith('> ')) blocks.push({ k: 'quote', runs: quoteRuns(t.slice(2), col) });
     else if (/^@[^：:\n]{1,20}[：:]/.test(t)) {
       const i = t.search(/[：:]/);
-      blocks.push({ k: 'speaker', runs: [{ t: t.slice(1, i + 1), color: col, bold: true }, ...refRuns(t.slice(i + 1).replace(/\n/g, ''), { color: col })] });
+      blocks.push({ k: 'speaker', runs: [{ t: t.slice(1, i + 1), color: col, bold: true }, ...transRuns(t.slice(i + 1).replace(/\n/g, ''), col)] });
     }
-    else blocks.push({ k: 'p', runs: refRuns(t.replace(/\n/g, ''), { color: col }) });
+    else blocks.push({ k: 'p', runs: transRuns(t.replace(/\n/g, ''), col) });
   }
   const out = [];
   for (const b of blocks) {
     const prev = out[out.length - 1];
     const t0 = (b.runs || []).map(r => r.t).join('');
-    if (prev && prev.k === 'p' && b.k === 'p' && isContPunctStart(t0)) {
+    if (prev && prev.k === 'p' && b.k === 'p' && (isContPunctStart(t0) || endsOpen(prev))) {
       prev.runs = [...prev.runs, ...b.runs];
       continue;
     }
     out.push(b);
+  }
+  return out;
+}
+/** 逐字稿一段的 runs：出處暗紅；引文標記（\uE010…\uE011）裏的字斜體 */
+export const ITALIC_ON = '\uE010', ITALIC_OFF = '\uE011';
+export function transRuns(text, col) {
+  const out = [];
+  const parts = String(text || '').split(new RegExp(`(${ITALIC_ON}[\\s\\S]*?${ITALIC_OFF})`));
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.startsWith(ITALIC_ON)) { for (const r of refRuns(part.slice(1, -1), { color: col, italic: true }, { loose: true })) out.push(r); }
+    else for (const r of refRuns(part, { color: col }, { loose: true })) out.push(r);
   }
   return out;
 }

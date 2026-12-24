@@ -1,4 +1,4 @@
-// 1.38.1：網頁裝置端辨識 POST /stt/transcribe（Scribe → Cloudflare Whisper）。ElevenLabs 用假的 fetch、Workers AI 用假的 env.AI
+// 1.39.0：網頁裝置端辨識 POST /stt/transcribe（Scribe → Cloudflare Whisper）。ElevenLabs 用假的 fetch、Workers AI 用假的 env.AI
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';

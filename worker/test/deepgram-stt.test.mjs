@@ -1,4 +1,4 @@
-// 1.38.1：Deepgram 備援（Scribe → Deepgram → Cloudflare Whisper）
+// 1.39.0：Deepgram 備援（Scribe → Deepgram → Cloudflare Whisper）
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deepgramTranscribe, dgParse, dgQuery } from '../src/deepgram-stt.js';
@@ -77,7 +77,7 @@ test('sttChain：沒有 Deepgram 金鑰 → 完全不呼叫 Deepgram；prefer=cf
   assert.equal(urls.filter(u => u.includes('deepgram')).length, 0);
 });
 
-test('0.47.10 首頁「我的聚會」「公開協作」預設收闔（details，不加 open），展開狀態記在分頁內', async () => {
+test('0.48.0 首頁「我的聚會」「公開協作」預設收闔（details，不加 open），展開狀態記在分頁內', async () => {
   const { readFileSync } = await import('node:fs');
   const c = readFileSync(new URL('../../js/collab.js', import.meta.url), 'utf8');
   const a = readFileSync(new URL('../../js/app.js', import.meta.url), 'utf8');

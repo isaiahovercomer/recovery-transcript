@@ -410,7 +410,7 @@ a.xbtn { display: inline-flex; align-items: center; justify-content: center; tex
 textarea.doc-edit { display: block; width: 100%; box-sizing: border-box; min-height: 420px; resize: vertical; font: 16px/1.66 var(--serif-zh); color: var(--palette-000); }
 .doc.small { font-size: 15px; min-height: 120px; }
 .doc p { margin: 0; }
-.d-doctitle { font: 700 18px/1.5 var(--ui); text-align: center; margin: 0 0 6px; }
+.d-doctitle { font: 23px/1.5 var(--kai); text-align: center; margin: 0 0 10px; font-weight: 400; }   /* 0.48.0：特會訓練名稱和總題一樣的字型、大小、顏色，置中 */
 .d-subject { font: 23px/1.5 var(--kai); text-align: center; margin: 0 0 10px; }
 .d-msgno { font: 20px/1.5 var(--kai); text-align: center; }
 .d-msgtitle { font: 20px/1.5 var(--kai); text-align: center; margin: 0 0 12px; font-weight: 400; }
@@ -482,6 +482,7 @@ textarea.doc-edit { display: block; width: 100%; box-sizing: border-box; min-hei
     font-family: "新細明體", "PMingLiU", "MingLiU", "Noto Serif TC", "Noto Serif CJK TC", "Source Han Serif TC", "Songti TC", serif;
     color: var(--palette-000);
   }
+  #print-root .d-doctitle,
   #print-root .d-subject,
   #print-root .d-msgno,
   #print-root .d-msgtitle,
@@ -489,7 +490,7 @@ textarea.doc-edit { display: block; width: 100%; box-sizing: border-box; min-hei
     font-family: "標楷體", "DFKai-SB", "BiauKai", "Kaiti TC", "STKaiti", "新細明體", "PMingLiU", serif;
   }
   #print-root .d-subject { font-size: 18pt; } #print-root .d-msgno, #print-root .d-msgtitle { font-size: 15.7pt; }
-  #print-root .d-doctitle { font-size: 14pt; } #print-root .d-reading { font-size: 10.9pt; }
+  #print-root .d-doctitle { font-size: 18pt; } #print-root .d-reading { font-size: 10.9pt; }
   #print-root .d-verses { font-size: 10.56pt; color: var(--palette-c00000); }
   /* 正文必須可跨頁。Chrome 對長段落使用 break-inside:avoid-page 時，會把同一段同時印在兩頁。 */
   #print-root .d-p, #print-root .d-quote { break-inside: auto; widows: 2; orphans: 2; }

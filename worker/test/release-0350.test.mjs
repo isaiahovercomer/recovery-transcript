@@ -175,6 +175,6 @@ test('前台：範本頁有「共用時也參考範例」開關，預設照範�
   assert.match(page, /'共用時也參考範例'/);
   assert.match(page, /checked: !!tpl\.shareExamples/);
   assert.match(page, /\/share-examples'/);
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.47.10'), f);
-  assert.match(read('worker/src/index.js'), /VERSION = '1\.38\.1'/);
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.48.0'), f);
+  assert.match(read('worker/src/index.js'), /VERSION = '1\.39\.0'/);
 });
