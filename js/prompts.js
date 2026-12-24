@@ -13,9 +13,9 @@ export function outlineGuide(dir, outline) {
   const numbering = outlineNumberingRule(dir);
   // 綱目語言和譯文不同：不附綱目全文（逐字引用沒有意義），只要求編號照層級譯（0.30.32）
   const mapNote = numberMapNote(t);
-  if ((dir === 'zh2en') === zhOutline) return `9. ${numbering}${mapNote}\n`;
+  if ((dir === 'zh2en') === zhOutline) return `10. ${numbering}${mapNote}\n`;
   const body = t.length > OUTLINE_GUIDE_MAX ? t.slice(0, OUTLINE_GUIDE_MAX) + '\n…（以下略）' : t;
-  return `9. 下面是這篇信息的正式綱目（${zhOutline ? '中文' : '英文'}）。翻譯要跟著綱目的點走：講者念到綱目的點、經文出處、專有名詞時，譯文的用字與譯名請跟綱目一致，綱目的句子逐字引用，不要另外改寫成不同的說法；每一層（含 a、b、c 這一層）都一樣，講者念到哪一點，就用綱目那一點的原句。${numbering}${mapNote}其餘照原意翻譯，不要把綱目的內容硬加進原文沒說的地方。\n【綱目】\n${body}\n【綱目結束】\n`;
+  return `10. 下面是這篇信息的正式綱目（${zhOutline ? '中文' : '英文'}）。翻譯要跟著綱目的點走：講者念到綱目的點、經文出處、專有名詞時，譯文的用字與譯名請跟綱目一致，綱目的句子逐字引用，不要另外改寫成不同的說法；每一層（含 a、b、c 這一層）都一樣，講者念到哪一點，就用綱目那一點的原句。${numbering}${mapNote}其餘照原意翻譯，不要把綱目的內容硬加進原文沒說的地方。\n【綱目】\n${body}\n【綱目結束】\n`;
 }
 
 /**
@@ -23,6 +23,12 @@ export function outlineGuide(dir, outline) {
  * 一、首數：講者念英文詩歌（Hymns）的首數，譯文要寫成對應的「中文《詩歌》首數」（對照 hymnal.net：英文詩歌與中文詩歌的對應頁）；
  * 二、歌詞：講者唸的歌詞，譯文直接用中文詩歌的原文，不要自己意譯。查不到對應就不要猜。
  */
+/** 逐字稿是語音辨識出來的，可能聽錯同音／近音字：翻譯前先依上下文判斷講者真正要說的詞 */
+export function asrRule(dir) {
+  return dir === 'zh2en'
+    ? '原文是語音辨識的逐字稿，可能有同音字、近音字或斷句錯誤（例：「事奉」被聽成「侍奉」、「召會」被聽成「照會」、「分賜」被聽成「分四」）。翻譯前先依上下文、聖經與職事用語判斷講者真正要說的詞，用正確的詞來翻；只在上下文明顯不通、而改後明顯通順時才改，沒把握就照原文翻，不要硬猜；不必在譯文裡註明有改。'
+    : '原文是語音辨識的逐字稿，可能有同音字、近音字或斷句錯誤（例：sun／son、their／there、Lord\'s／Lord is、holy／wholly、grace／grays、the Spirit／the spirit 大小寫）。翻譯前先依上下文、聖經與職事用語判斷講者真正要說的詞，用正確的詞來翻：例如講到 birthday 的 sun\'s／son\'s，若整段在說太陽或季節，就是「太陽的」，不是「兒子的」；講到神、基督時的 son 才是「子」。只在上下文明顯不通、而改後明顯通順時才改，沒把握就照原文翻，不要硬猜；不必在譯文裡註明有改。';
+}
 export function hymnRule(dir) {
   if (dir === 'zh2en') {
     return '講者念中文《詩歌》的首數或唸詩歌歌詞時：首數要寫成對應的英文 Hymns 首數（對照 hymnal.net 上中文詩歌與英文詩歌的對應），歌詞直接用英文 Hymns 的原文逐字照抄，不要自己意譯；查不到對應的英文首數或歌詞，就保留中文首數、不要猜，並在後面加「（英文首數待查）」。';
@@ -148,6 +154,7 @@ ${ctx}
 6. 以「@名字：」開頭的行保留記號，只翻內容。
 7. 段落數與原文一致，用空行分段。
 8. ${hymnRule(dir)}
+9. ${asrRule(dir)}
 ${outlineGuide(dir, outline)}直接輸出譯文。`,
 
   analyze: `你是主恢復信息的研讀助手。下面是編號的句子 [1] [2] …。請把「值得標註」的句子分類（不是每句都要標，大約標出 15%～35% 的句子）：
