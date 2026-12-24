@@ -1622,3 +1622,16 @@ details.home-fold > summary::-webkit-details-marker { display: none; }
 details.home-fold > summary::before { content: '▸'; color: var(--accent); width: 1.1em; transition: transform .2s var(--ease); }
 details.home-fold[open] > summary::before { transform: rotate(90deg); }
 details.home-fold > summary > h2 { margin: 0; }
+
+/* 0.47.6：逐字稿、翻譯、編輯、預覽的文字框與預覽區固定高度，太長就在框內捲動（雙欄並排時照原本的「撐滿欄高」） */
+textarea.editor, textarea.editor.tall, textarea.doc-edit {
+  height: clamp(260px, 62vh, 560px); min-height: 260px; max-height: 80vh; overflow-y: auto; resize: vertical; flex: none;
+}
+textarea.editor.short { max-height: 220px; overflow-y: auto; }
+textarea.inp { max-height: 46vh; overflow-y: auto; }
+.doc.paper { max-height: min(70vh, 640px); overflow-y: auto; -webkit-overflow-scrolling: touch; min-height: 0; }
+.report { max-height: min(70vh, 640px); }
+@media (min-width: 861px) {
+  .split > .col > .split-pane > textarea.doc-edit, .split > .col > .split-pane > .doc.paper { max-height: none; }
+}
+@media print { .doc.paper, .report, textarea.editor { max-height: none !important; overflow: visible !important; } }
