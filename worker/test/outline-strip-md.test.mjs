@@ -142,11 +142,11 @@ test('翻譯提示：詩歌首數改成中文首數、歌詞取中文詩歌原�
   assert.match(en2zh, /中文詩歌的原文，一字不差，不要依你自己的意思翻譯/);
   assert.match(en2zh, /中文首數待查/);
   assert.match(P.P.translate('zh2en', '', ''), /英文 Hymns 的原文逐字照抄/);
-  assert.match(P.P.translate('en2zh', '', '# 題\n壹　甲'), /\n9\. /);
+  assert.match(P.P.translate('en2zh', '', '# 題\n壹　甲'), /\n10\. /);
 });
 
 test('翻譯規則 9：語音辨識同音字要依上下文更正', async () => {
-  const { P } = await import('../../js/prompts.js');
+  const P = await import('../../js/prompts.js');
   const en = P.P.translate('en2zh', '', '');
   assert.match(en, /9\. 原文是語音辨識的逐字稿/);
   assert.match(en, /sun's／son's/);
