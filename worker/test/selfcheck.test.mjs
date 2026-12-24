@@ -58,7 +58,7 @@ test('全部正常：每一項都列出來，沒設定的金鑰是「略過」�
   assert.equal(res.bad, 0); assert.equal(res.warn, 0);
   assert.deepEqual(res.items.map(x => [x.id, x.level]), [
     ['corpus:0', 'ok'], ['corpus:1', 'ok'], ['site', 'ok'],
-    ['key:gemini', 'ok'], ['key:groq', 'skip'], ['key:anthropic', 'ok'], ['key:openai', 'ok'], ['key:xai', 'skip'], ['key:deepseek', 'skip'], ['line', 'ok']]);
+    ['key:gemini', 'ok'], ['key:groq', 'skip'], ['key:anthropic', 'ok'], ['key:openai', 'ok'], ['key:xai', 'skip'], ['key:deepseek', 'skip'], ['line', 'ok'], ['line-quota', 'skip']]);
   assert.equal(by(res, 'site').detail, 'v0.30.21');
   assert.equal(sent.length + pushed.length, 0);
   assert.deepEqual((await lastSelfCheck(env)).items, res.items);

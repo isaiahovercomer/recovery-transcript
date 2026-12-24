@@ -1,3 +1,10 @@
+# 交接報告（2026-12-23 21:34 PT，後端 1.35.1 已部署）——自我檢查加上 LINE 本月推播額度
+
+- 起因：2026-12「簡晨光」官方帳號本月推播額度用完，逐字稿完成通知被 LINE 以 429 `You have reached your monthly limit.` 退回，但每日自我檢查只查 `/v2/bot/info`，看不出來。
+- `notify.js` 的 `lineQuota(env)` 讀 quota 與 quota/consumption（不扣額度）；`selfcheck.js` 新增 `line-quota` 項目（ok／warn ≥80%／bad 用完／skip 沒設定／warn 查不到）。
+- `pushLine` 與審核通知 LINE 管道遇 429 或 monthly limit，錯誤改記「LINE 本月推播額度已用完（429），需等月初重置或升級方案」。pipeline.js 把 pushLine 結果存進 pipelines.notify，前台照原樣顯示 error，所以會看到這句中文。
+- 前台未改。部署 Version ID f385c6c7-0fd1-4318-9555-3ceb7fb7b0e3，回滾 89a75684（1.35.0）。測試 1044/1044。尚未 commit／push。
+
 # 交接報告（2026-12-09，前台 0.43.0／後端 1.32.0；未部署）——網頁「裝置端」辨識也改成 Scribe → Cloudflare Whisper
 
 起因：網頁在這台裝置切段時（`engine: 'openai'`）仍是瀏覽器經 Worker 轉送 OpenAI，交通會議還會改用 Gemini。改成和後端同一條鏈。

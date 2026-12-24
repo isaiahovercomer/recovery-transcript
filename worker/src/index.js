@@ -13,7 +13,7 @@ import { handleJobs, sweepJobs, makeJobRunner } from './jobs.js';
 import { handlePipelines, runPipeline, sweepPipelines } from './pipeline.js';
 import { runGeminiIngest, sweepGeminiFiles } from './orig-audio.js';
 import { handleAdminLab, runLab, sweepLab } from './lab.js';
-import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice, sendAdminNotice, pushLine, adminUrl } from './notify.js';
+import { lineOfficial, notifyPublicState, saveNotifySettings, sendTestNotice, schedulePendingNotice, sendAdminNotice, pushLine, adminUrl, lineQuota } from './notify.js';
 import { sweepSelfCheck, handleAdminSelfCheck, lastSelfCheck } from './selfcheck.js';
 import { proxyTranscribe, STT_NEW } from './openai-stt.js';
 import { handleSttTranscribe } from './stt-proxy.js';
@@ -543,7 +543,7 @@ async function testKey(env, name) {
   return true;
 }
 /** 每日自我檢查要用的東西（worker/src/selfcheck.js） */
-const selfDeps = () => ({ keyNames: KEY_NAMES, getKey, testKey, lineOfficial, sendAdminNotice, pushLine, adminUrl });
+const selfDeps = () => ({ keyNames: KEY_NAMES, getKey, testKey, lineOfficial, lineQuota, sendAdminNotice, pushLine, adminUrl });
 
 /* ---------------- 路由 ---------------- */
 export async function handle(req, env, ctx) {

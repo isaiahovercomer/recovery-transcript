@@ -1,3 +1,24 @@
+# 部署紀錄：後端 1.35.1（每日自我檢查加上 LINE 本月推播額度；LINE 推播 429 改成中文說明；不需要 migration；前台未改、未部署）
+
+日期：2026-12-23 21:34（America/Los_Angeles）／2026-12-24 13:34（Asia/Taipei）。Isaiah 要求「減少消耗，加上提醒」：逐字稿網站加上 LINE 額度提醒。
+
+- 改動：
+  - `worker/src/notify.js`：新增 `lineQuota()`，用管理後台設定的 Channel Access Token 讀 `GET /v2/bot/message/quota` 與 `/quota/consumption`（唯讀，不扣推播額度，不快取）；新增 `linePushErrorText()`，`pushLine` 與審核通知的「LINE 推播」管道遇到 HTTP 429 或訊息含 monthly limit 時，錯誤改記為「LINE 本月推播額度已用完（429），需等月初重置或升級方案」（仍是 ok:false，pushLine 另帶 status:429）。
+  - `worker/src/selfcheck.js`：在「LINE 官方帳號」後新增「LINE 本月推播額度」一項：正常顯示「本月推播額度：X / Y（剩餘 N 則）」；≥80% 標要留意「即將用完」；用完標壞了「已用完…需等月初重置或升級方案」（每日檢查會通知）；無上限方案顯示「無上限方案，本月已用 X 則」；沒設 token 略過；查不到標要留意。
+  - `worker/src/index.js`：自我檢查接上 lineQuota；VERSION 1.35.1。
+  - 前台 `js/admin.js` 不用改：自我檢查卡片本來就逐項顯示 label 與 detail。`js/filenames.js` 未動。
+  - 測試：新增 `worker/test/line-quota.test.mjs`（13 項）；`selfcheck.test.mjs` 清單補上 line-quota；10 個測試檔的版本斷言改 1.35.1。
+- 測試：`cd worker && npm test` → tests 1044、pass 1044、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 172、error 2，無 queued/running
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID f385c6c7-0fd1-4318-9555-3ceb7fb7b0e3
+- 後端回滾目標：89a75684-37a3-462a-b4cf-265cc7d92688（1.35.0）
+- 驗收：`/health` 200 回 1.35.1；未登入 `/me`、`/admin/selfcheck` 回 401；前台 version.json 仍 0.47.0（未部署前台）
+- 沒驗證：登入後台按「現在檢查一次」實際看到額度數字（需要管理者登入）；沒有送出任何真實 LINE 訊息。
+- 程式碼尚未 commit／push。
+
+---
+
 # 部署紀錄：後端 1.35.0（翻譯學習：口譯錄音比對→後台確認→術語／寫法規則；資料表第一次用到時自動建立，不需要手動 migration；前台未部署）
 
 日期：2026-12-23 20:54（America/Los_Angeles）／2026-12-24 12:54（Asia/Taipei）。Inbound webhook（Claude Code）指示部署後端 Worker recovery-transcript-api，並確認 /health 回 1.35.0。

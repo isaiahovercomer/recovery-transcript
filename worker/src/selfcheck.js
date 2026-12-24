@@ -50,7 +50,7 @@ async function probeCorpus(base, fetchFn) {
 /**
  * 檢查一次，不發通知、不存檔。回 { at, items: [{ id, label, level, detail }], bad, warn }
  * level：ok 正常｜bad 壞了（會通知）｜warn 要留意（不通知：這次沒連上、或備援不能用）｜skip 沒有設定
- * deps：{ keyNames, getKey, testKey, lineOfficial, fetch?, wait? }；nowMs 是「現在」（測試可以指定）
+ * deps：{ keyNames, getKey, testKey, lineOfficial, lineQuota?, fetch?, wait? }；nowMs 是「現在」（測試可以指定）
  */
 export async function runSelfCheck(env, deps, nowMs = Date.now()) {
   const fetchFn = deps.fetch || fetch;
@@ -100,6 +100,21 @@ export async function runSelfCheck(env, deps, nowMs = Date.now()) {
     else if (oa && oa.error) add('line', 'LINE 官方帳號', /401|403/.test(oa.error) ? 'bad' : 'warn', (/401|403/.test(oa.error) ? 'Channel Access Token 被拒絕：' : '這次沒連上：') + oa.error);
     else add('line', 'LINE 官方帳號', 'skip', '沒有設定 Channel Access Token，完成時不會有 LINE 通知');
   } catch (e) { add('line', 'LINE 官方帳號', 'warn', '這次沒連上：' + short(e)); }
+
+  // 4b. LINE 本月推播額度（用完的話完成通知、自我檢查通知都送不出去；2026-12 遇過 429）
+  try {
+    const q = deps.lineQuota ? await deps.lineQuota(env) : null;
+    const L = 'LINE 本月推播額度';
+    if (!q) add('line-quota', L, 'skip', '沒有設定 Channel Access Token');
+    else if (q.error) add('line-quota', L, 'warn', '這次沒查到：' + q.error);
+    else if (q.type === 'none') add('line-quota', L, 'ok', `無上限方案，本月已用 ${q.totalUsage} 則`);
+    else {
+      const used = Number(q.totalUsage) || 0, max = Number(q.value) || 0;
+      if (used >= max) add('line-quota', L, 'bad', `LINE 本月推播額度已用完（${used} / ${max}），需等月初重置或升級方案`);
+      else if (used / max >= 0.8) add('line-quota', L, 'warn', `LINE 本月推播額度即將用完（${used} / ${max}，剩餘 ${max - used} 則）`);
+      else add('line-quota', L, 'ok', `本月推播額度：${used} / ${max}（剩餘 ${max - used} 則）`);
+    }
+  } catch (e) { add('line-quota', 'LINE 本月推播額度', 'warn', '這次沒查到：' + short(e)); }
 
   // 5. OpenAI 舊辨識模型（2027-02-26 關閉）：過去 24 小時有沒有哪一段是「gpt-transcribe 不收、退回舊模型」才做出來的。
   //    有才列出來；離關閉日 60 天內算壞了（要通知），更早只標要留意。

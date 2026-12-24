@@ -73,6 +73,11 @@ async function errorText(r) {
   } catch { /* 保留狀態碼 */ }
   return msg;
 }
+/** LINE 推播被拒是因為本月額度用完（429 或訊息含 monthly limit）就回中文說明，否則回 null */
+export function linePushErrorText(status, msg) {
+  if (Number(status) === 429 || /monthly limit/i.test(String(msg || ''))) return 'LINE 本月推播額度已用完（429），需等月初重置或升級方案';
+  return null;
+}
 async function tryChannel(channel, fn) {
   try { await fn(); return { channel, ok: true }; }
   catch (e) { return { channel, ok: false, error: String(e && e.message || e).slice(0, 180) }; }
@@ -90,7 +95,7 @@ async function dispatch(env, { subject, message, payload }) {
         body: JSON.stringify({ to: lineTo, messages: [{ type: 'text', text: message.slice(0, 4900) }] }),
         signal: AbortSignal.timeout(8000),
       });
-      if (!r.ok) throw new Error(await errorText(r));
+      if (!r.ok) { const e = await errorText(r); throw new Error(linePushErrorText(r.status, e) || e); }
     }));
   } else if (lineToken || lineTo) {
     results.push({ channel: 'LINE 推播', ok: false, error: '請同時填寫 Channel Access Token 與管理者 LINE User ID' });
@@ -239,6 +244,8 @@ export async function pushLine(env, to, text) {
     });
     if (!r.ok) {
       const e = await errorText(r);
+      const quota = linePushErrorText(r.status, e);
+      if (quota) return { ok: false, error: quota, status: 429 };
       // 不是好友或已封鎖官方帳號：LINE 不讓推播，說清楚怎麼辦
       if (r.status === 400 || r.status === 403 || r.status === 404) return { ok: false, error: '還不是 LINE 官方帳號好友（或已封鎖），收不到通知；請在 LINE 加官方帳號為好友（' + e + '）' };
       return { ok: false, error: e };
@@ -262,4 +269,19 @@ export async function lineOfficial(env) {
     _oa = { at: Date.now(), v };
     return v;
   } catch (e) { return { basicId: '', name: '', addUrl: '', error: String(e && e.message || e).slice(0, 120) }; }
+}
+
+/** 本月推播額度與已用則數（都是唯讀端點，不扣額度；不快取）。沒設 token 回 null；失敗回 { error }，不含 token */
+export async function lineQuota(env, fetchFn = fetch) {
+  const token = await readSecret(env, 'notify:lineToken');
+  if (!token) return null;
+  const get = async url => {
+    const r = await fetchFn(url, { headers: { authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(6000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    try { return await r.json(); } catch { throw new Error('回來的不是 JSON'); }
+  };
+  try {
+    const [q, c] = await Promise.all([get('https://api.line.me/v2/bot/message/quota'), get('https://api.line.me/v2/bot/message/quota/consumption')]);
+    return { type: String((q && q.type) || ''), value: q && q.value, totalUsage: Number((c && c.totalUsage) || 0) };
+  } catch (e) { return { error: String(e && e.message || e).split(token).join('••••').slice(0, 120) }; }
 }
