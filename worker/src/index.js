@@ -3,6 +3,7 @@
 // - 金鑰（Gemini、Groq、OpenAI、Claude）只存在這裏，用 MASTER_KEY 加密；前台拿不到
 // - 轉送 API 請求並記錄用量；超過全體每月總上限就暫停
 import { json, err } from './http.js';
+import { handleLessons } from './lessons.js';
 import { encrypt, decrypt, getSetting, setSetting } from './secrets.js';
 import { handleMeetings, handleAdminMeetings, cleanupUploads } from './meetings.js';
 import { handlePublicPages, handlePageWrite, handleAdminPages } from './pages.js';
@@ -21,7 +22,7 @@ import { wantsStream, withStreamUsage, teeAndBill } from './stream-usage.js';
 import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
 import { claudeAcceptsTemperature } from '../../js/ai-chain.js';
 
-export const VERSION = '1.34.2';
+export const VERSION = '1.35.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -586,6 +587,13 @@ export async function handle(req, env, ctx) {
   if (meetingRes) return meetingRes;
   const templateRes = await handleTemplates(req, env, user);   // 1.25.0：會議記錄範本
   if (templateRes) return templateRes;
+  // 翻譯學習（1.35.0）：送差異／讀規則（登入即可）；管理者確認（/admin/lessons*、/admin/rules*）
+  if (user && (path === '/translate/lessons' || path === '/translate/rules' || path.startsWith('/admin/lessons') || path.startsWith('/admin/rules'))) {
+    let lb = {};
+    if (req.method === 'POST') { try { lb = await req.json(); } catch { lb = {}; } }
+    const lr = await handleLessons(req, env, user, path, url, lb);
+    if (lr) return lr;
+  }
   if (path === '/quote-search' && req.method === 'POST') return handleQuoteSearch(req, env, user);
   if (path === '/ingest/url' && req.method === 'POST') {
     if (user.status !== 'approved') return err(user.status === 'disabled' ? '你的帳號已被停用' : '等待管理者核准後才能使用', 403, { code: user.status });

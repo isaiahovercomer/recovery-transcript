@@ -4,6 +4,7 @@ import { fmtTime } from './text.js';
 import { api, apiRaw, loadMe, currentUser, googleButton, lineLogin, resumeLineLogin, logout } from './auth.js';
 import { VERSION as APP_VERSION } from './version.js';
 import { labTotalText, labLangText, labZeroNote } from './lab-view.js';
+import { lessonsPanel } from './admin-lessons.js';
 import { selfCheckSummary, selfCheckRows, selfCheckNotifyText } from './selfcheck-view.js';
 import { textOrder } from './ai-chain.js';
 
@@ -39,13 +40,15 @@ async function post(path, body, msg = '已儲存', btn = null, label = '正在�
 
 function render() {
   const el = $main(); el.replaceChildren();
-  const tab = location.hash === '#meetings' ? 'meetings' : 'settings';
+  const tab = location.hash === '#meetings' ? 'meetings' : location.hash === '#lessons' ? 'lessons' : 'settings';
   document.querySelectorAll('.nav a[data-tab]').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   const pending = S.users.filter(u => u.status === 'pending').length;
   el.append(h('div.tabs.admin-tabs', null,
     h('a.btn.sm' + (tab === 'settings' ? '.primary' : ''), { href: '#settings' }, '系統設定'),
-    h('a.btn.sm' + (tab === 'meetings' ? '.primary' : ''), { href: '#meetings' }, '聚會管理')));
-  if (tab === 'meetings') { el.append(meetingsPanel()); }
+    h('a.btn.sm' + (tab === 'meetings' ? '.primary' : ''), { href: '#meetings' }, '聚會管理'),
+    h('a.btn.sm' + (tab === 'lessons' ? '.primary' : ''), { href: '#lessons' }, '翻譯學習')));
+  if (tab === 'lessons') { el.append(lessonsPanel()); }
+  else if (tab === 'meetings') { el.append(meetingsPanel()); }
   else el.append(
     h('h1.pagetitle', null, '管理後台'),
     h('p.hint', null, '這裏的金鑰與模型會套用到所有使用者；前台不需要貼金鑰、也不能選模型。金鑰加密存在後端，這頁只顯示末 4 碼。'),

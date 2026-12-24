@@ -1,4 +1,4 @@
-// 1.34.2：lab.js stt 模式的 spec.r2Key（lab-test/ 底下的測試物件）與 spec.via（endpoint／whole）。R2、fetch、env.AI 都是假的
+// 1.35.0：lab.js stt 模式的 spec.r2Key（lab-test/ 底下的測試物件）與 spec.via（endpoint／whole）。R2、fetch、env.AI 都是假的
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';

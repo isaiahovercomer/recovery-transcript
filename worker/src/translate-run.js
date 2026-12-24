@@ -4,6 +4,7 @@
 // 每次請求的大小依這一家模型的限制算（js/ai-limits.js）；輸出被截斷／太大／逾時 → 自動切小重做；
 // 429 → 依 Retry-After／額度重置時間等；暫時性錯誤 → 指數退避；只有真的無法完成才停，已完成的段落一律保留。
 // 這個檔案是新增的：舊的辨識流程（clean/correct/para）完全不經過這裏。
+import { activeRules, rulesNotes } from './lessons.js';
 import { hymnNotesFor } from '../../js/hymn-ref.js';
 import { json, err } from './http.js';
 import { kick } from './jobs.js';
@@ -207,7 +208,7 @@ export async function runTranslateStep(env, pl, spec, { deps, conf, makeAI, save
   const ai = makeAI(env, deps, pl, `${todo.i}:trans`, conf, notes);
   const model = spec.cfg.models.light || spec.cfg.models.analyze;
   try {
-    const hymnNotes = await hymnNotesFor(piece, dir).catch(() => '');   // 0.46.9：這一小段提到的詩歌：附首數對照與歌詞原文
+    const hymnNotes = (await hymnNotesFor(piece, dir).catch(() => '')) + rulesNotes(await activeRules(env, dir));   // 0.46.9：這一小段提到的詩歌：附首數對照與歌詞原文
     const res = await ai.generate([{ text: piece }], { system: system + hymnNotes, model, thinking: 'low', failOnTruncate: true, rateAware: true });
     const text = String((res && res.text) || '').trim();
     const chk = checkTranslated(piece, text, dir);

@@ -41,6 +41,7 @@ import { pdfPageCount } from './pdftext.js';
 const PAGE_SPLIT = 3;
 import { addPhoto, removePhoto, movePhoto, photoBlocks } from './photos.js';
 import { templatePicker, applyTemplate, templateFor, templateHint } from './template-ui.js';
+import { interpLearnCard } from './translate-learn-ui.js';   // 0.47.0：從口譯錄音學習
 import { speakerEditor } from './speaker-ui.js';   // 0.34.0：發言者名單對應（每段 spk 對應到名字）
 import { learnCard, examplesForGeneration } from './template-learn.js';   // 0.33.0：讓範本學習（定稿範例、比對初稿學規則）
 import { pickExamples } from './template-examples.js';
@@ -3107,6 +3108,7 @@ function tabAudio(body, mode = 'audio') {
       h('div.row.wrap.trans-toolbar', null, dir, transBtn, pauseBtn, freshBtn, jump, tools),
       jumpHint,
       out,
+      interpLearnCard({ getDir: () => dir.value, getText: () => translationText(p), meetingId: () => p.serverId || p.id }),
       h('div.merge-jump-foot', null, jumpBottom),
       exportBar(() => { const t = translationText(p); const b = t ? parseTranscript(t) : []; return b && b.length ? b : (t ? [{ k: 'p', runs: [{ t }] }] : []); }, () => exportBasename(p, 'translation'), { compact: true }));
     draw();
