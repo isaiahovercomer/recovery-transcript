@@ -133,3 +133,14 @@ test('autoMeetingName：從綱要或錄音檔名自動取「特會訓練名稱 �
   assert.equal(autoMeetingName({ name: '未命名聚會' }, { fileName: '2026年十二月半年度訓練 第六篇.m4a' }), '2026年十二月半年度訓練 第六篇');
   assert.equal(autoMeetingName({ name: '我自己取的名' }, { outlineText: ol }), '');
 });
+
+test('翻譯提示：詩歌首數改成中文首數、歌詞取中文詩歌原文（0.46.7）', async () => {
+  const P = await import('../../js/prompts.js');
+  const en2zh = P.P.translate('en2zh', '', '');
+  assert.match(en2zh, /8\. 講者念英文詩歌（Hymns）的首數/);
+  assert.match(en2zh, /hymnal\.net/);
+  assert.match(en2zh, /中文詩歌的原文，一字不差，不要依你自己的意思翻譯/);
+  assert.match(en2zh, /中文首數待查/);
+  assert.match(P.P.translate('zh2en', '', ''), /英文 Hymns 的原文逐字照抄/);
+  assert.match(P.P.translate('en2zh', '', '# 題\n壹　甲'), /\n9\. /);
+});
