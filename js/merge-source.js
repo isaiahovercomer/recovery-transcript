@@ -1,5 +1,6 @@
 // 第 4 步合併要讀「原稿」還是「翻譯稿」：判斷、預設、記住該場聚會的選擇
 import { textLang } from './text.js';
+import { applyZhFixes } from './ministry-lexicon.js';
 import { dedupeBlocks, removeTandemRepeats } from './dedupe.js';
 
 /** 稱主、稱神一律用「你」，不用「祢」「禰」。譯文輸出與帶入合併時都套用。 */
@@ -188,6 +189,19 @@ export function mergeSourceDuplicates(p, originalText) {
  * 0.48.7：修掉譯文裏「緊接着一字不差又出現一次」的整段（0.48.6 以前的錯誤留下的：後端翻好的第 2 段以後被接進來兩次）。
  * 只動譯文；修過回傳拿掉的字數（沒有就回 0）。修完的譯文存成完整的一份。
  */
+export function repairTranslationWording(p) {
+  // 0.49.1：已經翻好的中文譯文，也照固定用語改正（主桌聚會→擘餅聚會等）；回傳改了幾處
+  const tr = p && p.translation;
+  if (!tr || tr.dir !== 'en2zh' || !Array.isArray(tr.chunks)) return 0;
+  let n = 0;
+  tr.chunks = tr.chunks.map(c => {
+    if (!c) return c;
+    const f = applyZhFixes(c);
+    if (f !== c) n++;
+    return f;
+  });
+  return n;
+}
 export function repairTranslationRepeats(p) {
   const tr = p && p.translation;
   if (!tr || !Array.isArray(tr.chunks)) return 0;

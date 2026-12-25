@@ -25,7 +25,7 @@ import { mergeHitSummary } from './merge-hits.js';
 import { mergeHighlighter, stepperInit, stepStop } from './merge-highlight.js';
 import { stepsOf, stepDone, stepUnlocked, resumeStep } from './steps.js';
 import { stageDoneCount, hasStageText } from './stages-core.js';
-import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText, mergeSourceDuplicates, repairTranslationRepeats,
+import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText, mergeSourceDuplicates, repairTranslationRepeats, repairTranslationWording,
   mergeSourceLabel, setMergeSource, overridesForMerge,
   markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource, applyPastedTranslation, sanitizeTranslationYou, plainSecondPersonYou, reflowOverSplitParas } from './merge-source.js';
 import { hasSavedMerge, savedMergeMatches, savedAlignment, persistMergeResult } from './merge-persist.js';
@@ -632,6 +632,10 @@ async function viewProject(tab) {
   if (!p.sample) {
     const cut = repairTranslationRepeats(p);
     if (cut) { try { await projects.save(p); } catch { /* 存不了下次再修 */ } toast(`已自動移除譯文裏重複出現的 ${cut} 字（先前的系統問題造成，內容沒有減少）。請到第 4 步按一次「重新對齊」。`); }
+  }
+  if (!p.sample && repairTranslationWording(p)) {
+    try { await projects.save(p); } catch { /* 存不了下次再修 */ }
+    toast('已依固定用語改正譯文（例如「主桌聚會」改為「擘餅聚會」）。請到第 4 步按一次「重新對齊」再匯出。');
   }
   photoCache = p.sample ? [] : await photoBlocks(p).catch(() => []);
   const el = main(); el.replaceChildren();

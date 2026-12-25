@@ -62,6 +62,7 @@ export function stripMarkdownMarks(src) {
     line = line.replace(/\[([^\]]+)\]\((?:[^)]*)\)/g, '$1');                   // 連結
     line = line.replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, '$2');              // 粗體
     line = line.replace(/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, '$1');   // 斜體 *x*
+    line = line.replace(/==(?=\S)(.+?)(?<=\S)==/g, '$1').replace(/={2,}/g, '');     // 0.49.1：螢光筆 ==x==，不成對的也去掉
     line = line.replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '$1');                     // 刪除線
     line = line.replace(/`([^`]+)`/g, '$1');                                  // 行內程式碼
     line = line.replace(/\\([\\`*_{}\[\]()#+\-.!>~])/g, '$1');                // 跳脫

@@ -192,3 +192,42 @@ test('1.40.0 翻譯流程：譯文已寫進聚會的不再列出', async () => {
   assert.match(s, /spec\.inMeeting && r\.status !== 'running'\) continue/);
   assert.match(s, /json_set\(spec, '\$\.inMeeting', 1\)/);
 });
+
+test('0.49.1 固定用語：擘餅聚會、複合的靈、人名；已翻好的稿也改', async () => {
+  const L = await import('../../js/ministry-lexicon.js');
+  const { repairTranslationWording } = await import('../../js/merge-source.js');
+  const { translateGlossary } = await import('../../js/translate-units.js');
+  const g = translateGlossary('en2zh', "the Lord's table meeting");
+  assert.match(g, /the Lord's table meeting＝擘餅聚會/); assert.match(g, /the compound Spirit＝複合的靈/); assert.doesNotMatch(g, /＝主桌(?!子)/);
+  assert.match(translateGlossary('zh2en', '擘餅聚會'), /擘餅聚會＝the Lord's table meeting/);
+  assert.equal(L.applyZhFixes('我盼望在下一次的主桌聚會，以及主的桌子聚會'), '我盼望在下一次的擘餅聚會，以及擘餅聚會');
+  assert.equal(L.applyZhFixes('在主桌上；主桌子的表記'), '在主的桌子上；主桌子的表記');
+  assert.deepEqual(L.applySourceFixes(['the compound Spirit', 'our mingled spirit'], ['調和的靈', '調和的靈']), ['複合的靈', '調和的靈']);
+  assert.equal(L.applyZhFixes('那調和的膏油所豫表的調和的靈；我們調和的靈'), '那複合的膏油所豫表的複合的靈；我們調和的靈');
+  const p = { translation: { dir: 'en2zh', chunks: ['來到桌子聚會'] } };
+  assert.equal(repairTranslationWording(p), 1); assert.equal(p.translation.chunks[0], '來到擘餅聚會'); assert.equal(repairTranslationWording(p), 0);
+});
+
+test('0.49.1 防呆：用語庫每一條都要和歷年特會中英綱要對得上（防止憑印象寫錯）', async () => {
+  const { readFileSync } = await import('node:fs'); const { gunzipSync } = await import('node:zlib');
+  const { LEX } = await import('../../js/ministry-lexicon.js');
+  const n = s => s.replace(/[\s,，的之]/g, '');
+  const rows = gunzipSync(readFileSync(new URL('../../data/corpus/outline-pairs.jsonl.gz', import.meta.url))).toString().trim().split('\n').map(l => JSON.parse(l))
+    .filter(r => r.zh.length < 260 && r.en.length < 900).map(r => ({ zh: n(r.zh), en: r.en.toLowerCase().replace(/’/g, "'") }));
+  const skip = new Set(['John', 'Watchman Nee', 'Brother Watchman Nee', 'Morning Revival']);   // 出處用簡稱，或掃描把「柝」「興」認錯
+  const bad = [];
+  for (const [en, zh] of LEX) {
+    if (skip.has(en)) continue;
+    const re = new RegExp('(^|[^a-z])' + en.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z]|$)');
+    const hit = rows.filter(r => re.test(r.en)); if (hit.length < 10) continue;
+    const want = n(zh).split('…').pop().replace(/^與/, '');
+    const rate = hit.filter(r => r.zh.includes(want)).length / hit.length;
+    if (rate < 0.15) bad.push(`${en}＝${zh}（${hit.length} 例只有 ${Math.round(rate * 100)}%）`);
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('0.49.1 綱目：螢光筆記號 ==…== 不留在排版裏', () => {
+  const out = keepOutlineEssentials('總題：救贖\n第七篇\n讀經：弗一7\n伍 神救贖我們，相信的罪人==罪得洗淨==，相信的罪人==與神和好==，不再作仇敵==');
+  assert.doesNotMatch(out, /=/); assert.match(out, /罪人罪得洗淨，相信的罪人與神和好/);
+});
