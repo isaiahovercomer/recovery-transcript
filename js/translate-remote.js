@@ -62,8 +62,12 @@ export function remoteFinalText(view, n, doneLocal) {
  * 方向、原稿指紋都對得上、還在跑（或剛結束、有翻好的段落還沒取回）。回傳該流程或 null。
  * localSig：目前逐字稿的指紋（textSig）；dir：目前選的方向。
  */
-export function pickRemoteToAdopt(list, { localSig, dir, haveDone = 0, total = 0 }) {
+export function pickRemoteToAdopt(list, { localSig, dir, haveDone = 0, total = 0, pasted = false }) {
+  // 0.48.7：這台的譯文已經是「整份一段」（貼上的，或修改後存成整份）＝不是分段流程的那一份，絕不能再把後端的各段接進來。
+  // 以前只比「已有幾段 < 後端幾段」，整份一段會被看成「只取回 1 段」，結果第 2 段以後又被寫進來一次（譯文後半重複）。
+  if (pasted && haveDone > 0) return null;
   for (const pl of list || []) {
+    if (haveDone > 0 && total && pl && pl.meta && pl.meta.total && total !== pl.meta.total) continue;   // 這台已有譯文、但切法（段數）不同：不是同一份
     if (!pl || !pl.meta || pl.dir !== dir || pl.meta.sourceHash !== localSig) continue;
     if (pl.status === 'stopped') continue;
     if (pl.status === 'running') return pl;

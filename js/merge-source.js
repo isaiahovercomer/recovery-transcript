@@ -1,6 +1,6 @@
 // 第 4 步合併要讀「原稿」還是「翻譯稿」：判斷、預設、記住該場聚會的選擇
 import { textLang } from './text.js';
-import { dedupeBlocks } from './dedupe.js';
+import { dedupeBlocks, removeTandemRepeats } from './dedupe.js';
 
 /** 稱主、稱神一律用「你」，不用「祢」「禰」。譯文輸出與帶入合併時都套用。 */
 export function plainSecondPersonYou(text) {
@@ -182,6 +182,27 @@ export function mergeSourceDuplicates(p, originalText) {
   const t = resolvedMergeSource(p, originalText) === 'translation' ? translationText(p) : (originalText || '');
   const r = dedupeBlocks(t);
   return r.removed.length ? { runs: r.removed.length, chars: r.removedChars } : null;
+}
+
+/**
+ * 0.48.7：修掉譯文裏「緊接着一字不差又出現一次」的整段（0.48.6 以前的錯誤留下的：後端翻好的第 2 段以後被接進來兩次）。
+ * 只動譯文；修過回傳拿掉的字數（沒有就回 0）。修完的譯文存成完整的一份。
+ */
+export function repairTranslationRepeats(p) {
+  const tr = p && p.translation;
+  if (!tr || !Array.isArray(tr.chunks)) return 0;
+  const filled = tr.chunks.filter(c => c && String(c).trim());
+  if (!filled.length) return 0;
+  // 整份一段（或一段之後又被接了幾段）的譯文：接起來整份檢查；正常分段的譯文：各段自己檢查
+  if (tr.pasted || filled.length === 1) {
+    const r = removeTandemRepeats(filled.join('\n\n'));
+    if (!r.removedChars) return 0;
+    tr.chunks = [r.text]; tr.total = 1; tr.status = 'done'; tr.pasted = true; delete tr.unitSigs; delete tr.remote;
+    return r.removedChars;
+  }
+  let n = 0;
+  tr.chunks = tr.chunks.map(c => { if (!c || !String(c).trim()) return c; const r = removeTandemRepeats(c); n += r.removedChars; return r.removedChars ? r.text : c; });
+  return n;
 }
 
 /** 「原稿」或「翻譯稿（英文 → 中文）」 */

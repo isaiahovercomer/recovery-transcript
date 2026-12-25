@@ -25,7 +25,7 @@ import { mergeHitSummary } from './merge-hits.js';
 import { mergeHighlighter, stepperInit, stepStop } from './merge-highlight.js';
 import { stepsOf, stepDone, stepUnlocked, resumeStep } from './steps.js';
 import { stageDoneCount, hasStageText } from './stages-core.js';
-import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText, mergeSourceDuplicates,
+import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText, mergeSourceDuplicates, repairTranslationRepeats,
   mergeSourceLabel, setMergeSource, overridesForMerge,
   markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource, applyPastedTranslation, sanitizeTranslationYou, plainSecondPersonYou, reflowOverSplitParas } from './merge-source.js';
 import { hasSavedMerge, savedMergeMatches, savedAlignment, persistMergeResult } from './merge-persist.js';
@@ -619,6 +619,11 @@ async function viewProject(tab) {
   }
   // 這台沒有錄音、但逐字稿已經載回來：補一筆「只有文字」的錄音資料，第 2 步以後才進得去
   if (!p.sample && ensureTextOnlyAudio(p)) { try { await projects.save(p); } catch { /* 存不了下次再補 */ } }
+  // 0.48.7：0.48.6 以前的錯誤會讓譯文後半整段重複（後端翻好的各段被接進來兩次）：打開聚會時自動修掉，只留一次
+  if (!p.sample) {
+    const cut = repairTranslationRepeats(p);
+    if (cut) { try { await projects.save(p); } catch { /* 存不了下次再修 */ } toast(`已自動移除譯文裏重複出現的 ${cut} 字（先前的系統問題造成，內容沒有減少）。請到第 4 步按一次「重新對齊」。`); }
+  }
   photoCache = p.sample ? [] : await photoBlocks(p).catch(() => []);
   const el = main(); el.replaceChildren();
 
@@ -2741,15 +2746,21 @@ function tabAudio(body, mode = 'audio') {
     const applyManual = async (text, { replace = false } = {}) => {
       // 還沒翻完時，textarea 的修改不可以把整份壓成「貼上的完整譯文」（那會讓程式以為翻完了、也不再提供「接著翻完」）
       const tr = p.translation;
-      const partial = !replace && String(text || '').trim() && tr && !tr.pasted && Array.isArray(tr.chunks) && tr.chunks.some(c => c && String(c).trim()) && transInfo().mode === 'resume';
+      // 0.48.7：內容和目前的譯文一樣＝沒有修改（後端把譯文寫進來、畫面更新後切到別的分頁也會走到這裏）：甚麼都不做。
+      // 以前這時會把整份譯文存成「貼上的一段」，之後回到這一頁又把後端的第 2 段以後接進來一次，譯文後半就重複了。
+      if (!replace && String(text || '').trim() === translationText(p).trim()) return;
+      const unitShaped = !!(tr && !tr.pasted && Array.isArray(tr.chunks) && tr.chunks.some(c => c && String(c).trim()));
+      const partial = !replace && String(text || '').trim() && unitShaped && transInfo().mode === 'resume';
       if (partial) {
-        if (String(text).trim() === translationText(p).trim()) return;
         if (applyEditToPartial(p, text, c => reflowOverSplitParas(plainSecondPersonYou(c)), translationText(p))) { await save(); syncChrome(); return; }
         out.value = translationText(p);
         toast('還沒翻完時，這個修改橫跨了好幾段或對不上位置，已還原。請先按「接著翻完」，翻完再修改；在同一段裏改字、增減段落都可以。', 'err');
         syncChrome();
         return;
       }
+      // 已翻完、仍是一段一段的譯文：修改落在同一段裏就只改那一段（保留分段，之後還能重新翻譯）；跨了好幾段才存成整份
+      if (!replace && String(text || '').trim() && unitShaped && tr.chunks.length > 1
+        && applyEditToPartial(p, text, c => reflowOverSplitParas(plainSecondPersonYou(c)), translationText(p))) { await save(); syncChrome(); return; }
       applyPastedTranslation(p, text, dir.value, fullText(p));
       out.value = translationText(p);
       await save();
@@ -2836,12 +2847,14 @@ function tabAudio(body, mode = 'audio') {
       if (tools.sync) tools.sync();
       syncJump();
     };
+    let transDraft = null;
     const draw = () => {
       out.value = translationText(p);
+      if (transDraft) transDraft.markSaved();   // 0.48.7：程式自己更新的內容不算「使用者改過」
       syncChrome();
     };
     out.addEventListener('input', () => { if (tools.sync) tools.sync(); syncJump(); });
-    bindAutosave(out, { write: () => {}, save: () => applyManual(out.value), delay: 700 });
+    transDraft = bindAutosave(out, { write: () => {}, save: () => applyManual(out.value), delay: 700 });
     const isCancelErr = e => !!(e && (e.cancelled || e.stopped || e.name === 'AbortError' || /已取消|已停止|已暫停/.test(e.message || '')));
     const pauseBtn = h('button.btn.sm', { type: 'button', hidden: true }, '暫停');
     /* ---- 交給後端翻譯：離開網頁、關螢幕都會繼續；回來自動取回，已翻好的段落不重送、不重翻 ---- */
@@ -2867,6 +2880,11 @@ function tabAudio(body, mode = 'audio') {
               if (e.status === 401) { pr.fail('登入已過期，請重新登入後按「接著翻完」（後端還在翻，已翻好的會保留）。'); return; }
               bad++; pr.set(doneNow() / n, `連線不穩，後端仍在翻譯，稍後自動再取回（已完成 ${doneNow()}/${n} 段）…`);
               await sleepMs(Math.min(30000, 3000 * bad)); continue;
+            }
+            // 0.48.7：這場的譯文已經換成別的樣子（整份一段、或段數不同）＝不是這條流程的那一份：停止取回，不寫任何一段
+            const trNow = p.translation;
+            if (trNow && ((trNow.pasted && trNow.status === 'done') || (trNow.total != null && trNow.total !== n && countFilled(trNow.chunks, trNow.total) > 0))) {
+              await clearRemote(); pr.done('這場已經有完整的譯文，不再取回後端的分段結果。'); return;
             }
             const fresh = newRemoteDone(view, have());
             for (const c of fresh) {
@@ -3129,7 +3147,7 @@ function tabAudio(body, mode = 'audio') {
         const src = fullText(p).trim();
         const tr = p.translation;
         const have = tr ? countFilled(tr.chunks, tr.total || (tr.chunks || []).length) : 0;
-        const hit = pickRemoteToAdopt(pipelines, { localSig: textSig(src), dir: dir.value, haveDone: have, total: tr && tr.total });
+        const hit = pickRemoteToAdopt(pipelines, { localSig: textSig(src), dir: dir.value, haveDone: have, total: tr && tr.total, pasted: !!(tr && tr.pasted) });
         if (!hit || !card.isConnected || isBtnBusy(transBtn)) return;
         const maxChars = hit.meta.maxChars || translateUnitLimit(src);
         const units = splitTranslateUnits(src, maxChars);

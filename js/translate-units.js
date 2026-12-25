@@ -376,6 +376,11 @@ export function beginUnitTranslation(p, dir, sourceText, opts = {}) {
 export function writeTranslationUnit(p, index, text, { total } = {}) {
   if (!p) return 0;
   p.translation = p.translation || { chunks: [] };
+  // 0.48.7：已經是「整份一段、而且完成」的譯文，或段數和這次流程不同：不是同一份翻譯，不可以照編號塞進去（會變成內容重複）
+  const cur = p.translation;
+  const whole = cur.pasted && cur.status === 'done';
+  const otherSplit = total != null && cur.total != null && cur.total !== total && countFilled(cur.chunks, cur.total) > 0;
+  if (whole || otherSplit) return countFilled(cur.chunks, cur.total != null ? cur.total : (cur.chunks || []).length);
   p.translation.chunks[index] = plainSecondPersonYou(text);
   const n = total != null ? total : (p.translation.total != null ? p.translation.total : p.translation.chunks.length);
   p.translation.total = n;

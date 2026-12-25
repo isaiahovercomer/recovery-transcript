@@ -91,3 +91,39 @@ export function diagnoseDuplicates(p, { fullText, translationText } = {}) {
   if (translationText) { const r = dedupeBlocks(translationText(p)); if (r.removed.length && !out.some(x => /譯文/.test(x.where))) out.push({ where: `整篇譯文接起來後有 ${r.removed.length} 處重複（共約 ${r.removedChars} 字）`, cause: '重複出現在翻譯結果裏' }); }
   return out;
 }
+
+/**
+ * 0.48.7：移除「緊接着、一字不差又出現一次」的整段內容（至少 min 字，預設 300）。
+ * 這是系統錯誤才會留下的痕跡（同一批譯文被接進來兩次），人講話不會連續幾百字連標點都一樣，所以可以自動處理、不必問。
+ * 比對時不看空白與換行；保留第一次，拿掉緊接在後面的那一次；有三次以上會一直處理到沒有為止。
+ * 回傳 { text, removed: [{ at, chars }], removedChars }（chars 以不含空白計）。
+ */
+export function removeTandemRepeats(text, { min = 300 } = {}) {
+  let cur = String(text || '');
+  const removed = [];
+  const K = 24;
+  for (let round = 0; round < 8; round++) {
+    const map = [];
+    let z = '';
+    for (let i = 0; i < cur.length; i++) { const ch = cur[i]; if (!/\s/.test(ch)) { z += ch; map.push(i); } }
+    if (z.length < min * 2) break;
+    const pos = new Map();
+    let hit = null;
+    for (let i = 0; i + K <= z.length && !hit; i++) {
+      const g = z.slice(i, i + K);
+      const j = pos.get(g);
+      if (j == null) { pos.set(g, i); continue; }
+      const d = i - j;
+      if (d < min) continue;
+      // 從 j 起長度 d 的一段，緊接着（從 i 起）又出現一次；第二次若剛好到全文結尾可以少幾個字
+      const second = z.slice(i, i + d);
+      if (second.length >= Math.max(min, d * 0.9) && z.slice(j, j + second.length) === second && (second.length === d || i + second.length === z.length)) hit = { i, len: second.length };
+    }
+    if (!hit) break;
+    // 往前、往後把同一個重複區間對齊到段落開頭比較乾淨：直接切掉 [i, i+len) 這一段（旋轉後結果相同）
+    const from = map[hit.i], to = hit.i + hit.len < map.length ? map[hit.i + hit.len] : cur.length;
+    cur = (cur.slice(0, from).replace(/[ \t]+$/, '') + cur.slice(to)).replace(/\n{3,}/g, '\n\n');
+    removed.push({ at: from, chars: hit.len });
+  }
+  return { text: removed.length ? cur.trim() : String(text || ''), removed, removedChars: removed.reduce((s, r) => s + r.chars, 0) };
+}

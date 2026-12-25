@@ -1,4 +1,4 @@
-// 0.48.6：主恢復用語庫與逐字稿規則（用戶以「第五篇信息」逐字稿 PDF 為例提出的規則）
+// 0.48.7：主恢復用語庫與逐字稿規則（用戶以「第五篇信息」逐字稿 PDF 為例提出的規則）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyZhFixes, lexiconGlossary, LEX_ASR_ZH } from '../../js/ministry-lexicon.js';
@@ -122,7 +122,7 @@ test('綱目預覽：前言只留像一段話的文字，出處清單與 <u> 殘
   assert.match(out, /真正的前言/);
 });
 
-test('0.48.6 去重：夾在重複段之間、只出現一次的句子一定留下', async () => {
+test('0.48.7 去重：夾在重複段之間、只出現一次的句子一定留下', async () => {
   const { dedupeBlocks } = await import('../../js/dedupe.js');
   let seed = 11; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
   const sent = () => Array.from({ length: 40 }, () => String.fromCharCode(0x4e00 + Math.floor(rnd() * 3000))).join('') + '。';
@@ -137,7 +137,7 @@ test('0.48.6 去重：夾在重複段之間、只出現一次的句子一定留�
   assert.equal(dedupeBlocks(t).text, t);
 });
 
-test('0.48.6 顏色：讀經行黑色、逐字稿裏的經文藍色，只有附經文暗紅', async () => {
+test('0.48.7 顏色：讀經行黑色、逐字稿裏的經文藍色，只有附經文暗紅', async () => {
   const { parseTranscript, parseOutline } = await import('../../js/doc.js');
   const { settings } = await import('../../js/store.js');
   const c = settings.get().colors;
@@ -145,4 +145,43 @@ test('0.48.6 顏色：讀經行黑色、逐字稿裏的經文藍色，只有附�
   const o = parseOutline('讀經：約十10\n約10:10　賊來了，無非是要偷竊\n壹　基督來──約十10。');
   assert.ok(o.filter(b => b.k === 'reading').every(b => b.runs.every(r => !r.color)));
   assert.ok(o.filter(b => b.k === 'verses').every(b => b.runs.every(r => r.color === c.verse)));
+});
+
+test('0.48.7 譯文重複的根因：整份存成一段後，不可以再把後端各段接進來', async () => {
+  const { beginUnitTranslation, writeTranslationUnit, countFilled } = await import('../../js/translate-units.js');
+  const { translationText, applyPastedTranslation, textSig, repairTranslationRepeats } = await import('../../js/merge-source.js');
+  const { pickRemoteToAdopt, newRemoteDone } = await import('../../js/translate-remote.js');
+  const src = Array.from({ length: 60 }, (_, i) => `Paragraph ${i} ` + 'the Lord is our life and our righteousness in this age. '.repeat(16)).join('\n\n');
+  const p = { translation: null };
+  const info = beginUnitTranslation(p, 'en2zh', src, { maxChars: 9000 });
+  assert.ok(info.total >= 5);
+  const zh = i => `第${i}單位的譯文。` + Array.from({ length: 60 }, (_, k) => `這是第${i}單位的第${k}句，內容各不相同。`).join('');
+  info.units.forEach((_, i) => writeTranslationUnit(p, i, zh(i), { total: info.total }));
+  const clean = translationText(p);
+  // 分段完成的譯文：後端流程還在，也不該再接（段數已滿）
+  const pl = { id: 'x', dir: 'en2zh', status: 'done', done: info.total, meta: { sourceHash: textSig(src.trim()), total: info.total, maxChars: 9000 } };
+  assert.equal(pickRemoteToAdopt([pl], { localSig: textSig(src.trim()), dir: 'en2zh', haveDone: countFilled(p.translation.chunks, p.translation.total), total: p.translation.total }), null);
+  // 存成整份一段（舊版譯文框自動儲存做的事）之後：不接、寫入也被擋下
+  applyPastedTranslation(p, clean, 'en2zh', src);
+  const tr = p.translation;
+  assert.equal(pickRemoteToAdopt([pl], { localSig: textSig(src.trim()), dir: 'en2zh', haveDone: countFilled(tr.chunks, tr.total), total: tr.total, pasted: true }), null);
+  const view = { status: 'done', chunks: info.units.map((_, i) => ({ i, stage: 'done', data: { out: zh(i), fin: zh(i) } })) };
+  for (const c of newRemoteDone(view, new Set([0]))) writeTranslationUnit(p, c.i, c.fin, { total: info.total });
+  assert.equal(translationText(p), clean);
+  // 還沒有譯文、或同一份翻到一半：照常接
+  assert.ok(pickRemoteToAdopt([pl], { localSig: textSig(src.trim()), dir: 'en2zh', haveDone: 0, total: 0 }));
+  assert.ok(pickRemoteToAdopt([pl], { localSig: textSig(src.trim()), dir: 'en2zh', haveDone: 2, total: info.total }));
+
+  // 舊資料的修復：[第一段][其餘][其餘] 與 [第一段][二三][二三][四五]
+  const u = info.units.map((_, i) => zh(i));
+  const bad7 = { translation: { dir: 'en2zh', chunks: [[u.join('\n\n'), ...u.slice(1)].join('\n\n')], status: 'done', total: 1, pasted: true } };
+  assert.ok(repairTranslationRepeats(bad7) > 300);
+  assert.equal(bad7.translation.chunks[0].replace(/\s+/g, ''), u.join('').replace(/\s+/g, ''));
+  const bad5 = { translation: { dir: 'en2zh', chunks: [[u[0], u[1], u[2], u[1], u[2], u[3], u[4]].join('\n\n')], status: 'done', total: 1, pasted: true } };
+  assert.ok(repairTranslationRepeats(bad5) > 300);
+  assert.equal(bad5.translation.chunks[0].replace(/\s+/g, ''), u.slice(0, 5).join('').replace(/\s+/g, ''));
+  // 沒有重複的不動；講者把一句話講兩次（短）也不動
+  const ok = { translation: { dir: 'en2zh', chunks: [u.join('\n\n') + '\n\n阿們。阿們。主耶穌我愛你。主耶穌我愛你。'], status: 'done', total: 1, pasted: true } };
+  const before = ok.translation.chunks[0];
+  assert.equal(repairTranslationRepeats(ok), 0); assert.equal(ok.translation.chunks[0], before);
 });
