@@ -1,6 +1,7 @@
 // 排版函式（layoutDocument 等）與檔名規則，供測試與 typography 對照。
 // 實際「PDF」按鈕改走瀏覽器列印／「儲存為 PDF」（js/export.js），不再內嵌或下載字型。
 import { safeFileStem } from './filenames.js';
+import { verseLineSplit } from './doc.js';
 import { VERSE_COLOR } from './verse-color.js';
 import { pointLabelIndent } from './point-label.js';
 
@@ -455,7 +456,18 @@ export function layoutDocument(blocks, { paper = 'A4', narrow = false, fontBody 
           groups[groups.length - 1].push({ ...r, t: bit });
         });
       }
-      for (const g of groups) emitRuns(g, indent, width, st, 0);
+      for (const g of groups) {
+        // 0.48.5：經文第二行以後對齊本文第一個字（懸掛縮排）：標籤＋空白的寬度＝左縮排
+        const joined = g.map(r => r.t).join('');
+        const sp = verseLineSplit(joined);
+        if (sp && g.length && g[0].t.startsWith(sp.label)) {
+          const lead = sp.label + '\u3000';
+          const lw = meas(lead, g[0].font, g[0]);
+          const g2 = g.map((r, k) => k === 0 ? { ...r, t: r.t.replace(/^([^\s\u3000]+)[\s\u3000]+/, '$1\u3000') } : r);
+          if (lw > 0 && lw < width * 0.5) { emitRuns(g2, indent + lw, width - lw, st, -lw); continue; }
+        }
+        emitRuns(g, indent, width, st, 0);
+      }
       addGap(st.after || 0);
       continue;
     }

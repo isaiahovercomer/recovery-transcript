@@ -424,7 +424,7 @@ textarea.doc-edit { display: block; width: 100%; box-sizing: border-box; min-hei
 .d-pt.l4 { padding-left: 3em; }
 .d-pt.l5 { padding-left: 4em; }
 .d-pt.l3 .lab, .d-pt.l4 .lab { font-family: "Times New Roman", serif; }
-.d-verses { white-space: pre-wrap; font-size: .88em; color: var(--palette-8b1e1e); margin: 2px 0 4px; }
+.d-verses { white-space: normal; font-size: .88em; color: var(--palette-8b1e1e); margin: 2px 0 4px; }
 .d-verses.l1 { padding-left: 2.3em; } .d-verses.l2 { padding-left: 3em; } .d-verses.l3 { padding-left: 4em; } .d-verses.l4 { padding-left: 5em; } .d-verses.l5 { padding-left: 6em; }
 .d-p, .d-quote, .d-verse { text-align: justify; margin: .35em 0; }
 .d-p { text-indent: 2em; }
@@ -477,6 +477,7 @@ textarea.doc-edit { display: block; width: 100%; box-sizing: border-box; min-hei
   body.printing #print-root { display: block; }
   body.printing { background: var(--surface-raised); }
   #print-root .doc {
+    background: transparent !important; box-shadow: none !important; border: 0 !important; min-height: 0 !important;   /* 0.48.5：最後一頁文字之後不要留一塊色塊 */
     font-size: 12pt;
     line-height: 1.37;
     font-family: "新細明體", "PMingLiU", "MingLiU", "Noto Serif TC", "Noto Serif CJK TC", "Source Han Serif TC", "Songti TC", serif;

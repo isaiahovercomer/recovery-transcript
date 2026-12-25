@@ -167,17 +167,34 @@ export async function coreCorrect(p, i, { ai, cfg, attempt = null }) {
   for (const hm of (det.hymns || []).slice(0, 6)) {
     const sp = String(hm.spoken || '').trim();
     if (sp.length < 8 || !src.includes(sp) || edits.some(e => e.from.includes(sp) || sp.includes(e.from))) continue;
-    edits.push({ type: 'mark', from: sp, to: markQuote(sp, `${hm.kind === 'ts' ? '補充本' : '大本'}詩歌${hm.num}首`), why: '詩歌原文：加「」並用斜體標出處', on: true });
+    const say = explicitCue(src, sp, ['詩歌', '詩', '唱', hm.num ? `${hm.num}首` : '', hm.num ? `第${hm.num}` : '']);
+    if (!say && sp.length < 30) continue;
+    edits.push({ type: 'mark', from: sp, to: markQuote(sp, say ? `${hm.kind === 'ts' ? '補充本' : '大本'}詩歌${hm.num}首` : ''), why: say ? '詩歌原文：加「」並用斜體標出處' : '詩歌原文：加「」並用斜體（講者沒說出處，不補）', on: true });
   }
   for (const b of (det.books || []).slice(0, 20)) {
     const sp = String(b.spoken || '').trim();
     if (sp.length < 10 || !src.includes(sp) || edits.some(e => e.from.includes(sp) || sp.includes(e.from))) continue;
-    edits.push({ type: 'mark', from: sp, to: markQuote(sp, [b.title, b.hint].filter(Boolean).join('，')), why: '書報原文：加「」並用斜體標出處', on: true });
+    const nameKeys = [String(b.title || '').replace(/[《》]/g, ''), ...(String(b.title || '').match(/第?[\d一二三四五六七八九十百]+篇/g) || []), ...(String(b.hint || '').match(/第?[\d一二三四五六七八九十百]+[篇冊章]/g) || [])].filter(k => k && k.length >= 2);
+    const say = explicitCue(src, sp, nameKeys);
+    if (!say && sp.length < 30) continue;
+    edits.push({ type: 'mark', from: sp, to: markQuote(sp, say ? [b.title, b.hint].filter(Boolean).join('，') : ''), why: say ? '書報原文：加「」並用斜體標出處' : '書報原文：加「」並用斜體（講者沒說書名或篇次，不補出處）', on: true });
   }
   p.corrections[i] = { base: src, edits };
   p.quotes = (p.quotes || []).filter(q => q.chunk !== i).concat((det.books || []).filter(b => b.spoken && b.spoken.length > 10)
     .map(b => ({ chunk: i, title: b.title || '', hint: b.hint || '', spoken: b.spoken, status: 'todo' })));
   applyCorrections(p, i);
+}
+/**
+ * 講者有沒有「明確說」要讀／引用這一段：引文前 90 字內有「讀一段、念、宣讀、引用、來看」之類的話，
+ * 或引文前 120 字、後 40 字內說出書名／篇次／詩歌首數（keys）。沒有就不替他放出處。
+ */
+const READ_CUE = /(讀(?:一|這|下|那)?[段節句篇]|念(?:一|這|下)?[段節句]|唸|宣讀|來讀|讀到|讀出來|引用|引述|引了|來看這一?段|看這一?段|這樣說|如此說|寫道|說到)/;
+export function explicitCue(src, spoken, keys = []) {
+  const i = String(src || '').indexOf(spoken);
+  if (i < 0) return false;
+  const before = src.slice(Math.max(0, i - 120), i), after = src.slice(i + spoken.length, i + spoken.length + 40);
+  if (READ_CUE.test(before.slice(-90))) return true;
+  return (keys || []).some(k => k && (before.includes(k) || after.includes(k)));
 }
 /** 引文標記：「引文」（出處），引文與出處都用斜體記號（\uE010 \uE011，顯示與匯出時變成斜體） */
 export function markQuote(spoken, cite) {

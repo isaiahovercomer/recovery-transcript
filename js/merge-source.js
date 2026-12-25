@@ -1,5 +1,6 @@
 // 第 4 步合併要讀「原稿」還是「翻譯稿」：判斷、預設、記住該場聚會的選擇
 import { textLang } from './text.js';
+import { dedupeBlocks } from './dedupe.js';
 
 /** 稱主、稱神一律用「你」，不用「祢」「禰」。譯文輸出與帶入合併時都套用。 */
 export function plainSecondPersonYou(text) {
@@ -172,8 +173,15 @@ export function resolvedMergeSource(p, originalText) {
   return defaultMergeSource(p, originalText);
 }
 
+/** 合併前自動去掉「整段貼了兩次以上」：只留完整的第一次（p.keepDuplicates 為真時不處理） */
 export function mergeSourceText(p, originalText) {
-  return resolvedMergeSource(p, originalText) === 'translation' ? translationText(p) : (originalText || '');
+  const t = resolvedMergeSource(p, originalText) === 'translation' ? translationText(p) : (originalText || '');
+  return p && p.keepDuplicates ? t : dedupeBlocks(t).text;
+}
+export function mergeSourceDuplicates(p, originalText) {
+  const t = resolvedMergeSource(p, originalText) === 'translation' ? translationText(p) : (originalText || '');
+  const r = dedupeBlocks(t);
+  return r.removed.length ? { runs: r.removed.length, chars: r.removedChars } : null;
 }
 
 /** 「原稿」或「翻譯稿（英文 → 中文）」 */

@@ -1,5 +1,5 @@
 // 匯出：TXT、Word（.docx）、PDF（瀏覽器「儲存為 PDF」，用系統字型）、列印、複製（含格式）、分享
-import { blocksToText, blocksToHtml, suppliedBlocks } from './doc.js';
+import { blocksToText, blocksToHtml, suppliedBlocks, verseLineSplit, labelEm } from './doc.js';
 import { settings } from './store.js';
 import { toast, withBusy } from './ui.js';
 import { publishBlocks } from './publish.js';
@@ -111,8 +111,22 @@ export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
         // 一行一節；補字（斜體）要保留，所以逐 run 切行
         const lines = [[]];
         for (const r of b.runs) r.t.split('\n').forEach((part, k) => { if (k) lines.push([]); if (part) lines[lines.length - 1].push({ ...r, t: part }); });
-        for (const line of lines)
-          paras.push(new D.Paragraph({ indent: { left: Math.round(ts * CH) }, spacing, children: line.map(r => new D.TextRun({ text: r.t, italics: !!r.italic, color: hex(s.colors.verse), font: font(s.fontBody), size: 21 })) }));
+        for (const line of lines) {
+          // 0.48.5：第二行以後對齊本文第一個字（懸掛縮排）；標籤與本文之間改用 Tab 停在本文位置
+          const joined = line.map(r => r.t).join('');
+          const sp = verseLineSplit(joined);
+          let hang = 0, kids = line;
+          if (sp && line.length && line[0].t.startsWith(sp.label)) {
+            hang = Math.round((labelEm(sp.label) + 1) * 0.875 * CH);   // 10.5pt ≈ 0.875 個 12pt 字寬
+            kids = [{ ...line[0], t: sp.label + '\t' + line[0].t.slice(sp.label.length).replace(/^[\s\u3000]+/, '') }, ...line.slice(1)];
+          }
+          const left = Math.round(ts * CH);
+          paras.push(new D.Paragraph({
+            indent: hang ? { left: left + hang, hanging: hang } : { left }, spacing,
+            tabStops: hang ? [{ type: D.TabStopType.LEFT, position: left + hang }] : undefined,
+            children: kids.map(r => new D.TextRun({ text: r.t, italics: !!r.italic, color: hex(s.colors.verse), font: font(s.fontBody), size: 21 })),
+          }));
+        }
         break;
       }
       case 'table': {

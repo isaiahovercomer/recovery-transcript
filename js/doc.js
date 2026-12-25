@@ -39,7 +39,7 @@ export function refRuns(text, base = {}, opts = null) {
   const out = []; let i = 0;
   for (const m of collectRefSpans(text, opts)) {
     if (m.start > i) out.push({ ...base, t: text.slice(i, m.start) });
-    out.push({ ...base, t: m.t, color: c.verse });
+    out.push({ ...base, t: m.t });   // 0.48.5：出處不另外上色（綱目維持黑、逐字稿維持藍）；只有「綱要附經文」的經文本文是暗紅
     i = m.end;
   }
   if (i < text.length) out.push({ ...base, t: text.slice(i) });
@@ -140,9 +140,19 @@ export function parseTranscript(src, { color } = {}) {
   return out;
 }
 /** 逐字稿一段的 runs：出處暗紅；引文標記（\uE010…\uE011）裏的字斜體 */
+/** 經文行「羅5:17　若因一人…」：切成 標籤（含後面的空白）與本文；沒有標籤回傳 null。供 Word／PDF 做第二行以後的懸掛縮排（對齊本文第一個字） */
+export function verseLineSplit(line) {
+  const m = String(line || '').match(/^([^\s\u3000]{1,18}?\d+\s*[:：]\s*\d+[^\s\u3000]{0,10})([\s\u3000]+)(\S[\s\S]*)$/);
+  return m ? { label: m[1], sep: m[2], body: m[3] } : null;
+}
+/** 標籤大約幾個字寬（半形 0.6、全形 1），再加一個字寬的間隔 */
+export function labelEm(label) { let w = 0; for (const ch of String(label || '')) w += /[\u2e80-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.6; return w; }
 export const ITALIC_ON = '\uE010', ITALIC_OFF = '\uE011';
+const CITE_AFTER_QUOTE = /(「[^」]{6,}」)(（[^）]*(?:篇|首|《|冊|頁|詩歌|生命讀經|新約總論|文集)[^）]*）)/g;
 export function transRuns(text, col) {
   const out = [];
+  // 0.48.5：「引文」（書報／詩歌出處）不論有沒有帶標記，一律斜體（模糊比對有的抓得到、有的抓不到時，外觀才一致）
+  text = String(text || '').replace(CITE_AFTER_QUOTE, (m, q, c) => `「${ITALIC_ON}${q.slice(1, -1)}${ITALIC_OFF}」${ITALIC_ON}${c}${ITALIC_OFF}`);
   const parts = String(text || '').split(new RegExp(`(${ITALIC_ON}[\\s\\S]*?${ITALIC_OFF})`));
   for (const part of parts) {
     if (!part) continue;
@@ -245,7 +255,21 @@ export function blocksToHtml(blocks, { highlight = null } = {}) {
       case 'msgtitle': return `<h2 class="d-msgtitle"${data}>${inner}</h2>`;
       case 'reading': return `<div class="d-reading"${data}>${inner}</div>`;
       case 'point': return `<div class="d-pt l${b.level}"${data}><span class="lab">${escapeHtml(b.label)}${pointLabelGap(b.label)}</span><span class="pt-body">${inner}</span></div>`;
-      case 'verses': return `<div class="d-verses l${b.level || 0}"${data}>${inner}</div>`;
+      case 'verses': {
+        // 0.48.5：一節一行，第二行以後對齊本文第一個字（懸掛縮排）
+        const lines = [[]];
+        for (const r of b.runs) String(r.t).split('\n').forEach((part, k) => { if (k) lines.push([]); if (part) lines[lines.length - 1].push({ ...r, t: part }); });
+        const html = lines.map(line => {
+          const sp = verseLineSplit(line.map(r => r.t).join(''));
+          if (sp && line.length && line[0].t.startsWith(sp.label)) {
+            const x = (labelEm(sp.label) + 1).toFixed(2);
+            const first = { ...line[0], t: line[0].t.slice(sp.label.length).replace(/^[\s\u3000]+/, '') };
+            return `<div class="vl" style="padding-left:${x}em;text-indent:-${x}em"><span class="vlab" style="display:inline-block;min-width:${x}em;text-indent:0">${escapeHtml(sp.label)}</span>${[first, ...line.slice(1)].map(run).join('')}</div>`;
+          }
+          return `<div class="vl">${line.map(run).join('')}</div>`;
+        }).join('');
+        return `<div class="d-verses l${b.level || 0}"${data}>${html}</div>`;
+      }
       case 'heading': return `<h3 class="d-heading"${data}>${inner}</h3>`;
       case 'verse': return `<p class="d-verse ind${b.level || 0}"${data}>${inner}</p>`;
       case 'quote': return `<p class="d-quote ind${b.level || 0}"${data}>${inner}</p>`;

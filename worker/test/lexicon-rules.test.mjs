@@ -1,4 +1,4 @@
-// 0.48.4：主恢復用語庫與逐字稿規則（用戶以「第五篇信息」逐字稿 PDF 為例提出的規則）
+// 0.48.5：主恢復用語庫與逐字稿規則（用戶以「第五篇信息」逐字稿 PDF 為例提出的規則）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyZhFixes, lexiconGlossary, LEX_ASR_ZH } from '../../js/ministry-lexicon.js';
@@ -43,13 +43,12 @@ test('綱目預覽：標題區之後保留讀經、讀經下的經節行與第�
   assert.match(out, /這美好的過去/); assert.doesNotMatch(out, /綱要與經文/);
 });
 
-test('出處一律暗紅：只到章（羅馬八章）、第三節、詩歌第524首也標，書報引文斜體', async () => {
+test('逐字稿的出處維持原來的藍色（不另外上暗紅），書報引文斜體', async () => {
   const { transRuns, parseTranscript } = await import('../../js/doc.js');
   const { settings } = await import('../../js/store.js');
   const verse = settings.get().colors.verse;
   const runs = transRuns(`保羅在羅馬八章作了發現，成為肉體在第三節，我給你們念詩歌第524首。林前六章十七節也是。${ITALIC_ON}我是一隻籠中小鳥${ITALIC_OFF}`, '#1F3A68');
-  const red = runs.filter(r => r.color === verse).map(r => r.t);
-  assert.ok(red.includes('羅馬八章') && red.includes('第三節') && red.includes('詩歌第524首') && red.includes('林前六章十七節'), JSON.stringify(red));
+  assert.ok(runs.every(r => r.color !== verse), '逐字稿不該有暗紅');
   assert.ok(runs.some(r => r.italic && r.t.includes('籠中小鳥')));
   assert.ok(!runs.some(r => /[\uE010\uE011]/.test(r.t)));
   // 沒說完的段落接起來
@@ -75,4 +74,50 @@ test('綱要預覽：已存在編輯器裡的文字（不是剛貼上）也清�
   const out = keepOutlineEssentials(`訓練名稱: 2026年十二月半年度訓練\n主題: 信徒（二）\n篇數: 第八篇\n篇題: 十字架上的基督\ntags:半年度訓練\n信徒\n十字架\n信徒（二）\n第八篇 十字架上的基督\n讀經：西二13~15\n壹、基督的十字架——西二13~15：`);
   assert.doesNotMatch(out, /tags|關鍵|^十字架$/m);
   assert.match(out, /^# 2026年十二月半年度訓練\n總題：信徒（二）\n第八篇\n## 十字架上的基督\n讀經：/);
+});
+
+test('重複貼上偵測：整段內容出現兩次只留第一次；講者真的重複的短句不動', async () => {
+  const { dedupeBlocks } = await import('../../js/dedupe.js');
+  let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const pool = Array.from({ length: 600 }, (_, k) => String.fromCharCode(0x4e00 + k * 3));
+  const para = () => Array.from({ length: 6 }, () => Array.from({ length: 45 }, () => pool[Math.floor(rnd() * 600)]).join('')).join('，') + '。';
+  const body = Array.from({ length: 8 }, () => para()).join('\n\n');
+  const doubled = body + '\n\n' + body;
+  const r = dedupeBlocks(doubled);
+  assert.equal(r.text, body);
+  assert.ok(r.removed.length >= 1 && r.removedChars > 300);
+  // 沒重複就原樣
+  assert.equal(dedupeBlocks(body).text, body);
+  // 短而重複（阿們、一節經文念兩次）不動
+  const small = '主耶穌是我們的生命。\n\n阿們。\n\n阿們。\n\n主耶穌是我們的生命。';
+  assert.equal(dedupeBlocks(small).text, small);
+});
+
+test('書報出處：講者沒說要讀、沒說書名篇次就不放出處', async () => {
+  const { explicitCue } = await import('../../js/stages-core.js');
+  const spoken = '神的救贖是基督的血帶進生機的救恩';
+  assert.equal(explicitCue(`我們來看這一段。${spoken}。`, spoken, ['新約總論']), true);
+  assert.equal(explicitCue(`新約總論第392篇說，${spoken}。`, spoken, ['新約總論']), true);
+  assert.equal(explicitCue(`所以我們知道，${spoken}，阿們。`, spoken, ['新約總論']), false);
+});
+
+test('經文行懸掛縮排：切出標籤與本文', async () => {
+  const { verseLineSplit, labelEm } = await import('../../js/doc.js');
+  const a = verseLineSplit('羅5:17　若因一人的過犯，死就藉著這一人作了王');
+  assert.equal(a.label, '羅5:17'); assert.match(a.body, /^若因一人/);
+  assert.equal(verseLineSplit('這是一般的句子，沒有標籤'), null);
+  assert.ok(labelEm('羅5:17') > 2);
+});
+
+test('「引文」（書報出處）沒有標記也一律斜體', async () => {
+  const { transRuns } = await import('../../js/doc.js');
+  const runs = transRuns('他說「基督是我們的生命與一切」（新約總論，第392篇）這是很大的事。', '#1F3A68');
+  assert.ok(runs.some(r => r.italic && r.t.includes('基督是我們的生命')));
+  assert.ok(runs.some(r => r.italic && r.t.includes('第392篇')));
+});
+
+test('綱目預覽：前言只留像一段話的文字，出處清單與 <u> 殘留不留', () => {
+  const out = keepOutlineEssentials(`# 訓練\n總題：信徒\n第七篇\n## 救贖\n讀經：羅三24\n羅三24～25，弗一7，西一14\n羅3:24 但因神的恩典，<u>藉著救贖</u>\n一大點講到神的福音\n這是真正的前言，講到神的救贖。\n壹 神的福音——羅一1：`);
+  assert.doesNotMatch(out, /<u>|一大點講到|羅三24～25/);
+  assert.match(out, /真正的前言/);
 });

@@ -106,7 +106,7 @@ export function parseOutlineRows(src) {
  *  其餘夾在中間的不相干文字（前言、說明、作者、備註、整段散文…）整行刪掉。
  *  保險：整份沒有任何綱目點時不刪（可能是別種格式，刪了就什麼都不剩）。 */
 export function keepOutlineEssentials(src) {
-  const text = normalizeTitleBlock(stripMarkdownMarks(frontMatterToOutline(src)));
+  const text = normalizeTitleBlock(stripMarkdownMarks(frontMatterToOutline(src))).replace(/<\/?u>/gi, '');   // 0.48.5：來源常夾 <u>…</u> 底線標記，直接去掉
   const rows = parseOutlineRows(text);
   if (!rows.some(r => r.k === 'point')) return text;
   const KEEP = new Set(['doctitle', 'subject', 'msgno', 'msgtitle', 'reading', 'point', 'verse']);
@@ -114,7 +114,9 @@ export function keepOutlineEssentials(src) {
   const firstPt = rows.findIndex(r => r.k === 'point');
   const readAt = rows.findIndex(r => r.k === 'reading');
   const isTagLine = t => /^(?:綱要(?:與經文)?|經文|綱目|大綱|outline)$/i.test(String(t || '').trim()) || (String(t || '').trim().length <= 8 && !/[。，！？；：]/.test(String(t || '')));
-  const keepPreface = (r, i) => readAt >= 0 && i > readAt && i < firstPt && r.k === 'text' && !isTagLine(r.text);
+  // 0.48.5：前言只留「像一段話」的文字；出處清單（羅三24～25，弗一7，…）、經節行、「一大點講到…」這類內容摘要、<u> 殘留都不算前言
+  const junkPreface = t => /[A-Za-z\u4e00-\u9fff]{1,4}\s*[一二三四五六七八九十\d]+\s*[:：]\s*\d+/.test(t.slice(0, 12)) || /^[^，。]{1,6}[一二三四五六七八九十\d]+[、，,]?\s*\d+[～~\-－]?\d*[，,]/.test(t) || /^[一二三四五六七八九十\d]+大點/.test(t) || /<\/?u>/i.test(t) || /(?:[\u4e00-\u9fff]{1,3}[一二三四五六七八九十]+\d+[～~－\-]?\d*[，,、]\s*){2,}/.test(t);
+  const keepPreface = (r, i) => readAt >= 0 && i > readAt && i < firstPt && r.k === 'text' && !isTagLine(r.text) && !junkPreface(String(r.text || ''));
   // 0.46.9：讀經（或第一個綱目點）之前只留一組標題（訓練名稱、總題、篇序、篇題各一行），其餘前置文字、tag、多餘的 ## 標題都刪掉
   const HEAD = new Set(['doctitle', 'subject', 'msgno', 'msgtitle']);
   const seen = new Set();
