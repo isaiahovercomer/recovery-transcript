@@ -12,7 +12,7 @@
 //         摘要多了每一次的總字數與語言，看數字就分得出「沒有聲音」和「有人講話但不是中文」。
 import '../../js/opencc-global.js';
 import { normalizeChinese, MINISTRY_TERMS } from '../../js/text.js';
-import { CORPUS_TERMS } from '../../js/vocab.js';
+import { CORPUS_TERMS, STAT_TERMS } from '../../js/vocab.js';
 import { filterAsrGlossary } from '../../js/transcript-guard.js';
 import { P } from '../../js/prompts.js';
 import { buildBody } from '../../js/stages-core.js';
@@ -128,7 +128,7 @@ const splitWords = s => String(s || '').split(/[\n,，、;；]+/).map(x => x.tri
 export function labGlossary(sharedVocab, refGlossary) {
   const shared = cleanKeywords(filterAsrGlossary(splitWords(sharedVocab)), GLOSSARY_MAX);
   const ref = cleanKeywords(filterAsrGlossary(refGlossary || []), GLOSSARY_MAX);
-  const words = cleanKeywords(filterAsrGlossary([...shared, ...ref, ...MINISTRY_TERMS, ...CORPUS_TERMS]), GLOSSARY_MAX);
+  const words = cleanKeywords(filterAsrGlossary([...shared, ...ref, ...MINISTRY_TERMS, ...CORPUS_TERMS, ...STAT_TERMS]), GLOSSARY_MAX);
   const S = new Set(shared), R = new Set(ref), from = { shared: 0, pipeline: 0, builtIn: 0 };
   for (const w of words.slice(0, KEYWORDS_SENT)) from[S.has(w) ? 'shared' : R.has(w) ? 'pipeline' : 'builtIn']++;
   return { words, from };

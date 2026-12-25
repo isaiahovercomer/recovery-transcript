@@ -23,7 +23,7 @@ import { wantsStream, withStreamUsage, teeAndBill } from './stream-usage.js';
 import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
 import { claudeAcceptsTemperature } from '../../js/ai-chain.js';
 
-export const VERSION = '1.39.3';
+export const VERSION = '1.39.4';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -74,7 +74,7 @@ const DEFAULT_CONFIG = {
     'gpt-transcribe': { in: 75, out: 0 },
     // 1.31.0：ElevenLabs Scribe v3 每小時約 0.20 美元 → 每百萬秒 0.20 ÷ 3600 × 1e6（帶 keyterms 會多收 20%，這裏不另加，月底以 ElevenLabs 帳單為準）
     'scribe_v3': { in: 55.56, out: 0 },
-    // 1.39.3：Deepgram Nova-3 依秒數記，約每分鐘 0.0077 美元（估計值，以 Deepgram 帳單為準）→ 每百萬秒 0.0077 ÷ 60 × 1e6
+    // 1.39.4：Deepgram Nova-3 依秒數記，約每分鐘 0.0077 美元（估計值，以 Deepgram 帳單為準）→ 每百萬秒 0.0077 ÷ 60 × 1e6
     'deepgram-nova-3': { in: 128.3, out: 0 },
     // Cloudflare Workers AI Whisper 每小時約 0.031 美元 → 每百萬秒 0.031 ÷ 3600 × 1e6（和上面 Groq 的 whisper-large-v3-turbo 分開）
     'cf-whisper-large-v3-turbo': { in: 8.61, out: 0 },
@@ -127,7 +127,7 @@ const KEY_NAMES = ['gemini', 'groq', 'anthropic', 'openai', 'xai', 'deepseek', '
 async function getKey(env, name) {
   // 1.31.0：ElevenLabs 金鑰只放在 Worker secret（wrangler secret put ELEVENLABS_API_KEY），不存 D1、不回傳給前台
   if (name === 'elevenlabs') return String((env && env.ELEVENLABS_API_KEY) || '').trim();
-  if (name === 'deepgram' && env && env.DEEPGRAM_API_KEY) return String(env.DEEPGRAM_API_KEY).trim();   // 1.39.3：Deepgram 金鑰可放 Worker secret，或在後台貼（存 D1）
+  if (name === 'deepgram' && env && env.DEEPGRAM_API_KEY) return String(env.DEEPGRAM_API_KEY).trim();   // 1.39.4：Deepgram 金鑰可放 Worker secret，或在後台貼（存 D1）
   const v = await getSetting(env, 'key:' + name);
   return v ? decrypt(env, v) : '';
 }
@@ -270,7 +270,7 @@ async function meOf(env, uid) {
     for (const k of KEY_NAMES) have[k] = !!st.get('key:' + k);
     const spent = (costRes.results || [])[0] ? costRes.results[0].c : 0;
     out.config = { models: c.models, engine: c.engine, groqModel: c.groqModel, openaiModel: c.openaiModel, openaiTextModel: c.openaiTextModel, geminiTier: c.geminiTier, claudeModel: c.claudeModel, textOrder: c.textOrder, groqTextModel: c.groqTextModel, quoteEngine: c.quoteEngine, quoteDomains: c.quoteDomains, sharedVocab: c.sharedVocab, geminiAudio: c.geminiAudio === true, legacyDirectFallback: c.legacyDirectFallback === true, live: c.liveMode === 'all' || (c.liveMode === 'admin' && u.role === 'admin'), have };
-    out.canReview = u.role === 'admin' || await isReviewer(env, u);   // 0.48.3：可以在前台確認翻譯學習的差異
+    out.canReview = u.role === 'admin' || await isReviewer(env, u);   // 0.48.4：可以在前台確認翻譯學習的差異
     out.quota = { paused: c.cap > 0 && spent >= c.cap, percent: c.cap > 0 ? Math.min(100, Math.round(spent / c.cap * 100)) : 0 };
   }
   return out;

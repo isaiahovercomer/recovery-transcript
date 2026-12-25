@@ -12,7 +12,7 @@ import { pickRawEngine, isDirectEngine, isScribeEngine, DIRECT_ZH, directChain, 
 import { submitJob, getJob, retryJob, deleteJob, jobText, jobWaitSec, waitText, pipelineApi } from './jobs.js';
 import { P } from './prompts.js';
 import { templateFor } from './template-prompt.js';
-import { CORPUS_TERMS } from './vocab.js';
+import { CORPUS_TERMS, STAT_TERMS } from './vocab.js';
 import { analyzeAudio, detectSilences, chooseCuts, chunkBounds, dedupeHead, DEFAULT_CHUNK_MIN } from './dsp.js';
 import { filterAsrGlossary, detectTranscriptAnomaly, sanitizeTranscript, auditRawChunks } from './transcript-guard.js';
 import { dfnRun, dfnSupported } from './dfn.js';
@@ -416,7 +416,7 @@ function groqPrompt(p) {
 const splitWords = s => (s || '').split(/[\n,，、;；]+/).map(x => x.trim()).filter(x => x && x.length <= 30);
 function glossaryList(p, n = 400) {
   const s = settings.get();
-  const builtIn = [...MINISTRY_TERMS, ...CORPUS_TERMS];
+  const builtIn = [...MINISTRY_TERMS, ...CORPUS_TERMS, ...STAT_TERMS];
   const outline = p && p.outline && p.outline.text ? p.outline.text : '';
   const inOutline = outline ? builtIn.filter(t => t.length >= 2 && outline.includes(t)) : [];
   const out = [], seen = new Set();

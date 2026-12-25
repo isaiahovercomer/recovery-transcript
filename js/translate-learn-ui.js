@@ -39,7 +39,7 @@ export function interpLearnCard({ getDir, getText, meetingId, holdKey }) {
     refresh.n = 0;
     try {
       const mid = meetingId ? String(meetingId() || '') : '';
-      const jobs = mid ? await listLearnJobs(mid) : [];   // 0.48.3：每場聚會只看自己上傳的；還沒有編號就不列
+      const jobs = mid ? await listLearnJobs(mid) : [];   // 0.48.4：每場聚會只看自己上傳的；還沒有編號就不列
       drawJobs(jobs);
       if (jobs.some(j => j.status === 'queued' || j.status === 'running')) timer = setTimeout(refresh, 8000);
     } catch (e) { jobsBox.replaceChildren(h('div.hint', null, '讀不到學習進度：' + (e && e.message || e) + '（稍後會再試）')); timer = setTimeout(refresh, 20000); }

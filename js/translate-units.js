@@ -393,7 +393,7 @@ export function translationResumeHint(info) {
 }
 
 
-/** 翻譯用的固定譯法對照（前台與後端共用，兩邊譯法一致）。0.48.3：改用「主恢復用語庫」（js/ministry-lexicon.js），內容大幅擴充 */
+/** 翻譯用的固定譯法對照（前台與後端共用，兩邊譯法一致）。0.48.4：改用「主恢復用語庫」（js/ministry-lexicon.js），內容大幅擴充 */
 export function translateGlossary(dir, src = '') {
   const extra = dir === 'zh2en'
     ? '；長子＝the firstborn Son／the firstborn son；一個創造（綱目標題）＝one creation；舊造＝the old creation；新造＝the new creation'
@@ -401,7 +401,7 @@ export function translateGlossary(dir, src = '') {
   return lexiconGlossary(dir) + extra + corpusGlossary(dir, src);
 }
 
-/** 0.48.3：語料統計出來的對照詞（歷年特會中英綱要＋詩歌逐行對照）。只挑「出現在這次要翻的原文裏」的，依次數排前面，最多 max 筆；用語庫已有的不重複。 */
+/** 0.48.4：語料統計出來的對照詞（歷年特會中英綱要＋詩歌逐行對照）。只挑「出現在這次要翻的原文裏」的，依次數排前面，最多 max 筆；用語庫已有的不重複。 */
 export function corpusGlossary(dir, src = '', max = 80) {
   const text = String(src || '');
   if (!text) return '';

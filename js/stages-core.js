@@ -146,7 +146,7 @@ export async function coreCorrect(p, i, { ai, cfg, attempt = null }) {
     if (v.spoken && src.includes(v.spoken) && !isCitationSpoken(v.spoken)) rec.spokens.push(v.spoken);
   }
   const usedFrom = new Set();
-  // 0.48.3：宣讀的經文預設「照講者原話」，不補滿整節、也不另起一行（cfg.verseFill 打開才換成恢復本整段）
+  // 0.48.4：宣讀的經文預設「照講者原話」，不補滿整節、也不另起一行（cfg.verseFill 打開才換成恢復本整段）
   for (const rec of (cfg.verseFill ? byRef.values() : [])) {
     const line = formatVerseLine(rec.ref, rec, lang);
     if (!line) continue; // 沒有該語言正文就不動原稿
@@ -163,7 +163,7 @@ export async function coreCorrect(p, i, { ai, cfg, attempt = null }) {
       edits.push({ type: 'verse', from, to, why, on: true, ref: rec.ref });
     }
   }
-  // 0.48.3：書報原文、詩歌原文用「」括起來，字與後面的（出處）用斜體標記；出處之後的括號也是斜體
+  // 0.48.4：書報原文、詩歌原文用「」括起來，字與後面的（出處）用斜體標記；出處之後的括號也是斜體
   for (const hm of (det.hymns || []).slice(0, 6)) {
     const sp = String(hm.spoken || '').trim();
     if (sp.length < 8 || !src.includes(sp) || edits.some(e => e.from.includes(sp) || sp.includes(e.from))) continue;

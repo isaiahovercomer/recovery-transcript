@@ -19,7 +19,7 @@ export { assembleMergedBlocks, transcriptPlainFromBlocks, sourceTranscriptPlain,
  * 依「綱目附經文」標準：每個出處逐節列在該點（或讀經）下面，一節一行「弗3:16　經文」；
  * 一個出處（含跨章範圍）40 節以內逐節列出，超過 40 節寫「從畧。」；同一點裏重複的節不再列。 */
 export async function outlineBlocks(outlineText, { withVerses = false } = {}) {
-  const blocks = parseOutline(keepOutlineEssentials(outlineText));   // 0.48.3：預覽、匯出、合併一律先清掉 tags、關鍵字、重複標題等不相干的行（不只貼上那一刻）
+  const blocks = parseOutline(keepOutlineEssentials(outlineText));   // 0.48.4：預覽、匯出、合併一律先清掉 tags、關鍵字、重複標題等不相干的行（不只貼上那一刻）
   if (!withVerses) return blocks;
   if (blocks.some(b => b.k === 'verses')) return blocks;   // 0.45.2：文字裡已經附好經文就直接用，不再重複生成
   const out = []; let lastBook = null;
