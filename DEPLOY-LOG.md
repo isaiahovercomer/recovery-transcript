@@ -1,3 +1,16 @@
+# 部署紀錄：後端 1.39.2（main adadeb5，綱要預覽／匯出／合併一律先清掉 tags、關鍵字與重複標題；不需要 migration；前台未由本次部署）
+
+日期：2026-12-25 08:22（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（版本 1.39.2）部署到後端 Cloudflare Worker recovery-transcript-api（worker 資料夾 wrangler deploy），部署後確認 /health 版本是 1.39.2。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
+
+- 分支與 commit：main `adadeb5`（0.48.2/1.39.2: 綱要預覽／匯出／合併一律先清掉 tags、關鍵字與重複標題）。本機 main 由 `2629250` fast-forward 到 `adadeb5`，與 origin/main 相同。Worker `VERSION` 為 1.39.2。後端 `worker/src/index.js`、`worker/src/learn-job.js` 這次只有版本註解與 VERSION 字串變更；功能改動主要在前台 `js/`（其中 `js/translate-units.js`、`js/translate-finish.js`、`js/stages-core.js` 會被 Worker 引用）。`worker/migrations/` 無新增。
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 1070、pass 1070、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 139，無 queued/running；translate_learn_jobs done 5
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID 5d07d4d8-1769-4070-9f8c-78d023eec30c
+- 後端回滾目標：d8091885-3ba9-4db5-9896-f39e4fc90dee（部署前線上版本，1.39.1）
+- 驗收：部署後 `/health` 連續 8 次 HTTP 200 回 1.39.2；未登入 `/me` 回 401。前台本次未部署；查驗時 https://recovery-transcript.pages.dev/version.json 已是 0.48.2（非本次操作）
+- 沒驗證：登入後綱要預覽、匯出與合併是否已清掉 tags、關鍵字與重複標題
+
 # 部署紀錄：後端 1.39.1（main 09411c0，歷年特會中英綱要＋詩歌逐行對照語料；不需要 migration；前台未由本次部署）
 
 日期：2026-12-25 06:56（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（版本 1.39.1）部署到後端 Cloudflare Worker recovery-transcript-api（worker 資料夾 wrangler deploy），部署後確認 /health 版本是 1.39.1。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
