@@ -1,4 +1,4 @@
-// 0.48.2：主恢復用語庫與逐字稿規則（用戶以「第五篇信息」逐字稿 PDF 為例提出的規則）
+// 0.48.3：主恢復用語庫與逐字稿規則（用戶以「第五篇信息」逐字稿 PDF 為例提出的規則）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyZhFixes, lexiconGlossary, LEX_ASR_ZH } from '../../js/ministry-lexicon.js';

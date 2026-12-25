@@ -63,7 +63,7 @@ export async function handleLearnJobs(req, env, user, path, url) {
 
   if (!id) {
     if (req.method === 'GET') {
-      // 0.48.2：依聚會分開——只列這場聚會上傳的（不帶 meeting 就列全部，給舊版畫面用）
+      // 0.48.3：依聚會分開——只列這場聚會上傳的（不帶 meeting 就列全部，給舊版畫面用）
       const mid = String(new URL(req.url).searchParams.get('meeting') || '').slice(0, 80);
       const st = env.DB.prepare(`SELECT * FROM translate_learn_jobs WHERE user_id = ? AND status != 'uploading'${mid ? ' AND meeting_id = ?' : ''} ORDER BY created_at DESC LIMIT 8`);
       const { results } = await (mid ? st.bind(user.id, mid) : st.bind(user.id)).all();

@@ -29,7 +29,7 @@ function collectRefSpans(text, opts) {
   add(ZH_FULL_REF_RE);
   add(SHORT_REF_RE);
   add(NOTE_REF_RE);
-  // 0.48.2：只到章（羅馬八章）、第N節、詩歌首數，也算「指引到經文」，和完整出處同一個暗紅色（逐字稿才加，綱要不動）
+  // 0.48.3：只到章（羅馬八章）、第N節、詩歌首數，也算「指引到經文」，和完整出處同一個暗紅色（逐字稿才加，綱要不動）
   if (opts && opts.loose) { add(new RegExp(CHAPTER_ONLY_SOURCE, 'g')); add(new RegExp(HYMN_REF_SOURCE, 'g')); add(new RegExp(BARE_VERSE_SOURCE, 'g')); }
   hits.sort((a, b) => a.start - b.start);
   return hits;
@@ -104,7 +104,7 @@ export function outlineToMarkup(data) {
 }
 
 /* ---------- 逐字稿標記文字 → blocks ---------- */
-/** 0.48.2：前一段還沒說完（沒有句號、問號、驚嘆號、結束引號，或停在破折號、逗號、頓號、冒號、「是」「就」等），下一段是接下去的，不是新段 */
+/** 0.48.3：前一段還沒說完（沒有句號、問號、驚嘆號、結束引號，或停在破折號、逗號、頓號、冒號、「是」「就」等），下一段是接下去的，不是新段 */
 const SENT_END = /[。！？!?…」』）)；;]\s*$/;
 export function endsOpen(prev) {
   const t = (prev.runs || []).map(r => r.t).join('').replace(/\s+$/, '');

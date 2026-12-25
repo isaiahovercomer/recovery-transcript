@@ -110,7 +110,7 @@ export function keepOutlineEssentials(src) {
   const rows = parseOutlineRows(text);
   if (!rows.some(r => r.k === 'point')) return text;
   const KEEP = new Set(['doctitle', 'subject', 'msgno', 'msgtitle', 'reading', 'point', 'verse']);
-  // 0.48.2：讀經（含它的經節行）之後、第一個綱目點之前的前言要留下（像「綱要與經文」這種標籤行不算前言）
+  // 0.48.3：讀經（含它的經節行）之後、第一個綱目點之前的前言要留下（像「綱要與經文」這種標籤行不算前言）
   const firstPt = rows.findIndex(r => r.k === 'point');
   const readAt = rows.findIndex(r => r.k === 'reading');
   const isTagLine = t => /^(?:綱要(?:與經文)?|經文|綱目|大綱|outline)$/i.test(String(t || '').trim()) || (String(t || '').trim().length <= 8 && !/[。，！？；：]/.test(String(t || '')));

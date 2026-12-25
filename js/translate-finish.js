@@ -36,7 +36,7 @@ export async function finishTranslationText(src, rawText, dir, { wording } = {})
     if (parts.length) outBlocks[k] = '~ ' + parts.join(dir === 'zh2en' ? ' ' : '');
   }
   let out = cleanupVerseArtifacts(outBlocks.join('\n\n').trim());
-  if (dir === 'en2zh') out = applyZhFixes(normalizeChinese(out, { wording }).trim());   // 0.48.2：阿利路亞等固定用字，不論模型怎麼翻都照用語庫改
+  if (dir === 'en2zh') out = applyZhFixes(normalizeChinese(out, { wording }).trim());   // 0.48.3：阿利路亞等固定用字，不論模型怎麼翻都照用語庫改
   out = plainSecondPersonYou(out);
   out = out.replace(/^> (.*)$/gm, (m, t2) => `> ${t2}${dir === 'zh2en' ? ' [published English text to be verified]' : '（已出版中文原文待核對）'}`).trim();
   out = cleanupVerseArtifacts(out);
