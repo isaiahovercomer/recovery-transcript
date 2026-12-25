@@ -1,3 +1,16 @@
+# 部署紀錄：後端 1.39.5（main 591dc99，重複貼上偵測、經文懸掛縮排、出處顏色還原、書報出處限講者明說、前言雜訊、末頁色塊；不需要 migration；前台未由本次部署）
+
+日期：2026-12-25 10:58（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（版本 1.39.5）部署到後端 Cloudflare Worker recovery-transcript-api（worker 資料夾 wrangler deploy），部署後確認 /health 版本是 1.39.5。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
+
+- 分支與 commit：main `591dc99`（0.48.5/1.39.5: 重複貼上偵測、經文懸掛縮排、出處顏色還原、書報出處限講者明說、前言雜訊、末頁色塊）。本機 main 由 `19529ae` fast-forward 到 `591dc99`，與 origin/main 相同。Worker `VERSION` 為 1.39.5。後端 `worker/src/index.js` 這次只有 VERSION 字串變更；功能改動主要在前台 `js/`（其中 `js/stages-core.js`、`js/merge-source.js` 會被 Worker 引用）。`worker/migrations/` 無新增。
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 1075、pass 1075、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 155，無 queued/running；translate_learn_jobs done 5
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID e92873dc-9088-4215-a609-dba643149da3
+- 後端回滾目標：7f43bb0b-9ace-4030-88ce-72f0f2b97d4f（部署前線上版本，1.39.4）
+- 驗收：部署後 `/health` 連續 8 次 HTTP 200 回 1.39.5；未登入 `/me` 回 401。前台本次未部署；查驗時 https://recovery-transcript.pages.dev/version.json 已是 0.48.5（非本次操作）
+- 沒驗證：登入後重複貼上偵測、經文懸掛縮排、出處顏色、書報出處、前言雜訊與末頁色塊的實際效果
+
 # 部署紀錄：後端 1.39.4（main 0ed2716，聲音辨識與校正詞彙加入特會綱要統計出的中文詞；不需要 migration；前台未由本次部署）
 
 日期：2026-12-25 09:05（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（版本 1.39.4）部署到後端 Cloudflare Worker recovery-transcript-api（worker 資料夾 wrangler deploy），部署後確認 /health 版本是 1.39.4。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
