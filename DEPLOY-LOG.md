@@ -1,3 +1,16 @@
+# 部署紀錄：後端 1.40.0（main 90bf813，已寫進聚會的翻譯不再列出、移除舊來源、檢查資料大小；不需要 migration；前台未由本次部署）
+
+日期：2026-12-25 13:41（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（版本 1.40.0）部署到後端 Cloudflare Worker recovery-transcript-api（worker 資料夾 wrangler deploy），部署後確認 /health 版本是 1.40.0。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
+
+- 分支與 commit：main `90bf813`（0.49.0/1.40.0: 首頁先看我的聚會、匯出與分享合成同一元件、手機固定上一步下一步、字級六級與語意色、全站 hidden 規則、版本單一來源、快取與安全標頭；後端：已寫進聚會的翻譯不再列出、移除舊來源、檢查資料大小）。本機 main 由 `f86b1b5` fast-forward 到 `90bf813`，與 origin/main 相同。Worker `VERSION` 為 1.40.0。後端變更：`worker/src/index.js` 的 VERSION 改為 1.40.0；`worker/src/translate-run.js` 在譯文整份寫進聚會後記下 `inMeeting`，之後不再列出已完成的翻譯流程；`worker/src/selfcheck.js` 新增最大一場聚會文字資料大小檢查；`worker/wrangler.toml` 的 `ALLOWED_ORIGINS` 改為只留 `https://recovery-transcript.pages.dev`（移除 github.io）。`worker/migrations/` 無新增。
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 1081、pass 1081、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 168，無 queued/running；translate_learn_jobs done 5
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID cc418353-9e7a-48c8-8fa8-50e3c69b769e
+- 後端回滾目標：e92873dc-9088-4215-a609-dba643149da3（部署前線上版本，1.39.5）
+- 驗收：部署後 `/health` 連續 8 次 HTTP 200 回 1.40.0；未登入 `/me` 回 401。前台本次未部署；查驗時 https://recovery-transcript.pages.dev/version.json 已是 0.49.0（非本次操作）
+- 沒驗證：登入後已寫進聚會的翻譯是否不再列出、自我檢查的資料大小項目，以及移除 github.io 來源後的跨來源行為
+
 # 部署紀錄：後端 1.39.5（main 591dc99，重複貼上偵測、經文懸掛縮排、出處顏色還原、書報出處限講者明說、前言雜訊、末頁色塊；不需要 migration；前台未由本次部署）
 
 日期：2026-12-25 10:58（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（版本 1.39.5）部署到後端 Cloudflare Worker recovery-transcript-api（worker 資料夾 wrangler deploy），部署後確認 /health 版本是 1.39.5。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
