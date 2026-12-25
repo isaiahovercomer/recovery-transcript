@@ -25,7 +25,7 @@ import { mergeHitSummary } from './merge-hits.js';
 import { mergeHighlighter, stepperInit, stepStop } from './merge-highlight.js';
 import { stepsOf, stepDone, stepUnlocked, resumeStep } from './steps.js';
 import { stageDoneCount, hasStageText } from './stages-core.js';
-import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText,
+import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText, mergeSourceDuplicates,
   mergeSourceLabel, setMergeSource, overridesForMerge,
   markTranslationStale, translationIsStale, beginFreshTranslation, commitTranslationSource, applyPastedTranslation, sanitizeTranslationYou, plainSecondPersonYou, reflowOverSplitParas } from './merge-source.js';
 import { hasSavedMerge, savedMergeMatches, savedAlignment, persistMergeResult } from './merge-persist.js';
@@ -3218,6 +3218,16 @@ async function tabMerge(body) {
     else editNotice.replaceChildren();
   };
   const srcHost = h('div.merge-src-host');
+  // 0.48.6：自動去掉重複內容時一定要說，並能一鍵全部保留
+  const dupHost = h('div');
+  const paintDup = () => {
+    const d = mergeSourceDuplicates(p, fullText(p));
+    if (!d) return dupHost.replaceChildren();
+    const keep = !!p.keepDuplicates;
+    dupHost.replaceChildren(h('div.notice.warn', null,
+      keep ? `逐字稿有約 ${d.chars} 字重複出現，目前依你的選擇全部保留。` : `逐字稿有約 ${d.chars} 字重複出現（可能是同一段放進來兩次），合併稿只留第一次；原來的逐字稿沒有改動。`, ' ',
+      h('button.link', { type: 'button', onclick: async () => { p.keepDuplicates = !keep; await save(); paintDup(); setLeadIdle(); toast('已更改，請按「重新對齊」'); } }, keep ? '只留第一次' : '全部保留')));
+  };
   const mergeProg = h('div');
   let last = null;
   const hl = mergeHighlighter(preview, () => last && last.units);
@@ -3231,6 +3241,7 @@ async function tabMerge(body) {
     else lead.textContent = '按「開始對齊」把逐字稿放到念到的綱目點之下。對不準的點可按「改起點」。';
   };
   setLeadIdle();
+  paintDup();
   const startBtn = h('button.btn.merge-start', { type: 'button' }, hasSavedMerge(p) ? '重新對齊' : '開始對齊');
   if (!hasSavedMerge(p)) startBtn.classList.add('primary');
   startBtn.onclick = async ev => {
@@ -3243,7 +3254,7 @@ async function tabMerge(body) {
   };
   body.append(
     stepCard('合併綱要與逐字稿', '',
-      lead, srcHost, h('div.card-actions', null, startBtn), mergeProg),
+      lead, srcHost, dupHost, h('div.card-actions', null, startBtn), mergeProg),
     h('div.split', null,
       h('div.col.narrowcol', null, h('div.colhead', null, h('b', null, '對齊結果')), h('div.split-slot'), report),
       h('div.col', null, h('div.colhead', null, h('b', null, '合併預覽'), editBar.el), editNotice, previewPane)),

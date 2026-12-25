@@ -77,7 +77,7 @@ test('sttChain：沒有 Deepgram 金鑰 → 完全不呼叫 Deepgram；prefer=cf
   assert.equal(urls.filter(u => u.includes('deepgram')).length, 0);
 });
 
-test('0.48.5 首頁「我的聚會」「公開協作」預設收闔（details，不加 open），展開狀態記在分頁內', async () => {
+test('0.48.6 首頁「我的聚會」「公開協作」預設收闔（details，不加 open），展開狀態記在分頁內', async () => {
   const { readFileSync } = await import('node:fs');
   const c = readFileSync(new URL('../../js/collab.js', import.meta.url), 'utf8');
   const a = readFileSync(new URL('../../js/app.js', import.meta.url), 'utf8');

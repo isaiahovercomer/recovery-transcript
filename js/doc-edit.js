@@ -126,8 +126,8 @@ export function parseMarkupItems(markup) {
 
 function defaultColor(k, colors) {
   const c = colors || COLORS;
-  if (k === 'verse' || k === 'verses' || k === 'reading') return c.verse;
-  if (k === 'p' || k === 'quote' || k === 'speaker') return c.transcript;
+  if (k === 'verses') return c.verse;
+  if (k === 'verse' || k === 'p' || k === 'quote' || k === 'speaker') return c.transcript;
   return undefined;
 }
 

@@ -273,7 +273,7 @@ function blockStyle(b, fontBody) {
     }
     case 'verses': return { ...base, size: 10.56, indent: TEXT_START[lv] || 0, after: 3, color: VERSE_COLOR };
     case 'quote':
-    case 'verse': return { ...base, size, indent: TEXT_START[lv] || 0, before: 4, after: 4, italic: b.k === 'quote', color: b.k === 'verse' ? VERSE_COLOR : undefined };
+    case 'verse': return { ...base, size, indent: TEXT_START[lv] || 0, before: 4, after: 4, italic: b.k === 'quote' };
     case 'p':
     case 'speaker': return { ...base, size, indent: TEXT_START[lv] || 0, first: 2, before: 4, after: 4 };
     default: return { ...base, size, indent: TEXT_START[lv] || 0, before: 3, after: 3 };

@@ -78,7 +78,7 @@ export function parseOutline(src) {
       continue;
     }
     if (row.k === 'point') blocks.push({ k: 'point', level: row.level, label: row.label, runs: refRuns(row.text) });
-    else if (row.k === 'reading') blocks.push({ k: 'reading', runs: [{ t: row.text, color: settings.get().colors.verse }] });
+    else if (row.k === 'reading') blocks.push({ k: 'reading', runs: [{ t: row.text }] });   // 0.48.6：讀經行是綱目，維持黑色
     else if (row.k === 'text') blocks.push({ k: 'text', runs: refRuns(row.text) });
     else blocks.push({ k: row.k, runs: [{ t: row.text }] });
   }
@@ -119,7 +119,7 @@ export function parseTranscript(src, { color } = {}) {
   for (const para of src.split(/\n\s*\n/)) {
     const t = para.trim(); if (!t) continue;
     if (t.startsWith('## ')) blocks.push({ k: 'heading', runs: [{ t: t.slice(3), color: col, bold: true }] });
-    else if (t.startsWith('~ ')) blocks.push({ k: 'verse', runs: [{ t: t.slice(2), color: c.verse }] });
+    else if (t.startsWith('~ ')) blocks.push({ k: 'verse', runs: [{ t: t.slice(2), color: col }] });   // 0.48.6：逐字稿裏念的經文和逐字稿同色（藍）
     else if (t.startsWith('> ')) blocks.push({ k: 'quote', runs: quoteRuns(t.slice(2), col) });
     else if (/^@[^：:\n]{1,20}[：:]/.test(t)) {
       const i = t.search(/[：:]/);

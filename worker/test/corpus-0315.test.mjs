@@ -92,7 +92,7 @@ test('校正：語料連得上時，宣讀的經文換成恢復本原文', async
     assert.match(p.stages.correct[0], /願主耶穌的恩與眾聖徒同在。阿們。/);
     assert.ok(p.corrections[0].edits.some(e => e.type === 'verse'));
     assert.ok(!p.flags.correct0);
-    // 0.48.5：預設照講者原話，不補滿整節、不另起一行
+    // 0.48.6：預設照講者原話，不補滿整節、不另起一行
     const q = newProject('最後我們來念，願主耶穌的恩與眾聖徒同在阿們，這是聖經的最後一節。');
     await coreCorrect(q, 0, { ai: fakeAI(spokenDet), cfg, attempt: 0 });
     assert.ok(!q.corrections[0].edits.some(e => e.type === 'verse'));

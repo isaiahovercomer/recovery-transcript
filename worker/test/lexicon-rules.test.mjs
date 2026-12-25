@@ -1,4 +1,4 @@
-// 0.48.5：主恢復用語庫與逐字稿規則（用戶以「第五篇信息」逐字稿 PDF 為例提出的規則）
+// 0.48.6：主恢復用語庫與逐字稿規則（用戶以「第五篇信息」逐字稿 PDF 為例提出的規則）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyZhFixes, lexiconGlossary, LEX_ASR_ZH } from '../../js/ministry-lexicon.js';
@@ -120,4 +120,29 @@ test('綱目預覽：前言只留像一段話的文字，出處清單與 <u> 殘
   const out = keepOutlineEssentials(`# 訓練\n總題：信徒\n第七篇\n## 救贖\n讀經：羅三24\n羅三24～25，弗一7，西一14\n羅3:24 但因神的恩典，<u>藉著救贖</u>\n一大點講到神的福音\n這是真正的前言，講到神的救贖。\n壹 神的福音——羅一1：`);
   assert.doesNotMatch(out, /<u>|一大點講到|羅三24～25/);
   assert.match(out, /真正的前言/);
+});
+
+test('0.48.6 去重：夾在重複段之間、只出現一次的句子一定留下', async () => {
+  const { dedupeBlocks } = await import('../../js/dedupe.js');
+  let seed = 11; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const sent = () => Array.from({ length: 40 }, () => String.fromCharCode(0x4e00 + Math.floor(rnd() * 3000))).join('') + '。';
+  const body = Array.from({ length: 30 }, sent);
+  const only = ['這一句只有第二次才講到而且很要緊。', sent(), '好麼？'];
+  const second = [...body.slice(0, 10), only[0], ...body.slice(10, 20), only[1], ...body.slice(20), only[2]];
+  const r = dedupeBlocks(body.join('') + '\n\n' + second.join(''));
+  for (const x of only) assert.ok(r.text.includes(x), x);
+  for (const x of body) assert.equal(r.text.split(x).length - 1, 1);
+  // 講者再念一次約 400 字：不動
+  const read = body.slice(0, 10).join(''); const t = body.join('') + '\n\n我們再念一次：' + read + only[1];
+  assert.equal(dedupeBlocks(t).text, t);
+});
+
+test('0.48.6 顏色：讀經行黑色、逐字稿裏的經文藍色，只有附經文暗紅', async () => {
+  const { parseTranscript, parseOutline } = await import('../../js/doc.js');
+  const { settings } = await import('../../js/store.js');
+  const c = settings.get().colors;
+  assert.ok(parseTranscript('~ 賊來了，無非是要偷竊').every(b => b.runs.every(r => r.color === c.transcript)));
+  const o = parseOutline('讀經：約十10\n約10:10　賊來了，無非是要偷竊\n壹　基督來──約十10。');
+  assert.ok(o.filter(b => b.k === 'reading').every(b => b.runs.every(r => !r.color)));
+  assert.ok(o.filter(b => b.k === 'verses').every(b => b.runs.every(r => r.color === c.verse)));
 });

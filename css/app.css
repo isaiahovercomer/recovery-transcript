@@ -473,6 +473,7 @@ textarea.doc-edit { display: block; width: 100%; box-sizing: border-box; min-hei
   }
 }
 @media print {
+  html, body { background: #fff !important; }   /* 0.48.6：列印／存 PDF 一律白底 */
   body.printing > *:not(#print-root) { display: none !important; }
   body.printing #print-root { display: block; }
   body.printing { background: var(--surface-raised); }
