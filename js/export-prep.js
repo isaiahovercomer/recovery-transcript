@@ -21,7 +21,7 @@ export function applyParticleZhu(text) {
 
 /** 去掉匯出不該出現的內部核對狀態，保留書名、冊、篇名、頁碼與引文。 */
 export function stripExportAnnotations(text) {
-  let t = String(text ?? '').replace(/[\uE010\uE011]/g, '');   // 0.48.1：引文斜體的內部記號不輸出
+  let t = String(text ?? '').replace(/[\uE010\uE011]/g, '');   // 0.48.2：引文斜體的內部記號不輸出
   t = t.replace(/[（(]已出版[^（）()]*待核對[）)]/g, '');
   t = t.replace(/[（(](?:已出版)?(?:中文|英文)?原文待核對[）)]/g, '');
   t = t.replace(/[（(]待核對[）)]/g, '');

@@ -233,7 +233,7 @@ test('後端：勾了自動核對 → 每段都有文字後一處一處核對、
       assert.equal(c.data.quotes[0].status, 'accepted');
       assert.equal(c.data.quotes[0].auto.decision, 'adopt');
       assert.equal(c.data.quotes[0].spoken, ZH, '口述原文保留');
-      assert.equal(c.data.para.replace(/[\uE010\uE011「」]|（倪柝聲文集）/g, '').replace(/\s+/g, ''), RAW.replace(/\s+/g, ''), '分段稿一字不少（0.48.1 起書報引文加「」與（出處））');
+      assert.equal(c.data.para.replace(/[\uE010\uE011「」]|（倪柝聲文集）/g, '').replace(/\s+/g, ''), RAW.replace(/\s+/g, ''), '分段稿一字不少（0.48.2 起書報引文加「」與（出處））');
     }
     assert.equal(v.quoteAuto.autoAdopted, 2);
     assert.equal(log.line.length, 1, '只有一封 LINE');

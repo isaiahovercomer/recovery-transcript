@@ -1,1 +1,1 @@
-export const VERSION = '0.48.1'; // 發新版：同步改 sw.js、version.json、index.html 頁尾
+export const VERSION = '0.48.2'; // 發新版：同步改 sw.js、version.json、index.html 頁尾

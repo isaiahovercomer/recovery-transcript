@@ -1,4 +1,4 @@
-// 0.48.1：主恢復用語庫與逐字稿規則（用戶以「第五篇信息」逐字稿 PDF 為例提出的規則）
+// 0.48.2：主恢復用語庫與逐字稿規則（用戶以「第五篇信息」逐字稿 PDF 為例提出的規則）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyZhFixes, lexiconGlossary, LEX_ASR_ZH } from '../../js/ministry-lexicon.js';
@@ -68,4 +68,11 @@ test('語料統計對照詞：只挑出現在原文的，用語庫已有的不�
   assert.equal(corpusGlossary('zh2en', ''), '');
   assert.ok(translateGlossary('zh2en', '寶座').includes('throne'));
   assert.ok(corpusGlossary('zh2en', CORPUS_TERMS.map(t => t[0]).join('')).split('；').length <= 83, '最多 80 筆');
+});
+
+test('綱要預覽：已存在編輯器裡的文字（不是剛貼上）也清掉 tags、關鍵字行與重複標題', async () => {
+  const { keepOutlineEssentials } = await import('../../js/outline-parse.js');
+  const out = keepOutlineEssentials(`訓練名稱: 2026年十二月半年度訓練\n主題: 信徒（二）\n篇數: 第八篇\n篇題: 十字架上的基督\ntags:半年度訓練\n信徒\n十字架\n信徒（二）\n第八篇 十字架上的基督\n讀經：西二13~15\n壹、基督的十字架——西二13~15：`);
+  assert.doesNotMatch(out, /tags|關鍵|^十字架$/m);
+  assert.match(out, /^# 2026年十二月半年度訓練\n總題：信徒（二）\n第八篇\n## 十字架上的基督\n讀經：/);
 });
