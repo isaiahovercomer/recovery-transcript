@@ -1,3 +1,16 @@
+# 部署紀錄：後端 1.39.4（main 0ed2716，聲音辨識與校正詞彙加入特會綱要統計出的中文詞；不需要 migration；前台未由本次部署）
+
+日期：2026-12-25 09:05（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（版本 1.39.4）部署到後端 Cloudflare Worker recovery-transcript-api（worker 資料夾 wrangler deploy），部署後確認 /health 版本是 1.39.4。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
+
+- 分支與 commit：main `0ed2716`（0.48.4/1.39.4: 聲音辨識與校正詞彙加入特會綱要統計出的中文詞（882 個））。本機 main 由 `a34e0c0` fast-forward 到 `0ed2716`，與 origin/main 相同。Worker `VERSION` 為 1.39.4。後端 `worker/src/index.js`、`worker/src/learn-job.js` 這次只有版本註解與 VERSION 字串變更；`worker/src/lab.js` 的辨識詞彙改為一併帶入 `js/vocab.js` 新增的 `STAT_TERMS`（歷年特會綱要統計出的中文詞）。`worker/migrations/` 無新增。
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 1070、pass 1070、fail 0
+- 部署前 D1（唯讀）：pipelines done 4，無 running；jobs done 139，無 queued/running；translate_learn_jobs done 5
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID 7f43bb0b-9ace-4030-88ce-72f0f2b97d4f
+- 後端回滾目標：6dbff689-bb10-49e2-9c95-6529800b67dd（部署前線上版本，1.39.3）
+- 驗收：部署後 `/health` 連續 8 次 HTTP 200 回 1.39.4；未登入 `/me` 回 401。前台本次未部署；查驗時 https://recovery-transcript.pages.dev/version.json 已是 0.48.4（非本次操作）
+- 沒驗證：登入後聲音辨識與校正實際帶入新增統計詞彙的效果
+
 # 部署紀錄：後端 1.39.3（main 7883ad2，語料擴充到 2006–2026 全部特會綱要；不需要 migration；前台未由本次部署）
 
 日期：2026-12-25 08:47（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（版本 1.39.3）部署到後端 Cloudflare Worker recovery-transcript-api（worker 資料夾 wrangler deploy），部署後確認 /health 版本是 1.39.3。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
