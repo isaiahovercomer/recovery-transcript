@@ -527,9 +527,9 @@ test('通知與開啟連結可用環境變數改成 Pages 網址，未設時仍�
   assert.match(text, /https:\/\/recovery-transcript\.pages\.dev\/admin\.html/);
 });
 
-test('CORS 允許清單同時包含 github.io 與 pages.dev', () => {
+test('CORS 允許清單只有 pages.dev（舊的 github.io 只會轉址，不再呼叫後端）', () => {
   const toml = _rf(new URL('../wrangler.toml', import.meta.url), 'utf8');
-  assert.match(toml, /ALLOWED_ORIGINS = "https:\/\/isaiahovercomer\.github\.io,https:\/\/recovery-transcript\.pages\.dev"/);
+  assert.match(toml, /ALLOWED_ORIGINS = "https:\/\/recovery-transcript\.pages\.dev"/);
   assert.match(toml, /APP_URL = "https:\/\/recovery-transcript\.pages\.dev\/"/);
   assert.match(toml, /ADMIN_URL = "https:\/\/recovery-transcript\.pages\.dev\/admin\.html"/);
 });

@@ -1,7 +1,7 @@
 // 匯出：TXT、Word（.docx）、PDF（瀏覽器「儲存為 PDF」，用系統字型）、列印、複製（含格式）、分享
 import { blocksToText, blocksToHtml, suppliedBlocks, verseLineSplit, labelEm } from './doc.js';
 import { settings } from './store.js';
-import { toast, withBusy } from './ui.js';
+import { toast, withBusy, popMenu } from './ui.js';
 import { publishBlocks } from './publish.js';
 import { safeFileStem } from './filenames.js';
 import { EXPORT_ACTION_LABELS } from './pdf-export.js';
@@ -276,8 +276,8 @@ export async function shareBlocks(blocks, name, opts = {}) {
   } catch (e) { if (e.name !== 'AbortError') toast('分享失敗：' + e.message, 'err'); }
 }
 
-/** 一排匯出按鈕：依屬性分成「下載檔案／傳遞／發佈」三組，全站共用同一套顏色與擺放。
- *  opts.compact 時收成「匯出 ▾」選單（第 2、3 步用）；第 5 步仍用完整按鈕列。 */
+/** 匯出列（0.49.0 起全站同一個樣子）：「Word」「PDF」直接按，其餘（TXT、列印、複製、傳檔案）收在「更多 ▾」。
+ *  opts.lead：這一步的重點就是匯出（最後一步），Word／PDF 用主按鈕；opts.publish：沒有上方分享列可用的稿（譯文、綱要）才在這裏放「發佈為網頁」。 */
 function exportActions(getBlocks, getName, opts = {}) {
   const L = EXPORT_ACTION_LABELS;
   const share = canSystemShare(typeof navigator !== 'undefined' ? navigator : null); // 0.30.36：沒有系統分享選單就不放「分享」（以前會變成第二個「複製」）
@@ -298,60 +298,18 @@ function runExport(btn, label, doing, fn, getBlocks) {
 }
 export function exportBar(getBlocks, getName, opts = {}) {
   const items = exportActions(getBlocks, getName, opts);
-  if (opts.compact) {
-    const box = document.createElement('div'); box.className = 'xmenu';
-    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn xmenu-btn'; btn.textContent = opts.compactLabel || '匯出 ▾';
-    const list = document.createElement('div'); list.className = 'xmenu-list';
-    const close = () => { box.classList.remove('open'); document.removeEventListener('click', onDoc); };
-    const onDoc = ev => { if (!box.contains(ev.target)) close(); };
-    btn.onclick = ev => {
-      ev.stopPropagation();
-      const open = !box.classList.contains('open');
-      document.querySelectorAll('.xmenu.open').forEach(x => x.classList.remove('open'));
-      if (open) { box.classList.add('open'); setTimeout(() => document.addEventListener('click', onDoc), 0); }
-      else close();
-    };
-    for (const [label, doing, fn] of items) {
-      const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
-      b.onclick = ev => { ev.stopPropagation(); close(); return runExport(b, label, doing, fn, getBlocks); };
-      list.appendChild(b);
-    }
-    box.append(btn, list);
-    return box;
-  }
+  const by = label => items.find(it => it[0] === label);
+  const mk = (label, cls, text = label) => {
+    const it = by(label); if (!it) return null;
+    const b = document.createElement('button'); b.type = 'button'; if (cls) b.className = cls; b.textContent = text;
+    b.onclick = () => runExport(b, label, it[1], it[2], getBlocks);
+    return b;
+  };
+  const L = EXPORT_ACTION_LABELS;
   const bar = document.createElement('div'); bar.className = 'xbar';
-  const groups = [
-    ['xgrp xgrp-file', 'xbtn xbtn-file', items.filter(it => EXPORT_ACTION_LABELS.indexOf(it[0]) < 4)],
-    ['xgrp xgrp-send', 'xbtn xbtn-send', items.filter(it => [4, 5].includes(EXPORT_ACTION_LABELS.indexOf(it[0])))],
-    ['xgrp xgrp-pub', 'xbtn xbtn-pub', items.filter(it => EXPORT_ACTION_LABELS.indexOf(it[0]) >= 6)],
-  ];
-  for (const [gcls, bcls, grpItems] of groups) {
-    const grp = document.createElement('div'); grp.className = gcls;
-    for (const [label, doing, fn] of grpItems) {
-      const b = document.createElement('button'); b.type = 'button'; b.className = bcls; b.textContent = label;
-      if (opts.emphasizeFiles && (label === 'Word' || label === 'PDF')) b.classList.add('xbtn-lead');
-      b.onclick = () => runExport(b, label, doing, fn, getBlocks);
-      grp.appendChild(b);
-    }
-    if (!grpItems.length) continue;
-    const group = document.createElement('div'); group.className = 'xgroup';
-    const heading = document.createElement('span'); heading.className = 'xgroup-label';
-    heading.textContent = gcls.includes('file') ? '匯出' : gcls.includes('send') ? '分享' : '發佈';
-    group.append(heading, grp); bar.appendChild(group);
-  }
-  if (opts.pubStatus) {
-    const note = document.createElement('span');
-    note.className = 'pub-status';
-    note.textContent = opts.pubStatus;
-    bar.appendChild(note);
-    if (typeof opts.onAccess === 'function') {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn sm access-jump';
-      b.textContent = opts.accessLabel || '切換權限／協作';
-      b.onclick = ev => { ev.preventDefault(); opts.onAccess(); };
-      bar.appendChild(b);
-    }
-  }
+  const tag = document.createElement('span'); tag.className = 'xbar-label'; tag.textContent = opts.label || '匯出';
+  const lead = 'btn' + (opts.lead ? ' primary' : '');
+  bar.append(tag, mk(L[1], lead), mk(L[2], lead),
+    popMenu('更多 ▾', [mk(L[0], '', '文字檔 TXT'), mk(L[3]), mk(L[4]), mk(L[5], '', '傳送檔案…'), opts.publish ? mk(L[6]) : null].filter(Boolean), { aria: '更多匯出方式' }));
   return bar;
 }

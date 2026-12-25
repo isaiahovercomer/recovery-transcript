@@ -25,7 +25,7 @@ export function shareLinkInfo(p, base) {
   if (p && p.webIntent && !p.webPublished) {
     return { mode: 'web-pending', state: '已選擇發佈，尚未發佈', ok: false, canCopy: false, url: '', note: '內容整理好後按「發佈為網頁」，就會產生免登入的分享連結。' };
   }
-  return { mode: 'private', state: '只給自己（私密）', ok: false, canCopy: false, url: '', note: '目前只有你看得到，沒有可分享的連結。要分享請先在「誰可以看見」改成「公開協作」或「發佈為網頁」。' };
+  return { mode: 'private', state: '只給自己（私密）', ok: false, canCopy: false, url: '', note: '只有你看得到。要給別人看，按「分享」選公開協作或發佈為網頁。' };
 }
 
 /** 網址列可能是 #/p/…（本機代號）：這種網址不可以傳給別人。 */

@@ -1,4 +1,5 @@
 // 0.37.0／1.28.1：Claude temperature、範本不可同名、版本紀錄看完整內容、發佈用字、完整度即時更新、管理頁頁尾、人工記錄
+import { FRONT, API } from './_version.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -54,8 +55,8 @@ function setup() {
 
 /* ---------- 版本 ---------- */
 test('版本：前台 0.48.7 五處一致、Worker 1.30.1（原為 0.37.0／1.28.1）', () => {
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.48.7'), f);
-  assert.equal(VERSION, '1.39.5');
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes(FRONT), f);
+  assert.equal(VERSION, API);
   for (const f of ['js/template-copy.js', 'js/manual-notes.js']) assert.ok(read('sw.js').includes(f), 'sw 快取有 ' + f);
 });
 

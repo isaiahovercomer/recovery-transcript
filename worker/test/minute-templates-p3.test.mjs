@@ -1,3 +1,4 @@
+import { FRONT, API } from './_version.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bigrams, similarity, pickExamples, rosterSuggestions, glossarySuggestions, normalizeLearned, applyLearning, learnPrompt } from '../../js/template-examples.js';
@@ -133,8 +134,8 @@ test('前台接線：產生記要前取範例、讓範本學習卡片、範本�
   assert.match(pg, /'定稿範例'/); assert.match(pg, /'版本紀錄'/); assert.match(pg, /\/revert'/);
   const learn = read('js/template-learn.js');
   assert.match(learn, /canStartAi\(currentUser\(\)\)/); assert.match(learn, /isQuotaStop\(e\)/); assert.match(learn, /只有你和管理者看得到/);
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.48.7'), f);
-  assert.match(read('worker/src/index.js'), /VERSION = '1\.39\.5'/);
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes(FRONT), f);
+  assert.ok(read('worker/src/index.js').includes(`VERSION = '${API}'`));
   assert.match(read('js/filenames.js'), /stem = \(title \|\| ''\) \+ '會議記錄'/);
 });
 

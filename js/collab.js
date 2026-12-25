@@ -913,16 +913,13 @@ export function refreshMountedCloudBars(p) {
 
 export function projectCloudBar(p) {
   if (!p || p.sample) return null;
-  const owner = isOwnerOrAdmin(p, currentUser());
   if (p.collab) {
     const st = cloudStatusOf(p);
     return h('div.cloudbar', { 'data-cloudbar': '1' },
       cloudBarTags(
-        h('span.chip.ok', null, '公開協作'),
         h('span.chip' + chipWarn(st), { title: st.error || '' }, '雲端：' + st.text)),
       cloudBarActions(
-        st.key !== 'synced' && st.key !== 'syncing' ? uploadNowBtn(p) : null,
-        owner ? h('button.btn.sm', { type: 'button', onclick: e => makePrivateFromUi(p, e.currentTarget) }, '改回只給自己') : null));
+        st.key !== 'synced' && st.key !== 'syncing' ? uploadNowBtn(p) : null));
   }
   if (p.webPublished) return null;
   // 私密聚會：文字也備份到後端（0.30.25）。兩台裝置改的不一樣時先保留這台的，讓使用者選要留哪一份
@@ -933,16 +930,15 @@ export function projectCloudBar(p) {
     : held ? h('span.chip.warn', null, '和後端那一份不一樣')
       : isWorkDirty(p) ? h('span.chip', null, '文字備份中…') : h('span.chip.ok', null, '文字已備份到後端');
   return h('div.cloudbar', { 'data-cloudbar': '1' },
-    cloudBarTags(h('span.chip', null, '只給自己（私密）'), backup),
+    cloudBarTags(backup),
     cloudBarActions(
-      held ? h('button.btn.sm.primary', { type: 'button', onclick: e => resolveWorkConflictFromUi(p, e.currentTarget) }, '選擇要留哪一份') : null,
-      h('label.cloud-publish', null,
-        h('input', { type: 'checkbox', checked: false, onchange: ev => {
-          const inp = ev.currentTarget;
-          inp.checked = false;
-          makePublicFromUi(p).then(ok => { if (ok) window.dispatchEvent(new HashChangeEvent('hashchange')); });
-        } }),
-        h('span', null, '公開協作（其他人也看得到）'))));
+      held ? h('button.btn.sm.primary', { type: 'button', onclick: e => resolveWorkConflictFromUi(p, e.currentTarget) }, '選擇要留哪一份') : null));
+}
+/** 0.49.0：「分享 ▾」選單裏切換公開協作的那一項（以前是最上面一整條勾選框）；沒有權限改就回 null */
+export function accessMenuItem(p) {
+  if (!p || p.sample) return null;
+  if (p.collab) return isOwnerOrAdmin(p, currentUser()) ? h('button.sb-access', { type: 'button', onclick: e => makePrivateFromUi(p, e.currentTarget) }, '改回只給自己') : null;
+  return h('button.sb-access', { type: 'button', onclick: () => makePublicFromUi(p).then(ok => { if (ok) window.dispatchEvent(new HashChangeEvent('hashchange')); }) }, '開放公開協作…');
 }
 
 /** 私密聚會：這台裝置和後端各有一份不同的修改時，讓使用者選要留哪一份（公開協作走 runCloudSyncFromUi） */

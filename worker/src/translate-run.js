@@ -47,6 +47,7 @@ export async function listTranslatePipelines(env, req, user) {
   const out = [];
   for (const r of results || []) {
     let spec = {}; try { spec = JSON.parse(r.spec); } catch { /* 略過 */ }
+    if (spec.inMeeting && r.status !== 'running') continue;   // 1.40.0：譯文已在聚會裏，跟着聚會同步即可，不必再從流程取回
     const { results: rows } = await env.DB.prepare('SELECT stage FROM pipeline_chunks WHERE pid = ?').bind(r.id).all();
     out.push({ id: r.id, status: r.status, n: r.n, done: (rows || []).filter(x => x.stage === 'done').length, bad: (rows || []).filter(x => x.stage === 'error').length,
       error: r.error || '', dir: spec.translate && spec.translate.dir, meta: (spec.translate && spec.translate.meta) || null, createdAt: r.created_at, updatedAt: r.updated_at, finishedAt: r.finished_at });
@@ -192,6 +193,8 @@ export async function runTranslateStep(env, pl, spec, { deps, conf, makeAI, save
     // 先把譯文寫進聚會，再發通知：收到 LINE 時，不管用哪個瀏覽器開都已經看得到（和逐字稿流程同一個順序）
     const tr = okRows.length ? await absorbTranslate(env, pl, spec) : null;
     await env.DB.prepare('UPDATE pipelines SET status = ?, error = ?, updated_at = ?, finished_at = ? WHERE id = ?').bind(badIdx.length ? 'error' : 'done', msg, now(), now(), id).run();
+    // 1.40.0：整份都已寫進聚會 → 記下來，之後不再列出（舊版前台看到還在列，會把各段又接進來一次）
+    if (!badIdx.length && tr && tr.inMeeting) await env.DB.prepare("UPDATE pipelines SET spec = json_set(spec, '$.inMeeting', 1) WHERE id = ?").bind(id).run();
     await notify(env, pl, spec, { kind, badIdx, n: rows.length, tr });
     return {};
   }

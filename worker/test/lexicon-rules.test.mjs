@@ -185,3 +185,10 @@ test('0.48.7 譯文重複的根因：整份存成一段後，不可以再把後�
   const before = ok.translation.chunks[0];
   assert.equal(repairTranslationRepeats(ok), 0); assert.equal(ok.translation.chunks[0], before);
 });
+
+test('1.40.0 翻譯流程：譯文已寫進聚會的不再列出', async () => {
+  const { readFileSync } = await import('node:fs');
+  const s = readFileSync(new URL('../src/translate-run.js', import.meta.url), 'utf8');
+  assert.match(s, /spec\.inMeeting && r\.status !== 'running'\) continue/);
+  assert.match(s, /json_set\(spec, '\$\.inMeeting', 1\)/);
+});

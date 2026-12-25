@@ -1,4 +1,5 @@
 // 0.34.0：會議記錄範本第 2 階段（建立範本的頁面、由 AI 依樣本產生範本）
+import { FRONT, API } from './_version.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -205,8 +206,8 @@ test('前台：導覽列有「會議範本」、路由、第 5 步入口、sw �
   }
   assert.match(read('js/source.js'), /export async function textFromPdf\(/);
   assert.match(read('js/filenames.js'), /stem = \(title \|\| ''\) \+ '會議記錄'/);
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.48.7'), f);
-  assert.equal(VERSION, '1.39.5');
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes(FRONT), f);
+  assert.equal(VERSION, API);
 });
 
 /* ---------- 後端：第 2 階段用第 1 階段的端點就夠（建立、修改成新版本、複製、刪除＝封存） ---------- */

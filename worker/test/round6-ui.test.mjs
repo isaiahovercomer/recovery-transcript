@@ -1,11 +1,12 @@
 // 0.37.1：第 6 輪 UI 實測修正
+import { FRONT, API } from './_version.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 const read = f => readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
 
 test('版本 0.48.7 五處一致', () => {
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.48.7'), f);
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes(FRONT), f);
 });
 
 test('平板寬度導覽列用短標籤、不斷行（以前「工／具」「設／定」一字一行）', () => {

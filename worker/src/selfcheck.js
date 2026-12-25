@@ -126,6 +126,14 @@ export async function runSelfCheck(env, deps, nowMs = Date.now()) {
     if (n) add('stt-legacy', 'OpenAI 舊辨識模型', STT_SHUTDOWN_MS - nowMs < 60 * 86400e3 ? 'bad' : 'warn', `過去 24 小時有 ${n} 段是 gpt-transcribe 不收、退回舊模型才聽出來的；舊模型 2027-02-26 關閉，之後這些段落會失敗`);
   } catch { /* 用量表讀不到就不列這一項 */ }
 
+  // 6. 最大的一場聚會佔多少（資料庫一列上限 2MB；超過就存不進去，要早一點知道）
+  try {
+    const cols = ['outline_json', 'stages_json', 'translation_json', 'merge_json', 'analysis_json', 'minutes', 'extras_json'];
+    const row = await env.DB.prepare(`SELECT MAX(${cols.map(c => `LENGTH(CAST(${c} AS BLOB))`).join(' + ')}) AS n FROM meeting_work`).first();
+    const mb = (Number(row && row.n) || 0) / 1e6;
+    if (mb) add('work-size', '最大一場聚會的文字資料', mb >= 1.7 ? 'bad' : mb >= 1.2 ? 'warn' : 'ok', `${mb.toFixed(2)} MB（上限 2 MB）${mb >= 1.2 ? '，快到上限，請通知開發者拆分儲存' : ''}`);
+  } catch { /* 表還沒建立就不列這一項 */ }
+
   return { at: nowMs, items, bad: items.filter(x => x.level === 'bad').length, warn: items.filter(x => x.level === 'warn').length };
 }
 

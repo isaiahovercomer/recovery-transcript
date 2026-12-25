@@ -129,19 +129,19 @@ export async function viewPublicRead(el, id, { standalone = false } = {}) {
       h('div.reader-meta', null, h('span.chip.ok', null, kindLabel(page.kind)), h('span', null, showDate(page.date))),
       h('h1.reader-title', null, page.title || '未命名')),
     h('div.reader-tools.xbar', null,
-      h('div.xgrp.xgrp-file', null,
-        h('button.xbtn.xbtn-file', { type: 'button', onclick: () => { downloadText(page, blocks); toast('已產生 TXT，開始下載'); } }, 'TXT'),
-        h('button.xbtn.xbtn-file', { type: 'button', onclick: async ev => {
+      h('div.row.wrap', null,
+        h('button.btn', { type: 'button', onclick: () => { downloadText(page, blocks); toast('已產生 TXT，開始下載'); } }, 'TXT'),
+        h('button.btn', { type: 'button', onclick: async ev => {
           const btn = ev.currentTarget;
           btn.disabled = true;
           const old = btn.textContent; btn.textContent = '正在準備 PDF…';
           try { await exportPdf(blocks, exportBasename({ name: page && page.title, type: page && page.kind === 'minutes' ? 'meeting' : 'message' }, page && page.kind === 'minutes' ? 'minutes' : 'transcript')); }
           finally { btn.disabled = false; btn.textContent = old; }
         } }, 'PDF'),
-        h('button.xbtn.xbtn-file', { type: 'button', onclick: () => { toast('即將開啟列印預覽（連接印表機時使用）'); setTimeout(() => window.print(), 80); } }, '列印')),
-      h('div.xgrp.xgrp-send', null,
-        h('button.xbtn.xbtn-send', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(link); toast('已複製連結'); } catch { toast('無法複製，請自行選取連結', 'err'); } } }, '複製連結'),
-        h('a.xbtn.xbtn-send', { href: link, target: '_blank', rel: 'noopener' }, standalone ? '在新分頁開啟' : '開啟公開閱讀頁'))),
+        h('button.btn', { type: 'button', onclick: () => { toast('即將開啟列印預覽（連接印表機時使用）'); setTimeout(() => window.print(), 80); } }, '列印')),
+      h('div.row.wrap', null,
+        h('button.btn', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(link); toast('已複製連結'); } catch { toast('無法複製，請自行選取連結', 'err'); } } }, '複製連結'),
+        h('a.btn', { href: link, target: '_blank', rel: 'noopener' }, standalone ? '在新分頁開啟' : '開啟公開閱讀頁'))),
     article,
   ];
   if (photos.length) nodes.push(h('section.reader-photos', null, h('h2.sec', null, '聚會照片'), h('div.gallery', null, photos)));

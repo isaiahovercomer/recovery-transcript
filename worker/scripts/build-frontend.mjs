@@ -32,7 +32,8 @@ export async function buildSite(outDir = join(ROOT, 'dist'), { quiet = false, pr
     outdir: join(outDir, 'js'),
     outbase: 'js',
     bundle: true, splitting: true, format: 'esm', minify: true, keepNames: true,
-    sourcemap: 'linked', sourcesContent: true, legalComments: 'none', charset: 'utf8', // 中文字照原樣（不轉成 \u 跳脫），檔案較小也看得懂
+    sourcemap: process.env.RT_MAPS === '1' ? 'linked' : false,   // 0.49.0：對照檔不上線；本機除錯才用 RT_MAPS=1
+    legalComments: 'none', charset: 'utf8', // 中文字照原樣（不轉成 \u 跳脫），檔案較小也看得懂
     entryNames: 'b-[name]-[hash]', chunkNames: 'b-chunk-[hash]',
     external: ['../vendor/*'],
     metafile: true, logLevel: quiet ? 'silent' : 'warning',

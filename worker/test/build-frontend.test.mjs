@@ -20,8 +20,8 @@ test('打包：三個頁面改指向打包檔，載不到時退回原始檔', ()
     assert.ok(s.includes(`s.src='${src}'`), html + ' 退回原始檔');
     assert.ok(!s.includes(`src="${src}"`), html + ' 不該再直接載原始檔');
     assert.ok(s.includes(`href="${info.css}" onerror="this.onerror=null;this.href='css/app.css'"`), html);
-    assert.ok(existsSync(join(out, b)) && existsSync(join(out, b + '.map')), b);
-    assert.ok(read(b).includes('sourceMappingURL='), b);
+    assert.ok(existsSync(join(out, b)) && !existsSync(join(out, b + '.map')), b);
+    assert.ok(!read(b).includes('sourceMappingURL='), b);   // 0.49.0：對照檔不上線
   }
 });
 

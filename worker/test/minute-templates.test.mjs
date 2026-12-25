@@ -1,4 +1,5 @@
 // 0.31.0／1.26.0：會議記錄範本
+import { FRONT, API } from './_version.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -145,7 +146,7 @@ function setup() {
 }
 const ids = r => r.data.templates.map(t => t.id);
 
-test('版本：Worker 1.30.1', () => { assert.equal(VERSION, '1.39.5'); });
+test('版本：Worker 1.30.1', () => { assert.equal(VERSION, API); });
 
 test('清單：沒登入 401、未核准 403；核准使用者第一次查就看到官方種子範本，而且只寫入一次', async () => {
   const { db, call } = setup();

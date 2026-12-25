@@ -1,4 +1,5 @@
 // 0.35.0／Worker 1.27.0：共用時也參考範例、串流用量、轉錄秒數由後端讀、未知模型用最貴價估、不使用綱要直接標註
+import { FRONT, API } from './_version.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -175,6 +176,6 @@ test('前台：範本頁有「共用時也參考範例」開關，預設照範�
   assert.match(page, /'共用時也參考範例'/);
   assert.match(page, /checked: !!tpl\.shareExamples/);
   assert.match(page, /\/share-examples'/);
-  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes('0.48.7'), f);
-  assert.match(read('worker/src/index.js'), /VERSION = '1\.39\.5'/);
+  for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes(FRONT), f);
+  assert.ok(read('worker/src/index.js').includes(`VERSION = '${API}'`));
 });

@@ -9,7 +9,7 @@ workers_dev = true
 mode = "smart"
 
 [vars]
-ALLOWED_ORIGINS = "https://isaiahovercomer.github.io,https://recovery-transcript.pages.dev"
+ALLOWED_ORIGINS = "https://recovery-transcript.pages.dev"
 APP_URL = "https://recovery-transcript.pages.dev/"
 ADMIN_URL = "https://recovery-transcript.pages.dev/admin.html"
 ADMIN_EMAILS = "isaiah.overcomer@gmail.com"

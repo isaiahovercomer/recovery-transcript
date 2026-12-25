@@ -1,3 +1,4 @@
+import { FRONT, API } from './_version.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ensureQuoteDomain, VERSION } from '../src/index.js';
@@ -22,5 +23,5 @@ test('ensureQuoteDomain 空值時只補上該網域', () => {
 });
 
 test('後端版本為 1.26.0', () => {
-  assert.equal(VERSION, '1.39.5');
+  assert.equal(VERSION, API);
 });

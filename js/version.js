@@ -1,1 +1,1 @@
-export const VERSION = '0.48.7'; // 發新版：同步改 sw.js、version.json、index.html 頁尾
+export const VERSION = '0.49.0'; // 發新版：node tools/bump.mjs 前台版本 後端版本（不要手改）

@@ -1,3 +1,4 @@
+import { FRONT, API } from './_version.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -21,14 +22,14 @@ function loadPrintHelpers() {
 }
 
 test('PDF 改版後版本號五處一致（目前前台 0.34.0、Worker 1.26.0）', () => {
-  assert.match(read('version.json'), /"version": "0\.48\.7"/);
-  assert.match(read('js/version.js'), /VERSION = '0\.48\.7'/);
-  assert.match(read('sw.js'), /const VERSION = '0\.48\.7'/);
-  assert.match(read('index.html'), /v0\.48\.7/);
-  assert.match(read('page.html'), /v0\.48\.7/);
+  assert.ok(read('version.json').includes(FRONT));
+  assert.ok(read('js/version.js').includes(`VERSION = '${FRONT}'`));
+  assert.ok(read('sw.js').includes(`const VERSION = '${FRONT}'`));
+  assert.ok(read('index.html').includes('v' + FRONT));
+  assert.ok(read('page.html').includes('v' + FRONT));
   assert.equal(read('js/version.js').includes('0.30.35'), false);
   assert.equal(read('sw.js').includes('0.30.35'), false);
-  assert.match(read('worker/src/index.js'), /VERSION = '1\.39\.5'/);
+  assert.ok(read('worker/src/index.js').includes(`VERSION = '${API}'`));
 });
 
 test('已移除 pdf-lib、fontkit、pdf-text 與 Noto 下載路徑', () => {
@@ -119,7 +120,7 @@ test('列印樣式：A4、邊界、系統中文字型、螢光底色保留', () 
   assert.match(appCss, /print-color-adjust:\s*exact/);
   assert.match(appCss, /-webkit-print-color-adjust:\s*exact/);
   assert.match(appCss, /#print-root \.d-verses/);
-  assert.match(appCss, /#c00000/);
+  assert.doesNotMatch(appCss, /#c00000/i);   // 0.49.0：經文紅色只有設定值一種
   assert.match(appCss, /#print-root \.d-table/);
   assert.match(appCss, /#print-root \.d-fig/);
   assert.match(appCss, /新細明體/);

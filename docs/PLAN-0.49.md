@@ -77,3 +77,12 @@
 - CSS：css/app.css 1,651 行；[hidden] 補丁在 184、240、332、341、643、912、1062、1145、1286、1652 行。
 - _headers 目前 /js/* 與 /css/* 都是 max-age=300。
 - 部署流程見 HANDOFF.md；GitHub raw 偶爾回 470 bytes 的錯誤檔，上傳前比對大小。
+
+## 五、完成紀錄（0.49.0／後端 1.40.0，2026-12-25）
+第三節 1～8 全部完成。與原計畫不同處：
+- 匯出不是整個收進「匯出 ▾」，而是「Word」「PDF」直接按、其餘在「更多 ▾」（最常用的少按一次），全站同一個元件（js/export.js exportBar）。
+- 分享、公開協作切換、發佈、誰可以看見合成一顆「分享 ▾」（js/share-bar.js、js/collab.js accessMenuItem）。
+- 下拉選單一律用 js/ui.js popMenu。
+- 內容安全政策只限制「誰可以內嵌、base、object」，沒有限制 script 來源（Google／LINE 登入與 ffmpeg 要用外部來源，另案處理）。
+升版：node tools/bump.mjs 前台版本 後端版本。檢查：python3 tools/e2e/shots_049.py。
+下一版：拆 js/app.js（只搬家、不改行為）。

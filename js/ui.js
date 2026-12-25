@@ -495,3 +495,31 @@ export function textFieldTools({ getValue, setValue, focus, confirmTitle, confir
   box.clearBtn = clearBtn;
   return box;
 }
+
+/**
+ * 0.49.0：全站共用的下拉選單（匯出「更多」、分享、翻譯「⋯」、聚會「⋯」都用這一個）。
+ * nodes 是現成的按鈕：它們自己的 onclick、hidden、文字照舊由原來的程式控制；按下任何一個就收起選單。
+ */
+export function popMenu(label, nodes, { cls = '', aria = '', title = '' } = {}) {
+  const box = h('div.pmore' + cls);
+  const btn = h('button.btn.pmore-btn' + (label === '⋯' ? '.pmore-dots' : ''), { type: 'button', 'aria-expanded': 'false', 'aria-haspopup': 'true', 'aria-label': aria || null, title: title || null }, label);
+  const menu = h('div.pmore-menu', { hidden: true });
+  const close = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', onDoc); document.removeEventListener('keydown', onKey); };
+  const onDoc = ev => { if (!box.isConnected || !box.contains(ev.target)) close(); };
+  const onKey = ev => { if (ev.key === 'Escape') { close(); btn.focus(); } };
+  btn.addEventListener('click', ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    if (!menu.hidden) return close();
+    document.querySelectorAll('.pmore-menu:not([hidden])').forEach(m => { m.hidden = true; m.previousElementSibling?.setAttribute('aria-expanded', 'false'); });
+    menu.hidden = false; btn.setAttribute('aria-expanded', 'true');
+    // 靠右放會超出畫面左邊、靠左放會超出右邊：量過再決定
+    menu.classList.remove('to-right');
+    if (menu.getBoundingClientRect().right > document.documentElement.clientWidth - 8) menu.classList.add('to-right');
+    setTimeout(() => { document.addEventListener('click', onDoc); document.addEventListener('keydown', onKey); }, 0);
+  });
+  menu.addEventListener('click', ev => { if (ev.target.closest('button, a')) close(); });
+  menu.append(...nodes);
+  box.append(btn, menu);
+  box.btn = btn; box.menu = menu;
+  return box;
+}

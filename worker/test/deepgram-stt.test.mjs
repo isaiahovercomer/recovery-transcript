@@ -77,11 +77,11 @@ test('sttChain：沒有 Deepgram 金鑰 → 完全不呼叫 Deepgram；prefer=cf
   assert.equal(urls.filter(u => u.includes('deepgram')).length, 0);
 });
 
-test('0.48.7 首頁「我的聚會」「公開協作」預設收闔（details，不加 open），展開狀態記在分頁內', async () => {
+test('首頁「公開協作」預設收闔；「我的聚會」0.49.0 起直接列出最近幾場', async () => {
   const { readFileSync } = await import('node:fs');
   const c = readFileSync(new URL('../../js/collab.js', import.meta.url), 'utf8');
   const a = readFileSync(new URL('../../js/app.js', import.meta.url), 'utf8');
   assert.match(c, /const foldOpen = \{ mine: false, collab: false \}/);
-  assert.match(a, /homeFold\('mine'/); assert.match(a, /homeFold\('collab'/);
+  assert.match(a, /myMeetings\(list/); assert.match(a, /看全部 \$\{list\.length\} 場/); assert.match(a, /homeFold\('collab'/);
   assert.doesNotMatch(c, /h\('section', \{ 'data-public-collab'/);
 });

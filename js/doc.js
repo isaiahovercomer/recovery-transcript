@@ -264,7 +264,7 @@ export function blocksToHtml(blocks, { highlight = null } = {}) {
           if (sp && line.length && line[0].t.startsWith(sp.label)) {
             const x = (labelEm(sp.label) + 1).toFixed(2);
             const first = { ...line[0], t: line[0].t.slice(sp.label.length).replace(/^[\s\u3000]+/, '') };
-            return `<div class="vl" style="padding-left:${x}em;text-indent:-${x}em"><span class="vlab" style="display:inline-block;min-width:${x}em;text-indent:0">${escapeHtml(sp.label)}</span>${[first, ...line.slice(1)].map(run).join('')}</div>`;
+            return `<div class="vl" style="padding-left:${x}em;text-indent:-${x}em"><span class="vlab" style="display:inline-block;min-width:${x}em;text-indent:0${line[0].color ? ';color:' + line[0].color : ''}">${escapeHtml(sp.label)}</span>${[first, ...line.slice(1)].map(run).join('')}</div>`;
           }
           return `<div class="vl">${line.map(run).join('')}</div>`;
         }).join('');
