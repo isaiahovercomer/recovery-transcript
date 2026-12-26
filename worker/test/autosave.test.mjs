@@ -1,3 +1,4 @@
+import { readAppSource } from './helpers/app-source.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { debounce, bindAutosave, flushAllDrafts, detachAllDrafts, setAutosaveErrorHandler } from '../../js/autosave.js';
@@ -155,7 +156,7 @@ test('換畫面後解除上一個畫面的自動存檔：之後再怎麼 flush �
 
 test('app.js 換畫面時：先存、再解除上一個畫面的自動存檔', async () => {
   const { readFileSync } = await import('node:fs');
-  const src = readFileSync(new URL('../../js/app.js', import.meta.url), 'utf8');
+  const src = readAppSource();
   const body = src.slice(src.indexOf('async function route() {'), src.indexOf("addEventListener('hashchange', route);"));
   const a = body.indexOf('await flushAllDrafts()'), b = body.indexOf('detachAllDrafts()'), c = body.indexOf('viewProject(');
   assert.ok(a >= 0 && b > a && c > b, '順序：flushAllDrafts → detachAllDrafts → 畫新的畫面');

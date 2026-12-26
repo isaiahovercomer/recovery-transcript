@@ -1,9 +1,10 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 // 0.37.1：第 6 輪 UI 實測修正
 import { FRONT, API } from './_version.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-const read = f => readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
+const read = f => f === 'js/app.js' ? readAppSource() : f === 'js/admin.js' ? readAdminSource() : readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
 
 test('版本 0.48.7 五處一致', () => {
   for (const f of ['version.json', 'js/version.js', 'sw.js', 'index.html', 'page.html']) assert.ok(read(f).includes(FRONT), f);

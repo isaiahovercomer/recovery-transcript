@@ -1,3 +1,4 @@
+import { readAppSource } from './helpers/app-source.mjs';
 // 1.39.5：Deepgram 備援（Scribe → Deepgram → Cloudflare Whisper）
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -80,8 +81,8 @@ test('sttChain：沒有 Deepgram 金鑰 → 完全不呼叫 Deepgram；prefer=cf
 test('首頁「公開協作」預設收闔；「我的聚會」0.49.0 起直接列出最近幾場', async () => {
   const { readFileSync } = await import('node:fs');
   const c = readFileSync(new URL('../../js/collab.js', import.meta.url), 'utf8');
-  const a = readFileSync(new URL('../../js/app.js', import.meta.url), 'utf8');
-  assert.match(c, /const foldOpen = \{ mine: false, collab: false \}/);
+  const a = readAppSource();
+  assert.match(readFileSync(new URL('../../js/collab-home.js', import.meta.url), 'utf8'), /const foldOpen = \{ mine: false, collab: false \}/);
   assert.match(a, /myMeetings\(list/); assert.match(a, /看全部 \$\{list\.length\} 場/); assert.match(a, /homeFold\('collab'/);
   assert.doesNotMatch(c, /h\('section', \{ 'data-public-collab'/);
 });

@@ -1,3 +1,4 @@
+import { runtime as __runtime } from './runtime-state.js';
 // 邊錄邊傳的瀏覽器端接線：把「小段上傳佇列」（seg-queue.js）接上 IndexedDB、後端 API、網路狀態，
 // 並提供兩個來源：網頁錄音的輪替小段（recorder.js 交過來），以及把已有的錄音檔在這台裝置上無損切成小段（audio-slice.js）。
 // 管理後台沒有開放時（settings.live 為 false），這裏的東西完全不會啟動，錄音與上傳都照舊。
@@ -252,3 +253,5 @@ export async function dropLive(pid, why = USER_DROP + '換了錄音') {
   else await liveQueue.abort(pid, why);
 }
 export { planFile as _planFile };
+
+__runtime.live = { liveBusy, liveChunksOf, dropLive };

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { dirname, resolve, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,15 +28,15 @@ test('預先快取：首頁、公開頁、管理後台一開始就會載入的�
     const miss = closure(entry).filter(f => !files.has(f));
     assert.deepEqual(miss, [], `${entry} 會載入、但 sw.js 沒有預先快取：${miss.join('、')}`);
   }
-  assert.ok(closure('js/app.js').includes('js/flow-ui.js'), '跨行的 import 也要算到');
+  assert.ok(closure('js/feature-project.js').includes('js/flow-ui.js'), '跨行的 import 也要算到');
   for (const f of files) if (f !== './') assert.ok(existsSync(resolve(root, f)), `清單裏的 ${f} 不存在（少一個檔 SW 就裝不起來）`);
 });
 
-test('OpenCC 不再擋在開頁最前面：兩個 HTML 都沒有它的 <script>，改由 loadOpenCC 在首頁畫完後載', () => {
+test('OpenCC 只在實際簡轉繁時載入：兩個 HTML、首頁與路由都不預載', () => {
   for (const f of ['index.html', 'page.html']) assert.doesNotMatch(read(f), /<script[^>]*opencc/i, f);
   const app = read('js/app.js');
-  assert.match(app, /try \{ await route\(\); \} finally \{ loadOpenCC\(\); \}/);
-  assert.match(app, /if \(a && !\['pages', 'read', 'settings', 'help'\]\.includes\(a\)\) await loadOpenCC\(\);/);
+  assert.match(app, /try \{ await route\(\); \} finally \{ firstScreenRendered\(\); \}/);
+  assert.doesNotMatch(app, /loadOpenCC\(/);
   // OpenCC 放在不隨版本清掉的快取，只下載一次
   const sw = read('sw.js');
   assert.match(sw, /u\.pathname\.endsWith\('\/vendor\/opencc\.js'\)/);
@@ -48,7 +48,7 @@ test('會做簡繁轉換的地方，動手前都先等 OpenCC 載好', () => {
   // 同步的小函式：只能經由右邊這些（已經會等的）非同步函式進來
   const SYNC_OK = { 'js/audio.js': ['txJob'], 'js/stages-core.js': ['finishRaw'], 'js/quote-sites.js': ['zhProbes', 'buildSearchRequest', 'convertCandidate'], 'js/text.js': ['normalizeChinese', 's2t', 't2s', 'missing'] };
   const bad = [];
-  for (const f of ['js/app.js', 'js/audio.js', 'js/source.js', 'js/stages-core.js', 'js/quote-sites.js', 'js/text.js', 'js/collab.js', 'js/public.js', 'js/tools.js', 'js/page.js']) {
+  for (const f of ['js/app.js', ...readdirSync(resolve(root, 'js')).filter(f => /^feature-.*\.js$/.test(f)).map(f => 'js/' + f), 'js/speaker-ui.js', 'js/audio.js', 'js/source.js', 'js/stages-core.js', 'js/quote-sites.js', 'js/text.js', 'js/collab.js', 'js/public.js', 'js/tools.js', 'js/page.js']) {
     const lines = read(f).split('\n');
     let fn = null;   // 目前所在的最外層具名函式
     lines.forEach((line, i) => {

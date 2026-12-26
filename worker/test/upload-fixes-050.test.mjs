@@ -1,3 +1,4 @@
+import { readAppSource } from './helpers/app-source.mjs';
 // 0.50.0／1.41.0：使用者回報的三個問題（上傳浮動條與取消、第 2 步誤擋、翻譯無聲關掉）與同時上傳多片
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -135,7 +136,7 @@ test('Bug C：模型回 400 說 temperature 不支援時拿掉取樣參數再送
 });
 
 test('Bug C：翻譯卡片一頁只建一次（重畫不再把它摺起、拿掉正在跑的後端翻譯）', () => {
-  const src = readFileSync(new URL('../../js/app.js', import.meta.url), 'utf8');
+  const src = readAppSource();
   assert.match(src, /viewer\.append\(card, transCard\(\)\)/);
   assert.doesNotMatch(src, /viewer\.append\(card, translateCard\(\)\)/);
   assert.match(src, /info\.reason !== 'units'/, '剛開始翻（一段都還沒回來）不能當成對不上而丟掉後端那份');
@@ -143,7 +144,7 @@ test('Bug C：翻譯卡片一頁只建一次（重畫不再把它摺起、拿掉
 });
 
 test('Bug A：選檔一開始（任何 await 之前）就建立上傳工作與浮動進度條，浮動條裏有「取消上傳」', () => {
-  const src = readFileSync(new URL('../../js/app.js', import.meta.url), 'utf8');
+  const src = readAppSource();
   const i = src.indexOf('async function pick(file) {');
   const body = src.slice(i, src.indexOf('async function pickInner', i));
   const firstAwait = body.indexOf('await ');

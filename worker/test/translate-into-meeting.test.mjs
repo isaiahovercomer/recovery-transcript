@@ -1,3 +1,4 @@
+import { readAppSource } from './helpers/app-source.mjs';
 // 1.22.0／0.30.30：後端翻譯流程一結束，譯文就直接寫進這場聚會（meeting_work 的譯文），不必回到原來的瀏覽器取回。
 // 規則和逐字稿（1.20.0／1.21.0）一樣：只寫空的、或還是流程建立當下樣子的那幾段；使用者改過的保留；
 // 聚會裏放的不是同一份翻譯（方向、切法不同，或自己貼上的）就整份不寫。前台那邊：兩邊都動過譯文時一段一段合。
@@ -405,7 +406,7 @@ test('交辦內容：有後端的聚會代號才帶；app.js 交辦時帶的是�
   const common = { name: 'x', type: 'message', localId: 'L1', dir: 'en2zh', units: ['a'], haveIdx: [], models: { light: 'l', analyze: 'a' } };
   assert.equal(buildRemoteRequest({ ...common, meetingId: MID }).meetingId, MID);
   assert.equal('meetingId' in buildRemoteRequest(common), false);
-  const app = readFileSync(new URL('../../js/app.js', import.meta.url), 'utf8');
+  const app = readAppSource();
   assert.match(app, /buildRemoteRequest\(\{[^\n]*meetingId: canSyncWork\(p\) \? p\.serverId : ''/);
 });
 

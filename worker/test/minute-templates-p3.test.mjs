@@ -1,3 +1,4 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 import { FRONT, API } from './_version.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,7 +18,7 @@ import { encrypt, setSetting } from '../src/secrets.js';
 import { examplesMarker, examplesSection } from '../../js/template-examples.js';
 import { P } from '../../js/prompts.js';
 const root = new URL('../../', import.meta.url);
-const read = f => readFileSync(new URL(f, root), 'utf8');
+const read = f => f === 'js/app.js' ? readAppSource() : f === 'js/admin.js' ? readAdminSource() : readFileSync(new URL(f, root), 'utf8');
 const schema = read('worker/schema.sql');
 const MASTER_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
 function d1(db) {

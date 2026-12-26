@@ -1,7 +1,8 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-const read = f => readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
+const read = f => f === 'js/app.js' ? readAppSource() : f === 'js/admin.js' ? readAdminSource() : readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
 test('shared screen structures and export groups are present', () => {
   const css = read('css/app.css'), app = read('js/app.js'), exp = read('js/export.js');
   for (const cls of ['settings-grid', 'card-actions', 'tool-hub', 'sharebar', 'reader-article']) assert.ok(css.includes('.' + cls), cls);

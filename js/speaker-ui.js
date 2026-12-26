@@ -31,6 +31,7 @@ export function speakerEditor(p, { save, refresh, legacy }) {
     review.replaceChildren(summary, h('datalist', {id:listId}, available.map(n => h('option', {value:n}))),
       h('div.spk-head', null, ...['段落','標記','說過的話','名字','把握度'].map(x => h('b', null, x))), table, option,
       h('button.btn.primary.sm', {type:'button', onclick: async () => {
+        await loadOpenCC();
         rows = unifyNames(rows.map(r => ({...r, name:normalizeChinese(r.name.trim())}))).rows;
         const result = minutesReplacements(rows, p.speakers || {});
         p.speakers = mappingToSpeakers(rows, p.speakers || {});

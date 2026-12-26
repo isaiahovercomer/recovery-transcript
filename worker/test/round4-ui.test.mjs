@@ -1,3 +1,4 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 // 0.36.1：第 4 輪 UI 實測修正
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -6,7 +7,7 @@ import { parseJSONLoose } from '../../js/stages-core.js';
 import { detectTranscriptAnomaly } from '../../js/transcript-guard.js';
 import { friendlyErrorMessage } from '../../js/friendly-error.js';
 
-const read = f => readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
+const read = f => f === 'js/app.js' ? readAppSource() : f === 'js/admin.js' ? readAdminSource() : readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
 
 test('AI 回覆不是 JSON：訊息簡短好懂，不把原始回覆整段給使用者看', () => {
   let err;

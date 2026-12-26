@@ -1,3 +1,5 @@
+import { homeFold, publicSectionSignedOut, blobUrl } from './collab-home.js';
+export { homeFold, revokeCollabUrls } from './collab-home.js';
 // 後端聚會、錄音與照片；公開協作。0.30.25 起沒有勾公開協作的（私密）聚會，綱要與逐字稿也會備份到後端（js/collab-work.js）。
 import { h, toast, modal, fmtBytes, todayLocal, progressDock, readBlob, withBusy, liveStatus, loadingEl, spinner } from './ui.js';
 import { rememberLoginReturn } from './login-return.js';
@@ -33,10 +35,6 @@ const PHOTO_MAX = 20 * 1024 * 1024;
 const AUDIO_MAX = 512 * 1024 * 1024;
 const AUDIO_ACCEPT = AUDIO_FILE_ACCEPT;
 const PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif';
-const urls = [];
-const blobUrl = blob => { const u = URL.createObjectURL(blob); urls.push(u); return u; };
-export function revokeCollabUrls() { while (urls.length) URL.revokeObjectURL(urls.pop()); }
-
 export function fmtStamp(t) {
   if (!t) return '';
   try { return new Date(t).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false }); }
@@ -655,20 +653,10 @@ export function publicMeetingCard(m, locals = []) {
 }
 
 
-/** 0.47.5：首頁的「我的聚會」「公開協作」預設收闔，點標題展開；展開狀態記在這個分頁裏（重畫首頁、背景更新清單時不會又收起來） */
-const foldOpen = { mine: false, collab: false };
-export function homeFold(key, title, attrs, ...kids) {
-  const d = h('details.home-fold', { ...(attrs || {}), open: !!foldOpen[key] }, h('summary', null, h('h2.sec', null, title)), ...kids);
-  d.addEventListener('toggle', () => { foldOpen[key] = d.open; });
-  return d;
-}
-
 export async function publicSection() {
   const u = currentUser();
   const authReason = autoSyncAuthReason(u);
-  if (!u || u.status !== 'approved') {
-    return homeFold('collab', '公開協作', { 'data-public-collab': '1' }, h('p.hint', null, '登入並經管理者核准後，可以看見公開協作的聚會。這份清單與只存在這台裝置的私人聚會分開。' + (authReason ? ' ' + authReason : '')));
-  }
+  if (!u || u.status !== 'approved') return publicSectionSignedOut(u);
   let meetings = [];
   try { meetings = (await api('/meetings/public')).meetings || []; }
   catch (e) { return homeFold('collab', '公開協作', { 'data-public-collab': '1' }, h('p.hint', null, '公開協作清單暫時讀不到：' + e.message)); }

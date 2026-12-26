@@ -1,3 +1,4 @@
+import { readAppSource } from './helpers/app-source.mjs';
 // 0.30.32：第 4 步合併預覽色塊、改起點的「往上一段／往下一段」。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -66,7 +67,7 @@ test('stepperInit：只在前後點之間走；起點用目前對到的那一句
 });
 
 test('app.js：點左邊綱目點會標色塊；改起點有往上一段／往下一段與預覽', () => {
-  const src = readFileSync(new URL('../../js/app.js', import.meta.url), 'utf8');
+  const src = readAppSource();
   assert.match(src, /hl\.showPoint\(a\.j\)/);
   assert.match(src, /'往上一段'/);
   assert.match(src, /'往下一段'/);

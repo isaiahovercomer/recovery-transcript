@@ -1,3 +1,4 @@
+import { readAppSource } from './helpers/app-source.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -55,7 +56,7 @@ test('步驟 4 切換原稿／翻譯稿會更新合併預覽，且兩者都可�
 });
 
 test('app.js 已匯入並使用 paintBlocks，合併／標註不再直接寫 innerHTML = blocksToHtml', () => {
-  const src = readFileSync(join(root, 'js/app.js'), 'utf8');
+  const src = readAppSource();
   assert.match(src, /import \{[^}]*\bpaintBlocks\b[^}]*\} from '\.\/doc\.js'/);
   assert.equal((src.match(/await paintBlocks\(/g) || []).length >= 5, true);
   const direct = [];
@@ -66,7 +67,7 @@ test('app.js 已匯入並使用 paintBlocks，合併／標註不再直接寫 inn
 });
 
 test('ensureDiffLib 已在 app.js 定義，會載入差異對照庫', () => {
-  const src = readFileSync(join(root, 'js/app.js'), 'utf8');
+  const src = readAppSource();
   assert.match(src, /function ensureDiffLib\s*\(/);
   assert.match(src, /vendor\/diff-match-patch\.js/);
 });

@@ -1,3 +1,4 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 // 0.39.0／1.30.0：使用者回饋 12/2 這一輪（群組 1、3、4、5、6 與紀要用字）
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,7 +11,7 @@ import { P } from '../../js/prompts.js';
 import { coreCorrect, corePara } from '../../js/stages-core.js';
 
 const root = new URL('../../', import.meta.url);
-const read = f => readFileSync(new URL(f, root), 'utf8');
+const read = f => f === 'js/app.js' ? readAppSource() : f === 'js/admin.js' ? readAdminSource() : readFileSync(new URL(f, root), 'utf8');
 const BASE = 'https://rt.example/index.html#/p/local-1';
 
 /* ---------- 群組 1：複製分享連結 ---------- */
