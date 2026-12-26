@@ -24,6 +24,17 @@ import { absorbPipelineRows, captureSlotBase } from './work.js';
 import { mergeServerQuotes } from '../../js/quote-auto.js';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
+
+/** 1.41.0：400 錯誤說 temperature（或 top_p）不支援／已棄用時，把這些取樣參數從請求拿掉；有拿掉才回傳 true（呼叫端再送一次） */
+export function dropUnsupportedSampling(req, d) {
+  if (!req || typeof req !== 'object') return false;
+  const msg = JSON.stringify((d && (d.error || d)) || '');
+  if (!/temperature|top_p|sampling/i.test(msg)) return false;
+  let dropped = false;
+  for (const k of ['temperature', 'top_p', 'top_k']) if (k in req) { delete req[k]; dropped = true; }
+  return dropped;
+}
+
 export const APP_URL = 'https://isaiahovercomer.github.io/recovery-transcript/';
 /** 前台網址：環境變數 APP_URL 優先（Cloudflare Pages），否則用上面的預設 */
 export function appUrl(env) {
@@ -329,18 +340,18 @@ export function makeAI(env, deps, pl, tag, conf = {}, notes = []) {
     const key = await deps.getKey(env, prov === 'claude' ? 'anthropic' : prov === 'openai' ? 'openai' : prov === 'deepseek' ? 'deepseek' : 'groq');
     const model = prov === 'claude' ? (conf.claudeModel || 'claude-sonnet-5-5') : prov === 'openai' ? (conf.openaiTextModel || DEFAULT_OPENAI_TEXT_MODEL) : prov === 'deepseek' ? DEFAULT_DEEPSEEK_MODEL : (conf.groqTextModel || DEFAULT_GROQ_TEXT_MODEL);
     const req = prov === 'claude' ? claudeRequest(parts, opts, model) : prov === 'openai' ? openaiRequest(parts, opts, model) : prov === 'deepseek' ? deepseekRequest(parts, opts, model) : groqRequest(parts, opts, model);
-    let r;
-    try {
-      r = prov === 'claude'
-        ? await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(req) })
-        : await fetch(prov === 'openai' ? 'https://api.openai.com/v1/chat/completions' : prov === 'deepseek' ? 'https://api.deepseek.com/chat/completions' : 'https://api.groq.com/openai/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key }, body: JSON.stringify(req) });
-    } catch (e) { throw new Error(`連不上 ${PROVIDER_ZH[prov]}：` + (e && e.message || e)); }
+    const send = async () => {
+      try {
+        return prov === 'claude'
+          ? await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(req) })
+          : await fetch(prov === 'openai' ? 'https://api.openai.com/v1/chat/completions' : prov === 'deepseek' ? 'https://api.deepseek.com/chat/completions' : 'https://api.groq.com/openai/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key }, body: JSON.stringify(req) });
+      } catch (e) { throw new Error(`連不上 ${PROVIDER_ZH[prov]}：` + (e && e.message || e)); }
+    };
+    let r = await send();
     let d = await r.json().catch(() => ({}));
-    // 1.28.1：萬一這個 Claude 模型還是不接受 temperature（新模型名稱沒認出來），拿掉再送一次
-    if (prov === 'claude' && r.status === 400 && req.temperature != null && /temperature/i.test(JSON.stringify(d.error || d))) {
-      delete req.temperature;
-      try { r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(req) }); }
-      catch (e) { throw new Error(`連不上 ${PROVIDER_ZH[prov]}：` + (e && e.message || e)); }
+    // 1.28.1／1.41.0：模型不接受 temperature（新一代模型已棄用，回 400）——不論哪一家，拿掉再送一次
+    if (r.status === 400 && dropUnsupportedSampling(req, d)) {
+      r = await send();
       d = await r.json().catch(() => ({}));
     }
     if (!r.ok) {

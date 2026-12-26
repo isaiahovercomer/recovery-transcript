@@ -2,7 +2,11 @@
 import { friendlyErrorMessage, friendlyWithReason, isRequestTooLarge } from './friendly-error.js';
 import { textSig, plainSecondPersonYou } from './merge-source.js';
 import { lexiconGlossary, LEX } from './ministry-lexicon.js';
-import { CORPUS_TERMS } from './corpus-terms.js';
+// 0.50.0：對照語料（約 100KB）不在首頁載入：翻譯前由 loadCorpusTerms() 載入；後端（Worker）啟動時直接 useCorpusTerms 交進來
+let CORPUS_TERMS = [];
+export function useCorpusTerms(list) { if (Array.isArray(list) && list.length) CORPUS_TERMS = list; }
+export const corpusTermsReady = () => CORPUS_TERMS.length > 0;
+export function loadCorpusTerms() { return corpusTermsReady() ? Promise.resolve(true) : import('./corpus-terms.js').then(m => { useCorpusTerms(m.CORPUS_TERMS); return true; }, () => false); }
 import { classifyAiError, backoffMs, MAX_WAIT_MS, MIN_SPLIT_CHARS } from './ai-limits.js';
 
 /** 中文每段約 12,000 字、英文約 24,000 字元，一篇通常 1～3 大段即可翻完。 */

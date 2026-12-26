@@ -57,8 +57,9 @@ test('逐字稿的出處維持原來的藍色（不另外上暗紅），書報�
 });
 
 test('語料統計對照詞：只挑出現在原文的，用語庫已有的不重複', async () => {
-  const { corpusGlossary, translateGlossary } = await import('../../js/translate-units.js');
+  const { corpusGlossary, translateGlossary, loadCorpusTerms } = await import('../../js/translate-units.js');
   const { CORPUS_TERMS } = await import('../../js/corpus-terms.js');
+  assert.equal(await loadCorpusTerms(), true);   // 0.50.0：前台翻譯時才載入語料
   assert.ok(CORPUS_TERMS.length > 1000);
   const g = corpusGlossary('zh2en', '我們要享受基督的寶座和耶和華的恩典，建造召會。');
   assert.match(g, /寶座＝throne/); assert.ok(!/召會＝/.test(g), '用語庫已有的不重複');

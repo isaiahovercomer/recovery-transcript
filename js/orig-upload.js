@@ -39,6 +39,7 @@ export function cloudStatusText(c) {
     case 'verifying': return '已傳完，正在核對雲端的檔案…';
     case 'waiting': return `網路中斷，已傳 ${pct}%（恢復後自動續傳）`;
     case 'paused': return `已暫停在 ${pct}%。按「繼續上傳」會從這裏接著傳`;
+    case 'cancelled': return '已取消上傳。本機原檔仍保留：按「重新上傳」從頭再傳，或換一個錄音檔。';
     case 'error': return c.error ? c.error : `上傳中斷在 ${pct}%，按「繼續上傳」再試`;
     default: return `正在上傳原檔… ${pct}%`;
   }
@@ -192,26 +193,75 @@ export function partBytes(size, partSize, n) {
   return n < total ? partSize : size - partSize * (total - 1);
 }
 
+export const PART_CONCURRENCY = 4;   // 0.50.0：同時傳 4 片（以前一次一片）；手機網路的單一連線常跑不滿頻寬
+const PART_RETRIES = 3;               // 單一片段的暫時性錯誤先在這裏重試（指數退避），還是不行才交給外層等網路
+const SAVE_EVERY_MS = 2000;
+
+/** 指數退避＋抖動：第 k 次重試前要等多久（毫秒） */
+export function partBackoff(k, rnd = Math.random) { return Math.min(8000, 600 * Math.pow(2, k)) * (0.75 + rnd() * 0.5); }
+
 async function sendParts(p, d, file, base, missing) {
   const c = p.audio.cloud;
-  for (const n of missing) {
-    if (aborted(d.signal)) throw cancelledErr();
+  if (!missing.length) return;
+  const conc = Math.max(1, Math.min(Number(d.concurrency) || PART_CONCURRENCY, missing.length));
+  const retries = Math.max(1, Number(d.partRetries) || PART_RETRIES);
+  const queue = [...missing];
+  const inflight = new Map();          // 片段編號 → 這一片目前已送出的位元組
+  let doneBytes = c.sent || 0;         // 已確認收到的位元組
+  let firstErr = null, lastSave = Date.now();
+  // 任何一片失敗就停掉其他片（外層會等網路後再從伺服器的清單接續）
+  const ctl = new AbortController();
+  const onOuter = () => ctl.abort();
+  if (d.signal) { if (d.signal.aborted) ctl.abort(); else d.signal.addEventListener('abort', onOuter, { once: true }); }
+  const report = () => {
+    let fly = 0; for (const v of inflight.values()) fly += v;
+    c.sent = Math.min(file.size, doneBytes + fly);
+    emit(p);
+  };
+  const sleep = ms => new Promise(res => { const t = setTimeout(res, ms); ctl.signal.addEventListener('abort', () => { clearTimeout(t); res(); }, { once: true }); });
+  const putOne = async n => {
     const from = (n - 1) * c.partSize;
     const to = Math.min(file.size, from + c.partSize);
-    const base0 = c.sent || 0;
-    try {
-      await d.putPart(`${base}/uploads/${encodeURIComponent(c.uploadId)}?part=${n}`, file.slice(from, to), {
-        signal: d.signal,
-        onProgress: sent => { c.sent = Math.min(file.size, base0 + Math.min(sent, to - from)); emit(p); },
-      });
-    } catch (e) {
-      if (e && e.status === 404) throw Object.assign(new Error('上傳工作已失效，重新開始'), { restart: true });
-      throw e;
+    for (let k = 0; ; k++) {
+      if (ctl.signal.aborted) throw cancelledErr();
+      inflight.set(n, 0);
+      try {
+        await d.putPart(`${base}/uploads/${encodeURIComponent(c.uploadId)}?part=${n}`, file.slice(from, to), {
+          signal: ctl.signal,
+          onProgress: sent => { inflight.set(n, Math.min(sent, to - from)); report(); },
+        });
+        inflight.delete(n);
+        doneBytes += to - from;
+        report();
+        return;
+      } catch (e) {
+        inflight.delete(n); report();
+        if (ctl.signal.aborted || (e && (e.cancelled || e.name === 'AbortError'))) throw e;
+        if (e && e.status === 404) throw Object.assign(new Error('上傳工作已失效，重新開始'), { restart: true });
+        const transient = !(e && e.fatal) && (isTransientNetError(e, {}) || (e && e.status === 503));
+        if (!transient || k >= retries - 1) throw e;
+        await sleep(d.backoff ? d.backoff(k) : partBackoff(k));
+      }
     }
-    c.sent = Math.min(file.size, base0 + (to - from));
-    emit(p);
-    await d.save(p);
+  };
+  const worker = async () => {
+    while (queue.length && !firstErr) {
+      const n = queue.shift();
+      try { await putOne(n); }
+      catch (e) { if (!firstErr) { firstErr = e; ctl.abort(); } return; }
+      if (Date.now() - lastSave > SAVE_EVERY_MS) { lastSave = Date.now(); try { await d.save(p); } catch { /* 稍後再存 */ } }
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: conc }, worker));
+  } finally {
+    if (d.signal) d.signal.removeEventListener('abort', onOuter);
   }
+  if (aborted(d.signal)) throw cancelledErr();
+  if (firstErr) throw firstErr;
+  c.sent = Math.min(file.size, doneBytes);
+  emit(p);
+  await d.save(p);
 }
 
 async function complete(p, d, file, base, ref) {
@@ -261,7 +311,7 @@ async function finish(p, d, file, base, remote, ref) {
 /** 純邏輯：這個專案是否需要在畫面回來／上線時自動接續上傳 */
 export function needsResume(p) {
   const c = p && p.audio && p.audio.cloud;
-  if (!c || c.state === 'done') return false;
+  if (!c || c.state === 'done' || c.state === 'cancelled') return false;   // 使用者自己取消的不自動接續
   if (c.state === 'error') return /連續|網路|連線/.test(c.error || '');
   return true;
 }

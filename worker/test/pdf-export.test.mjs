@@ -21,7 +21,7 @@ function asText(u8) { return new TextDecoder('latin1').decode(u8); }
 
 test('匯出按鈕拆成 PDF 與列印，沒有舊的「列印或另存 PDF」', () => {
   assert.deepEqual(EXPORT_ACTION_LABELS, ['TXT', 'Word', 'PDF', '列印', '複製全文', '分享', '發佈為網頁']);
-  const files = ['js/export.js', 'js/app.js', 'js/public.js'];
+  const files = ['js/export.js', 'js/app.js', 'js/help-content.js', 'js/public.js'];
   for (const rel of files) {
     const src = readFileSync(join(root, rel), 'utf8');
     assert.equal(src.includes('列印或另存 PDF'), false, `${rel} 仍有舊文案`);
@@ -33,7 +33,7 @@ test('匯出按鈕拆成 PDF 與列印，沒有舊的「列印或另存 PDF」',
   const pub = readFileSync(join(root, 'js/public.js'), 'utf8');
   assert.match(pub, /['"]PDF['"]/);
   assert.match(pub, /['"]列印['"]/);
-  assert.match(readFileSync(join(root, 'js/app.js'), 'utf8'), /儲存為 PDF/);
+  assert.match(readFileSync(join(root, 'js/app.js'), 'utf8') + readFileSync(join(root, 'js/help-content.js'), 'utf8'), /儲存為 PDF/);   // 0.50.0：說明內容搬到 help-content.js
   assert.match(readFileSync(join(root, 'js/export.js'), 'utf8'), /儲存為 PDF/);
 });
 

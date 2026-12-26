@@ -24,6 +24,7 @@ import { outlineBlocks, buildMerged, transcriptBlocks, candidates, analyze, sig 
 import { mergeHitSummary } from './merge-hits.js';
 import { mergeHighlighter, stepperInit, stepStop } from './merge-highlight.js';
 import { stepsOf, stepDone, stepUnlocked, resumeStep } from './steps.js';
+import { createUploadSessions } from './upload-session.js';
 import { stageDoneCount, hasStageText } from './stages-core.js';
 import { hasTranslation, translationText, translationDirLabel, resolvedMergeSource, mergeSourceText, mergeSourceDuplicates, repairTranslationRepeats, repairTranslationWording,
   mergeSourceLabel, setMergeSource, overridesForMerge,
@@ -201,7 +202,7 @@ async function route() {
         }
       }
       if (!current) return viewMissingProject(b, c, d, missWhy);   // 不再悄悄跳回首頁：說清楚為什麼找不到、要去哪裏開
-      return await viewProject(c || resumeStep(current));
+      return await viewProject(c || resumeStep(current, stepCtx(current)));
     }
     return await viewHome();
   } finally {
@@ -597,7 +598,7 @@ function storageHintEl() {
 }
 function projectCard(p) {
   const steps = stepsOf(p);
-  const nextId = resumeStep(p);
+  const nextId = resumeStep(p, stepCtx(p));
   const next = steps.find(st => st[0] === nextId) || steps.find(st => !stepDone(p, st[0])) || steps[steps.length - 1];
   const del = h('button.btn.sm.quiet.pc-del', {
     type: 'button', title: '刪除這場聚會',
@@ -672,8 +673,9 @@ async function viewProject(tab) {
   }
   const steps = stepsOf(p);
   if (tab === 'outline' && p.type === 'meeting') tab = 'audio';
-  if (!p.sample && !stepUnlocked(p, tab)) {
-    const fallback = [...steps].reverse().find(st => stepUnlocked(p, st[0])) || steps[0];
+  const sctx = stepCtx(p);
+  if (!p.sample && !stepUnlocked(p, tab, sctx)) {
+    const fallback = [...steps].reverse().find(st => stepUnlocked(p, st[0], sctx)) || steps[0];
     // 0.46.6：記下被擋回去時的狀態（有沒有錄音資料、雲端上傳狀態、版本），之後查「明明上傳完卻被送回上一步」用
     try { trace(`步驟被擋：要進 ${tab} → 改 ${fallback[0]}；audio=${p.audio ? (p.audio.textOnly ? '只有文字' : '有') : '沒有'}；cloud=${p.audio && p.audio.cloud ? p.audio.cloud.state : '-'}；recording=${p.recording ? '有' : '沒有'}；serverId=${p.serverId ? '有' : '沒有'}；rev=${p.localRev || 0}；chunks=${p.audio ? (p.audio.chunks || []).length : 0}；stages=${Object.keys(p.stages || {}).join(',') || '無'}`); } catch { /* 記錄失敗不擋畫面 */ }
     toast('請先完成上一步，再進入這一步');
@@ -682,9 +684,10 @@ async function viewProject(tab) {
   const k = Math.max(0, steps.findIndex(st => st[0] === tab));
   tab = steps[k][0];
   const prev = steps[k - 1], next = steps[k + 1];
-  const nextReady = !!(next && stepDone(p, tab));
+  // 0.50.0：錄音已在上傳／後端已在處理時，「下一步：逐字稿」也顯示成主要按鈕（可以直接進去看進度）
+  const nextReady = !!(next && (stepDone(p, tab) || (next[0] === 'transcript' && !p.sample && stepUnlocked(p, 'transcript', sctx))));
   const goStep = (id, label) => ev => {
-    if (p.sample || stepUnlocked(p, id)) return;
+    if (p.sample || stepUnlocked(p, id, stepCtx(p))) return;
     ev.preventDefault();
     toast('請先完成上一步，再進入「' + label + '」');
   };
@@ -701,7 +704,7 @@ async function viewProject(tab) {
       !p.sample ? h('div', { id: 'share-slot' }) : null),
     p.sample ? h('p.hint.sample-note', null, '這是範例，每一步都可以點開看、試匯出。') : null,
     h('ol.stepbar', null, steps.map(([id, t], n) => {
-      const unlocked = p.sample || stepUnlocked(p, id);
+      const unlocked = p.sample || stepUnlocked(p, id, sctx);
       return h('li' + (n === k ? '.on' : '') + (stepDone(p, id) ? '.done' : '') + (unlocked ? '' : '.locked'), null,
         h('a', { href: `#/p/${p.id}/${id}`, onclick: goStep(id, t) }, h('span.num', null, stepDone(p, id) && n !== k ? '✓' : n + 1), h('span.lbl', null, t)));
     })),
@@ -710,6 +713,7 @@ async function viewProject(tab) {
       prev ? h('a.btn', { href: `#/p/${p.id}/${prev[0]}` }, '‹ 上一步：' + prev[1]) : h('span'),
       next ? h('a.btn' + (nextReady ? '.primary' : ''), { href: `#/p/${p.id}/${next[0]}`, onclick: goStep(next[0], next[1]) }, '下一步：' + next[1] + ' ›') : h('a.btn.primary', { href: '#/' }, '完成，回到我的聚會')));
   if (!p.sample && p.lastStep !== tab) { p.lastStep = tab; save(); }
+  syncPickLock(p.id);
   const body = el.querySelector('.tabbody');
   sharePublisher = null;
   await ({ audio: b => tabAudio(b, 'audio'), transcript: b => tabAudio(b, 'transcript'), outline: tabOutline, merge: tabMerge, analyze: tabAnalyze, minutes: tabMinutes }[tab])(body);
@@ -796,7 +800,7 @@ function refreshStepbar(p, tab) {
   document.querySelectorAll('ol.stepbar li').forEach((li, n) => {
     const st = steps[n];
     if (!st) return;
-    const unlocked = p.sample || stepUnlocked(p, st[0]);
+    const unlocked = p.sample || stepUnlocked(p, st[0], stepCtx(p));
     li.classList.toggle('done', stepDone(p, st[0]));
     li.classList.toggle('locked', !unlocked);
     const num = li.querySelector('.num');
@@ -1424,22 +1428,85 @@ function viewToolsHub(sub) {
 }
 
 /* ---------- 原檔直傳：進度卡、續傳 ---------- */
+// 0.50.0：一場聚會一個「上傳工作」——一選好檔案（還沒送出任何請求）就出現在畫面下方的浮動進度條，裏面有「取消上傳」；
+// 同一場聚會同時只會有一個上傳在準備或進行（重複點選不會開出第二個）
+const uploads = createUploadSessions();
+/** 0.50.0：每場聚會的「翻譯（選用）」是打開還是摺起（重畫畫面時照舊） */
+const transOpen = new Map();
+/** 第 2 步放行要用到的即時狀態（只有畫面端知道） */
+function stepCtx(p) {
+  if (!p) return {};
+  return { picking: uploads.active(p.id), uploading: isUploading(p.id), liveBusy: liveBusy(p.id), liveChunks: !!(liveChunksOf(p.id, 'rec') || liveChunksOf(p.id, 'file')) };
+}
+/** 選檔／拖放的入口在上傳期間鎖住（換檔要先按「取消上傳」） */
+function syncPickLock(pid) {
+  const on = !!(pid && uploads.active(pid));
+  document.body.classList.toggle('upload-locked', on);
+  document.querySelectorAll('[data-pick="step-audio"] input[type=file], input[data-upload-pick]').forEach(x => { x.disabled = on; });
+}
+/** 開始一次上傳工作並立刻（同步）畫出浮動進度條；這場已經有一個在跑就回傳 null */
+function beginUpload(pid, name, size) {
+  const s = uploads.begin(pid, { name, size });
+  if (!s) return null;
+  s.dock = progressDock('上傳原檔：' + (name || '錄音'), size, { verb: '已上傳', delay: 0, start: '準備上傳…', onCancel: () => cancelUpload(pid) });
+  s.dock.pending('準備上傳…', '0%');
+  syncPickLock(pid);
+  return s;
+}
+function endUpload(s, how = '', text = '') {
+  if (!s) return;
+  s.end();
+  if (s.dock && !s.dock.ended) { if (how === 'done') s.dock.done(text); else if (how === 'fail') s.dock.fail(text); else s.dock.close(text); }
+  syncPickLock(s.pid);
+}
+/** 浮動進度條或第 1 步卡片上的「取消上傳」：停掉這次上傳的所有請求（含邊傳邊辨識的小段），清掉雲端未完成的分段 */
+async function cancelUpload(pid) {
+  const s = uploads.get(pid);
+  if (s && s.dock) s.dock.pending('正在取消…');
+  trace('使用者取消上傳');
+  if (s) await uploads.cancel(pid);
+  const pj = current && current.id === pid ? current : await projects.get(pid);
+  try { await dropLive(pid, '（使用者）取消上傳'); } catch { /* 略過 */ }
+  if (pj) {
+    try { await abandonCloudUpload(pj); } catch { /* 之後由後端清理 */ }
+    const c = pj.audio && pj.audio.cloud;
+    if (c && c.state !== 'done') { Object.assign(c, { state: 'cancelled', uploadId: '', sent: 0, error: '', updatedAt: Date.now() }); try { await projects.save(pj); } catch { /* 略過 */ } }
+  }
+  if (s && s.dock) s.dock.close('已取消上傳', 1400);
+  syncPickLock(pid);
+  toast('已取消上傳。本機原檔仍保留：可以按「重新上傳」，或換一個錄音檔。');
+  if (current && current.id === pid && /\/(audio|transcript)$/.test(location.hash)) route();
+}
+/** 小段邊傳邊辨識期間：浮動進度條顯示小段的狀態（整個原檔排在小段後面傳） */
+function followLiveInDock(s) {
+  const paint = () => { if (s.cancelled || s.phase !== 'live' || !s.dock) return; const t = liveText(s.pid); s.dock.pending(t || '正在把錄音切成小段，邊傳邊辨識…'); };
+  const off = onLiveChange(pid => { if (pid !== s.pid) return; if (s.cancelled || s.phase !== 'live') { off(); return; } paint(); });
+  paint();
+}
 /** 開始或接續把原檔傳到雲端。上傳在這頁之外繼續（換頁、切到別的 App 都只是暫停），回來會從中斷處接著傳。 */
-function resumeCloud(pj, { manual = false } = {}) {
+function resumeCloud(pj, { manual = false, session = null } = {}) {
   const c = pj && pj.audio && pj.audio.cloud;
-  if (!c || c.state === 'done') return;
-  if (isUploading(pj.id)) return;
+  if (!c || c.state === 'done') { if (session) endUpload(session); return; }
+  if (isUploading(pj.id)) { if (session) endUpload(session, 'fail', '上一次上傳還在停止中，請稍後按「繼續上傳」'); return; }
   if (manual) { c.error = ''; c.state = 'uploading'; }
   trace(`開始上傳原檔 ${c.name} ${c.size}B 已傳 ${c.sent || 0}B`);
-  // 畫面右下角的上傳進度圈：不管頁面捲到哪、切到哪個步驟都看得到
-  const dock = progressDock('上傳原檔：' + (c.name || '錄音'), c.size, { verb: '已上傳', delay: 0 });
+  // 浮動進度條（含「取消上傳」）：不管頁面捲到哪、切到哪個步驟都看得到
+  const s = session || uploads.get(pj.id) || beginUpload(pj.id, c.name, c.size);
+  if (!s || s.cancelled) return;
+  s.setPhase('uploading');
+  const dock = s.dock;
+  dock.label('上傳原檔：' + (c.name || '錄音'));
+  dock.restart();
+  if (c.sent > 0) dock.set(c.sent, c.size); else dock.pending('連線中…', '0%');
   const off = onUploadState(pj.id, cl => {
-    if (!cl) return;
-    if (cl.state === 'done') { dock.done('上傳完成，大小已核對'); off(); }
-    else if (cl.state === 'error' || cl.state === 'paused') { dock.fail(cl.state === 'paused' ? '已暫停' : (cl.error || '上傳中斷')); off(); }
-    else { dock.set(cl.sent || 0, cl.size); if (cl.state === 'waiting') dock.text(cloudStatusText(cl)); }
+    if (!cl || s.cancelled) { if (s.cancelled) off(); return; }
+    if (cl.state === 'done') { off(); endUpload(s, 'done', '上傳完成，大小已核對'); }
+    else if (cl.state === 'error' || cl.state === 'paused') { off(); endUpload(s, 'fail', cl.state === 'paused' ? '已暫停，可按「繼續上傳」' : (cl.error || '上傳中斷')); }
+    else { dock.set(cl.sent || 0, cl.size); if (cl.state === 'waiting') dock.text(cloudStatusText(cl)); else if (cl.state === 'verifying') dock.text('已傳完，正在核對雲端的檔案…'); }
   });
-  startCloudUpload(pj, { ensureMeeting }).then(() => {
+  const ac = new AbortController();
+  s.onCancel(() => { ac.abort(); stopOriginalUpload(pj.id); });
+  startCloudUpload(pj, { ensureMeeting, signal: ac.signal }).then(() => {
     trace('原檔上傳完成並核對');
     toast('原檔已上傳到雲端，大小已核對');
     return autoTranscribe(pj);
@@ -1546,15 +1613,18 @@ function cloudCard(p) {
       box.append(h('div.cloudline', null, h('span.chip.ok', null, '已上傳✓'), ' ', h('span.muted', null, `原檔 ${fmtBytes(c.serverSize || c.size)} 已存到雲端，大小已核對。後端會直接用這個原檔做逐字稿。`)));
       return;
     }
-    if (c.state === 'paused' || c.state === 'error') {
+    if (c.state === 'paused' || c.state === 'error' || c.state === 'cancelled') {
       box.append(h('div.notice.warn', null, cloudStatusText(c),
         h('div.row.wrap', { style: { marginTop: '8px' } },
-          h('button.btn.sm.primary', { type: 'button', onclick: () => { resumeCloud(p, { manual: true }); render(); } }, '繼續上傳'))));
+          h('button.btn.sm.primary', { type: 'button', onclick: () => { resumeCloud(p, { manual: true }); render(); } }, c.state === 'cancelled' ? '重新上傳' : '繼續上傳'))));
       return;
     }
-    // 0.46.9：進度只留畫面下方的圈圈進度條（progressDock），這裏不再重複畫一條，只留「取消上傳」
+    // 0.46.9：進度只留畫面下方的浮動進度條；0.50.0：浮動條裏也有「取消上傳」，這裏保留一個
     pr = { set() {} };
-    box.append(h('div.row.wrap', null, h('span.muted', null, '正在上傳原檔，進度顯示在畫面下方。'), h('button.btn.sm', { type: 'button', onclick: () => stopOriginalUpload(p.id) }, '取消上傳')));
+    const live = liveBusy(p.id) && !isUploading(p.id);
+    box.append(h('div.row.wrap.cloud-up', null,
+      h('span.muted', null, live ? '正在把錄音切成小段，邊傳邊辨識；整個原檔排在後面上傳。進度顯示在畫面下方。' : '正在上傳原檔，進度顯示在畫面下方的浮動條。'),
+      h('button.btn.sm', { type: 'button', onclick: ev => { ev.currentTarget.disabled = true; ev.currentTarget.textContent = '取消中…'; cancelUpload(p.id); } }, '取消上傳')));
     box.append(h('div.hint', null, '可以切換到別的網頁或 App；回到這裏會從中斷處接著傳。手機若在背景被系統暫停，回來後會自動續傳。'));
   };
   const off = onUploadState(p.id, (c, running) => {
@@ -1604,7 +1674,7 @@ function tabAudio(body, mode = 'audio') {
     return true;
   };
   const audioPickId = nextFileInputId('step-audio');
-  const input = h('input.file-inv', { type: 'file', accept: pickerAccept(), id: audioPickId, onchange: () => { const { ok, skipped } = onlyMedia(input.files); input.value = ''; if (!ok[0] && skipped.length) { toast(`「${skipped[0].name}」不是錄音或影片檔，沒有處理。`, 'err'); return; } pickSafe(ok[0], '選檔'); } });
+  const input = h('input.file-inv', { type: 'file', accept: pickerAccept(), id: audioPickId, 'data-upload-pick': '1', disabled: uploads.active(p.id), onchange: () => { const { ok, skipped } = onlyMedia(input.files); input.value = ''; if (!ok[0] && skipped.length) { toast(`「${skipped[0].name}」不是錄音或影片檔，沒有處理。`, 'err'); return; } pickSafe(ok[0], '選檔'); } });
   const compress = { checked: true }; // 本機壓縮只剩「高品質降噪」與無法直傳時使用
   // 雲端加強辨識（選用）：錄音一律直接上傳原檔；現場吵雜時勾選，後端交給 AI 時會請它專心聽講者、忽略背景，並多想一下。不改音檔本身
   let quality = readAudioQuality(typeof localStorage !== 'undefined' ? localStorage : null);
@@ -1671,6 +1741,7 @@ function tabAudio(body, mode = 'audio') {
       for (const k of p.blobKeys || []) { try { await blobs.remove(k); } catch {} }
       p.blobKeys = [];
       p.audio = null;
+      p.audioRemovedAt = Date.now();   // 0.50.0：明確移除（存檔合併時不會把舊錄音補回來）
       p.stages = {};
       p.corrections = [];
       p.quotes = [];
@@ -1760,8 +1831,16 @@ function tabAudio(body, mode = 'audio') {
   if (p.audio && p.audio.cloud && needsResume(p) && !liveBusy(p.id)) setTimeout(resumeCurrentCloud, 150);
   async function pick(file) {
     if (!file) return;
-    if (window.__picking) { toast('這段錄音正在處理中，請稍候'); return; }
+    if (window.__picking || uploads.active(p.id)) { toast('這段錄音正在上傳或處理中，進度在畫面下方；要換檔請先按「取消上傳」。'); return; }
+    // 0.50.0：還沒做任何事（讀長度、存檔、連線）之前，就同步畫出畫面下方的浮動進度條（含「取消上傳」），也同時鎖住選檔
+    const sess = beginUpload(p.id, file.name, file.size);
+    try { return await pickInner(file, sess); }
+    finally { if (sess && sess.phase === 'preparing' && !sess.cancelled && uploads.get(p.id) === sess) endUpload(sess); }
+  }
+  async function pickInner(file, sess) {
     if (!await canRun()) return;
+    if (sess.cancelled) return;
+    sess.dock.pending('正在讀取錄音長度…', '0%');
     { const nm = autoMeetingName(p, { fileName: file.name }); if (nm) { p.name = nm; await save(); const hd = document.querySelector('h1.ptitle'); if (hd) hd.textContent = nm; } }   // 0.46.5：錄音檔名帶特會名稱、篇數就自動取名
     if (file._liveFresh) { /* 剛錄完、邊錄邊傳過：只是把整個原檔附上去，不會清掉逐字稿，不必問 */ }
     else if (hasDownstreamWork(p) && !await confirmBox(PREPARE_WIPE_TITLE, PREPARE_WIPE_BODY, PREPARE_WIPE_OK)) return;
@@ -1781,8 +1860,10 @@ function tabAudio(body, mode = 'audio') {
     }
     if (route.mode === 'original' && !dur) route = { mode: 'local', reason: '讀不到這個錄音的長度，無法直接上傳原檔，改在這台裝置處理（處理時請留在畫面）。' };
     trace(`選檔路線：${route.mode}${route.reason ? '（' + route.reason.slice(0, 30) + '）' : ''}`);
+    if (sess.cancelled) return;
     if (route.mode === 'none') { if (route.reason) toast(route.reason, 'err'); return; }
-    if (route.mode === 'original') { window.__pendingCleaned = false; return pickOriginal(file, dur); }
+    if (route.mode === 'original') { window.__pendingCleaned = false; return pickOriginal(file, dur, sess); }
+    endUpload(sess);   // 改在這台裝置處理：有自己的進度條，處理完才上傳
     if (route.reason) toast(route.reason);
     const ac = new AbortController();
     const isCancel = e => !!(e && (e.name === 'AbortError' || ac.signal.aborted || /已取消/.test(e.message || '')));
@@ -1847,9 +1928,14 @@ function tabAudio(body, mode = 'audio') {
   }
 
   /** 原檔直傳：選好立刻顯示「已附加」與進度，原檔存在這台裝置，再分段上傳到雲端；斷線、換頁、重新整理都能接續 */
-  async function pickOriginal(file, dur) {
+  async function pickOriginal(file, dur, sess = null) {
     if (window.__picking) return;
+    if (!sess) {
+      sess = beginUpload(p.id, file.name, file.size);
+      if (!sess) { toast('這段錄音正在上傳，進度在畫面下方；要換檔請先按「取消上傳」。'); return; }
+    }
     window.__picking = true;
+    sess.dock.pending('正在存到這台裝置，準備上傳…', '0%');
     trace(`直傳原檔：${file.name} ${fmtBytes(file.size)} ${dur ? Math.round(dur) + 's' : '未知長度'}`);
     info.replaceChildren(h('div.filemeta', null,
       h('b', null, file.name),
@@ -1866,8 +1952,10 @@ function tabAudio(body, mode = 'audio') {
       const linked = marks.serverFileId && p.serverId ? { fileId: marks.serverFileId, size: marks.serverSize, sha256: marks.serverSha256 } : null;
       const liveRec = file._liveFresh && !linked ? liveChunksOf(p.id, 'rec') : null;
       if (!liveRec) await dropLive(p.id);   // 換了別的錄音：先前邊錄邊傳的那一條作廢
+      if (sess.cancelled) return;
       const { kept } = await attachOriginalAudio(p, file, { duration: dur, linked, live: liveRec });
       relinkLive(p);
+      if (sess.cancelled) { if (p.audio && p.audio.cloud && p.audio.cloud.state !== 'done') { p.audio.cloud.state = 'cancelled'; await save(); } return; }
       if (window.__pendingAudioNote) { p.audio.note = window.__pendingAudioNote; window.__pendingAudioNote = ''; await save(); }
       if (!kept) toast('這台裝置空間不足，沒辦法保存原檔來續傳；這次上傳完成前請不要關閉本頁', 'err');
       pr.remove();
@@ -1877,13 +1965,23 @@ function tabAudio(body, mode = 'audio') {
       // 已有的錄音檔（m4a／mp3／wav）：先在這台裝置上無損切成小段、邊切邊傳邊辨識；整個原檔排在小段後面傳（重做、播放用）
       let fileLive = null;
       if (!linked && !liveRec && liveEnabled()) { try { fileLive = await startFileLive(p, file, dur); } catch { fileLive = null; } }
+      if (sess.cancelled) { if (fileLive && fileLive.ok) await dropLive(p.id, '（使用者）取消上傳'); return; }
       if (fileLive && fileLive.ok) {
         trace(`裝置上切段：${fileLive.n} 段`);
         toast(`已在這台裝置上切成 ${fileLive.n} 小段，邊傳邊辨識；整個原檔會排在後面上傳。`);
         const id = p.id;
-        whenLiveIdle(id).then(async () => { const pj = (current && current.id === id) ? current : await projects.get(id); if (pj && pj.audio && pj.audio.cloud && pj.audio.cloud.state !== 'done') resumeCloud(pj, { manual: true }); });
-      } else if (!linked) resumeCloud(p, { manual: true });
+        sess.setPhase('live');
+        sess.dock.label('上傳錄音（小段先傳）：' + file.name);
+        followLiveInDock(sess);
+        whenLiveIdle(id).then(async () => {
+          if (sess.cancelled) return;
+          const pj = (current && current.id === id) ? current : await projects.get(id);
+          if (pj && pj.audio && pj.audio.cloud && pj.audio.cloud.state !== 'done') resumeCloud(pj, { manual: true, session: sess });
+          else endUpload(sess, 'done', '上傳完成');
+        });
+      } else if (!linked) resumeCloud(p, { manual: true, session: sess });
       else {
+        endUpload(sess, 'done', '雲端已有這個檔');
         // 雲端已有這個檔：直接當成來源，後端取用雲端原檔做逐字稿，不需要再上傳或在本機處理
         window.__pendingGoNext = false;
         toast('已選定這段雲端錄音，自動開始轉逐字稿；不需要再上傳或在本機處理。');
@@ -1893,7 +1991,8 @@ function tabAudio(body, mode = 'audio') {
     } catch (e) {
       console.error(e);
       pr.fail('處理失敗：' + errText(e) + '（可以再選一次檔案）');
-    } finally { input.value = ''; window.__picking = false; }
+      endUpload(sess, 'fail', '處理失敗：' + errText(e));
+    } finally { input.value = ''; window.__picking = false; syncPickLock(p.id); }
   }
 
   const stagesBox = h('div.stages'); const viewer = h('div');
@@ -1988,7 +2087,28 @@ function tabAudio(body, mode = 'audio') {
         } }, '刪除'))));
     return;
   }
-  if (!p.audio) { body.append(needStep('還沒有錄音。請先完成第 1 步。', 'audio')); return; }
+  if (!p.audio) {
+    // 0.50.0：錄音還在準備或上傳、邊傳邊辨識、後端已在處理：留在第 2 步顯示即時進度，資料一到就自動重畫（不再擋回第 1 步）
+    const ctx = stepCtx(p);
+    if (ctx.picking || ctx.uploading || ctx.liveBusy) {
+      const line = h('span', null, '錄音正在準備與上傳，完成後這裏會自動顯示逐字稿進度。');
+      const paint = () => { const t = liveText(p.id); if (t) line.textContent = t; };
+      body.append(h('div.notice.wait', null, h('span.spin', { 'aria-hidden': 'true' }), line,
+        h('div.hint', null, '上傳進度在畫面下方的浮動條，也可以在那裏「取消上傳」。可以先去第 3 步放綱目。')));
+      paint();
+      const pid = p.id;
+      const off = onLiveChange(x => { if (x === pid) paint(); });
+      const t = setInterval(async () => {
+        if (!body.isConnected) { clearInterval(t); off(); return; }
+        const cur = current && current.id === pid ? current : null;
+        const c2 = stepCtx(cur || p);
+        if ((cur && cur.audio) || !(c2.picking || c2.uploading || c2.liveBusy)) { clearInterval(t); off(); route(); }
+      }, 1000);
+      return;
+    }
+    body.append(needStep('還沒有錄音。請先完成第 1 步。', 'audio'));
+    return;
+  }
   if (window.__autoTranscribe === p.id && p.audio.mode !== 'text') { window.__autoTranscribe = null; setTimeout(() => startAll(), 300); }
   body.append(stagesBox, viewer,
     helpBox('說明：每一步做甚麼、怎麼保護原句',
@@ -2069,7 +2189,9 @@ function tabAudio(body, mode = 'audio') {
       maybeAutoQuotes(allDone, onServer);
       return;
     }
-    stagesBox.append(stepCard('轉成逐字稿', p.audio.cloud
+    stagesBox.append(stepCard('轉成逐字稿', p.audio.cloud && !cloudReady(p)
+      ? `原檔正在上傳到雲端（${fmtTime(p.audio.duration || 0)}，進度與「取消上傳」在畫面下方的浮動條）。傳完會自動開始轉逐字稿：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段，做完用 LINE 通知；可以先離開這頁。`
+      : p.audio.cloud
       ? `錄音原檔在雲端（${fmtTime(p.audio.duration || 0)}），不必再上傳。按下去由後端直接取用原檔依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。交給後端後可以離開這頁、關掉螢幕；全部做完會用 LINE 通知你，回來打開就會自動取回。`
       : canServerPipeline(p)
       ? `共 ${n} 段錄音。按下去會把錄音上傳，交給後端依序做：逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。上傳完就可以離開這頁、關掉螢幕或用手機做別的事；全部做完會用 LINE 通知你，回來打開就會自動取回。`
@@ -2514,7 +2636,15 @@ function tabAudio(body, mode = 'audio') {
       vDiff && prevText ? h('div.diff', { html: diffHtml(prevText, text) }) : ta,
       vStage === 'correct' ? correctionsList() : null,
       p.type === 'meeting' ? speakersEditor() : null);
-    viewer.append(card, translateCard());
+    viewer.append(card, transCard());
+  }
+  // 0.50.0（Bug C）：翻譯卡片一頁只建一次。以前每次重畫檢視區（自動核對書報、輪詢逐字稿進度…）都重建一張新的：
+  // 新卡片是摺起來的、還把正在跑的後端翻譯連結拿掉，舊卡片的進度迴圈看到自己不在畫面上就默默結束——看起來就是「按了開始翻譯，跑一下就自己關掉，沒有任何訊息」
+  let transCardEl = null;
+  function transCard() {
+    if (!transCardEl) transCardEl = translateCard();
+    else if (transCardEl._sync) transCardEl._sync();
+    return transCardEl;
   }
 
   function correctionsList() {
@@ -2889,7 +3019,7 @@ function tabAudio(body, mode = 'audio') {
         let view = null, bad = 0;
         try {
           while (true) {
-            if (!card.isConnected) return;   // 離開了這一頁：後端會繼續，回來會自動接上
+            if (!card.isConnected) { if (!location.hash.startsWith(`#/p/${p.id}/`)) toast('已離開翻譯頁面：後端仍在翻譯，回到第 2 步會自動接上進度。'); return; }   // 離開了這一頁：後端會繼續，回來會自動接上（不清掉連結）
             try { view = await pipelineApi.get(id); bad = 0; }
             catch (e) {
               if (e.status === 404) { await clearRemote(); pr.fail(`後端那份翻譯已經不在了（超過 7 天或被清除）。已暫存 ${doneNow()}/${n} 段，按「接著翻完」會從沒翻的段落接著做。`); return; }
@@ -2979,7 +3109,7 @@ function tabAudio(body, mode = 'audio') {
       const units = info.units;
       const n = units.length;
       if (!n) return toast('還沒有可以翻譯的逐字稿', 'err');
-      card.open = true;
+      card.open = true; transOpen.set(p.id, true);
       // 能交給後端就交給後端翻（離開網頁也會繼續）；後端不能用（舊版後端、沒登入、連不上）才在這個頁面翻
       // 後端那份還在跑（例如別的分頁／裝置按過、或剛才網頁斷線）：直接接上它，不另外再開一條重複花額度
       const rmOld = info.mode === 'resume' && p.translation && p.translation.remote;
@@ -3137,7 +3267,7 @@ function tabAudio(body, mode = 'audio') {
       if (!await confirmBox('重新翻譯？', `會清掉目前已翻好的 ${have || 1} 段譯文，從第 1 段全部重來（會再花一次額度）。${transInfo().mode === 'resume' ? '如果只是想把沒翻完的補完，請按「接著翻完」，已翻好的不會動。' : ''}`, '清掉重翻')) return;
       go(ev, { forceFresh: true });
     };
-    const card = h('details.card', { open: !!translationText(p) || translationIsStale(p, fullText(p)) || transInfo().mode === 'resume' },
+    const card = h('details.card.trans-card', { open: transOpen.get(p.id) != null ? transOpen.get(p.id) : (!!translationText(p) || translationIsStale(p, fullText(p)) || transInfo().mode === 'resume' || !!(p.translation && p.translation.remote && p.translation.remote.id)) },
       h('summary', null, h('b', null, '翻譯（選用）'), h('span.muted', null, '　依恢復本與職事用語，經文直接換成另一語言的恢復本')),
       staleBox,
       h('div.row.wrap.trans-toolbar', null, dir, transBtn, pauseBtn, popMenu('⋯', [tools.copyBtn, tools.pasteBtn, freshBtn, tools.clearBtn], { aria: '譯文的其他動作' })),
@@ -3146,12 +3276,21 @@ function tabAudio(body, mode = 'audio') {
       h('div.merge-jump-foot', null, jumpBottom, jumpHint),
       exportBar(() => { const t = translationText(p); const b = t ? parseTranscript(t) : []; return b && b.length ? b : (t ? [{ k: 'p', runs: [{ t }] }] : []); }, () => exportBasename(p, 'translation'), { label: '匯出譯文', publish: true }));
     draw();
+    card._sync = syncChrome;
+    // 記住使用者打開／摺起的狀態；翻譯進行中不讓它被摺起（進度和錯誤訊息都在卡片裏）
+    card.addEventListener('toggle', () => {
+      if (!card.open && (isBtnBusy(transBtn) || isBtnBusy(freshBtn))) { card.open = true; toast('翻譯進行中，進度顯示在「翻譯（選用）」裏；要停下請按「暫停」。'); return; }
+      transOpen.set(p.id, card.open);
+    });
     // 回到這一頁時，後端若還在翻（或已翻完）就自動接上取回，不用再按
     const rm = p.translation && p.translation.remote;
     if (rm && rm.id && session.get()) setTimeout(async () => {
-      if (!card.isConnected) return;
+      if (!card.isConnected || isBtnBusy(transBtn)) return;
       const info = transInfo();
-      if (info.mode === 'done' || (info.mode === 'fresh' && info.reason)) { await clearRemote(); return; }
+      // 0.50.0：剛開始翻、一段都還沒回來時 inspectTranslation 會說 fresh/units——那不是「對不上」，後端那份還在跑，要接上而不是丟掉
+      const mismatch = info.mode === 'done' || (info.mode === 'fresh' && info.reason && info.reason !== 'units') || (rm.n && info.total && rm.n !== info.total);
+      if (mismatch) { await clearRemote(); return; }
+      card.open = true;
       remoteFollow({ id: rm.id, units: info.units.map(prepTranslateSrc), n: info.total, src: fullText(p).trim(), btn: transBtn });
     }, 400);
     // 本機沒有後端翻譯的紀錄（換裝置、清過資料、別的分頁開始的）：問後端這場聚會有沒有還在翻或剛翻完的，有就接上顯示進度、取回譯文，不重翻
@@ -3895,8 +4034,13 @@ function diagCard() {
 }
 
 /* ================= 使用說明 ================= */
-function viewHelp() {
-  const el = main(); el.replaceChildren();
+async function viewHelp() {
+  const el = main(); el.replaceChildren(h('p.hint.loading', { role: 'status' }, h('i.spin.sm', { 'aria-hidden': 'true' }), h('span', null, '載入中…')));
+  let HELP;
+  try { ({ HELP } = await import('./help-content.js')); }
+  catch { el.replaceChildren(h('p.notice.warn', null, '說明載入失敗，請確認網路後重新整理。')); return; }
+  if (!/^#\/help/.test(location.hash)) return;   // 載入期間已換頁
+  el.replaceChildren();
   const { html, sections } = withHelpHeadingIds(HELP);
   el.append(h('h1.pagetitle', null, '使用說明'), h('div.card.prose', { html: helpTocHtml(sections) + html }));
   el.querySelectorAll('.help-toc a[data-help-id]').forEach(a => {
@@ -3907,66 +4051,6 @@ function viewHelp() {
     });
   });
 }
-const HELP = `
-<h3>流程</h3>
-<p>先登入（Google 或 LINE），第一次登入要等管理者核准；選擇錄音檔或開始錄音前就會請你登入，不必等到處理完才發現。第一次用可以先看首頁的範例，不必登入（已經有聚會時，範例在首頁最下面「整個流程怎麼走？」裏）。</p>
-<p><b>聚會信息</b>（一位講者）共五步：</p>
-<ol>
-<li><b>錄音</b>：首頁按「＋ 新的聚會」，選類型、填名稱，按「選擇錄音檔」（主按鈕）或「直接錄音」。選檔後立刻顯示「已附加」的檔名、大小、長度與上傳進度；預設直接上傳原始檔（不在手機壓縮），可以切換網頁或別的 App，斷線或重新整理後會從中斷處續傳。上傳完成後會自動開始轉逐字稿（後端處理，可以離開），做完用 LINE 通知。現場較吵雜可勾選「雲端加強辨識」（由 AI 處理，不在裝置上降噪）。錄音時畫面下方有錄音列，可以換頁（iPhone 請用 Safari 開本網站）。網頁錄的原始錄音可以下載。誰可以看見這場聚會，在第 1 步或最後匯出、發佈時再選。</li>
-<li><b>逐字稿</b>：按「▶ 開始轉成逐字稿」，依序做逐字辨識 → 去贅字 → 用字與恢復本經文校正 → 分段。每一步都能檢視、對照上一步的差異、邊聽錄音邊修改，也可按「複製全文」。宣讀的書報可「上網查原文」核對。翻譯會依中英文自動切成 1～3 個大段（中文約 12,000 字、英文約 24,000 字元；未完成的舊切段仍可按原切法續翻），並以較快的模型即時把譯文顯示在翻譯框。按「開始翻譯」後會持續跑到全部完成；段與段之間會稍等 2 秒。暫時斷線、切到背景或達到頻率限制時會自動等待再續翻，並顯示簡短原因。也可把全文複製到其他模型翻譯後貼回來。進行中可按「暫停」。</li>
-<li><b>綱要</b>：上傳綱要 PDF、Word、文字檔或照片（也可直接貼文字）→ 檢查修正 → 即時照特會綱目排版（壹、一、1、a、i；附上的經文暗紅色，出處簡稱如「弗三16」或全稱如「腓立比書一章二十一節上半」都可以）。可勾「生成綱目附經文」。若上傳或貼上的是全套多篇綱要，會先列出確認清單：本場只放入名稱對應的那一篇，其他篇依特會名稱模糊相符分配到既有聚會（已有綱要的會略過），沒有對應場次就自動新開並存進本機。每一步的匯出都長得一樣：「Word」「PDF」直接按，TXT、列印、複製全文、傳送檔案在「更多 ▾」。第 4 步不必先標註也可以匯出。</li>
-<li><b>合併</b>：先確認要用原稿還是翻譯稿，再按「開始對齊」。完成後顯示實際對齊點數（例如「已對齊 3 / 5 點（2 點未念到）」），全部未念到時不會寫「對齊完成 100%」。對不準的點按「改起點」。綱要黑、經文暗紅、逐字稿深藍。</li>
-<li><b>標註匯出</b>：用透明螢光底色標出重點，匯出 Word／PDF／TXT，或複製、分享。按「PDF」會開啟瀏覽器的列印視窗，請選「儲存為 PDF」（電腦）、分享後存到「檔案」（iPhone）或「下載 PDF」（Android）；使用裝置既有的中文字型，不必另外下載字型。若要連接印表機，請按「列印」。</li>
-</ol>
-<p><b>交通會議</b>（多人發言）共三步：錄音 → 逐字稿（自動分辨發言者，可改成真名）→ 歸納總結。歸納總結前可先填會議資料、貼上預定議程；產生後照 壹、一、1.、a. 分層，標出【決議】與【待辦：負責人／期限】，最後附待辦事項總表、重要日程、下次會議、數字摘要。下方有排版預覽，可直接修改文字。</p>
-<h3>為甚麼不會改掉講者的原句</h3>
-<ul>
-<li>去贅字：會顯示刪了甚麼（紅色刪除線），模型若多加了字會用綠色標出並提醒。</li>
-<li>用字與經文校正：AI 只列出「哪裏改成甚麼」，由程式套用，每一條都能取消。</li>
-<li>分段：AI 只回答「第幾句開新段」，程式會核對分段前後文字一字不差，不一致就放棄。</li>
-<li>重點標註：AI 只回答「第幾句是哪一類」。</li>
-</ul>
-<h3>長錄音</h3>
-<ul>
-<li>預設直接上傳原始錄音，不在裝置上降噪或壓縮；長錄音由後端依時間分段交給 AI 聽寫，不用留在畫面。</li>
-<li>只有超過 512MB、或 AI 不支援的格式（wma、amr 等），才會在你的裝置上轉成語音專用格式（單聲道、約每秒 20kb，2 小時約 18～20MB）並切成每段約 8～10 分鐘。這時處理中請保持畫面開著（程式會盡量讓螢幕不關）；處理到一半關掉，再開會從沒做完的段落接續。手機記憶體不足時，可改用電腦處理。</li>
-<li>錄音品質很差時：先用降噪工具處理再上傳，例如 Adobe Podcast「Enhance Speech」（網頁版，免費額度）、ElevenLabs Voice Isolator、開源的 Inworld Voice Isolator 或 ClearerVoice。只要前幾分鐘辨識結果明顯錯很多，就值得先處理。</li>
-</ul>
-<h3>錄音品質差或檔案太大</h3>
-<p>降噪是選用工具，做逐字稿不需要先降噪。想另外要一份乾淨的音檔：按上方「工具」→「錄音降噪」→「一鍵處理錄音」選檔案就好：程式先擷取約 60 秒（開頭附近與中段）量出背景噪音、人聲大小、低頻嗡嗡聲，自動決定 AI 降噪強度、加強 3kHz 附近的說話頻段、把忽大忽小的音量拉平，再壓成小檔。處理前後各有 30 秒可試聽。全程在你的裝置上，不上傳。</p>
-<p>只有綱目、還沒附經文的綱要：按上方「工具」→「生成綱目附經文」，上傳 PDF、Word、文字檔或照片（或直接貼上），就會把每一點引用的經節查恢復本，逐節列在該點下面（一節一行；一個出處超過 40 節寫「從畧」），可匯出 Word、PDF。不用建立聚會。</p>
-<p>做逐字稿時不做這些處理：原始錄音直接上傳，由後端依時間分段聽寫。只有超過 512MB 或格式不支援、改在裝置上轉檔壓縮時，才會把長錄音切在語句之間的停頓處（找每約 8～10 分鐘附近最長的停頓），不會切在講話中間；附近完全沒有停頓時才硬切，這時下一段會往前重疊 3 秒，轉成文字後程式會自動去掉重複的字。</p>
-<h3>免費語音辨識（Groq）</h3>
-<p>管理者可以在管理後台把逐字辨識改用 Groq 的 Whisper（免費），去贅字、校正、分段等後面的步驟仍用 Gemini。Groq 不能分辨發言者，所以交通會議會自動改用 Gemini。Groq 免費額度用完時會停下來告訴你等多久，之後按「繼續轉成逐字稿」就從沒做完的段落接著做。</p>
-<h3>OpenAI 語音辨識（gpt-transcribe）</h3>
-<p>管理者也可以在管理後台把逐字辨識改用 OpenAI 的 gpt-transcribe（付費、依錄音長度計費），中文準確度高，輸出會轉成繁體並套用「藉着」用字。它同樣不能分辨發言者，交通會議會自動改用 Gemini；一段超過約 23 分鐘或 25MB 時，請把設定裏的「每段長度」調短。OpenAI 額度不足時會停下來說明，其他失敗會自動改用 Gemini 聽寫。</p>
-<h3>辨識順序、Grok 與 Gemini 限速</h3>
-<p>錄音在雲端、由後端辨識時，若 Gemini 額度用完（例如 Google 的每月花費上限）：一般信息會自動把沒做完的段落改用 OpenAI 的 gpt-transcribe 辨識（需要管理者設定 OpenAI 金鑰）；交通會議或自動換不了時，畫面上會出現「改用 OpenAI 接著做」，已經做好的段落不會重做。</p>
-<p>逐字辨識失敗時依序換：OpenAI、Grok（xAI，可分辨發言者，交通會議也能用）、Gemini。文字工作（校正、翻譯、標註…）依序用 Claude、OpenAI、DeepSeek、Gemini，某一家額度不足、太忙或出錯就自動換下一家。</p>
-<p>Gemini Tier 1 每分鐘只能送 10000 個輸入 token（音檔約每秒 32 個），所以交給 Gemini 的錄音會自動切成每段最長 3.5 分鐘，段與段錯開時間送出；碰到 Google 的冷卻，畫面會顯示「等待 Google 冷卻 42 秒後自動繼續（第 3/12 段）」倒數，時間到自動往下做，不用手動重按。管理者升級到 Tier 2 後，可在管理後台「Gemini 方案」改選 Tier 2，每段回到最長 10 分鐘、不事先限速。</p>
-<h3>書報原文搜尋</h3>
-<p>Gemini 的 Google 搜尋無法限定網站；管理者設定了 Claude 金鑰時，會改用 Claude 只在你指定的網站（lsmchinese.org、bibleread.online、bibletool.online、logos-rhema.com…）搜尋並讀取整頁，逐字抄出原文。</p>
-<p>另外，每一處書報引用都有「查各網站原文」：由後端直接到屬靈書報 logos-rhema.com（書報、恢復本聖經，會再開文章頁取回整段）、職事書報真理檢索 bibletool.online（中文），以及 ministrybooks.org、bibleread.online（英文）取回相關段落，簡體自動轉成繁體並套用職事用字（例如統一寫成「藉着」），依和講者所念的吻合度排序，標明來源、書名與篇章。lsmchinese.org 沒有站內搜尋，只能手動開網站翻書。不論哪一種，都要你按「採用」才會放進逐字稿。</p>
-<h3>資料與隱私</h3>
-<ul>
-<li>建立聚會時可以選「只給自己參看」「公開協作（需登入）」或「發佈為網頁（免登入可閱覽）」。只給自己參看的聚會與草稿不會出現在公開列表；它的綱要與逐字稿會自動備份到後端，換手機或清除瀏覽器資料後登入就能載回來，兩台裝置各改了不同的地方（例如一台改綱要、一台改逐字稿）會自動合在一起；改到同一個地方才會先保留這台的，再讓你選要留哪一份。後端辨識做完的逐字稿也會直接存進這場聚會，所以從 LINE 通知點進來、或換一個瀏覽器登入同一個帳號，都看得到（那台裝置沒有錄音時只顯示文字，不能播放或重做）。已建立的私密聚會，可在場次開頭勾選「公開協作」；確認後錄音、照片、綱要與逐字稿都會同步到雲端，已核准的使用者就可以一起編輯。也可以再改回只給自己參看，雲端資料不會自動刪除。</li>
-<li>最上面「分享 ▾」裏的「發佈為網頁」會把目前這份稿發佈成獨立閱讀頁，連結可分享。同一場可以再發佈更新，也可以隨時下架。</li>
-<li>要傳給別人，請按每一步最上面「分享 ▾」裏的「複製分享連結」：發佈網頁的連結不用登入就能看；公開協作的連結要登入並經核准。瀏覽器網址列裏 <code>#/p/</code> 開頭的網址只在這台裝置有用，不能傳給別人。匯出「更多 ▾」裏的「複製全文」複製的是文章內容，不是連結。</li>
-<li>上方「公開信息與記錄」不必登入，可依類別與關鍵字閱讀已發佈的聚會信息逐字稿與會議記錄。</li>
-<li>錄音旁可貼 YouTube、PDF、文字檔或網頁網址。YouTube 會先取公開字幕（繁體優先），沒有字幕時才用 Gemini 整理。PDF 會先擷取文字，掃描頁再做 OCR。一份檔案若有多篇信息，會先列出確認清單再依篇數分配或新開聚會（已有綱要的場次會略過）。</li>
-<li>公開協作開啟後，名稱、備註、共同筆記、綱要、逐字稿（含合併與標註結果）、錄音與照片會同步到後端。場次開頭與「誰可以看見」都有「同步到雲端」按鈕，可把這台裝置尚未上傳的內容立即推上雲端，並拉下伺服器較新的稿；兩邊都有未同步修改時，會先保留本機，再讓你選「用本機覆蓋雲端」或「用雲端取代本機」。已連結公開協作的場次，打開 App 或回到首頁、以及本機工作稿存檔後，會自動把較新的綱要、逐字稿、合併與標註傳到雲端；與雲端衝突時會保留本機並請你選擇。打開時若這台裝置還有尚未同步的檔案，會詢問要不要現在同步。沒有網路時，錄音、照片、綱要、合併編修、標註、共同筆記與分享方式仍可先在這台裝置完成；需上傳的內容會排入佇列，恢復連線後自動同步（同步狀態顯示「離線，有 N 項待同步」）。需要連到伺服器的處理（例如轉成逐字稿、AI 整理）會先記下，並提示「將在恢復連線後進行」。已登入且已核准的使用者打開時，會載入伺服器上較新的綱要與逐字稿，並自動把伺服器上的錄音與照片載入這台裝置；你在這台裝置尚未同步的修改不會被覆蓋。免登入訪客看不到錄音。要公開閱讀需再按「發佈為網頁」。</li>
-<li>送到 AI 的音訊與文字只交給 Google Gemini 處理（選用 Groq、OpenAI 或 Grok 時，逐字辨識的音訊送到 Groq、OpenAI 或 xAI；設定了 Claude、OpenAI、DeepSeek 金鑰時，文字工作也可能送到它們；選用 Claude 時，書報搜尋送到 Anthropic）。</li>
-<li>換手機或清除瀏覽器資料會讓專案消失，重要的稿件請匯出 Word 保存。</li>
-<li>職事書報的內容版權屬於水流職事站與台灣福音書房，產生的稿件請作為個人或召會內部使用。</li>
-</ul>
-<h3>更新、儲存與刪除</h3>
-<ul>
-<li>有新版本時，畫面下方會出現提示列，請按「立即重新整理」才會用到最新功能；也可按「稍後」，這次瀏覽先不更新。</li>
-<li>「我的聚會」與「設定」會顯示這台裝置目前用了多少儲存空間。空間不夠時請先匯出，再到列表直接刪除舊聚會（會再請你確認）。</li>
-<li>iPhone 從主畫面圖示打開時，切到其他 App 會停錄；現場錄音請直接用 Safari 打開本網站。</li>
-</ul>
-<h3>格式依據</h3>
-<p>綱目格式、經節寫法（約三16、弗三16～19）、職事用字（裏、着、祂、甚麼、召會…）依「恢復出版品排版與引用標準」與「職事文字用字規則 v1.2」。恢復本經文與詩歌取自「主恢復詩歌翻譯」語料庫。</p>`;
 
 /* ================= 啟動 ================= */
 setupInstall();
@@ -4087,8 +4171,8 @@ async function runQueuedItem(item, project) {
   }
   if (item.type === 'origup') {
     const pj = current && current.id === project.id ? current : project;
-    if (!pj.audio || !pj.audio.cloud || pj.audio.cloud.state === 'done') return;
-    if (pj.audio.cloud.state === 'error' && !needsResume(pj)) return;
+    if (!pj.audio || !pj.audio.cloud || !needsResume(pj)) return;   // 傳完、使用者取消、無法自動接續的錯誤：不動
+    if (uploads.get(pj.id) && uploads.get(pj.id).phase !== 'uploading') return;   // 還在準備或小段先傳：由那條流程接手
     try {
       await startCloudUpload(pj, { ensureMeeting });
     } catch (e) {

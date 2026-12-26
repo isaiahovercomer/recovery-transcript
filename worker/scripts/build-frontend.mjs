@@ -13,7 +13,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const EXCLUDE = new Set(['worker', '.git', 'docs', 'HANDOFF.md', 'README.md', '.nojekyll', 'DEPLOY-LOG.md', 'dist', 'node_modules', 'data', 'tools', '.gitignore']);
+const EXCLUDE = new Set(['worker', '.git', 'docs', 'HANDOFF.md', 'README.md', '.nojekyll', 'DEPLOY-LOG.md', 'dist', 'node_modules', 'data', 'tools', '.gitignore', '.gitleaksignore']);
 const ENTRIES = { 'index.html': 'js/app.js', 'page.html': 'js/page.js', 'admin.html': 'js/admin.js' };
 // Web Worker 用 new URL('./x.js', import.meta.url) 載入原始檔，連同它們 import 的原始檔一起預先快取（離線可用）
 const WORKER_FILES = ['js/sha256-worker.js', 'js/sha256-stream.js', 'js/dfn-worker.js'];

@@ -1,0 +1,2 @@
+# 測試用的假金鑰（字面就是 xi-SECRET...，不是真的金鑰）
+worker/test/stt-proxy.test.mjs:generic-api-key:12

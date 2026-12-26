@@ -87,6 +87,9 @@ export function resolveSave(p, cur, base, now = Date.now()) {
     for (const k of FILL_KEYS) {
       if ((record[k] == null || record[k] === '') && cur[k] != null && cur[k] !== '') { record[k] = cur[k]; adopted.push(k); }
     }
+    // 0.50.0：舊的那份還沒有錄音（例如背景同步在選檔前就讀出來的副本），不能把已附加的錄音蓋成空的；
+    // 否則畫面那份下次存檔又被拿走錄音，第 2 步就誤判「還沒上傳」把人擋回第 1 步
+    if (record.audio == null && cur.audio != null && !((Number(mine.audioRemovedAt) || 0) > (Number(cur.audioRemovedAt) || 0))) { record.audio = cur.audio; adopted.push('audio'); }   // 使用者自己移除的（audioRemovedAt 較新）照移除
     if ((Number(cur.workRev) || 0) > (Number(record.workRev) || 0)) {
       for (const k of WORK_SYNC_KEYS) {
         if (k in cur) record[k] = cur[k]; else delete record[k];

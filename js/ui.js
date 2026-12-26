@@ -219,6 +219,7 @@ export function autosizeTextarea(ta) {
 }
 
 let MODAL_SEQ = 0;
+// 0.50.0：body 是字串時一律當純文字（換行照原樣）；只有 opts.html 為 true 才當 HTML（逐字稿裏的發言者標籤等使用者文字不會被當成程式執行）
 // opts.cls：加在外框與視窗上的 class（例如 'alert' 會比一般視窗更前面、上緣有醒目色條）
 export function modal(title, body, buttons = [['關閉', null]], opts = {}) {
   return new Promise(res => {
@@ -227,7 +228,7 @@ export function modal(title, body, buttons = [['關閉', null]], opts = {}) {
     const hid = 'mdl-' + (++MODAL_SEQ);
     const back = h('div.modal-back' + (opts.cls ? '.' + opts.cls : ''));
     const box = h('div.modal' + (opts.cls ? '.' + opts.cls : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': hid },
-      h('h3', { id: hid }, title), typeof body === 'string' ? h('div.modal-body', { html: body }) : h('div.modal-body', null, body),
+      h('h3', { id: hid }, title), typeof body === 'string' ? (opts.html ? h('div.modal-body', { html: body }) : h('div.modal-body.plain', null, body)) : h('div.modal-body', null, body),
       h('div.modal-btns', null, buttons.map(([label, val, cls]) => h('button.btn' + (cls ? '.' + cls : ''), { type: 'button', onclick: () => close(val) }, label))));
     // 0.30.36：按 Esc 關閉（等同按背景或「取消」）；疊了好幾層時只關最上面那層
     const onKey = e => {
@@ -341,19 +342,22 @@ function fmtLeft(sec) {
  * progressDock('下載錄音：xxx', 總位元組) → d.set(已傳, 總數)、d.text('…')、d.done()、d.fail('…')
  * 總數不知道時圓圈會一直轉，並顯示已傳多少。很快就完成（例如有快取）就不出現，免得一閃而過。
  */
-export function progressDock(label, total = 0, { delay = 350, verb = '已下載' } = {}) {
+export function progressDock(label, total = 0, { delay = 350, verb = '已下載', onCancel = null, cancelText = '取消上傳', start = '準備中…' } = {}) {
   const ring = h('div.pd-ring', { html: `<svg viewBox="0 0 44 44" aria-hidden="true"><circle class="trk" cx="22" cy="22" r="18"/><circle class="arc" cx="22" cy="22" r="18" stroke-dasharray="${RING_C}" stroke-dashoffset="${RING_C}"/></svg><span class="pct"></span>` });
   const arc = ring.querySelector('.arc'), pct = ring.querySelector('.pct');
-  const sub = h('div.pd-sub', null, '準備中…'), fill = h('i');
-  const item = h('div.pd-item.indet', null, ring, h('div.pd-txt', null, h('div.pd-name', null, label), sub, h('div.pd-bar', null, fill)));
+  const sub = h('div.pd-sub', null, start), fill = h('i'), name = h('div.pd-name', null, label);
+  // 有「取消」時按鈕放在進度條裏面（0.50.0）：不必捲回第 1 步才找得到
+  const cancel = onCancel ? h('button.pd-cancel', { type: 'button', onclick: ev => { ev.preventDefault(); cancel.disabled = true; cancel.textContent = '取消中…'; try { onCancel(); } catch { /* 由呼叫端處理 */ } } }, cancelText) : null;
+  const item = h('div.pd-item.indet' + (cancel ? '.has-cancel' : ''), null, ring, h('div.pd-txt', null, name, sub, h('div.pd-bar', null, fill)), cancel);
   let shown = false, ended = false, t0 = Date.now(), lastPaint = 0;
   const show = () => {
     if (shown || ended) return; shown = true;
     if (!dockEl || !dockEl.isConnected) { dockEl = h('div.pdock', { role: 'status', 'aria-live': 'polite' }); document.body.append(dockEl); }
     dockEl.append(item);
   };
-  const timer = setTimeout(show, delay);
-  const close = ms => { ended = true; clearTimeout(timer); setTimeout(() => item.remove(), ms); };
+  // delay 0：同步畫出來（使用者一按就看得到，不等下一個事件循環）
+  const timer = delay > 0 ? setTimeout(show, delay) : (show(), 0);
+  const close = ms => { ended = true; clearTimeout(timer); if (cancel) cancel.remove(); setTimeout(() => item.remove(), ms); };
   const paint = (loaded, tot) => {
     if (tot > 0 && loaded <= tot) {
       const v = loaded / tot;
@@ -369,15 +373,22 @@ export function progressDock(label, total = 0, { delay = 350, verb = '已下載'
     }
   };
   return {
+    get el() { return item; },
+    get ended() { return ended; },
     set(loaded, tot = total) {
       const now = Date.now();
       if (now - lastPaint < 120 && loaded < tot) return; // 不必每一小塊都重畫
       lastPaint = now; paint(loaded, tot);
     },
+    /** 還沒有位元組進度時（準備中、排隊中）：轉圈＋文字，百分比顯示 pctText（例如「0%」） */
+    pending(t, pctText = '') { item.classList.add('indet'); pct.textContent = pctText; sub.textContent = t; },
+    label(t) { name.textContent = t; },
     text(t) { sub.textContent = t; },
     restart() { t0 = Date.now(); },
     done(t = '完成') { if (!shown) { close(0); return; } paint(1, 1); sub.textContent = t; item.classList.add('ok'); close(1600); },
     fail(t = '失敗') { show(); item.classList.remove('indet'); item.classList.add('fail'); pct.textContent = '!'; sub.textContent = t; close(6000); },
+    /** 立刻收掉（例如使用者按了取消） */
+    close(t = '', ms = 1200) { if (ended) return; if (t) { sub.textContent = t; item.classList.remove('indet'); pct.textContent = ''; } close(t ? ms : 0); },
   };
 }
 /** 讀取回應內容並回報進度；伺服器沒給大小時用 sizeHint（例如檔案清單上記的大小） */

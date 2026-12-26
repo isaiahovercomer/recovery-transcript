@@ -238,7 +238,7 @@ export function notifyQuotaSwitch(from, to, why, { toLabel = PROVIDER_ZH[to], no
 /** 沒有備援可換：清楚告知（不等使用者，錯誤本身仍會丟出去） */
 export function notifyNoBackup(msg, { title = '額度不足，沒有可以改用的 AI' } = {}) {
   if (shown.has(msg)) return; shown.add(msg); setTimeout(() => shown.delete(msg), 4000);
-  modal(title, `<p><b>${esc(friendlyErrorMessage(msg))}</b></p>`, [['關閉', true, 'primary']], { cls: 'alert' });
+  modal(title, `<p><b>${esc(friendlyErrorMessage(msg))}</b></p>`, [['關閉', true, 'primary']], { cls: 'alert', html: true });
 }
 const POST_TIMEOUT = 35000; // 文字類非串流預設 35 秒；呼叫端可依字數傳 timeoutMs（25–45 秒），不必傻等 85 秒
 const isTimeoutStatus = st => st === 408 || st === 502 || st === 503 || st === 504 || st === 522 || st === 524 || st === 529;

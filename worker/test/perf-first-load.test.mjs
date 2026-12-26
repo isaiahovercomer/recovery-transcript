@@ -8,10 +8,11 @@ const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
 const app = readFileSync(join(ROOT, 'js/app.js'), 'utf8');
 const collab = readFileSync(join(ROOT, 'js/auth.js'), 'utf8');
 
-test('開頁提早連上後端；不預載模組、Service Worker 照舊開頁就註冊（實測延後或預載都更慢）', () => {
-  assert.ok(!/<link rel="modulepreload"/.test(html) && !html.includes('modulepreload:begin'), '預載全部模組實測讓冷開變慢');
+test('開頁提早連上後端；不預載模組；Service Worker 等頁面載完才註冊（0.50.0 實測：連 SW 預先快取一起限速時，延後註冊冷開較快）', () => {
+  assert.ok(!/<link rel="modulepreload"/.test(html) && !html.includes('modulepreload:begin'), '預載全部模組實測讓第一次繪出變慢');
   assert.match(html, /<link rel="preconnect" href="https:\/\/recovery-transcript-api\.[^"]+" crossorigin>/);
-  assert.match(html, /^\s*navigator\.serviceWorker\.register\('sw\.js'\)/m);
+  assert.match(html, /navigator\.serviceWorker\.register\('sw\.js'\)/);
+  assert.match(html, /addEventListener\('load', function \(\) \{ setTimeout\(reg, 1500\); \}, \{ once: true \}\)/);
   assert.ok(!html.includes('regSw'));
 });
 

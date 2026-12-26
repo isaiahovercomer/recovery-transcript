@@ -349,6 +349,7 @@ textarea.doc-edit { display: block; width: 100%; box-sizing: border-box; min-hei
 .modal { display: flex; flex-direction: column; overflow: hidden; width: min(640px, 100%); max-height: calc(100vh - 32px - var(--safe-t) - var(--safe-b)); max-height: calc(100dvh - 32px - var(--safe-t) - var(--safe-b)); background: var(--card); border-radius: 18px; padding: 20px; box-shadow: 0 12px 40px var(--black-a25); animation: up .25s var(--ease); }
 .modal.alert { border-top: 6px solid var(--danger); }
 .modal h3 { flex: 0 0 auto; font: 700 var(--fs-h3) var(--serif-zh); margin: 0 0 10px; }
+.modal-body.plain { white-space: pre-line; }
 .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 /* 視窗內只保留 .modal-body 一個卷軸：清單、對照、文字框都隨內容長高 */
 .modal-body .qlist, .modal-body .diff, .modal-body .diff.small, .modal-body .qcand-text { max-height: none; overflow: visible; }
@@ -446,7 +447,8 @@ details.howto > summary { cursor: pointer; font: 700 var(--fs-h3) var(--serif-zh
 .phead .ptitle { margin-right: 8px; }
 .stepbar { list-style: none; display: flex; gap: 0; padding: 0; margin: 14px 0 16px; counter-reset: s; overflow-x: auto; scrollbar-width: none; }
 .stepbar li { flex: 1; min-width: 74px; position: relative; text-align: center; }
-.stepbar li::before { content: ''; position: absolute; top: 17px; left: -50%; width: 100%; height: 2px; background: var(--line); z-index: 0; }
+/* 0.50.0：連接線只畫在兩個圓圈之間（從前一個圓圈的右緣到這一個的左緣），不會穿過圓圈；上鎖的步驟也不再用 li 的透明度（會另開堆疊層把線蓋到前一個圓圈上） */
+.stepbar li::before { content: ''; position: absolute; top: 17px; left: calc(-50% + 22px); width: calc(100% - 44px); height: 2px; background: var(--line); z-index: 0; pointer-events: none; }
 .stepbar li:first-child::before { display: none; }
 .stepbar li.done::before, .stepbar li.on::before { background: var(--accent); }
 .stepbar a { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; text-decoration: none; color: var(--muted); font-size: var(--fs-sub); font-weight: 600; }
@@ -464,7 +466,7 @@ details.howto > summary { cursor: pointer; font: 700 var(--fs-h3) var(--serif-zh
 .stepcard .drop { margin-top: 4px; }
 .stepcard .xlabel { margin-top: 14px; }
 .stepbar .lbl { white-space: nowrap; }
-@media (max-width: 520px) { .stepbar li { min-width: 62px; } .stepbar a { font-size: var(--fs-note); } .stepbar .num { width: 32px; height: 32px; } .stepbar li::before { top: 15px; } }
+@media (max-width: 520px) { .stepbar li { min-width: 62px; } .stepbar a { font-size: var(--fs-note); } .stepbar .num { width: 32px; height: 32px; } .stepbar li::before { top: 15px; left: calc(-50% + 20px); width: calc(100% - 40px); } }
 
 /* ---------- 登入與管理後台 ---------- */
 .loginrow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 10px 0; }
@@ -774,6 +776,19 @@ body:has(.recbar):has(.update-banner) .pdock { bottom: calc(200px + var(--safe-b
 .pd-item.ok .pd-ring .arc { stroke: var(--ok-bright); } .pd-item.ok .pd-ring .pct { color: var(--ok-bright); } .pd-item.ok .pd-bar i { background: var(--ok-bright); }
 .pd-item.fail { background: var(--danger); } .pd-item.fail .pd-ring .pct { color: var(--surface-raised); font-size: var(--fs-h3); } .pd-item.fail .pd-ring .arc { stroke: var(--surface-raised); }
 @media (prefers-reduced-motion: reduce) { .pd-item.indet .pd-ring svg, .pd-item.indet .pd-bar i { animation-duration: 3s; } }
+/* 0.50.0：浮動上傳條裏的「取消上傳」（拇指可及，至少 44px 高） */
+.pd-cancel { flex: none; min-height: 44px; min-width: 44px; padding: 0 12px; border: 1px solid var(--white-a16); border-radius: 10px; background: transparent; color: var(--chrome-fg); font: 600 var(--fs-sub)/1.2 var(--ui); cursor: pointer; }
+.pd-cancel:hover, .pd-cancel:focus-visible { background: var(--white-a16); }
+.pd-cancel:disabled { opacity: .6; cursor: default; }
+.pd-item.has-cancel { padding-right: 10px; }
+/* 有浮動進度條時，頁面底部多留空間，最後的按鈕不會被蓋住 */
+body:has(.pdock .pd-item) main { padding-bottom: 96px; }
+body:has(.pdock .pd-item) .toast { bottom: calc(110px + var(--safe-b)); }
+/* 上傳期間鎖住選檔入口（換檔要先取消上傳） */
+body.upload-locked [data-pick="step-audio"] { opacity: .55; cursor: not-allowed; }
+body.upload-locked [data-pick="step-audio"] * { pointer-events: none; }
+.notice.wait { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; background: var(--accent-soft); color: var(--fg); }
+.notice.wait > .hint { flex-basis: 100%; margin: 0; }
 .prog.has-x { padding-right: 44px; }
 .prog > .prog-x { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 30px; height: 26px; border: 0; border-radius: 8px; background: var(--ink-a12); color: var(--fg); font-size: var(--fs-sub); line-height: 1; cursor: pointer; }
 .prog-x:hover { background: var(--ink-a22); } .prog-x:disabled { opacity: .4; }
@@ -913,7 +928,7 @@ select.chunk-sel { flex: 1 1 auto; min-width: 0; }
 .merge-src-seg button { min-height: 40px; padding: 8px 16px; font-weight: 700; }
 
 /* 步驟列鎖定 */
-.stepbar li.locked { opacity: .45; }
+.stepbar li.locked a { opacity: .5; }
 .stepbar li.locked a { pointer-events: auto; cursor: not-allowed; color: inherit; }
 .stepbar li.locked .num { background: var(--bg2); color: var(--muted); }
 
@@ -1503,8 +1518,17 @@ details[open] > summary::before { transform: rotate(90deg); }
 .xbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
 .xbar-label { font-weight: 700; font-size: var(--fs-sub); color: var(--fg2); margin-right: 4px; }
 .sharebar { margin: 8px 0 4px; }
-.sharebar .sb-row { display: flex; align-items: center; gap: 10px; }
-.sharebar .sb-note { flex: 1; min-width: 0; margin: 0; line-height: 1.5; }
+.sharebar .sb-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; }
+.sharebar .sb-row > .chip { white-space: nowrap; justify-self: start; }
+.sharebar .sb-note { min-width: 0; margin: 0; line-height: 1.55; }
+/* 0.50.0：手機上「只給自己（私密）」與「分享 ▾」同一列、說明文字整行放在下面，不再擠成四行窄條 */
+@media (max-width: 560px) {
+  .sharebar .sb-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .sharebar .sb-row > .chip { grid-column: 1; grid-row: 1; }
+  .sharebar .sb-row > .sb-note { grid-column: 1 / -1; grid-row: 2; }
+  .sharebar .sb-row > :last-child:not(.sb-note):not(.chip) { grid-column: 2; grid-row: 1; justify-self: end; }
+  .sharebar .sb-row > :last-child:not(.sb-note):not(.chip) .btn, .sharebar .sb-row > button:last-child { min-height: 44px; }
+}
 .sharebar .sb-url { margin-top: 6px; }
 
 /* 首頁 */
@@ -1529,7 +1553,10 @@ details[open] > summary::before { transform: rotate(90deg); }
   .stepnav { position: sticky; bottom: 0; z-index: 15; margin: 18px -16px 0; padding: 10px 16px calc(10px + var(--safe-b)); background: var(--bg-a93); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-top: 1px solid var(--line); }
   body:has(textarea:focus, input:focus) .stepnav, body:has(.recbar) .stepnav, body:has(.update-banner) .stepnav { position: static; }
   body:has(.stepnav) .toast { bottom: calc(84px + var(--safe-b)); }
-  body:has(.stepnav):not(:has(.recbar)):not(:has(.update-banner)) .pdock { bottom: calc(78px + var(--safe-b)); }
+  body:has(.stepnav):not(:has(.recbar)):not(:has(.update-banner)) .pdock { bottom: calc(84px + var(--safe-b)); }
+  .pdock { width: calc(100vw - 24px); }
+  body:has(.pdock .pd-item) main { padding-bottom: calc(168px + var(--safe-b)); }
+  body:has(.stepnav):has(.pdock .pd-item) .toast { bottom: calc(176px + var(--safe-b)); }   /* 0.50.0：提示訊息不蓋住浮動上傳條 */
   .xbar > .btn { flex: 0 1 auto; }
 }
 @media (pointer: coarse), (max-width: 720px) {

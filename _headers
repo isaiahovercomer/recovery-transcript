@@ -2,7 +2,10 @@
 # 沒列在這裏的檔（HTML、sw.js、version.json、未打包的原始 js／css）用預設：每次都向伺服器確認
 /*
   X-Frame-Options: SAMEORIGIN
-  Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; object-src 'none'
+  Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https://recovery-transcript-api.isaiah-overcomer.workers.dev; connect-src 'self' https://recovery-transcript-api.isaiah-overcomer.workers.dev; worker-src 'self' blob:; font-src 'self' data:
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: microphone=(self), geolocation=(), payment=()
 
 /version.json

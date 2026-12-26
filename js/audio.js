@@ -27,7 +27,7 @@ import { readProcessOptions, processFlags } from './flow-ui.js';
 import { uploadRateText, sharedOriginalOf, newCloud, cloudReady, cloudPercent, wholeChunks, geminiProgressText } from './orig-upload.js';
 import { sourceMarksOf, applySourceMarks } from './collab-hydrate.js';
 import { withNetResume, resumeChunkLoop, createXfer, xferMarkDone, xferSetWaiting, xferClear, isTransientNetError } from './net-resume.js';
-import { writeTranslationUnit, splitInHalf, shouldSplitTranslate, translateModelName, translateGlossary, splitTranslateUnits, translateUnitLimit, waitTranslateGap } from './translate-units.js';
+import { loadCorpusTerms, writeTranslationUnit, splitInHalf, shouldSplitTranslate, translateModelName, translateGlossary, splitTranslateUnits, translateUnitLimit, waitTranslateGap } from './translate-units.js';
 import { planTranslate, estTokens } from './ai-limits.js';
 import { translateRawPiece as engineRawPiece } from './translate-engine.js';
 import { plainSecondPersonYou } from './merge-source.js';
@@ -344,6 +344,8 @@ export async function attachOriginalAudio(p, file, { duration, linked = null, li
   }
   p._wholeFile = file;
   applySourceMarks(p.audio, keepSource);
+  // 0.50.0：先把「已附加錄音」存起來，再慢慢把大檔寫進這台裝置；以前大檔寫完才存，中間重新讀取這場聚會會以為還沒有錄音
+  try { await projects.save(p); } catch { /* 下面寫完原檔還會再存一次 */ }
   let kept = true;
   try { await rememberOriginalAudio(p, file, blobs); }
   catch { kept = false; p.audio.origKey = ''; } // 本機空間不足：這次還是能傳，但重新整理後無法接續
@@ -985,6 +987,7 @@ export async function translateUnit(p, unitSrc, dir, index, opts = {}) {
   const s = settings.get();
   const src = cleanupVerseArtifacts((unitSrc || '').trim());
   if (!src) throw new Error('這一段沒有可以翻譯的逐字稿');
+  await loadCorpusTerms();   // 0.50.0：對照語料翻譯時才載入
   const system = P.translate(dir, translateGlossary(dir, src), (p && p.outline && p.outline.text) || '');
   const model = translateModelName(s.models) || s.models.analyze;
   // 依「現在會先用的那一家」的限制算每次請求最多幾個字，一個單位太大就切成幾次請求（逐次累積）

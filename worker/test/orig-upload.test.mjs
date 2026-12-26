@@ -95,7 +95,8 @@ test('第一次上傳：開始、分片、合併、核對，狀態變成完成',
 
 test('中途斷線：等網路恢復後只補傳還沒收到的片段（不從頭來）', async () => {
   const p = proj(20 * MB); const c = fakeCloud({ failPartOnce: 2 }); const waits = []; const states = [];
-  await runOriginalUpload(p, deps(p, c, { waitOnline: async (_s, tries) => { waits.push(tries); states.push(p.audio.cloud.state); } }));
+  // 0.50.0：一次一片、單片不重試時，交給外層等網路（同時傳 4 片＋單片重試另有測試）
+  await runOriginalUpload(p, deps(p, c, { concurrency: 1, partRetries: 1, waitOnline: async (_s, tries) => { waits.push(tries); states.push(p.audio.cloud.state); } }));
   assert.deepEqual(c.st.put, [1, 2, 3]); // 第 2 片失敗一次後重送，第 1 片沒有再傳
   assert.equal(c.st.started, 1, '沿用同一個上傳工作');
   assert.deepEqual(waits, [1]);

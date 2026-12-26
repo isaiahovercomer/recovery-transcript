@@ -622,6 +622,11 @@ export async function handleMeetings(req, env, user) {
   }
   if (bits.length === 4 && bits[2] === 'files' && req.method === 'DELETE') {
     if (!canEditContent(user, row)) return err('不能刪除這場聚會的檔案', 403);
+    // 1.41.0：公開協作的聚會，只有上傳的人、聚會擁有者或管理者可以刪檔（以前任何已核准的人都能刪掉別人的原始錄音）
+    if (!canDeleteMeeting(user, row)) {
+      const f = await first(env, 'SELECT uploader_id FROM meeting_files WHERE meeting_id = ? AND id = ?', id, bits[3]);
+      if (f && f.uploader_id !== user.id) return err('只有上傳的人或聚會擁有者可以刪除這個檔案', 403);
+    }
     try { await deleteFiles(env, id, [bits[3]]); }
     catch (e) { return err(e.message || '刪除失敗', e.status || 500); }
     return json({ ok: true });
@@ -669,6 +674,7 @@ export async function handleMeetings(req, env, user) {
       return json({ uploadId: up.id, kind: up.kind, size: Number(up.size), partSize: LIMITS.part, parts: list.map(p => ({ partNumber: p.partNumber, size: p.size })), received: list.reduce((n, p) => n + p.size, 0) });
     }
     if (req.method === 'DELETE') {
+      if (up.uploader_id !== user.id && !canDeleteMeeting(user, row)) return err('只有上傳的人或聚會擁有者可以取消這次上傳', 403);   // 1.41.0
       try { await mp().abort(); } catch { /* 已中止 */ }
       await env.DB.prepare('DELETE FROM meeting_uploads WHERE id = ?').bind(up.id).run();
       return json({ ok: true });
@@ -691,7 +697,7 @@ export async function handleMeetings(req, env, user) {
       // 改成「清單沒被別人改過才寫入」，被改過就重讀再合併；head_ok 只會從 0 變 1，不會被別段改回 0
       const entry = { partNumber, etag: part.etag, size: read.bytes.byteLength };
       let cur = up.parts || '[]', saved = false;
-      for (let i = 0; i < 8 && !saved; i++) {
+      for (let i = 0; i < 16 && !saved; i++) {   // 1.41.0：前台改成同時傳 4 片，衝突重試次數加倍
         let list = [];
         try { list = JSON.parse(cur); } catch { list = []; }
         list = list.filter(p => p.partNumber !== partNumber);

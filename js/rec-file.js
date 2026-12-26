@@ -288,6 +288,7 @@ export async function deleteWebRecording(p, {
     }
     p.blobKeys = [];
     p.audio = null;
+    p.audioRemovedAt = Date.now();   // 0.50.0：明確移除（存檔合併時不會把舊錄音補回來）
     p.stages = {};
     p.corrections = [];
     p.quotes = [];

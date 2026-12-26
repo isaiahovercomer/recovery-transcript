@@ -23,7 +23,7 @@ import { wantsStream, withStreamUsage, teeAndBill } from './stream-usage.js';
 import { handleTemplates, handleAdminTemplates, injectTemplateExamples } from './templates.js';
 import { claudeAcceptsTemperature } from '../../js/ai-chain.js';
 
-export const VERSION = '1.40.1';
+export const VERSION = '1.41.0';
 
 const GEMINI = 'https://generativelanguage.googleapis.com';
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -281,6 +281,14 @@ function costOf(prices, model, inTok, outTok, searches = 0) {
   const p = priceFor(prices, model);
   return (inTok * (p.in || 0) + outTok * (p.out || 0)) / 1e6 + searches * (p.webSearch || 0) / 1000;
 }
+export const USER_HOURLY_CALLS = 600;
+/** 這個人最近一小時記了幾筆用量（每次 AI 呼叫成功記一筆） */
+export async function userHourCalls(env, userId, now = Date.now()) {   // 用 idx_usage_user（user_id, month）
+  try {
+    const r = await env.DB.prepare('SELECT COUNT(*) AS n FROM usage WHERE user_id = ? AND month IN (?, ?) AND ts > ?').bind(userId, monthKey(now), monthKey(now - 3600e3), now - 3600e3).first();   // 跨月的那一小時兩個月都算
+    return Number((r && r.n) || 0);
+  } catch { return 0; }   // 查不到就不擋（不因為統計失敗讓人不能用）
+}
 async function record(env, user, { ref = null, provider, model, kind, inTok = 0, outTok = 0, extra = 0 }) {
   const c = await getConfig(env);
   const cost = costOf(c.prices, model, inTok, outTok, provider === 'claude' ? extra : 0);
@@ -402,7 +410,17 @@ async function proxyOpenai(env, req, user, path, ctx) {
   const reqText = sub === '/chat/completions' && body ? new TextDecoder().decode(body) : '';
   const streaming = !!reqText && wantsStream(reqText);
   if (streaming) { body = withStreamUsage(reqText); h.delete('content-length'); }   // 1.27.0：要求最後一個事件帶用量
-  const r = await fetch(OPENAI + sub, { method: req.method, headers: h, body });
+  let r = await fetch(OPENAI + sub, { method: req.method, headers: h, body });
+  // 1.41.0：新一代 OpenAI 模型不接受 temperature／top_p（400）：拿掉再送一次（舊版前台可能還送）
+  if (r.status === 400 && sub === '/chat/completions' && body) {
+    const t = await r.clone().text().catch(() => '');
+    if (/temperature|top_p/i.test(t)) {
+      try {
+        const d = JSON.parse(typeof body === 'string' ? body : new TextDecoder().decode(body));
+        if (d && typeof d === 'object' && ('temperature' in d || 'top_p' in d)) { delete d.temperature; delete d.top_p; body = JSON.stringify(d); h.delete('content-length'); r = await fetch(OPENAI + sub, { method: req.method, headers: h, body }); }
+      } catch { /* 非 JSON：照原樣回傳錯誤 */ }
+    }
+  }
   const out = copyHeaders(r, RATE_HEADERS);
   if (r.status === 401) return err('OpenAI 金鑰無效或已被撤銷，請管理者重新設定。', 502, { code: 'openai_key' });
   if (streaming && r.ok && r.body) {
@@ -704,6 +722,10 @@ export async function handle(req, env, ctx) {
   if (user.status !== 'approved') return err(user.status === 'disabled' ? '你的帳號已被停用' : '等待管理者核准後才能使用', 403, { code: user.status });
   const c = await getConfig(env);
   if (c.cap > 0 && await monthCost(env) >= c.cap) return err('本月的總額度已用完，請聯絡管理者。', 402, { code: 'quota' });
+  // 1.41.0：每人每小時的呼叫上限（管理者不限）：一個帳號（或被盜用的登入）不能在短時間內用光全體的月額度
+  if (user.role !== 'admin' && req.method === 'POST' && await userHourCalls(env, user.id) >= USER_HOURLY_CALLS) {
+    return err(`這一小時內的 AI 呼叫已達 ${USER_HOURLY_CALLS} 次上限，請稍後再試；如需更多請聯絡管理者。`, 429, { code: 'user_rate', retry: true });
+  }
   // 共用範本的定稿範例：前台只送記號，這裏換成範例全文再轉給 AI（1.26.0）
   //（只看 4 MB 以下的 JSON 文字請求；其他請求原封不動轉送）
   const len = Number(req.headers.get('content-length') || 0);

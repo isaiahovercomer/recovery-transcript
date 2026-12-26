@@ -78,7 +78,7 @@ test('PDF 與列印仍是分開的按鈕，共用列印視圖，提示不同', (
   assert.match(exp, /即將開啟列印預覽（連接印表機時使用）/);
   assert.match(exp, /hint: PDF_PRINT_HINT/);
   assert.match(exp, /hint: PRINT_HINT/);
-  const app = read('js/app.js');
+  const app = read('js/app.js') + read('js/help-content.js');   // 0.50.0：說明內容搬到 help-content.js
   assert.match(app, /儲存為 PDF/);
   assert.equal(app.includes('PDF 附圖'), false);
   assert.equal(app.includes('16MB'), false);

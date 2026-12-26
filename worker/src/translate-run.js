@@ -10,7 +10,9 @@ import { json, err } from './http.js';
 import { kick } from './jobs.js';
 import { P } from '../../js/prompts.js';
 import { textOrder, DEFAULT_GROQ_TEXT_MODEL, DEFAULT_OPENAI_TEXT_MODEL, DEFAULT_DEEPSEEK_MODEL } from '../../js/ai-chain.js';
-import { splitTranslateUnits, splitInHalf, translateGlossary, translateUnitLimit, shouldShrinkPiece } from '../../js/translate-units.js';
+import { splitTranslateUnits, splitInHalf, translateGlossary, translateUnitLimit, shouldShrinkPiece, useCorpusTerms } from '../../js/translate-units.js';
+import { CORPUS_TERMS as CORPUS_PAIRS } from '../../js/corpus-terms.js';
+useCorpusTerms(CORPUS_PAIRS);   // 1.41.0：前台改成翻譯時才載入語料；後端一開始就交進來（行為不變）
 import { planTranslate, estTokens, checkTranslated, truncatedError, classifyAiError, backoffMs, MIN_SPLIT_CHARS, MAX_WAIT_MS } from '../../js/ai-limits.js';
 import { finishTranslationText, prepTranslateSrc } from '../../js/translate-finish.js';
 import { corpusStatus } from '../../js/text.js';

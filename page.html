@@ -23,7 +23,9 @@ if ('serviceWorker' in navigator) {
       location.reload();
     });
   }
-  navigator.serviceWorker.register('sw.js').catch(function () {});
+  // 0.50.0：等頁面載完再註冊（預先快取約 1.7MB 不和首頁程式搶頻寬）。實測 390px＋1.6Mbps 冷開：畫面可用 2.46 秒 → 2.22 秒
+  var reg = function () { navigator.serviceWorker.register('sw.js').catch(function () {}); };
+  if (document.readyState === 'complete') setTimeout(reg, 1500); else addEventListener('load', function () { setTimeout(reg, 1500); }, { once: true });
 }
 </script>
 </head>
@@ -38,7 +40,7 @@ if ('serviceWorker' in navigator) {
 </header>
 <main id="main" class="page reader"><p class="hint loading" role="status"><i class="spin sm" aria-hidden="true"></i><span>載入中…</span></p></main>
 <footer class="foot">
-  <span>主恢復信息逐字稿與會議記錄生成器 <b id="ver">v0.49.1</b>（2026/12/25）</span>
+  <span>主恢復信息逐字稿與會議記錄生成器 <b id="ver">v0.50.0</b>（2026/12/26）</span>
   <span>・<a href="index.html#/pages"><span class="nav-full">公開信息與記錄</span><span class="nav-short">公開</span></a></span>
   <span>・<a href="https://isaiah-hub.pages.dev/">網頁總覽</a></span>
 </footer>

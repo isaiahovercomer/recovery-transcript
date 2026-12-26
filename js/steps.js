@@ -42,11 +42,27 @@ export function stepDone(p, id) {
   return done[id];
 }
 
-/** 第 1 步永遠可進；其後須前一步已完成才解鎖。 */
-export function stepUnlocked(p, id) {
+const TEXT_STAGES = ['raw', 'clean', 'correct', 'para'];
+/**
+ * 0.50.0：可不可以進第 2 步「逐字稿」。以前只看 p.audio，原檔還在準備／上傳、邊傳邊辨識、後端已在處理時
+ * 都會被擋回第 1 步（顯示「請先完成上一步」）。只要下面任何一項成立就放行，第 2 步會顯示即時進度：
+ * 已有錄音資料或網頁錄音、正在選檔／上傳、小段邊傳邊辨識、後端流程排隊／處理中／做完、已有任何逐字稿文字。
+ * ctx：{ picking, uploading, liveBusy, liveChunks }（畫面端才知道的即時狀態）
+ */
+export function canEnterTranscript(p, ctx = {}) {
+  if (!p) return false;
+  if (p.audio || p.recording) return true;
+  if (p.pipeline || p.lastPipeline || (p.jobs && Object.keys(p.jobs).length)) return true;
+  if (TEXT_STAGES.some(st => (p.stages?.[st] || []).some(v => v != null && String(v).trim()))) return true;
+  return !!(ctx && (ctx.picking || ctx.uploading || ctx.liveBusy || ctx.liveChunks));
+}
+
+/** 第 1 步永遠可進；第 2 步看 canEnterTranscript；其後須前一步已完成才解鎖。 */
+export function stepUnlocked(p, id, ctx = {}) {
   const steps = stepsOf(p);
   const i = steps.findIndex(st => st[0] === id);
   if (i <= 0) return true;
+  if (id === 'transcript') return canEnterTranscript(p, ctx);
   // 0.44.0：聚會信息的第 3 步「綱要」不必等錄音：可以先放綱目，之後再補錄音
   if (id === 'outline' && p?.type !== 'meeting' && !p?.audio) return true;
   return stepDone(p, steps[i - 1][0]);
@@ -62,11 +78,11 @@ export function firstOpenStep(p) {
  * 重開聚會時要進入的步驟：優先上次停留的步驟（若仍解鎖）；
  * 已完成標註則回第 5 步；否則回到第一個未完成步驟。
  */
-export function resumeStep(p) {
+export function resumeStep(p, ctx = {}) {
   const steps = stepsOf(p);
   const ids = new Set(steps.map(s => s[0]));
   const last = p && p.lastStep;
-  if (last && ids.has(last) && stepUnlocked(p, last)) return last;
+  if (last && ids.has(last) && stepUnlocked(p, last, ctx)) return last;
   if (p && p.type === 'meeting' && stepDone(p, 'minutes')) return 'minutes';
   if (p && p.type !== 'meeting' && stepDone(p, 'analyze')) return 'analyze';
   return firstOpenStep(p);
