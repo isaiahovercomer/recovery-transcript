@@ -1,9 +1,10 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const NAME = '主恢復信息逐字稿與會議記錄生成器';
-const read = n => readFileSync(new URL('../../' + n, import.meta.url), 'utf8');
+const read = n => n === 'js/app.js' ? readAppSource() : n === 'js/admin.js' ? readAdminSource() : readFileSync(new URL('../../' + n, import.meta.url), 'utf8');
 
 test('網頁 <title>、頂欄與頁尾永遠用完整主標題，窄螢幕也不改成短名', () => {
   const index = read('index.html');

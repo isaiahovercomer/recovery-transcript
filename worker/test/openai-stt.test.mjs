@@ -1,3 +1,4 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 // 舊路線的 OpenAI 語音辨識改用 gpt-transcribe（worker/src/openai-stt.js）：OpenAI 用假的
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -115,7 +116,7 @@ test('看不懂的請求（不是 multipart）：原樣轉給 OpenAI，行為和
 });
 
 test('前台與設定：不再有停用中的模型當預設或選項；前台送的欄位直接給 OpenAI 也是 gpt-transcribe 的寫法', () => {
-  const read = f => readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
+  const read = f => f === 'js/app.js' ? readAppSource() : f === 'js/admin.js' ? readAdminSource() : readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
   const client = read('js/openai.js');
   assert.match(client, /fd\.append\('model', 'gpt-transcribe'\)/);
   assert.match(client, /fd\.append\('languages\[\]'/);

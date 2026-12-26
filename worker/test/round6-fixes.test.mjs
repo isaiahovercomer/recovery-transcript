@@ -1,3 +1,4 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 // 0.37.1／1.28.2：第 6 輪（Antigravity Neon 審查找到、逐條核對後修正）
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -5,7 +6,7 @@ import { test } from 'node:test';
 import { collapseRepeatLoops, sanitizeTranscript } from '../../js/transcript-guard.js';
 import { blocksToText, minutesBlocks } from '../../js/doc.js';
 import { bindAutosave } from '../../js/autosave.js';
-const read = f => readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
+const read = f => f === 'js/app.js' ? readAppSource() : f === 'js/admin.js' ? readAdminSource() : readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
 
 test('collapseRepeatLoops：沒有重複時原文不動（交通會議的「@spk_N：」每行保留）', () => {
   const t = Array.from({ length: 12 }, (_, i) => `@spk_${i % 3 + 1}：我們來交通第${i}件事。`).join('\n');
@@ -99,11 +100,11 @@ test('用字：範例、Grok／OpenAI 清理、YouTube 提示、詞彙表都用�
 
 test('前台每個 JS 檔都能以 ES module 解析（0.37.1 曾因單行函式裏的 // 註解吃掉後半行而整頁停在「載入中」）', async () => {
   const { spawnSync } = await import('node:child_process');
-  const { readdirSync } = await import('node:fs');
+  const { readdirSync, readFileSync } = await import('node:fs');
   const dir = new URL('../../js/', import.meta.url);
   const files = readdirSync(dir).filter(f => f.endsWith('.js')).map(f => 'js/' + f).concat(['sw.js']);
   for (const f of files) {
-    const r = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: read(f), encoding: 'utf8' });
+    const r = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: readFileSync(new URL('../../' + f, import.meta.url), 'utf8'), encoding: 'utf8' });
     assert.equal(r.status, 0, f + '：' + (r.stderr || '').split('\n').find(l => /Error/.test(l)));
   }
 });

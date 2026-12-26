@@ -1,3 +1,4 @@
+import { readAppSource } from './helpers/app-source.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -45,7 +46,7 @@ test('管理後台的表頭和每一列的欄數對得上（7 欄；失敗那一
 });
 
 test('首頁與說明不再說主流程會自動降噪', () => {
-  const app = readFileSync(new URL('../../js/app.js', import.meta.url), 'utf8');
+  const app = readAppSource();
   for (const gone of ['自動降噪', '改為本機降噪', '取消降噪後重新處理', '做逐字稿時會自動做同樣的處理', '決定 AI 降噪強度，效果比邊錄邊降噪好']) assert.ok(!app.includes(gone), gone);
   assert.match(app, /flowCard\('1', '錄音', '[^']*原始錄音直接上傳[^']*'\)/);
   assert.match(app, /降噪是選用工具/);

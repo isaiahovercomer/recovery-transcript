@@ -1,3 +1,4 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 // 0.34.0：會議記錄範本第 2 階段（建立範本的頁面、由 AI 依樣本產生範本）
 import { FRONT, API } from './_version.mjs';
 import assert from 'node:assert/strict';
@@ -15,7 +16,7 @@ import { normalizeTemplateDraft, combineSamples, templateGenPrompt, previewInfo,
 import { shareState, sampleKind, canStartAi, isQuotaStop, preloadFromMeeting, PRELOAD_KEY } from '../../js/template-builder-logic.js';
 
 const root = new URL('../../', import.meta.url);
-const read = f => readFileSync(new URL(f, root), 'utf8');
+const read = f => f === 'js/app.js' ? readAppSource() : f === 'js/admin.js' ? readAdminSource() : readFileSync(new URL(f, root), 'utf8');
 const schema = read('worker/schema.sql');
 const MASTER_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
 const trad = s => ministryWording(s).text;

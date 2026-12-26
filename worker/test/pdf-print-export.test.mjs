@@ -1,3 +1,4 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 import { FRONT, API } from './_version.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +9,7 @@ import { pdfFilename } from '../../js/pdf-export.js';
 import { safeFileStem } from '../../js/filenames.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
-const read = rel => readFileSync(join(root, rel), 'utf8');
+const read = rel => rel === 'js/app.js' ? readAppSource() : rel === 'js/admin.js' ? readAdminSource() : readFileSync(join(root, rel), 'utf8');
 
 function loadPrintHelpers() {
   const src = read('js/export.js');

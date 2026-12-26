@@ -21,7 +21,6 @@ export async function readExampleFile(f) {
 
 /** 開視窗讓使用者貼文字或選檔案，確認後逐份送到後端；回傳新增的份數（取消回 0）。existing：目前已有幾份 */
 export async function addExamples(tpl, { existing = 0 } = {}) {
-  await loadOpenCC().catch(() => {});
   const files = [];   // { title, text, source: 'upload' }
   const title = h('input.inp', { type: 'text', placeholder: '標題（選填），例：2026/11 照顧者交通' });
   const date = h('input.inp', { type: 'text', maxlength: 20, placeholder: '日期（選填），例：2026/11/20' });
@@ -51,6 +50,7 @@ export async function addExamples(tpl, { existing = 0 } = {}) {
     const entries = [...files];
     if (paste.value.trim()) entries.unshift({ title: title.value, text: paste.value, source: 'paste' });
     if (!entries.length) { toast('請貼上文字或選擇檔案', 'err'); continue; }
+    await loadOpenCC().catch(() => {});
     const { items, problems } = prepareExamples(entries, { existing });
     if (problems.length) { toast(problems[0], 'err'); continue; }
     let done = 0;

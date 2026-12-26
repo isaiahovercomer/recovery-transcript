@@ -1,3 +1,4 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 // 0.31.0／1.26.0：會議記錄範本
 import { FRONT, API } from './_version.mjs';
 import assert from 'node:assert/strict';
@@ -12,7 +13,7 @@ import { minutesTemplatePrompt, templateFor } from '../../js/template-prompt.js'
 import { OFFICIAL_SEEDS, GENERIC_TEMPLATE_ID, GENERIC_TEMPLATE_NAME } from '../../js/template-seed.js';
 
 const root = new URL('../../', import.meta.url);
-const read = f => readFileSync(new URL(f, root), 'utf8');
+const read = f => f === 'js/app.js' ? readAppSource() : f === 'js/admin.js' ? readAdminSource() : readFileSync(new URL(f, root), 'utf8');
 const schema = read('worker/schema.sql');
 const migration = read('worker/migrations/0009_minute_templates.sql');
 const fixtures = JSON.parse(read('worker/test/fixtures/minutes-prompt-0.30.36.json'));

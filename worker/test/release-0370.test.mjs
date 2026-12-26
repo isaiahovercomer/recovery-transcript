@@ -1,3 +1,4 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 // 0.37.0／1.28.1：Claude temperature、範本不可同名、版本紀錄看完整內容、發佈用字、完整度即時更新、管理頁頁尾、人工記錄
 import { FRONT, API } from './_version.mjs';
 import assert from 'node:assert/strict';
@@ -16,7 +17,7 @@ import { manualNotesSection, withManualNotes, exampleSources, readManualNotesFil
 import { copyName, copyTemplate } from '../../js/template-copy.js';
 
 const root = new URL('../../', import.meta.url);
-const read = f => readFileSync(new URL(f, root), 'utf8');
+const read = f => f === 'js/app.js' ? readAppSource() : f === 'js/admin.js' ? readAdminSource() : readFileSync(new URL(f, root), 'utf8');
 const schema = read('worker/schema.sql');
 const MASTER_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
 

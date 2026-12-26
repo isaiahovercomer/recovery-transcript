@@ -1,8 +1,9 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-const read = n => readFileSync(new URL('../../' + n, import.meta.url), 'utf8');
+const read = n => n === 'js/app.js' ? readAppSource() : n === 'js/admin.js' ? readAdminSource() : readFileSync(new URL('../../' + n, import.meta.url), 'utf8');
 const css = read('css/app.css');
 const app = read('js/app.js');
 const ui = read('js/ui.js');

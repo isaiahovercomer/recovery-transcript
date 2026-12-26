@@ -1,3 +1,4 @@
+import { readAppSource } from './helpers/app-source.mjs';
 // 後端翻完一個單位就自己收尾（1.18.0）：經文段換成另一語言的恢復本。語料與各家 AI 都用假的。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -160,7 +161,7 @@ test('交辦內容：關掉「職事用字」才帶 wording:false，後端記在
 });
 
 test('前台：後端有 fin 就直接用，沒有才自己收尾；audio.js 的 finishTranslation 用的是共用的那一支', () => {
-  const app = readFileSync(new URL('../../js/app.js', import.meta.url), 'utf8');
+  const app = readAppSource();
   assert.match(app, /const text = c\.fin \? plainSecondPersonYou\(c\.fin\) : await finishRemoteUnit\(units\[c\.i\], c\.out, dir\.value\);/);
   assert.match(app, /wording: s0\.wording !== false/);
   const audio = readFileSync(new URL('../../js/audio.js', import.meta.url), 'utf8');

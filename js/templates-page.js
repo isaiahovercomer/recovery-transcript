@@ -129,7 +129,6 @@ function shareExamplesToggle(tpl) {
 
 async function viewBuilder(el, id) {
   el.replaceChildren(loadingEl('正在準備範本…'));
-  await loadOpenCC();
   let tpl = null;
   if (id) {
     try { tpl = (await api('/templates/' + encodeURIComponent(id))).template; }
@@ -159,7 +158,7 @@ async function viewBuilder(el, id) {
   }
   // 0.34.1：直接在空白表單填的內容也記下來（以前沒有用 AI 產生過就不記，換頁回來就不見）
   if (staleDraft) setTimeout(() => toast(`這個範本已經更新到第 ${tpl.rev} 版；你先前在第 ${staleDraft} 版沒存的修改已捨棄，表單改用最新版（樣本還在）。`), 300);
-  const keep = () => { try { sessionStorage.setItem(draftKey(id), JSON.stringify({ samples: state.samples, draft: collect() || null, baseRev: tpl ? tpl.rev : 0 })); } catch {} };
+  const keep = () => { try { sessionStorage.setItem(draftKey(id), JSON.stringify({ samples: state.samples, draft: collect(false) || null, baseRev: tpl ? tpl.rev : 0 })); } catch {} };
 
   /* 樣本 */
   const sampleList = h('div.tpl-samples');
@@ -170,7 +169,17 @@ async function viewBuilder(el, id) {
       h('details', null, h('summary', null, '看內容'), h('pre.tpl-pre', null, s.text.slice(0, 4000) + (s.text.length > 4000 ? '\n…（以下省略）' : ''))))) : [h('p.hint', null, '還沒有樣本。可以貼上會議記錄、上傳 PDF 或 Word、貼網址，或選一場自己的會議；可以加好幾份。')]));
     drawPreviewSrc();
   };
+  let sampleQueue = Promise.resolve();
   const addSample = (label, kind, text, extra = {}) => {
+    const run = async () => {
+      if (String(text || '').trim()) await loadOpenCC();
+      return addSampleNow(label, kind, text, extra);
+    };
+    const p = sampleQueue.then(run, run);
+    sampleQueue = p.catch(() => {});
+    return p;
+  };
+  const addSampleNow = (label, kind, text, extra = {}) => {
     const t = normalizeChinese(String(text || ''), { wording: false }).trim();
     if (!t) { toast('這份樣本沒有可讀的文字', 'err'); return false; }
     if (state.samples.length >= DRAFT_LIMITS.samples) { toast(`最多 ${DRAFT_LIMITS.samples} 份樣本`, 'err'); return false; }
@@ -186,9 +195,9 @@ async function viewBuilder(el, id) {
     const n = f.name || '檔案';
     try {
       if (/\.doc$/i.test(n) || f.type === 'application/msword') { await modal('舊版 Word 檔', `「${n}」是舊版 .doc，瀏覽器讀不了。請用 Word 另存成 .docx 或 PDF 再上傳。`); return; }
-      if (/\.docx$/i.test(n)) { const r = await docxText(f); addSample(n.replace(/\.docx$/i, ''), 'docx', typeof r === 'string' ? r : r.text); return; }
-      if (/\.pdf$/i.test(n) || f.type === 'application/pdf') { const r = await textFromPdf(f, { prefer: 'text' }); addSample(n.replace(/\.pdf$/i, ''), 'pdf', r.text); return; }
-      if (/\.(txt|md)$/i.test(n) || (f.type || '').startsWith('text/')) { addSample(n.replace(/\.(txt|md)$/i, ''), 'text', await f.text()); return; }
+      if (/\.docx$/i.test(n)) { const r = await docxText(f); await addSample(n.replace(/\.docx$/i, ''), 'docx', typeof r === 'string' ? r : r.text); return; }
+      if (/\.pdf$/i.test(n) || f.type === 'application/pdf') { const r = await textFromPdf(f, { prefer: 'text' }); await addSample(n.replace(/\.pdf$/i, ''), 'pdf', r.text); return; }
+      if (/\.(txt|md)$/i.test(n) || (f.type || '').startsWith('text/')) { await addSample(n.replace(/\.(txt|md)$/i, ''), 'text', await f.text()); return; }
       toast(`不支援的檔案：${n}（可用 PDF、Word .docx、文字檔）`, 'err');
     } catch (e) { toast(`讀不到「${n}」：` + friendlyWithReason(e), 'err'); }
   }
@@ -200,7 +209,7 @@ async function viewBuilder(el, id) {
         const bin = atob(got.bytes); const arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
         text = (await textFromPdf(new File([arr], got.filename || '文件.pdf', { type: 'application/pdf' }), { prefer: 'text' })).text;
       }
-      addSample(got.title || u, 'url', text, { url: got.sourceUrl || u });
+      await addSample(got.title || u, 'url', text, { url: got.sourceUrl || u });
     } });
   const meetSel = h('select.inp', { 'aria-label': '我的會議' }, h('option', { value: '' }, '載入中…'));
   let meetings = [];
@@ -223,7 +232,7 @@ async function viewBuilder(el, id) {
     editable ? [
       h('details.tpl-add', { open: !state.samples.length }, h('summary', null, '貼上文字'),
         h('label.fld', null, h('span', null, '樣本名稱'), pasteName), pasteTa,
-        h('div.row.wrap', null, h('button.btn', { type: 'button', onclick: () => { if (addSample(pasteName.value, 'text', pasteTa.value)) { pasteTa.value = ''; pasteName.value = ''; } } }, '加入這段文字'))),
+        h('div.row.wrap', null, h('button.btn', { type: 'button', onclick: async () => { const text = pasteTa.value, name = pasteName.value; if (await addSample(name, 'text', text)) { if (pasteTa.value === text) pasteTa.value = ''; if (pasteName.value === name) pasteName.value = ''; } } }, '加入這段文字'))),
       h('details.tpl-add', null, h('summary', null, '上傳 PDF 或 Word'),
         h('div.row.wrap', null, h('button.btn', { type: 'button', onclick: () => fileInp.click() }, '選擇檔案'), fileInp),
         h('small.hint', null, '可用 PDF、Word（.docx）、文字檔，可一次選好幾個。舊版 .doc 請先另存成 .docx 或 PDF。')),
@@ -254,6 +263,7 @@ async function viewBuilder(el, id) {
         model: settings.get().models.analyze, thinking: 'medium', timeoutKind: 'minutes',
         onProvider: w => { who = w || who; genStatus.replaceChildren(h('p.hint', null, `正在用 ${who} 分析 ${comb.count} 份樣本…`)); },
       });
+      await loadOpenCC();
       const { template, warnings } = normalizeTemplateDraft(data, { nSamples: comb.count, toTrad: s => normalizeChinese(s), sources: state.samples });
       if (tpl) { template.name = state.draft && state.draft.name || template.name; }
       state.draft = template; state.warnings = warnings;
@@ -335,7 +345,7 @@ async function viewBuilder(el, id) {
       editable ? fld('這次修改說明（存進版本紀錄）', F.note) : null);
   }
   /** 表單 → 範本（再跑一次整理，確保格式與長度） */
-  function collect() {
+  function collect(convert = true) {
     if (!F.name) return state.draft;
     const b0 = (state.draft && state.draft.body) || {};
     const appendices = [...F.appx.filter(x => x.el.checked).map(x => x.a), ...linesToList(F.appendixOther.value, 6)];
@@ -348,7 +358,7 @@ async function viewBuilder(el, id) {
       appendices, footer: F.footer.value, roster: linesToList(F.roster.value), learnedRules: F.rules.map(r => ({ ...r, from: parseFrom(r.from) })),
       extraRules: F.extra.value, evidence: b0.evidence || {}, sources: b0.sources, speakerHints: b0.speakerHints,
     };
-    const { template } = normalizeTemplateDraft(raw, { toTrad: s => normalizeChinese(s) });
+    const { template } = normalizeTemplateDraft(raw, { toTrad: s => convert || globalThis.OpenCC ? normalizeChinese(s) : s });
     if (!String(F.name.value).trim()) template.name = '';
     return template;
   }
@@ -382,6 +392,7 @@ async function viewBuilder(el, id) {
     return { text: '' };
   }
   async function runPreview() {
+    await loadOpenCC();
     const t = collect();
     if (!t) return toast('請先產生或填好範本內容', 'err');
     const src = previewSource();
@@ -392,6 +403,7 @@ async function viewBuilder(el, id) {
     pvOut.replaceChildren(h('p.hint', null, '正在試產…'));
     try {
       const { text } = await generate([{ text: part }], { system: P.minutes(previewInfo(t.name), { name: t.name, category: t.category, body: t.body }), model: settings.get().models.analyze, thinking: 'low', timeoutKind: 'minutes' });
+      await loadOpenCC();
       const out = normalizeChinese(String(text || '').trim());
       pvOut.replaceChildren(
         h('p.hint', null, `用「${src.label}」的前 ${part.length.toLocaleString()} 字試產（只是預覽，不會存進任何會議）。`),
@@ -409,6 +421,7 @@ async function viewBuilder(el, id) {
 
   /* 儲存 */
   async function doSave() {
+    await loadOpenCC();
     const t = collect();
     if (!t || !t.name) { toast('請填範本名稱', 'err'); F.name && F.name.focus(); return; }
     const body = { name: t.name, category: t.category, description: t.description, body: t.body };

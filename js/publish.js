@@ -7,8 +7,8 @@ import { ensureMeeting } from './collab.js';
 import { canPublishPage } from './publish-access.js';
 import { prepareExportBlocks, keepOutputBlocks } from './export-prep.js';
 
-let projectOf = () => null;
-export function bindProject(fn) { projectOf = fn; }
+import { currentPublishProject as projectOf } from './publish-context.js';
+export { bindProject } from './publish-context.js';
 
 export function pageLink(id) {
   return new URL('page.html?id=' + encodeURIComponent(id), location.href).href;

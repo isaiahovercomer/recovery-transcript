@@ -1,8 +1,9 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { restoreMissingOwnerMeetings } from '../../js/outline-split.js';
-const read = f => readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
+const read = f => f === 'js/app.js' ? readAppSource() : f === 'js/admin.js' ? readAdminSource() : readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
 
 test('0.38.1：登入／綁定／合併後也補回我的聚會（onAuthChange），且同時只跑一次', () => {
   const s = read('js/app.js');

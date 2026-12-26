@@ -1,3 +1,4 @@
+import { runtime as __runtime } from './runtime-state.js';
 // 原檔直傳：錄音不再先在手機上壓縮，直接把原始檔分片續傳到雲端（R2），
 // 之後由後端取用原檔做逐字稿。手機切到別的 App、斷線、重新整理都只是暫停，回來從最後一個完成的片段接著傳。
 // 本檔只放與畫面無關的邏輯（可單元測試）；網路與儲存由呼叫端注入。
@@ -370,3 +371,5 @@ export function uploadRateText(loaded, total, t0, now = Date.now()) {
   const eta = left < 60 ? `${Math.ceil(left)} 秒` : left < 3600 ? `${Math.floor(left / 60)} 分${Math.round(left % 60) ? ' ' + Math.round(left % 60) + ' 秒' : ''}` : `${Math.floor(left / 3600)} 小時 ${Math.round(left % 3600 / 60)} 分`;
   return `　${sp}・剩約 ${eta}`;
 }
+
+__runtime.orig = { isUploading, cloudReady };

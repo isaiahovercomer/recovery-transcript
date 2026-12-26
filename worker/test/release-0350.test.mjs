@@ -1,3 +1,4 @@
+import { readAppSource, readAdminSource } from './helpers/app-source.mjs';
 // 0.35.0／Worker 1.27.0：共用時也參考範例、串流用量、轉錄秒數由後端讀、未知模型用最貴價估、不使用綱要直接標註
 import { FRONT, API } from './_version.mjs';
 import { test } from 'node:test';
@@ -13,7 +14,7 @@ import { oggSeconds, audioSeconds } from '../src/openai-stt.js';
 import { stepDone, stepUnlocked } from '../../js/steps.js';
 
 const root = new URL('../../', import.meta.url);
-const read = f => readFileSync(new URL(f, root), 'utf8');
+const read = f => f === 'js/app.js' ? readAppSource() : f === 'js/admin.js' ? readAdminSource() : readFileSync(new URL(f, root), 'utf8');
 const schema = read('worker/schema.sql');
 const MASTER_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
 function d1(db) {

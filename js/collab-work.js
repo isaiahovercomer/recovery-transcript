@@ -1,3 +1,4 @@
+import { ensureTextOnlyAudio } from './text-only-audio.js';
 // 把本機綱要／逐字稿／合併與標註結果同步到後端。
 // 0.30.25 起私密聚會也同步（以前只有公開協作的才同步）：文字不再只存在這台瀏覽器，換裝置登入就載得回來。
 import { debounce } from './autosave.js';
@@ -162,16 +163,7 @@ export function decideWorkSync(p, work) {
  * 補一筆「只有文字」的錄音資料，第 2 步以後才進得去、看得到逐字稿。形式和「來自網址的逐字稿」相同（mode: 'text'），
  * 多一個 textOnly 記號；之後在這台選檔或錄音，會照平常換成真的錄音資料。回傳有沒有改動。
  */
-export function ensureTextOnlyAudio(p) {
-  if (!p || p.sample) return false;
-  if (p.audio && !p.audio.textOnly) return false;
-  const n = Math.max(0, ...STAGE_KEYS.map(k => (p.stages && Array.isArray(p.stages[k]) ? p.stages[k].length : 0)));
-  if (!n || !stagesHaveText(p.stages)) return false;
-  if (p.audio && (p.audio.chunks || []).length === n) return false;
-  p.audio = { name: '這台裝置沒有錄音（只有文字）', size: 0, duration: 0, mode: 'text', textOnly: true,
-    chunks: Array.from({ length: n }, (_, i) => ({ i, start: 0, dur: 0 })) };
-  return true;
-}
+export { ensureTextOnlyAudio } from './text-only-audio.js';
 
 export function applyWorkToProject(p, work) {
   if (!p || !work) return p;

@@ -1,5 +1,5 @@
 // 聚會步驟進度：完成條件與「前一步未完成則鎖定後續」。
-import { hasSavedMerge } from './merge-persist.js';
+import { hasSavedMerge } from './merge-saved.js';
 
 export const STEPS_MSG = [['audio', '錄音'], ['transcript', '逐字稿'], ['outline', '綱要'], ['merge', '合併'], ['analyze', '標註匯出']];
 export const STEPS_MTG = [['audio', '錄音'], ['transcript', '逐字稿'], ['minutes', '歸納總結']];

@@ -1,3 +1,4 @@
+import { readAppSource } from './helpers/app-source.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -7,7 +8,7 @@ import {
   deleteRecordingConfirmText, deleteWebRecording,
 } from '../../js/rec-file.js';
 
-const src = name => readFileSync(new URL('../../js/' + name, import.meta.url), 'utf8');
+const src = name => name === 'app.js' ? readAppSource() : readFileSync(new URL('../../js/' + name, import.meta.url), 'utf8');
 
 test('選檔 accept 仍不用 media 萬用符', () => {
   assert.equal(acceptHasMediaWildcard(AUDIO_FILE_ACCEPT), false);

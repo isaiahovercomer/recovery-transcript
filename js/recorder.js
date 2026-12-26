@@ -1,3 +1,4 @@
+import { runtime as __runtime } from './runtime-state.js';
 // 網頁直接錄音：錄麥克風原音（不套瀏覽器的通話降噪，免得把小聲的話和詩歌吃掉），
 // 每 5 秒存進 IndexedDB（當掉、被關掉也留得住）；錄完封裝成一個檔，直接上傳原始錄音去辨識（主流程不降噪）。
 // 切到別的 App 時盡量繼續錄；被系統中斷就記下缺口，回到畫面時自動接續。
@@ -341,3 +342,5 @@ function updateBar() {
   if (st.liveEl) { const t = liveLine(); if (st.liveEl.textContent !== t) st.liveEl.textContent = t; }
   if (st.lvlEl) st.lvlEl.style.width = Math.round(level() * 100) + '%';
 }
+
+__runtime.recorder = { recording, unfinished, assemble, discardRecording };

@@ -26,7 +26,7 @@ export async function corpusJson(path) {
 }
 
 /* ---------- 簡轉繁（OpenCC s2t，不做臺灣詞彙在地化） ---------- */
-// 0.30.20 起前台不在開頁時就載 OpenCC（約 500KB，佔首頁下載量一半）：首頁畫完後才在背景載；
+// 0.51.0 起前台開頁與切換畫面都不預載 OpenCC（約 500KB），只在實際轉換時載入；
 // 真的要轉換的地方（辨識、校正、翻譯、綱要、書報原文）在動手前都先 await loadOpenCC()。
 // 後端（Worker）由 js/opencc-global.js 放到 globalThis，loadOpenCC() 在那裏立刻回來。
 let _s2t = null, _t2s = null, _loading = null, _warned = false;
@@ -436,12 +436,7 @@ export function insertedWords(a, b) {
 export function escapeHtml(s) {
   return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
-export function fmtTime(sec) {
-  sec = Number.isFinite(sec) && sec >= 0 ? sec : 0;
-  sec = Math.max(0, Math.round(sec));
-  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
-  return (h ? h + ':' : '') + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
-}
+export { fmtTime } from './time-format.js';
 
 /* ---------- 職事常用詞（給語音辨識「自訂詞彙」用，最多約 100 個效果最好） ---------- */
 import { LEX_ASR_ZH } from './ministry-lexicon.js';

@@ -129,9 +129,9 @@ describe('ES module named import 必須對得到 export', () => {
     // audioDuration 在 audio.js，不在 rec-file.js；v0.23.3 曾誤寫而讓整站卡在「載入中…」
     assert.equal(exportsOf['rec-file.js'].has('audioDuration'), false);
     assert.equal(exportsOf['audio.js'].has('audioDuration'), true);
-    const recImports = namedImports(sources['app.js']).filter(x => x.spec.includes('rec-file') && x.name === 'audioDuration');
+    const recImports = Object.entries(sources).filter(([f]) => f === 'app.js' || /^feature-.*\.js$/.test(f)).flatMap(([, src]) => namedImports(src)).filter(x => x.spec.includes('rec-file') && x.name === 'audioDuration');
     assert.equal(recImports.length, 0);
-    const audioImports = namedImports(sources['app.js']).filter(x => x.spec.includes('audio.js') && x.name === 'audioDuration');
+    const audioImports = Object.entries(sources).filter(([f]) => f === 'app.js' || /^feature-.*\.js$/.test(f)).flatMap(([, src]) => namedImports(src)).filter(x => x.spec.includes('audio.js') && x.name === 'audioDuration');
     assert.ok(audioImports.length >= 1);
   });
 });
