@@ -1,3 +1,24 @@
+# 部署紀錄：前台 0.50.0＋後端 1.41.0（main 9f18522，上傳浮動條與取消、4 片並行上傳、第 2 步誤擋、翻譯卡片自己摺起；不需要 migration）
+
+日期：2026-12-26（Asia/Taipei）。依 Isaiah 指示修復三張手機截圖回報的問題、六角色審查並部署正式環境。
+
+- 分支與 commit：main `9f18522`（由 `e00e797` 前進），已 push origin/main。版本以 `node tools/bump.mjs 0.50.0 1.41.0` 遞增（version.json、js/version.js、sw.js 快取鍵、Worker VERSION、頁尾）。
+- 部署前線上版本（回滾目標）：Worker `3f3b1aba-5836-4568-bc01-e16bda42016b`（1.40.1）；Pages `baf18385-64aa-470c-a1bc-29481b4fa93f`（0.49.1，https://baf18385.recovery-transcript.pages.dev）
+- 測試：`cd worker && npm run build && npm test` → tests 1099、pass 1099、fail 0（含 `test/filenames.test.mjs` 11/11、新增 `test/upload-fixes-050.test.mjs` 17 項）
+- gitleaks：`gitleaks detect --no-git` 與 `gitleaks detect`（git 歷史）→ no leaks found（唯一命中是測試用假金鑰 `xi-SECRET…`，已列入 `.gitleaksignore`）
+- 部署前 D1（唯讀）：pipelines 全部 done（10），jobs 全部 done（210），無 running/queued
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID `48f2299c-15d4-42de-8017-5bd4d2fabbbf`
+- 前台：`wrangler pages deploy ../dist --branch production` → Pages Deployment `858b61d1-7bea-4d3f-9f32-40e504ee4faa`（https://858b61d1.recovery-transcript.pages.dev）
+- 回滾：後端 `wrangler rollback 3f3b1aba-5836-4568-bc01-e16bda42016b`；前台到 Cloudflare Pages 把 `baf18385` 設回 Production
+- 設定：`geminiAudio`、`legacyDirectFallback` 未動（仍關）；`js/filenames.js` 與 `js/text.js` 白名單未改
+- 主要改動：
+  - 前台：選檔當下就畫出浮動上傳條（條內有「取消上傳」，第 1 步卡片也保留）；上傳期間鎖住選檔；取消會中止所有分段請求與小段、DELETE 雲端未完成分段，狀態記成 cancelled（不自動續傳）；原檔分段 4 片並行＋單片指數退避；第 2 步改用 `canEnterTranscript`（上傳中／小段／後端處理中／已有逐字稿即放行）；存檔合併不再讓舊副本蓋掉錄音；翻譯卡片一頁只建一次並記住打開狀態，剛開始翻時不丟掉後端翻譯；步驟條連接線不穿過圓圈；手機隱私列改兩列；提示訊息與浮動條不重疊；對話框字串一律當純文字；語料表與說明改成用到才載入；Service Worker 等頁面載完才註冊
+  - 後端：各家模型 400 提到 temperature/top_p 時拿掉再送（pipeline 與 OpenAI 轉送）；分段清單衝突重試 8→16；公開聚會刪檔／取消上傳限上傳者、擁有者、管理者；每人每小時 AI 呼叫上限 600（管理者不限）
+  - `_headers`：加 nosniff、Referrer-Policy、form-action、CSP（Report-Only，觀察後再改成強制）
+- 驗收：`/health` 連續 3 次回 1.41.0；未登入 `/me` 回 401；`/version.json` 回 0.50.0（api 1.41.0）；新安全標頭已出現。Playwright 對正式站（後端在瀏覽器內以假資料攔下，不碰正式資料）390×844 與 1280×800：步驟條線不穿圓、手機隱私說明在膠囊下方、選檔後 1.6ms 出現含取消的浮動條、上傳中可進第 2 步、取消後浮動條消失與解鎖、浮動條不壓到上一步／下一步、按「開始翻譯」後卡片保持打開並顯示進度。截圖在 /workspace/recovery-transcript-verify/
+- 沒驗證：用真實帳號上傳 168MB 錄音的實際並行速度與取消（後端 DELETE 分段）；登入後真的呼叫模型翻譯到完成；每人每小時上限在真實流量下是否需要調整；CSP Report-Only 是否有違規（目前沒有收集報告的端點）
+
 # 部署紀錄：後端 1.40.1（main 6c6795a，固定用語表照官方綱要與出版品校正、已翻好的譯文自動改正；不需要 migration；前台未由本次部署）
 
 日期：2026-12-25 15:40（Asia/Taipei）。Inbound webhook 指示把 recovery-transcript 的 main 分支（版本 1.40.1）部署到後端 Cloudflare Worker recovery-transcript-api（worker 資料夾 wrangler deploy），部署後確認 /health 版本是 1.40.1。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
