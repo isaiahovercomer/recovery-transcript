@@ -1,3 +1,17 @@
+# 部署紀錄：後端 1.43.0（main 23a5bb3，用第二份錄音補強逐字稿與譯文；不需要 migration；前台未由本次部署）
+
+日期：2026-12-27 12:22（Asia/Taipei）。Inbound webhook 指示部署 recovery-transcript 後端 Worker 1.43.0，來源 origin/main 23a5bb3。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
+
+- 分支與 commit：origin/main `23a5bb3`（0.54.0/1.43.0）。Worker `VERSION` 為 1.43.0。部署內容與 23a5bb3 相同，另有本次 docs/GROK-LOG.md，不影響 Worker。
+- 測試：`cd worker && npm ci && npm run build && npm test` → tests 1120、pass 1120、fail 0
+- 部署前 D1（唯讀）：pipelines done 11，無 running；jobs done 294、error 42，無 queued/running；translate_learn_jobs done 7
+- D1 migration：無
+- 後端：`wrangler deploy` → Worker recovery-transcript-api Version ID c33e8d9e-fa53-4547-ab1f-69b203253092
+- 後端回滾目標：c38d4ac3-ed6a-4cce-b701-be4361241b7b（部署前線上版本，1.42.0）
+- Worker secret：未改
+- 驗收：部署後 `/health` 連續 8 次 HTTP 200 回 1.43.0；未登入 `/me` 回 401。前台本次未部署；https://recovery-transcript.pages.dev/version.json 為 0.54.0（api 1.43.0）
+- 沒驗證：登入後用第二份錄音補強逐字稿與譯文的實際操作
+
 # 部署紀錄：後端 1.42.0（main 23a644d，清除逐字稿重新辨識與語氣標點；不需要 migration；前台未由本次部署）
 
 日期：2026-12-27 12:10（Asia/Taipei）。Inbound webhook 指示部署 recovery-transcript 後端 Worker 1.42.0，來源 origin/main 23a644d。核准來源：Isaiah 2026-12-08 對 webhook 指令的一般授權。
