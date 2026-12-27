@@ -37,8 +37,9 @@ export function interpUnits(text) {
 const joinUnits = arr => (/[A-Za-z]/.test(arr.join('')) ? arr.join(' ') : arr.join(''));
 
 /** 每一塊 AI 譯文，在口譯逐字稿裏找最像的一段（往後找，不倒退）。回傳 [{ai, interp, score}]；對不上的 interp 是 '' */
-export function pairChunks(aiText, interpText, { max = CHUNK_CHARS } = {}) {
-  const chunks = chunkTranslation(aiText, max);
+export function pairChunks(aiText, interpText, { max = CHUNK_CHARS } = {}) { return pairBlocks(chunkTranslation(aiText, max), interpText); }
+/** 同上，但塊已經切好（chunks＝字串陣列，回傳的順序和它一致） */
+export function pairBlocks(chunks, interpText) {
   const units = interpUnits(interpText);
   const N = units.length;
   const df = new Map();

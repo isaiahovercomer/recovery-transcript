@@ -427,6 +427,7 @@ function translateCard() {
       exportBar(() => { const t = translationText(p); const b = t ? parseTranscript(t) : []; return b && b.length ? b : (t ? [{ k: 'p', runs: [{ t }] }] : []); }, () => exportBasename(p, 'translation'), { label: '匯出譯文', publish: true }));
     draw();
     card._sync = syncChrome;
+    card._redraw = draw;   // 0.54.0：第二份錄音補強改了譯文，文字框跟着更新
     // 記住使用者打開／摺起的狀態；翻譯進行中不讓它被摺起（進度和錯誤訊息都在卡片裏）
     card.addEventListener('toggle', () => {
       if (!card.open && (isBtnBusy(transBtn) || isBtnBusy(freshBtn))) { card.open = true; toast('翻譯進行中，進度顯示在「翻譯（選用）」裏；要停下請按「暫停」。'); return; }

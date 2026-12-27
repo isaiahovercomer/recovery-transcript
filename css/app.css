@@ -1644,3 +1644,15 @@ details.card > summary { padding-block: 0; }
   .tool-hub-card small { margin-top: 2px; font-size: var(--fs-note); }
   .tool-hub-card .tool-action { display: none; }   /* 整張卡片就是連結，手機省掉「開啟工具 ›」那一行 */
 }
+
+/* 0.54.0：第二份錄音補強 */
+.boost-card .boost-name { overflow-wrap: anywhere; }
+.boost-group > summary { cursor: pointer; font-weight: 700; padding: 10px 0; min-height: 44px; }
+.boost-group ul { list-style: none; margin: 0; padding: 0; }
+.boost-item { padding: 12px 0; border-top: 1px solid var(--line); display: grid; gap: 6px; }
+.boost-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: var(--fs-sub); }
+.boost-text { display: grid; grid-template-columns: 3.6em minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
+.boost-lab { color: var(--muted); font-size: var(--fs-sub); padding-top: 2px; }
+.boost-text del, .boost-text ins { justify-self: start; }
+.boost-play:empty { display: none; }
+.boost-play .player { width: 100%; }

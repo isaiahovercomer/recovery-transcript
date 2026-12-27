@@ -663,7 +663,22 @@ export function renderTranscript(__tr) {
       __tr.vDiff && prevText ? h('div.diff', { html: diffHtml(prevText, text) }) : ta,
       __tr.vStage === 'correct' ? correctionsList() : null,
       p.type === 'meeting' ? speakersEditor() : null);
-    viewer.append(card, transCard());
+    viewer.append(...[card, boostHolder(), transCard()].filter(Boolean));
+  }
+  // 0.54.0：第二份錄音補強；用到才載入，一頁只建一次（比對進度、已選的檔案不會因重畫而不見）
+  let boostEl = null;
+  function boostHolder() {
+    if (boostEl) { if (boostEl._draw) boostEl._draw(); return boostEl; }
+    if (p.sample || !p.audio || p.audio.mode === 'text') return null;
+    boostEl = h('div.boost-pending');
+    import('./boost-ui.js').then(({ createBoostCard }) => {
+      const el = createBoostCard({ p, save,
+        flush: async () => { if (__tr.viewerDraft) await __tr.viewerDraft.flush(); },
+        onText: async () => { refreshStageCounts(p); await switchViewer(); },
+        onTranslation: () => { if (transCardEl && transCardEl._redraw) transCardEl._redraw(); } });
+      const old = boostEl; boostEl = el; if (old.parentNode) old.replaceWith(el);
+    }).catch(e => { console.error(e); boostEl = null; });
+    return boostEl;
   }
   // 0.50.0（Bug C）：翻譯卡片一頁只建一次。以前每次重畫檢視區（自動核對書報、輪詢逐字稿進度…）都重建一張新的：
   // 新卡片是摺起來的、還把正在跑的後端翻譯連結拿掉，舊卡片的進度迴圈看到自己不在畫面上就默默結束——看起來就是「按了開始翻譯，跑一下就自己關掉，沒有任何訊息」

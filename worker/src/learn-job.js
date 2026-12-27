@@ -9,7 +9,11 @@ import { makeAI } from './pipeline.js';
 import { r2Source } from './seg-audio.js';
 import { probeAudio, sliceAudio } from '../../js/audio-slice.js';
 import { sttChain, billSeconds } from './stt-proxy.js';
-import { pairChunks, judgePrompt, cleanLessons } from '../../js/translate-learn.js';
+import { pairChunks, pairBlocks, judgePrompt, cleanLessons } from '../../js/translate-learn.js';
+import { boostPrompt, boostInput, cleanBoost, secondTimeOf } from '../../js/boost.js';
+import { normalizeChinese, loadOpenCC, textLang } from '../../js/text.js';
+import { canRead } from './meetings.js';
+import { cutSegment } from './seg-audio.js';
 import { submitLessons } from './lessons.js';
 
 export const LEARN_PART = 8 * 1024 * 1024;
@@ -22,7 +26,40 @@ const BUDGET_MS = 8 * 60 * 1000;
 const now = () => Date.now();
 const rid = (n = 12) => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
 const E = (m, o = {}) => Object.assign(new Error(m), o);
-const okDir = d => (d === 'en2zh' || d === 'zh2en') ? d : '';
+const okDir = d => (d === 'en2zh' || d === 'zh2en') ? d : isBoost(d) ? d : '';
+// 1.43.0：同一張表也放「第二份錄音補強」的工作：dir＝same（同語言的另一份錄音）或 interp（口譯）。
+// src_text 是 JSON { lang: 第二份錄音的語言, terms, main: { meetingId, fileId }, blocks: [{ seg, a, o }] }；做完結果留在 lessons，錄音留到工作清掉為止（7 天），才能回聽。
+const isBoost = d => d === 'same' || d === 'interp';
+const BOOST_BLOCKS = 400;
+function readBoost(text) {
+  let j = null; try { j = JSON.parse(text); } catch { return null; }
+  const blocks = (Array.isArray(j && j.blocks) ? j.blocks : []).filter(b => b && Number.isInteger(b.seg) && b.seg >= 0 && b.seg < 400 && String(b.a || '').trim())
+    .slice(0, BOOST_BLOCKS).map(b => ({ seg: b.seg, a: String(b.a).slice(0, 4000), ...(b.o ? { o: String(b.o).slice(0, 6000) } : {}) }));
+  if (!blocks.length || (j.lang !== 'zh' && j.lang !== 'en')) return null;
+  const m = j.main || {};
+  return { lang: j.lang, terms: (Array.isArray(j.terms) ? j.terms : []).map(x => String(x).slice(0, 40)).slice(0, 100), main: { meetingId: String(m.meetingId || '').slice(0, 80), fileId: String(m.fileId || '').slice(0, 80) }, blocks };
+}
+const CLIP_SEC = 20;
+/** 回聽：which=main 主錄音、其餘＝第二份；t 前 5 秒起、約 20 秒的一小段 */
+async function clipOf(env, user, row, url) {
+  if (!isBoost(row.dir)) return err('這個工作不能回聽', 400);
+  const start = Math.max(0, (Number(url.searchParams.get('t')) || 0) - 5);
+  try {
+    let out;
+    if (url.searchParams.get('which') === 'main') {
+      const m = (readBoost(row.src_text) || {}).main || {};
+      const f = m.fileId ? await env.DB.prepare('SELECT * FROM meeting_files WHERE id = ? AND meeting_id = ?').bind(m.fileId, m.meetingId).first() : null;
+      const mt = f ? await env.DB.prepare('SELECT * FROM meetings WHERE id = ?').bind(f.meeting_id).first() : null;
+      if (!mt || !canRead(user, mt)) return err('找不到主錄音的雲端原檔', 404);
+      out = await cutSegment(env, m.fileId, start, CLIP_SEC);
+    } else {
+      const src = r2Source(env, row.r2_key, row.size), info = await probeAudio(src);
+      if (!info || !info.sliceable) return err('這個格式不能只播一小段', 415);
+      out = await sliceAudio(src, info, Math.min(start, Math.max(0, info.duration - CLIP_SEC)), CLIP_SEC);
+    }
+    return new Response(out.bytes, { headers: { 'content-type': out.mime || 'audio/mpeg', 'cache-control': 'private, max-age=3600' } });
+  } catch (e) { return err('取不到這一段聲音：' + String(e && e.message || e).slice(0, 160), 502); }
+}
 const EXT_OF = { 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/ogg': 'ogg', 'audio/webm': 'webm', 'audio/aac': 'aac', 'video/mp4': 'mp4' };
 
 const ensured = new WeakSet();
@@ -65,7 +102,7 @@ export async function handleLearnJobs(req, env, user, path, url) {
     if (req.method === 'GET') {
       // 0.48.4：依聚會分開——只列這場聚會上傳的（不帶 meeting 就列全部，給舊版畫面用）
       const mid = String(new URL(req.url).searchParams.get('meeting') || '').slice(0, 80);
-      const st = env.DB.prepare(`SELECT * FROM translate_learn_jobs WHERE user_id = ? AND status != 'uploading'${mid ? ' AND meeting_id = ?' : ''} ORDER BY created_at DESC LIMIT 8`);
+      const st = env.DB.prepare(`SELECT * FROM translate_learn_jobs WHERE user_id = ? AND status != 'uploading' AND dir ${url.searchParams.get('kind') === 'boost' ? '' : 'NOT '}IN ('same','interp')${mid ? ' AND meeting_id = ?' : ''} ORDER BY created_at DESC LIMIT 8`);
       const { results } = await (mid ? st.bind(user.id, mid) : st.bind(user.id)).all();
       return json({ jobs: (results || []).map(view) });
     }
@@ -77,7 +114,8 @@ export async function handleLearnJobs(req, env, user, path, url) {
     if (!(size > 0) || size > LEARN_MAX_BYTES) return err(`錄音檔大小要在 1 位元組到 ${LEARN_MAX_BYTES / 1048576}MB 之間`, 413);
     const text = String(b.text || '').trim();
     if (text.length < 20) return err('沒有可以比對的譯文', 400);
-    if (text.length > LEARN_TEXT_MAX) return err('譯文太長了', 413);
+    if (text.length > LEARN_TEXT_MAX) return err('文字太長了', 413);
+    if (isBoost(dir) && !readBoost(text)) return err('沒有可以比對的逐字稿', 400);
     const act = await env.DB.prepare("SELECT COUNT(*) n FROM translate_learn_jobs WHERE user_id = ? AND status IN ('uploading','queued','running')").bind(user.id).first();
     if (act && act.n >= MAX_ACTIVE) return err('同時進行中的學習太多了，請等前面的做完', 429);
     const name = String(b.name || '口譯錄音').slice(0, 120);
@@ -95,7 +133,10 @@ export async function handleLearnJobs(req, env, user, path, url) {
   const action = bits[3] || '';
 
   if (!action) {
-    if (req.method === 'GET') return json(view(row));
+    if (req.method === 'GET') {
+      let items; if (isBoost(row.dir) && row.status === 'done') { try { items = JSON.parse(row.lessons || '[]'); } catch { items = []; } }
+      return json({ ...view(row), ...(items ? { items } : {}) });
+    }
     if (req.method === 'DELETE') {
       if (row.status === 'uploading') { try { await env.FILES.resumeMultipartUpload(row.r2_key, row.r2_upload_id).abort(); } catch { /* 已中止 */ } }
       else { try { await env.FILES.delete(row.r2_key); } catch { /* 沒有就算了 */ } }
@@ -104,6 +145,8 @@ export async function handleLearnJobs(req, env, user, path, url) {
     }
     return err('不允許的方法', 405);
   }
+
+  if (action === 'clip' && req.method === 'GET') return clipOf(env, user, row, url);
 
   if (action === 'part' && req.method === 'PUT') {
     if (row.status !== 'uploading') return err('這個工作已經不在上傳中', 409);
@@ -158,7 +201,10 @@ export async function runLearnJob(env, id, deps) {
     /* ① 辨識口譯錄音 */
     let texts = []; try { texts = JSON.parse(row.stt || '[]'); } catch { texts = []; }
     const src = r2Source(env, row.r2_key, row.size);
-    const lang = row.dir === 'zh2en' ? 'en' : 'zh';
+    const bst = isBoost(row.dir) ? readBoost(row.src_text) : null;
+    if (isBoost(row.dir) && !bst) return fail('這個工作的內容壞了，請重新上傳');
+    const lang = bst ? bst.lang : row.dir === 'zh2en' ? 'en' : 'zh';
+    const what = bst && row.dir === 'same' ? '第二份錄音' : '口譯錄音';
     if (row.stage === 'stt' || !row.stage) {
       let info = null;
       try { info = await probeAudio(src); } catch { info = null; }
@@ -176,11 +222,11 @@ export async function runLearnJob(env, id, deps) {
           piece = { bytes: new Uint8Array(await obj.arrayBuffer()), mime: row.mime, ext: EXT_OF[row.mime] || 'mp3' };
         }
         let out;
-        try { out = await sttChain(env, { bytes: piece.bytes, mime: piece.mime, ext: piece.ext, meeting: false, terms: termsOfDir(), lang }, deps); }
+        try { out = await sttChain(env, { bytes: piece.bytes, mime: piece.mime, ext: piece.ext, meeting: false, terms: bst ? bst.terms : termsOfDir(), lang }, deps); }
         catch (e) {
           const tries = row.tries + 1;
           if (e && e.retry && tries < 6) { await setRow(env, id, { tries }); row.tries = tries; return { retryIn: Math.min(60000, 5000 * tries) }; }
-          return fail('辨識口譯錄音失敗：' + String(e && e.message || e));
+          return fail(`辨識${what}失敗：` + String(e && e.message || e));
         }
         texts.push(String(out.text || '').trim());
         const sec = await billSeconds(piece.bytes, 0, out.audioSec);
@@ -192,18 +238,33 @@ export async function runLearnJob(env, id, deps) {
       row.stage = 'judge';
     }
     /* ② 逐塊比對 */
+    if (bst && lang === 'zh') { await loadOpenCC(); texts = texts.map(t => normalizeChinese(t)); }   // 和主稿同一套用字，才比得準
     const interp = texts.filter(Boolean).join('\n');
-    if (interp.length < 20) return fail('口譯錄音沒有辨識出文字（錄音是不是太小聲、或選錯方向？）');
-    const pairs = pairChunks(row.src_text, interp).filter(x => x.interp);
+    if (interp.length < 20) return fail(`${what}沒有辨識出文字（錄音是不是太小聲、或選錯${bst ? '語言' : '方向'}？）`);
+    if (bst && textLang(interp) !== lang) return fail(`${what}聽起來是${lang === 'zh' ? '英文' : '中文'}，和選的種類不合：請改選另一種再上傳。`);
+    const all = bst ? pairBlocks(bst.blocks.map(b => b.a), interp).map((x, k) => ({ ...x, block: bst.blocks[k] })) : pairChunks(row.src_text, interp);
+    const pairs = all.filter(x => x.interp);
+    if (bst && !pairs.length) return fail(`${what}和這場的內容對不起來，是不是選錯檔案了？`);
     if (row.judge_n !== pairs.length) await setRow(env, id, { judge_n: pairs.length });
     let lessons = []; try { lessons = JSON.parse(row.lessons || '[]'); } catch { lessons = []; }
+    let total2 = 0;
+    if (bst) { try { total2 = Number((await probeAudio(src)).duration) || 0; } catch { total2 = 0; } }
     const conf = await deps.getConfig(env);
     const ai = makeAI(env, deps, { id, user_id: row.user_id }, 'learn', conf);
-    const model = (conf.models && (conf.models.light || conf.models.analyze)) || '';
+    const model = (conf.models && (bst ? conf.models.analyze || conf.models.light : conf.models.light || conf.models.analyze)) || '';
     let ji = row.judge_i;
     while (ji < pairs.length) {
       if (now() - t0 > BUDGET_MS) { await setRow(env, id, { judge_i: ji, lessons: JSON.stringify(lessons), found: lessons.length }); return { retryIn: 500 }; }
       try {
+        if (bst) {
+          const pr = pairs[ji];
+          const { data } = await ai.generateJSON([{ text: boostInput(row.dir, pr.block, pr.interp) }], { system: boostPrompt(row.dir, lang), model, thinking: 'low' });
+          for (const it of cleanBoost(row.dir, data, pr.block, pr.interp, pr.score)) { const { ins, ...rest } = it; lessons.push({ ...rest, t2: Math.round(secondTimeOf(texts, texts.length > 1 ? LEARN_SEG_SEC : total2, pr.interp, ins, total2)) }); }
+          row.tries = 0; ji++;
+          if (lessons.length >= MAX_LESSONS) break;
+          if (ji % 5 === 0) await setRow(env, id, { judge_i: ji, lessons: JSON.stringify(lessons), found: lessons.length });
+          continue;
+        }
         const { data } = await ai.generateJSON([{ text: `A（AI 翻譯）：\n${pairs[ji].ai}\n\nB（現場口譯逐字稿）：\n${pairs[ji].interp}` }], { system: judgePrompt(row.dir), model, thinking: 'low' });
         lessons.push(...cleanLessons(data, pairs[ji]));
         row.tries = 0;
@@ -216,6 +277,10 @@ export async function runLearnJob(env, id, deps) {
       ji++;
       if (lessons.length >= MAX_LESSONS) break;
       if (ji % 5 === 0) await setRow(env, id, { judge_i: ji, lessons: JSON.stringify(lessons), found: lessons.length });
+    }
+    if (bst) {   // 補強：結果留在這一列給前台取；錄音留着回聽，7 天後（或使用者清除時）一起刪
+      await setRow(env, id, { status: 'done', stage: 'done', judge_i: pairs.length, lessons: JSON.stringify(lessons), stt: '[]', found: lessons.length, added: lessons.filter(x => x.auto).length, error: null });
+      return {};
     }
     /* ③ 存成待確認，刪掉錄音 */
     let added = 0;

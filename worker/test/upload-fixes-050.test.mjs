@@ -137,7 +137,7 @@ test('Bug C：模型回 400 說 temperature 不支援時拿掉取樣參數再送
 
 test('Bug C：翻譯卡片一頁只建一次（重畫不再把它摺起、拿掉正在跑的後端翻譯）', () => {
   const src = readAppSource();
-  assert.match(src, /viewer\.append\(card, transCard\(\)\)/);
+  assert.match(src, /viewer\.append\(\.\.\.\[card, boostHolder\(\), transCard\(\)\]/);
   assert.doesNotMatch(src, /viewer\.append\(card, translateCard\(\)\)/);
   assert.match(src, /info\.reason !== 'units'/, '剛開始翻（一段都還沒回來）不能當成對不上而丟掉後端那份');
   assert.match(src, /if \(!card\.isConnected\) \{ if \(!location\.hash\.startsWith\(`#\/p\/\$\{p\.id\}\/`\)\) toast\(/, '離開頁面時要有訊息，不能默默結束');
