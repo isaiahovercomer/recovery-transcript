@@ -1,7 +1,7 @@
 {
-  "name": "主恢復信息逐字稿與會議記錄生成器",
-  "short_name": "逐字稿生成器",
-  "description": "綱要 OCR、錄音逐字稿、綱目合併、重點標註",
+  "name": "主恢復文字服事工作臺",
+  "short_name": "主恢復文字",
+  "description": "綱要 OCR、錄音逐字稿、綱目合併、重點標註、職事文字校對",
   "lang": "zh-Hant",
   "id": "./",
   "start_url": "./",

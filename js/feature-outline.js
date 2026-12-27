@@ -149,7 +149,25 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     const hd = document.querySelector('h1.ptitle'); if (hd) hd.textContent = nm;
     if (host.serverId) { try { await pushMeta(host); } catch { /* 公開協作更新失敗不擋 */ } }
   };
-  const refresh = async () => { await autoName(); await upd(); corpusWarn.hidden = !(withV.checked && cachedOutline.corpusFailed); await paintBlocks(preview, cachedOutline, '<p class="hint">（預覽）</p>'); };
+  // 0.52.0：經文出處查核（章節越界、單章書卷、範圍倒置、約一／約壹…），沒有異常就不顯示；查核程式用到才載入
+  const refWarn = h('div.notice.warn.ref-check', { hidden: true, role: 'status' });
+  let refSeq = 0;
+  const checkOutlineRefs = async text => {
+    const seq = ++refSeq;
+    if (!text.trim()) { refWarn.hidden = true; return; }
+    let issues;
+    try { ({ issues } = (await import('./proofread.js')).checkRefs(text)); } catch { return; }
+    if (seq !== refSeq) return;
+    const bad = issues.filter(x => x.severity === 'error' || x.rule === 'V-ABBR-AMBIG');
+    refWarn.hidden = !bad.length;
+    if (!bad.length) { refWarn.replaceChildren(); return; }
+    refWarn.replaceChildren(
+      h('b', null, `經文出處有 ${bad.length} 處要確認`),
+      h('ul.tl', null, bad.slice(0, 5).map(x => h('li', null, `第 ${x.line} 行「${x.text}」：${x.message}`))),
+      bad.length > 5 ? h('p', null, `還有 ${bad.length - 5} 處。`) : null,
+      h('p', null, '完整查核（含用字、綱目格式）請用 ', h('a', { href: '#/tools/proofread' }, '工具 → 職事文字校對'), '。'));
+  };
+  const refresh = async () => { await autoName(); await upd(); corpusWarn.hidden = !(withV.checked && cachedOutline.corpusFailed); await paintBlocks(preview, cachedOutline, '<p class="hint">（預覽）</p>'); checkOutlineRefs(ta.value); };
   const syncOutlineStep = () => { if (!standalone) refreshStepbar(host, 'outline'); };
   const commitOutline = async () => { o.text = ta.value; await doSave(); await refresh(); syncOutlineStep(); };
   ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(commitOutline, 400); });
@@ -173,7 +191,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     h('div.col.outline-text', null, h('div.colhead', null, h('b', null, '可編輯文字'), clearOutline), ta),
     h('div.row.wrap', null, h('label.tog', null, withV, ' 生成綱目附經文')),
     h('p.hint', null, '勾選後，綱目每一點（和讀經）引用的經節，會自動查恢復本，逐節列在該點下面（一節一行；一個出處超過 40 節寫「從畧」）。'),
-    corpusWarn,
+    corpusWarn, refWarn,
     h('div.col.outline-preview', null, h('div.colhead', null, h('b', null, '排版預覽')), preview),
     exportBar(() => cachedOutline, name, { label: '匯出綱要', publish: true }),
     helpBox('說明：綱要的格式與注意事項',

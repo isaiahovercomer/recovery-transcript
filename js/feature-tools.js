@@ -5,17 +5,26 @@ import { icon } from './icons.js';
 import { loadFeature } from './feature-loader.js';
 
 
-/* ---------- 工具：錄音降噪、生成綱目附經文 ---------- */
+/* ---------- 工具：錄音降噪、生成綱目附經文、職事文字校對 ---------- */
 const TOOL_OUTLINE = 'rt-tool-outline';
 async function viewToolsHub(sub) {
   set_current(null);
   const el = main();
+  const tool = sub === 'outline' || sub === 'proofread' ? sub : '';
+  const card = (key, href, ic, title, desc) => h('a.tool-hub-card' + (tool === key ? '.on' : ''), { href, 'aria-current': tool === key ? 'page' : null }, icon(ic), h('span', null, h('b', null, title), h('small', null, desc)), h('span.tool-action', null, '開啟工具 ›'));
   const tabs = h('div.tool-hub', { 'aria-label': '工具' },
-    h('a.tool-hub-card' + (sub !== 'outline' ? '.on' : ''), { href: '#/tools' }, icon('headphones'), h('span', null, h('b', null, '錄音降噪'), h('small', null, '在裝置上處理錄音與壓縮檔案')), h('span.tool-action', null, '開啟工具 ›')),
-    h('a.tool-hub-card' + (sub === 'outline' ? '.on' : ''), { href: '#/tools/outline' }, icon('book'), h('span', null, h('b', null, '生成綱目附經文'), h('small', null, '為綱目查找並列出引用經節')), h('span.tool-action', null, '開啟工具 ›')));
+    card('', '#/tools', 'headphones', '錄音降噪', '在裝置上處理錄音與壓縮檔案'),
+    card('outline', '#/tools/outline', 'book', '生成綱目附經文', '為綱目查找並列出引用經節'),
+    card('proofread', '#/tools/proofread', 'search', '職事文字校對', '用字、綱目格式與經文出處查核'));
   const box = h('div');
   el.replaceChildren(tabs, box);
-  if (sub !== 'outline') {
+  if (tool === 'proofread') {
+    // 0.52.0：校對引擎與畫面按需載入，不拖慢首頁
+    import('./proofread.js').then(({ viewProofread }) => { if (box.isConnected) viewProofread(box); })
+      .catch(() => { if (box.isConnected) box.replaceChildren(h('p.muted', null, '工具載入失敗，請確認網路後重新整理。')); });
+    return;
+  }
+  if (tool !== 'outline') {
     import('./tools.js').then(({ viewTools }) => { if (box.isConnected) viewTools(box); })
       .catch(() => { if (box.isConnected) box.replaceChildren(h('p.muted', null, '工具載入失敗，請確認網路後重新整理。')); });
     return;

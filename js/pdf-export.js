@@ -543,7 +543,7 @@ export function buildPdfFromJpegPages(jpegs, { pageWidthPt, pageHeightPt, imgWid
     streamObj(imgId, `/Type /XObject /Subtype /Image /Width ${imgWidth} /Height ${imgHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`, jpeg);
   }
   const titleHex = utf16beHex(title || '未命名');
-  obj(infoId, `<< /Title <${titleHex}> /Producer (recovery-transcript pdf-export) /Creator (主恢復信息逐字稿與會議記錄生成器) >>`);
+  obj(infoId, `<< /Title <${titleHex}> /Producer (recovery-transcript pdf-export) /Creator (主恢復文字服事工作臺) >>`);
 
   const xrefAt = size;
   let xref = `xref\n0 ${infoId + 1}\n0000000000 65535 f \n`;

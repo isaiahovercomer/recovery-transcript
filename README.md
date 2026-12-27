@@ -1,4 +1,4 @@
-# 主恢復信息逐字稿與會議記錄生成器
+# 主恢復文字服事工作臺
 
 線上網址：<https://recovery-transcript.pages.dev/>（可「安裝到手機主畫面」；GitHub Pages 原址 <https://isaiahovercomer.github.io/recovery-transcript/> 目前無法使用）
 

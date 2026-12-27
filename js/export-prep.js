@@ -56,7 +56,8 @@ function mapRuns(runs, opts) {
 export function prepareExportBlocks(blocks) {
   const src = reflowMergedBlocks(blocks || []);
   return src.map(b => {
-    if (!b) return b;
+    // 0.52.0：職事文字校對匯出的修正稿（verbatim）照原樣輸出，不再把校對後的「着」改回「著」
+    if (!b || b.verbatim) return b;
     const opts = { stripMarks: b.k === 'quote' };
     const next = { ...b, runs: mapRuns(b.runs, opts) };
     if (b.k === 'table' && Array.isArray(b.rows)) {

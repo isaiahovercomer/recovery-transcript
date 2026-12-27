@@ -21,7 +21,8 @@ async function lib() {
   return loading;
 }
 
-export async function extractPdfText(file, onProgress) {
+/** lines：依 pdf.js 的行尾記號（hasEOL）保留換行（0.52.0 職事文字校對要逐行標行號）；豫設照舊用空白串起來。 */
+export async function extractPdfText(file, onProgress, { lines = false } = {}) {
   const pdfjs = await lib();
   const data = new Uint8Array(await file.arrayBuffer());
   const pdf = await pdfjs.getDocument({ data }).promise;
@@ -30,7 +31,9 @@ export async function extractPdfText(file, onProgress) {
     onProgress && onProgress((i - 1) / pdf.numPages, `擷取第 ${i}／${pdf.numPages} 頁文字`);
     const page = await pdf.getPage(i);
     const content = await page.getTextContent();
-    const text = content.items.map(it => it.str || '').join(' ').replace(/[ \t]{2,}/g, ' ').trim();
+    const text = lines
+      ? content.items.map(it => (it.str || '') + (it.hasEOL ? '\n' : '')).join('').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').trim()
+      : content.items.map(it => it.str || '').join(' ').replace(/[ \t]{2,}/g, ' ').trim();
     pages.push({ page: i, text });
   }
   const text = pages.map((p, i) => (i ? '\n\f\n' : '') + p.text).join('\n').trim();

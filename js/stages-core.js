@@ -231,6 +231,25 @@ export function applyCorrections(p, i) {
   setStage(p, 'correct', i, cleanupVerseArtifacts(t.replace(/\n{3,}/g, '\n\n').trim()));
 }
 
+/**
+ * 0.53.0：語氣標點。模型只回答「第幾句是問句、第幾句語氣強烈」，這裏只把那一句「句尾的句號」換成問號或驚歎號，一個字都不動。
+ * 語音辨識自己聽出來的？！不動。經文、引文整段（block）不碰；一格裏有好幾個英文句子的也不碰。
+ * 驚歎號太多（超過一成五）表示模型沒有照規則挑，整批不用，只留問號。
+ */
+export function applyTone(sents, { ask = [], exclaim = [] } = {}) {
+  const nums = l => new Set((Array.isArray(l) ? l : []).map(n => Number(n) - 1).filter(k => Number.isInteger(k) && k >= 0 && k < sents.length));
+  const q = nums(ask), ex = nums(exclaim);
+  const real = sents.filter(s => !s.block).length;
+  if (ex.size > Math.max(3, real * 0.15)) ex.clear();
+  return sents.map((s, k) => {
+    if (s.block || (!q.has(k) && !ex.has(k))) return s;
+    const mark = q.has(k) ? '？' : '！';
+    let t = s.t.replace(/。([」』”]*\s*)$/, mark + '$1');
+    if (t === s.t && !/[.!?]\s+\S/.test(s.t) && !/\.\.\s*["”’']*\s*$/.test(s.t)) t = s.t.replace(/([A-Za-z]{2,})\.(["”’']*\s*)$/, `$1${mark === '？' ? '?' : '!'}$2`);
+    return t === s.t ? s : { ...s, t };
+  });
+}
+
 /* ---------- ④ 分段（模型只回答「哪幾句開新段」，文字由程式保留） ---------- */
 export async function corePara(p, i, { ai, cfg }) {
   const src = p.stages.correct && hasStageText(p.stages.correct[i]) ? p.stages.correct[i] : (p.stages.clean && hasStageText(p.stages.clean[i]) ? p.stages.clean[i] : p.stages.raw[i]);
@@ -248,11 +267,14 @@ export async function corePara(p, i, { ai, cfg }) {
   const numbered = sents.map((s, k) => s.block ? `[${k + 1}]（經文或引文，略）` : `[${k + 1}] ${s.t}`).join('\n');
   const { data } = await ai.generateJSON([{ text: numbered }], { system: P.paragraph(p.type), model: cfg.models.light, thinking: 'low' });
   const starts = new Set([...(data.starts || []).map(n => n - 1), ...forced]);
-  let out = '';
-  sents.forEach((s, k) => { out += (k && starts.has(k) ? '\n\n' : '') + s.t; });
+  const toned = applyTone(sents, data);
+  let out = '', plain = '';
+  sents.forEach(s => { plain += s.t; });
+  toned.forEach((s, k) => { out += (k && starts.has(k) ? '\n\n' : '') + s.t; });
   // 核對：去掉空白後必須和原文一字不差
   const strip = x => x.replace(/\s+/g, '');
-  if (strip(out) !== strip(src)) throw new Error('分段核對失敗：文字有變動，已放棄這次分段。');
+  const same = x => strip(x).replace(/[。.？?！!]/g, '。');   // 句尾的句號可以換成？！（applyTone），其他一個字都不能差
+  if (strip(plain) !== strip(src) || same(out) !== same(src)) throw new Error('分段核對失敗：文字有變動，已放棄這次分段。');
   setStage(p, 'para', i, out.trim());
 }
 

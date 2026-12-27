@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>主恢復信息逐字稿與會議記錄生成器</title>
-<meta name="description" content="綱要 OCR、錄音逐字稿、綱目合併、重點標註；依恢復本與職事用字校正，匯出 TXT／Word／PDF。">
+<title>主恢復文字服事工作臺</title>
+<meta name="description" content="綱要 OCR、錄音逐字稿、綱目合併、重點標註、職事文字校對；依恢復本與職事用字校正，匯出 TXT／Word／PDF。">
 <meta name="theme-color" content="#2F3343">
 <meta name="color-scheme" content="light">
 <link rel="manifest" href="manifest.webmanifest">
@@ -13,10 +13,10 @@
 <link rel="alternate icon" href="favicon.ico" sizes="16x16 32x32">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" sizes="180x180">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="逐字稿生成器">
+<meta name="apple-mobile-web-app-title" content="主恢復文字">
 <meta property="og:type" content="website">
-<meta property="og:title" content="主恢復信息逐字稿與會議記錄生成器">
-<meta property="og:description" content="綱要 OCR ・ 錄音逐字稿 ・ 綱目合併 ・ 重點標註">
+<meta property="og:title" content="主恢復文字服事工作臺">
+<meta property="og:description" content="綱要 OCR ・ 錄音逐字稿 ・ 綱目合併 ・ 重點標註 ・ 職事文字校對">
 <meta property="og:url" content="https://recovery-transcript.pages.dev/">
 <meta property="og:image" content="https://recovery-transcript.pages.dev/icons/og-image.png">
 <meta property="og:image:width" content="1200">
@@ -53,7 +53,7 @@ if ('serviceWorker' in navigator) {
 <body>
 <div class="watermark" aria-hidden="true"></div>
 <header class="top">
-  <a class="brand" href="#/"><span class="brand-logo" aria-hidden="true"></span><span class="brand-text">主恢復信息逐字稿與會議記錄生成器</span></a>
+  <a class="brand" href="#/"><span class="brand-logo" aria-hidden="true"></span><span class="brand-text">主恢復文字服事工作臺</span></a>
   <nav class="nav">
     <a href="#/pages"><span class="nav-full">公開信息與記錄</span><span class="nav-short">公開</span></a>
     <a href="#/"><span class="nav-full">我的聚會</span><span class="nav-short">聚會</span></a>
@@ -67,7 +67,7 @@ if ('serviceWorker' in navigator) {
 <div id="net-banner" class="net-banner" hidden role="status"></div>
 <main id="main" class="page"><p class="hint loading" role="status"><i class="spin sm" aria-hidden="true"></i><span>載入中…</span></p></main>
 <footer class="foot">
-  <span>主恢復信息逐字稿與會議記錄生成器 <b id="ver">v0.51.0</b>（2026/12/27）</span>
+  <span>主恢復文字服事工作臺 <b id="ver">v0.53.0</b>（2026/12/27）</span>
   <span>・<a href="https://interlinear-bible-bcq.pages.dev/" target="_blank" rel="noopener">原文聖經</a></span>
   <span>・<a href="https://hymn-translation.pages.dev/" target="_blank" rel="noopener">詩歌翻譯語料庫</a></span>
   <span>・<a href="https://isaiah-hub.pages.dev/">網頁總覽</a></span>

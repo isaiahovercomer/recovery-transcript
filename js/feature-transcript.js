@@ -17,6 +17,7 @@ import { stageDoneCount, hasStageText } from './stages-core.js';
 import { xferIsActive, xferClear, xferHint, createResumeCtl, createXfer, withNetResume, xferMarkDone, cancelledError, waitForNetwork } from './net-resume.js';
 import { stoppedByGeminiQuota, geminiQuotaHelp } from './model-fallback.js';
 import { processBox } from './process-box.js';
+import { canRestart, hasPrevTranscript, clearTranscript, restoreTranscript } from './transcript-restart.js';
 import { cloudReady } from './orig-upload.js';
 import { icon } from './icons.js';
 import { jobText } from './jobs.js';
@@ -158,7 +159,8 @@ export function renderTranscript(__tr) {
         cloudBtn ? h('div.card-actions', null, cloudBtn) : null, h('div.pp'),
         onServer ? serverBox() : (failedLast ? null : lastServerNote()),
         count('correct') ? quoteEntryRow(p, openQuotes) : null,
-        count('raw') ? transcriptExport() : null));
+        count('raw') ? transcriptExport() : null,
+        restartRow()));
       switchViewer();
       maybeAutoQuotes(allDone, onServer);
       return;
@@ -185,11 +187,62 @@ export function renderTranscript(__tr) {
           c ? h('button.link', { type: 'button', disabled: !ready || onServer, onclick: () => runPipeline([st.id]) }, '重做') : null);
       })),
       count('correct') ? quoteEntryRow(p, openQuotes) : null,
-      count('raw') ? transcriptExport() : null));
+      count('raw') ? transcriptExport() : null,
+      restartRow()));
     switchViewer();
     maybeAutoQuotes(allDone, onServer);
   }
   function prevStage(id) { return { clean: 'raw', correct: 'clean', para: 'correct' }[id]; }
+
+  /** 0.53.0：清除逐字稿重新辨識／換回上一份（次要動作，放在卡片最下面） */
+  function restartRow() {
+    if (runningPipes.has(p.id)) return null;
+    const again = canRestart(p), prev = hasPrevTranscript(p);
+    if (!again && !prev) return null;
+    const when = prev ? new Date(p.prevTranscript.at) : null;
+    return h('div.restart-row', { 'data-restart': '' },
+      again ? h('button.btn.sm.quiet', { type: 'button', onclick: ev => restartAll(ev.currentTarget) }, icon('refresh'), '清除逐字稿，重新辨識') : null,
+      prev ? h('button.btn.sm.quiet', { type: 'button', onclick: async () => {
+        if (hasStageTextAny() && !await confirmBox('換回上一份逐字稿？', '目前這一份會留着，之後還可以再換過來。', '換回')) return;
+        restoreTranscript(p); await save(); renderStages(); toast('已換回上一份逐字稿');
+      } }, `換回上一份（${when.getMonth() + 1}/${when.getDate()} ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}）`) : null);
+  }
+  const hasStageTextAny = () => Object.values(p.stages || {}).some(a => (a || []).some(hasStageText));
+  let restarting = false;
+  async function restartAll(btn) {
+    if (restarting || !canRestart(p) || runningPipes.has(p.id)) return;
+    const cloud = !!cloudSourceOf(p);
+    if (cloud && typeof navigator !== 'undefined' && navigator.onLine === false) { toast('現在沒有網路，連上網路後再按。', 'err'); return; }
+    restarting = true;
+    try {
+      const tr = p.translation && (p.translation.chunks || []).some(x => String(x || '').trim());
+      const body = h('div', null,
+        h('p', null, '會清掉目前的逐字稿，連同你手動改過的字、書報核對' + (p.analysis ? '、重點標註' : '') + '，再從錄音重新做一次。'),
+        h('p', null, '錄音、綱要不動。' + (tr || p.merge && p.merge.result ? '譯文與合併結果先留着，但對的是舊稿，新稿做好後要再翻譯、再對齊。' : '')),
+        h('p', null, '目前這一份會留在這台裝置，不滿意可以按「換回上一份」。'),
+        h('p.hint', null, `整段錄音（${fmtTime(p.audio.duration || 0)}）會重新計費一次。`),
+        processBox());
+      if (!await confirmBox('清除逐字稿，重新辨識？', body, '清除並重新辨識')) return;
+      if (!await canRun()) return;
+      if (!canRestart(p)) { renderStages(); return; }   // 確認框開着的時候，另一邊已經開始處理了
+      const before = p.prevTranscript;
+      clearTranscript(p);
+      if (!cloud) { await save(); renderStages(); await startAll(); return; }
+      // 雲端錄音：後端接下工作才存檔；沒接成就原樣放回，什麼都不會少
+      try {
+        await withBusy(btn, '正在交給後端…', () => startOrigPipeline(p), { rethrow: true });
+        trace('清除逐字稿，重新辨識（雲端原檔）');
+        toast('已開始重新辨識：可以離開這頁，做完會用 LINE 通知你');
+      } catch (e) {
+        console.error(e); trace('重新辨識沒有開始：' + errText(e));
+        restoreTranscript(p); if (before) p.prevTranscript = before; else delete p.prevTranscript;
+        await save();
+        toast('沒有開始重新辨識，原來的逐字稿還在：' + errText(e), 'err');
+      }
+      if (stagesBox.isConnected) renderStages();
+      if (p.pipeline) poll();
+    } finally { restarting = false; }
+  }
 
   /** 0.37.0：完整度檢查放在一個框裏，改了某段逐字稿後由 refreshStageCounts 重新算（以前要重開頁面才會變） */
   function completeSlot() {

@@ -151,6 +151,9 @@ export function mergeWork3({ local, base, remote, remoteBase = null } = {}) {
       fromLocal.push(key); continue;
     }
     if (key.startsWith('corr:')) { pick.set(key, lv); fromLocal.push(key); continue; }   // 校正建議：留這台的（勾選狀態在這台）
+    // 0.53.0：這台清掉逐字稿重新辨識，後端剛好把新的寫進來 → 用後端新的那一份（不是衝突；空白不能蓋掉剛做好的字）
+    // 只限整份逐字稿都清空；只清掉其中一格的照舊算衝突，請人選。
+    if (key.startsWith('stage:') && !l && s && ![...L.keys()].some(k => k.startsWith('stage:'))) { pick.set(key, sv); fromRemote.push(key); continue; }
     if (key === 'translation') {
       // 譯文：同一份翻譯就一段一段合（後端剛把翻好的段落寫進來、這台也正在取回，是常態，不該跳出來問）
       const m = mergeTranslation(lv, B.get(key), sv);

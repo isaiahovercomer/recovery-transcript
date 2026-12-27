@@ -24,7 +24,7 @@ test('前台接線：import 在檔頭說明之後；額度用完在畫面內停�
   const { readFileSync } = await import('node:fs');
   const read = f => readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
   const app = read('js/app.js');
-  assert.ok(app.startsWith('// 主恢復信息'));
+  assert.ok(app.startsWith('// 主恢復'));
   assert.match(readAppSource(), /全部段落一起改（舊方式）/);
   const ui = read('js/speaker-ui.js');
   assert.match(ui, /isQuotaStop\(e\)\) \{ stop\.textContent/);

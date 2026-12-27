@@ -1,4 +1,4 @@
-// 主恢復信息逐字稿與會議記錄生成器 — 啟動核心（首頁與路由）
+// 主恢復文字服事工作臺 — 啟動核心（首頁與路由）
 import { bindProject } from './publish-context.js';
 import { homeFold, revokeCollabUrls, publicSectionSignedOut } from './collab-home.js';
 import { fmtTime } from './time-format.js';
@@ -385,7 +385,7 @@ async function viewHome() {
       h('div.row.wrap', null,
         h('label.btn.primary.big', { htmlFor: homeFileId, 'data-pick': 'home-audio' }, file, icon('headphones'), '選擇錄音檔'),
         (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder) ? h('button.btn.big.recbtn', { type: 'button', onclick: startRec }, icon('microphone'), '直接錄音') : null),
-      isAndroid() ? h('p.hint.android-pick', null, '手機選錄音檔：跳出的視窗按最右邊的「更多」，再選「檔案」或「下載」。如果「更多」裏沒有檔案，請先把本網站「安裝到手機主畫面」，之後在錄音程式或檔案管理員裏長按錄音檔，按「分享」→「逐字稿生成器」，就會送到這裏。') : null,
+      isAndroid() ? h('p.hint.android-pick', null, '手機選錄音檔：跳出的視窗按最右邊的「更多」，再選「檔案」或「下載」。如果「更多」裏沒有檔案，請先把本網站「安裝到手機主畫面」，之後在錄音程式或檔案管理員裏長按錄音檔，按「分享」→「主恢復文字」，就會送到這裏。') : null,
       (() => {
         const box = h('div.other-ways-body');
         const details = h('details.other-ways', null, h('summary', null, '更多選項'), box,

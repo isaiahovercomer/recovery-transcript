@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-const NAME = '主恢復信息逐字稿與會議記錄生成器';
+const NAME = '主恢復文字服事工作臺';
 const read = n => n === 'js/app.js' ? readAppSource() : n === 'js/admin.js' ? readAdminSource() : readFileSync(new URL('../../' + n, import.meta.url), 'utf8');
 
 test('網頁 <title>、頂欄與頁尾永遠用完整主標題，窄螢幕也不改成短名', () => {
@@ -16,8 +16,8 @@ test('網頁 <title>、頂欄與頁尾永遠用完整主標題，窄螢幕也不
   const title = html => (html.match(/<title>([^<]*)<\/title>/) || [])[1] || '';
   assert.equal(title(index), NAME);
   assert.match(title(page), new RegExp(NAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  assert.match(index, /property="og:title" content="主恢復信息逐字稿與會議記錄生成器"/);
-  assert.match(manifest, /"name": "主恢復信息逐字稿與會議記錄生成器"/);
+  assert.match(index, /property="og:title" content="主恢復文字服事工作臺"/);
+  assert.match(manifest, /"name": "主恢復文字服事工作臺"/);
 
   for (const [file, html] of [['index.html', index], ['page.html', page]]) {
     const brand = (html.match(/<a class="brand"[^>]*>[\s\S]*?<\/a>/) || [])[0] || '';

@@ -169,7 +169,7 @@ export async function buildDocx(blocks, { name = '', narrow = false } = {}) {
   }
   const margin = narrow ? { top: 720, bottom: 720, left: 720, right: 720 } : { top: 1134, bottom: 1134, left: 1554, right: 1526 };
   const doc = new D.Document({
-    creator: '主恢復信息逐字稿與會議記錄生成器', title: name,
+    creator: '主恢復文字服事工作臺', title: name,
     styles: { default: { document: { run: { font: font(s.fontBody), size: 24 } } } },
     sections: [{ properties: { page: { size: page, margin } }, children: paras }],
   });

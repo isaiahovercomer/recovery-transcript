@@ -364,7 +364,7 @@ function notifyCard() {
   const lineToken = h('input.inp', { type: 'password', autocomplete: 'off', placeholder: n.lineToken ? '已設定 ' + n.lineToken + '，留白表示不改' : 'Channel Access Token' });
   const lineUser = h('input.inp', { value: n.lineUserId || '', placeholder: '管理者的 LINE User ID' });
   const resend = h('input.inp', { type: 'password', autocomplete: 'off', placeholder: n.resendKey ? '已設定 ' + n.resendKey + '，留白表示不改' : 're_…' });
-  const from = h('input.inp', { value: n.from || '', placeholder: '逐字稿生成器 <notify@example.com>' });
+  const from = h('input.inp', { value: n.from || '', placeholder: '主恢復文字 <notify@example.com>' });
   const to = h('input.inp', { value: n.to || '', placeholder: '管理者信箱，多個用逗號分開' });
   const hook = h('input.inp', { value: n.webhookUrl || '', placeholder: 'https://…' });
   const secret = h('input.inp', { type: 'password', autocomplete: 'off', placeholder: n.webhookSecret ? '已設定 ' + n.webhookSecret + '，留白表示不改' : '選填 Bearer Secret' });
@@ -468,7 +468,7 @@ async function start() {
   if (!me) return loginView('請用管理者帳號登入。');
   if (me.role !== 'admin') {
     $main().replaceChildren(h('h1.pagetitle', null, '管理後台'), h('div.card', null, h('p', null, `${me.name}，你不是管理者。`),
-      h('div.row.wrap', null, h('a.btn', { href: './' }, '回到逐字稿生成器'), h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在登出…', async () => { await logout(); start(); }, { err: '登出失敗：' }) }, '換帳號登入'))));
+      h('div.row.wrap', null, h('a.btn', { href: './' }, '回到主恢復文字'), h('button.btn.sm', { type: 'button', onclick: e => withBusy(e.currentTarget, '正在登出…', async () => { await logout(); start(); }, { err: '登出失敗：' }) }, '換帳號登入'))));
     return;
   }
   try { await load(); } catch (e) { $main().replaceChildren(h('div.notice.warn', null, '讀取管理後台資料失敗：' + e.message)); toast('讀取管理後台資料失敗：' + e.message, 'err'); }
