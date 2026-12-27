@@ -1,9 +1,14 @@
 ## 2026-12-26-01 部署後端 Worker 1.42.0（origin/main 23a644d）
-- 狀態：開始
+- 狀態：完成
 - 開始時間：2026-12-27T04:07:53Z
-- 結束時間：進行中
+- 結束時間：2026-12-27T04:10:00Z
 - 部署的提交：23a644d
-- 部署環境與編號：尚未部署
-- 檢查結果：尚未檢查
-- 沒做的事與原因：進行中
-- 需要站長處理的事：無
+- 部署環境與編號：Production，Worker recovery-transcript-api Version ID c38d4ac3-ed6a-4cce-b701-be4361241b7b，https://recovery-transcript-api.isaiah-overcomer.workers.dev
+- 檢查結果：
+  - origin/main 最新提交為 23a644d：通過
+  - `cd worker && npm ci && npm run build && npm test`：通過，tests 1110、pass 1110、fail 0
+  - 部署前沒有執行中的 pipelines/jobs：通過（pipelines done 11；jobs done 294、error 42；translate_learn_jobs done 7；無 running／queued）
+  - https://recovery-transcript-api.isaiah-overcomer.workers.dev/health 回 1.42.0：通過（連續 8 次 HTTP 200，內容 {"ok":true,"service":"recovery-transcript-api","version":"1.42.0"}）
+  - 前台不要部署：通過（未部署前台；https://recovery-transcript.pages.dev/version.json 仍為 0.53.0，api 1.42.0）
+- 沒做的事與原因：沒有新的 migration，未執行 migration；未改 secrets；未部署前台（任務寫明前台已由 Claude 上傳 0.53.0）。本機 /workspace/recovery-transcript 的 main 與 origin/main 已分岔（本機另有未 push 的 909ab77、864fa19、6731c83），因此沒有把 origin/main fast-forward 合併進該本機 main，以免動到那些提交。
+- 需要站長處理的事：無。回滾目標為部署前的 Worker 48f2299c-15d4-42de-8017-5bd4d2fabbbf（1.41.0）。
