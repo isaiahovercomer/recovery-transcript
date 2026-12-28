@@ -85,6 +85,11 @@ small.hint { display: block; margin-top: 2px; }
 .nav { display: flex; gap: 4px; }
 .nav a { color: var(--chrome-fg); text-decoration: none; padding: 6px 12px; border-radius: 99px; font-size: var(--fs-body); opacity: .85; }
 .nav a.on, .nav a:hover { background: var(--gold-a18); opacity: 1; color: var(--gold); }
+.brand { position: relative; }
+.brand::after { content: ''; position: absolute; inset: -8px 0; }   /* 點得到的範圍 44px */
+.nav a.on { color: #F0C48C; }   /* 0.55.0：選中的頁籤對比 4.07 → 6 以上 */
+/* 0.55.0：內容還在載入時先把高度留好，頁尾不會先出現再被推下去 */
+#main:has(> .loading:only-child) { min-height: 100vh; min-height: 100dvh; }
 
 .page { position: relative; z-index: 1; width: 100%; max-width: 1180px; margin: 0 auto; padding: 18px 16px 40px; flex: 1; }
 .foot { position: relative; z-index: 1; text-align: center; color: var(--muted); font-size: var(--fs-note); padding: 18px 12px calc(18px + var(--safe-b)); border-top: 1px solid var(--line); }
@@ -979,7 +984,7 @@ body.doc-editing .doc-edit-bar button { opacity: 1; pointer-events: auto; }
 
 /* 說明頁頂部目錄 */
 .help-toc { display: flex; flex-wrap: wrap; gap: 8px 10px; margin: 0 0 18px; padding: 0 0 14px; border-bottom: 1px solid var(--line); }
-.help-toc a { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 10px; border-radius: 99px; background: var(--bg2); color: var(--fg); text-decoration: none; font-size: var(--fs-note); font-weight: 600; }
+.help-toc a { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 12px; border-radius: 99px; background: var(--bg2); color: var(--fg); text-decoration: none; font-size: var(--fs-note); font-weight: 600; }
 .help-toc a:hover { background: var(--accent-soft); color: var(--accent); }
 .card.prose h3[id] { scroll-margin-top: calc(72px + var(--safe-t)); }
 

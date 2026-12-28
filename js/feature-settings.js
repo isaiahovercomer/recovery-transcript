@@ -92,7 +92,7 @@ function viewSettings() {
 }
 /** 診斷：目前版本、離線外殼版本與最近的選檔／上傳紀錄；選檔沒反應時可回報這裏的內容，或一鍵強制更新 */
 function diagCard() {
-  const pre = h('div.hint.diagnostic-data', { role: 'status' }, '讀取中…');
+  const pre = h('div.hint.diagnostic-data', { role: 'status', tabindex: '0' }, '讀取中…');
   let diagnosticText = '';
   const refresh = async () => {
     let shell = '無';

@@ -25,7 +25,7 @@ function gate(el) {
   const u = currentUser();
   if (u && u.status === 'approved') return true;
   if (!u && session.get()) return true;   // 有登入但暫時連不上：讓後端回原因
-  el.replaceChildren(h('div.card', null, h('h2', null, '會議範本'),
+  el.replaceChildren(h('div.card', null, h('h2', { role: 'heading', 'aria-level': '1' }, '會議範本'),
     h('p', null, !u ? '建立與管理會議記錄範本要先用 Google 或 LINE 登入，並等管理者核准。' : u.status === 'disabled' ? '你的帳號已被停用，請聯絡管理者。' : '已收到你的申請，管理者核准後就能建立範本。'),
     h('p.hint', null, '不登入也能在開新的交通會議時選用內建的官方範本「' + OFFICIAL_SEEDS.map(s => s.name).join('、') + '」。'),
     !u ? h('a.btn.primary', { href: '#/settings' }, '前往登入') : null));
@@ -71,7 +71,7 @@ export async function viewTemplates(el, sub) {
     items.length ? h('div.tpl-grid', null, items.map(card)) : h('p.hint', null, empty));
 
   el.replaceChildren(
-    h('div.card', null, h('h2', null, '會議範本'),
+    h('div.card', null, h('h2', { role: 'heading', 'aria-level': '1' }, '會議範本'),
       h('p', null, '範本決定 AI 怎麼把交通會議的逐字稿整理成紀要：表頭、常設議題、用字、附錄與各種寫法。開新的交通會議時可以選用。'),
       h('div.row.wrap', null, h('a.btn.primary', { href: '#/templates/new', id: 'tpl-new' }, '建立新範本')),
       h('small.hint', null, '自己建立的範本只有自己看得到；要給所有人用，按「申請共用」，管理者核准後才會出現在別人的清單。')),

@@ -135,7 +135,7 @@ function outlineEditor(body, host, { save: doSave, share = null, standalone = fa
     confirmBody: '會清掉「可編輯文字」裏的綱要。上傳的檔案還在，可重新辨識或自行貼上。',
   });
   ta.addEventListener('input', () => { if (clearOutline.sync) clearOutline.sync(); });
-  const preview = h('div.doc.paper');
+  const preview = h('div.doc.paper', { tabindex: '0', role: 'region', 'aria-label': '排版預覽' });
   const withV = h('input', { type: 'checkbox', checked: !!o.withVerses });
   let t, cachedOutline = [];
   const upd = async () => { cachedOutline = await outlineBlocks(ta.value, { withVerses: withV.checked }); };

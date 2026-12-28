@@ -598,8 +598,8 @@ export function renderTranscript(__tr) {
     const avail = [...STAGES.filter(st => st.id !== 'quote' || (p.stages.quote || []).some(x => x != null)).filter(st => (p.stages[st.id] || []).some(x => x != null)).map(st => [st.id, st.name])];
     if (!avail.length) return;
     if (!__tr.vStage || !avail.find(a => a[0] === __tr.vStage)) __tr.vStage = avail[avail.length - 1][0];
-    const stageSel = h('select.inp.sm', { onchange: () => switchViewer(() => { __tr.vStage = stageSel.value; }) }, avail.map(([id, nm]) => h('option', { value: id, selected: id === __tr.vStage }, nm)));
-    const chunkSel = h('select.inp.sm.chunk-sel', { onchange: () => switchViewer(() => { __tr.vChunk = +chunkSel.value; }) },
+    const stageSel = h('select.inp.sm', { 'aria-label': '看哪一步的文字', onchange: () => switchViewer(() => { __tr.vStage = stageSel.value; }) }, avail.map(([id, nm]) => h('option', { value: id, selected: id === __tr.vStage }, nm)));
+    const chunkSel = h('select.inp.sm.chunk-sel', { 'aria-label': '第幾段', onchange: () => switchViewer(() => { __tr.vChunk = +chunkSel.value; }) },
       p.audio.chunks.map(c => h('option', { value: c.i, selected: c.i === __tr.vChunk }, p.audio.textOnly ? `第 ${c.i + 1} 段` : `第 ${c.i + 1} 段（${fmtTime(c.start)}–${fmtTime(c.start + c.dur)}）`)));
     const diffT = h('input', { type: 'checkbox', checked: __tr.vDiff, onchange: () => switchViewer(() => { __tr.vDiff = diffT.checked; }) });
     const stage = __tr.vStage;
@@ -625,7 +625,7 @@ export function renderTranscript(__tr) {
     };
     playBtn.onclick = ev => { ev.preventDefault(); mountPlayer(); };
     player.append(playBtn);
-    const ta = h('textarea.editor.tall', { value: text, spellcheck: false });
+    const ta = h('textarea.editor.tall', { 'aria-label': '這一段的逐字稿', value: text, spellcheck: false });
     let taDraft = null;
     const clearTa = textFieldTools({
       getValue: () => ta.value,

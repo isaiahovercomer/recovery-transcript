@@ -29,7 +29,7 @@ function translateCard() {
     // 已經有（沒翻完的）譯文時，方向以那份譯文的為準，避免選單跟譯文方向不同而被當成「要整份重來」
     const hasStored = !!(tr0 && tr0.chunks && tr0.chunks.some(c => c && String(c).trim()));
     const dirVal = (hasStored && tr0.dir) || p.transDirManual || (tr0 && tr0.dir) || detectTransDir(fullText(p));
-    const dir = h('select.inp.sm', { title: p.transDirManual ? '已依你的選擇' : '已依逐字稿自動判斷，可再改' },
+    const dir = h('select.inp.sm', { 'aria-label': '翻譯方向', title: p.transDirManual ? '已依你的選擇' : '已依逐字稿自動判斷，可再改' },
       h('option', { value: 'zh2en', selected: dirVal === 'zh2en' }, '中文 → 英文'),
       h('option', { value: 'en2zh', selected: dirVal === 'en2zh' }, '英文 → 中文'));
     dir.addEventListener('change', async () => { p.transDirManual = dir.value; await save(); syncChrome(); });

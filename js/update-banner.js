@@ -50,6 +50,8 @@ export function showUpdateBanner(remoteVer) {
   (rec && rec.parentNode ? rec.parentNode.insertBefore(banner, rec) : document.body.appendChild(banner));
 }
 
+let waitedSw = false;
+const busyTyping = () => { const a = document.activeElement; return !!(a && a.matches && a.matches('textarea, input:not([type=checkbox]):not([type=radio]), select')) || !!document.querySelector('.modal-back'); };
 async function checkVersionJson() {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
@@ -60,7 +62,14 @@ async function checkVersionJson() {
     try { tried = sessionStorage.getItem(HEAL_KEY) || ''; } catch { /* 略過 */ }
     const target = shouldHealShell({ local: VERSION, page: shown, remote: d && d.version, triedFor: tried });
     // 剛打開網頁、還沒開始操作：直接換成最新版（舊快取可能讓選檔沒反應）；已經在用就只顯示提示列
-    if (target && performance.now() < 20000 && !document.querySelector('.recbar') && !document.querySelector('.pdock .pd-item')) { forceUpdate(target); return; }
+    // 0.55.0：先開的是這台裝置裏的舊版（殼和程式版本一致）時，讓 Service Worker 在背景裝新版、裝好自己換頁，不必清掉重抓；裝不成才走下面的強制更新
+    if (target && !waitedSw && String(shown || '').replace(/^v/, '') === VERSION && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {
+      waitedSw = true;
+      navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});
+      setTimeout(checkVersionJson, 25000);
+      return;
+    }
+    if (target && performance.now() < 40000 && !busyTyping() && !document.querySelector('.recbar') && !document.querySelector('.pdock .pd-item')) { forceUpdate(target); return; }
     if (shouldShowUpdateBanner(VERSION, d && d.version, hiddenVer())) showUpdateBanner(d.version);
   } catch { /* 離線時略過 */ }
 }

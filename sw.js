@@ -1,5 +1,5 @@
 // Service Worker：程式外殼預先快取；語料（經文、詩歌）看過就快取；OpenCC／docx／ffmpeg／pdfjs 第一次用到才快取；Gemini 不經過快取
-const VERSION = '0.54.0';
+const VERSION = '0.55.0';
 const SHELL = `shell-${VERSION}`, DATA = 'corpus-v1', MODELS = 'models-dfn3-v1', SHARE = 'rt-share-v1';
 const LEGACY_PDF_ASSETS = /\/vendor\/pdf-lib\/|NotoSerifTC-(?:Regular|Bold)\.otf/; // 只用來清掉舊快取（0.30.36）
 const FILES = [
@@ -16,6 +16,14 @@ const cacheable = (path, r) => {
   if (/\.css$/.test(path)) return /text\/css/i.test(t);
   return true;
 };
+// 0.55.0：哪個網址用哪一份殼（管理後台不在內，照舊走網路）
+const BASE = new URL('./', self.location.href).pathname;
+const shellPage = path => {
+  const p = path.startsWith(BASE) ? path.slice(BASE.length) : null;
+  return p === '' || p === 'index.html' || p === 'index' ? './' : p === 'page' || p === 'page.html' ? 'page.html' : '';
+};
+// 網站會把 page.html 轉到 /page；轉址過的回應不能直接拿來開頁，要重新包一次
+const plain = r => (r.redirected ? new Response(r.body, { status: 200, headers: r.headers }) : r);
 self.addEventListener('install', e => { e.waitUntil(caches.open(SHELL).then(c => Promise.all(FILES.map(f => fetch(new Request(f, { cache: 'reload' })).then(r => {
   if (!cacheable(new URL(f, self.location.href).pathname, r)) throw new Error('預先快取失敗：' + f);
   return c.put(f, r);
@@ -82,8 +90,15 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (u.origin !== location.origin) return;
-  // HTML 與 version.json 改走網路優先，避免 cache-first 把舊殼或舊版號一直卡住；離線時再退回快取。
   const path = u.pathname;
+  // 0.55.0：開網頁先用這台裝置裏的版本，不等網路（以前每次都要等伺服器回應，網路延遲 3 秒就空白 3 秒）。
+  // 殼和它的程式檔是同一次安裝存進同一個 SHELL 的，一定配得上；有新版時 sw.js 內容會變，背景裝好後由 controllerchange 換頁，version.json 照舊走網路。
+  const shell = e.request.mode === 'navigate' ? shellPage(path) : '';
+  if (shell) {
+    e.respondWith(caches.open(SHELL).then(c => c.match(shell)).catch(() => null).then(hit => (hit ? plain(hit) : fetch(e.request))));
+    return;
+  }
+  // 其餘 HTML 與 version.json 走網路優先，避免舊版號一直卡住；離線時再退回快取。
   const netFirst = e.request.mode === 'navigate' || path === '/' || path.endsWith('.html') || path.endsWith('/version.json') || /\/recovery-transcript\/?$/.test(path);
   if (netFirst) {
     e.respondWith(fetch(e.request).then(r => {
