@@ -5,7 +5,7 @@ export const AUDIO_FILE_ACCEPT = [
   'audio/ogg', 'audio/opus', 'audio/webm', 'audio/flac', 'audio/x-flac',
   'audio/amr', 'audio/x-ms-wma',
   'video/mp4', 'video/quicktime', 'video/webm', 'video/x-matroska', 'video/x-m4v',
-  '.m4a', '.mp3', '.wav', '.aac', '.ogg', '.opus', '.flac', '.wma', '.amr',
+  '.m4a', '.mp3', '.wav', '.aac', '.ogg', '.oga', '.opus', '.flac', '.wma', '.amr', '.3gp',
   '.mp4', '.m4v', '.webm', '.mov', '.mkv',
 ].join(',');
 

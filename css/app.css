@@ -1661,3 +1661,28 @@ details.card > summary { padding-block: 0; }
 .boost-text del, .boost-text ins { justify-self: start; }
 .boost-play:empty { display: none; }
 .boost-play .player { width: 100%; }
+
+/* 0.56.0：同場多錄音合併 */
+.mm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .mm-head h2 { margin: 0; } .mm-head label.btn { margin-left: auto; }
+.mm-list { list-style: none; margin: 8px 0; padding: 0; }
+.mm-row { border-top: 1px solid var(--line); padding: 12px 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; }
+.mm-row > :not(.mm-main):not(.mm-act) { grid-column: 1 / -1; }
+.mm-main { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
+.mm-name { overflow-wrap: anywhere; } .mm-meta { color: var(--muted); font-size: var(--fs-sub); font-variant-numeric: tabular-nums; }
+.mm-act { display: flex; flex-wrap: wrap; gap: 4px; } .mm-act .btn { min-width: 44px; min-height: 44px; justify-content: center; }
+.mm-row > .hint { margin: 0; } .mm-msg { color: var(--danger); margin: 4px 0; } .mm-undo { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
+.mm-adjust > summary, .mm-clap > summary, .mm-hist > summary { cursor: pointer; min-height: 44px; padding: 10px 0; }
+.mm-adjust .inp, .mm-clap .inp { max-width: 11em; } .mm-adjust .fld { margin: 6px 0; } .mm-adjust .row { margin: 8px 0; gap: 8px; }
+.mm-bar { height: 8px; border-radius: 99px; background: var(--bg2); overflow: hidden; margin: 8px 0; } .mm-bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.mm-bar.wait i { animation: mm-wait 1.6s ease-in-out infinite alternate; } @keyframes mm-wait { to { transform: translateX(185%); } }
+.mm-line { margin: 14px 0; } .mm-lane { display: grid; grid-template-columns: 7em minmax(0, 1fr); gap: 10px; align-items: center; margin: 6px 0; }
+.mm-lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sub); }
+.mm-track { position: relative; height: 24px; background: var(--bg2); border-radius: 6px; overflow: hidden; } .mm-track i { position: absolute; top: 0; bottom: 0; min-width: 2px; background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 6px; }
+.mm-track em { position: absolute; right: 8px; top: 2px; font-style: normal; font-size: var(--fs-note); color: var(--fg); }
+.mm-axis { display: flex; justify-content: space-between; margin-left: calc(7em + 10px); color: var(--muted); font-size: var(--fs-note); font-variant-numeric: tabular-nums; }
+.mm-player { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; } .mm-player .player, .mm-hist .player, .mm-trial .player { width: 100%; margin: 8px 0; }
+.mm-chips .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; } .mm-chips .btn.on { background: var(--accent-soft); border-color: var(--accent); }
+.mm-go { margin: 16px 0 8px; display: grid; gap: 8px; } .mm-go .hint { margin: 0; text-align: center; } .mm-more { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.mm-mode { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: var(--fs-sub); }
+@media (max-width: 640px) { .mm-row { grid-template-columns: 1fr; } .mm-lane { grid-template-columns: 1fr; gap: 2px; } .mm-axis { margin-left: 0; } .mm-head label.btn { margin-left: 0; } }
+@media (prefers-reduced-motion: reduce) { .mm-bar.wait i { animation: none; } }

@@ -315,11 +315,12 @@ async function viewHome() {
   syncType();
   const withTpl = p => (p.type === 'meeting' && homeTpl && homeTplModule ? homeTplModule.applyTemplate(p, homeTpl) : p);
   const homeFileId = nextFileInputId('home-audio');
-  const file = h('input.file-inv', { type: 'file', accept: pickerAccept(), id: homeFileId, onchange: () => {
+  const file = h('input.file-inv', { type: 'file', accept: pickerAccept(), multiple: true, id: homeFileId, onchange: () => {
     const { ok, skipped } = onlyMedia(file.files);
     const f = ok[0];
     file.value = '';
     if (!f && skipped.length) { toast(`「${skipped[0].name}」不是錄音或影片檔，沒有處理。`, 'err'); return; }
+    if (ok.length > 1) { trace(`首頁選檔：${ok.length} 支同場錄音`); startMany(ok, skipped); return; }
     if (f) { trace(`首頁選檔：${f.name} ${f.size}B`); start(f); }
   } });
   async function start(f) {
@@ -332,6 +333,17 @@ async function viewHome() {
     const p = withTpl(await projects.create({ name: name.value.trim() || (f ? f.name.replace(/\.[^.]+$/, '') : '未命名聚會'), date: date.value, type: type.value }));
     await projects.save(p);
     if (f) window.__pendingAudio = f;
+    homeStartOpen = false;
+    location.hash = `#/p/${p.id}/audio`;
+  }
+  // 0.56.0：一次選好幾個檔＝同一場會議的多支錄音：只建立一場聚會，到第 1 步對齊、合併、試聽，按了才轉逐字稿
+  async function startMany(files, skipped = []) {
+    if (skipped.length) toast(`「${skipped[0].name}」不是錄音或影片檔，沒有加入。`, 'err');
+    if (!await requireApprovedUser()) return;
+    const p = withTpl(await projects.create({ name: name.value.trim() || files[0].name.replace(/\.[^.]+$/, ''), date: date.value, type: type.value }));
+    p.multi = (await import('./multi-audio.js')).newMulti();
+    await projects.save(p);
+    window.__pendingMulti = { pid: p.id, files };
     homeStartOpen = false;
     location.hash = `#/p/${p.id}/audio`;
   }
@@ -385,6 +397,7 @@ async function viewHome() {
       h('div.row.wrap', null,
         h('label.btn.primary.big', { htmlFor: homeFileId, 'data-pick': 'home-audio' }, file, icon('headphones'), '選擇錄音檔'),
         (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder) ? h('button.btn.big.recbtn', { type: 'button', onclick: startRec }, icon('microphone'), '直接錄音') : null),
+      h('p.hint', null, '可一次選多個檔案，合併同一場會議的錄音。'),
       isAndroid() ? h('p.hint.android-pick', null, '手機選錄音檔：跳出的視窗按最右邊的「更多」，再選「檔案」或「下載」。如果「更多」裏沒有檔案，請先把本網站「安裝到手機主畫面」，之後在錄音程式或檔案管理員裏長按錄音檔，按「分享」→「主恢復文字」，就會送到這裏。') : null,
       (() => {
         const box = h('div.other-ways-body');
@@ -439,6 +452,7 @@ async function viewHome() {
         return details;
       })());
     bindDropZone(startCard, { accept: AUDIO_ACCEPT, onFiles: (fs, ev, sk) => {
+      if (fs && fs.length > 1) { startMany([...fs], sk || []); return; }
       if (fs && fs[0]) { trace(`首頁拖放：${fs[0].name} ${fs[0].size}B`); start(fs[0]); return; }
       if (sk && sk.length) { trace('略過不支援的檔案：' + sk.map(x => x.name).join('、')); toast(`「${sk[0].name}」不是錄音或影片檔，沒有上傳。`, 'err'); }
     } });

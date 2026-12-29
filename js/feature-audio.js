@@ -6,7 +6,7 @@ import { withExt, exportBasename } from './filenames.js';
 import { finiteDuration, audioComesFromRecording, deleteWebRecording } from './rec-file.js';
 import { current, route, uploads, syncPickLock, requireApprovedUser, isApprovedUser, save, canRun, attachMaterial, AUDIO_ACCEPT, stepCtx, ensureDiffLib } from './app.js';
 import { projects, blobs, settings } from './store.js';
-import { toast, todayLocal, h, modal, fmtBytes, progressDock, fmtElapsed, confirmBox, withBusy, progress, busyStart, busyEnd, isBusy, busyOn, textFieldTools, autosizeTextarea, liveStatus, isBtnBusy, popMenu } from './ui.js';
+import { toast, todayLocal, h, modal, fmtBytes, progressDock, fmtElapsed, confirmBox, withBusy, progress, busyStart, busyEnd, isBusy, busyOn, textFieldTools, autosizeTextarea, liveStatus, isBtnBusy, popMenu, loadingEl } from './ui.js';
 import { fmtTime, diffHtml } from './text.js';
 import { abandonCloudUpload, startCloudUpload, getOriginalFile } from './orig-upload-net.js';
 import { isUploading, onUploadState, cloudStatusText, stopOriginalUpload, needsResume, adoptUploadState, cloudPercent, chooseAudioRoute, cloudReady } from './orig-upload.js';
@@ -344,13 +344,26 @@ function tabAudio(body, mode = 'audio') {
     catch (e) { console.error(e); trace('選檔失敗：' + ((e && e.message) || e)); toast('處理錄音失敗：' + errText(e), 'err'); }
     finally { window.__pendingGoNext = false; }
   };
+  // 0.56.0：一次選好幾個檔：同一場會議的多支錄音，先在這台裝置上合併（js/multi-ui.js），不會自動轉寫
+  const pickMany = async (files, skipped = []) => {
+    if (skipped.length) toast(`「${skipped[0].name}」不是錄音或影片檔，沒有加入。`, 'err');
+    if (p.sample) return modal('這是範例', '要處理自己的錄音，請回首頁按「選擇錄音檔」。');
+    if (window.__picking || uploads.active(p.id) || p.pipeline) { toast('這場的錄音正在上傳或辨識，做完或取消後再合併。', 'err'); return; }
+    if (!isApprovedUser() && !await requireApprovedUser()) return;
+    if (p.multi && !await confirmBox('重新選這場的錄音？', '先前那一組原始錄音會從這台裝置的網站資料移除；目前的逐字稿和錄音先不會動。', '重新選')) return;
+    const mod = await import('./multi-audio.js');
+    if (p.multi) await mod.dropMulti(p);
+    p.multi = mod.newMulti(); await save();
+    window.__pendingMulti = { pid: p.id, files };
+    route();
+  };
   const skippedFiles = (fs, ev, skipped) => {
     if (fs && fs[0]) return false;
     if (skipped && skipped.length) { trace('略過不支援的檔案：' + skipped.map(x => x.name).join('、')); toast(`「${skipped[0].name}」不是錄音或影片檔，沒有上傳。支援 mp3、m4a、wav、aac、ogg、flac、mp4、webm…`, 'err'); }
     return true;
   };
   const audioPickId = nextFileInputId('step-audio');
-  const input = h('input.file-inv', { type: 'file', accept: pickerAccept(), id: audioPickId, 'data-upload-pick': '1', disabled: uploads.active(p.id), onchange: () => { const { ok, skipped } = onlyMedia(input.files); input.value = ''; if (!ok[0] && skipped.length) { toast(`「${skipped[0].name}」不是錄音或影片檔，沒有處理。`, 'err'); return; } pickSafe(ok[0], '選檔'); } });
+  const input = h('input.file-inv', { type: 'file', accept: pickerAccept(), id: audioPickId, multiple: true, 'data-upload-pick': '1', disabled: uploads.active(p.id), onchange: () => { const { ok, skipped } = onlyMedia(input.files); input.value = ''; if (ok.length > 1) { pickMany(ok, skipped); return; } if (!ok[0] && skipped.length) { toast(`「${skipped[0].name}」不是錄音或影片檔，沒有處理。`, 'err'); return; } pickSafe(ok[0], '選檔'); } });
   const compress = { checked: true }; // 本機壓縮只剩「高品質降噪」與無法直傳時使用
   // 雲端加強辨識（選用）：錄音一律直接上傳原檔；現場吵雜時勾選，後端交給 AI 時會請它專心聽講者、忽略背景，並多想一下。不改音檔本身
   let quality = readAudioQuality(typeof localStorage !== 'undefined' ? localStorage : null);
@@ -394,6 +407,7 @@ function tabAudio(body, mode = 'audio') {
     return row(h('span.chip.warn', null, st.state === 'error' ? '上傳失敗' : '尚未上傳'), st.state === 'error' ? st.error : '這段錄音還沒傳到雲端。',
       h('button.btn.sm.primary', { type: 'button', onclick: ev => { ev.preventDefault(); ev.stopPropagation(); startShare(); } }, '立即上傳'));
   };
+  const lazyHistory = () => { const s = h('div'); import('./multi-ui.js').then(({ multiHistory }) => { const el = multiHistory(p, { onReopen: () => route() }); if (el) s.append(el); }).catch(() => {}); return s; };
   const showInfo = () => {
     info.replaceChildren();
     // 稍早畫出來的「網頁錄音」那一列：錄音併進下面這張卡片後就收起來（選檔後只重畫這張卡片，不會整頁重畫）
@@ -436,6 +450,7 @@ function tabAudio(body, mode = 'audio') {
       a.note ? h('div.muted', null, icon('headphones'), a.note) : null,
       a.cutInfo && a.cutInfo.length ? h('div.muted', null, icon('notes'), '切點：', a.cutInfo.join('；')) : null,
       a.cloud ? cloudCard(p) : a.textOnly ? null : localCloudLine(),
+      /_合併錄音\.m4a$/.test(a.name || '') || p.multi ? lazyHistory() : null,
       fromRec ? recActions(p.recording) : null);
   };
   // 網頁錄的原始錄音：可下載、可重新處理，也可刪除（含已上傳到公開協作的這一檔）
@@ -679,6 +694,15 @@ function tabAudio(body, mode = 'audio') {
   const STAGE_W = { raw: 0, rawwait: .2, clean: .25, correct: .5, para: .75, done: 1, error: 1 };
   if (mode === 'audio') {
     if (window.__pendingAudio) { const f = window.__pendingAudio; window.__pendingAudio = null; setTimeout(() => pickSafe(f, '從首頁帶入'), 50); }
+    if (p.multi && p.multi.open && !p.sample) {
+      const slot = h('div', null, prog, info), box = h('div', null, loadingEl('正在載入合併功能…')); info.replaceChildren(); body.append(box, slot);
+      import('./multi-ui.js').then(({ createMultiCard }) => box.replaceChildren(createMultiCard({ p, onLeave: () => route(), onStart: async (f, n) => {
+        trace(`多錄音：${n} 支合併後送出 ${f.size}B`);
+        window.__pendingGoNext = false; await pick(f);
+        return !!(p.audio && p.audio.size === f.size && p.audio.name === f.name);
+      } }))).catch(e => { console.error(e); box.replaceChildren(h('p.hint', { role: 'alert' }, '合併功能沒有載入，請確認網路後重新整理。')); });
+      return;
+    }
     const rec = recording();
     const recHere = rec && rec.pid === p.id;
     const hasAudioNow = !!(p.audio || p.recording);
@@ -706,8 +730,9 @@ function tabAudio(body, mode = 'audio') {
             if (await canRun() && await recordInto(p)) route();
           } }, h('b', null, icon('microphone'), '直接錄音'), h('span', null, rec ? '另一場聚會正在錄音' : '用這台裝置的麥克風錄；錄完照上面的處理方式')) : null,
           (() => { const zone = h('label.drop.big', { htmlFor: audioPickId, 'data-drop': 'audio', 'data-pick': 'step-audio' }, input, h('b', null, icon('headphones'), p.audio ? '換一個錄音檔' : '選擇錄音檔'), h('span', null, '把檔案拖到這裏，或按此選擇。mp3、m4a、wav、mp4…；2～3 小時、幾百 MB 都可以'));
-            bindDropZone(zone, { accept: AUDIO_ACCEPT, onFiles: (fs, ev, sk) => { if (!skippedFiles(fs, ev, sk)) pickSafe(fs[0], '拖放'); } });
+            bindDropZone(zone, { accept: AUDIO_ACCEPT, onFiles: (fs, ev, sk) => { if (fs.length > 1) pickMany([...fs], sk || []); else if (!skippedFiles(fs, ev, sk)) pickSafe(fs[0], '拖放'); } });
             return zone; })()),
+        h('p.hint', null, '可一次選多個檔案，合併同一場會議的錄音。'),
         p.serverId && p.collab ? h('p.hint', null, '這場聚會是公開協作：選好的錄音會直接上傳原檔到雲端，一起配搭的人可以在檔案清單看到，上傳完成會核對大小。') : null,
         urlField({ placeholder: 'YouTube 影片網址，或其他文字、PDF、網頁網址', onSubmit: async url => {
           if (!await canRun()) return;

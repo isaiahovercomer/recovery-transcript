@@ -108,6 +108,8 @@ export async function probeDurationFfmpeg(file) {
 let _ff = null;
 const ffLog = []; // 最後幾行 ffmpeg 訊息：轉檔失敗時顯示原因
 export const ffTail = (n = 4) => ffLog.slice(-n).join(' ／ ').slice(0, 300);
+/** 停掉正在跑的轉檔（ffmpeg.wasm 不能中途喊停，只能關掉重開；元件已在快取，重開很快） */
+export function resetFfmpeg() { const f = _ff; _ff = null; if (f) try { f.terminate(); } catch { /* 已經停了 */ } }
 /** 把各種錯誤（含 ffmpeg 檔案系統錯誤，沒有 message）變成看得懂的一句話 */
 export function errText(e) {
   if (!e) return '原因不明';

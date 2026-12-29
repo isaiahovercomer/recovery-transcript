@@ -213,6 +213,7 @@ export const projects = {
     for (const k of (p && p.blobKeys) || []) await blobs.remove(k);
     if (p && p.recording) await blobs.remove(p.recording.key); // 網頁錄的原始錄音
     for (const ph of (p && p.photos) || []) await blobs.remove(ph.key); // 黑板、圖表照片
+    if (p && p.multi) for (const k of await blobs.keys()) if (String(k).startsWith(id + ':mm:')) await blobs.remove(k); // 同場多錄音的原始檔與合併檔
   },
   create({ name, type = 'message', date = todayLocal(), note = '', content = '' }) {
     return this.save({
