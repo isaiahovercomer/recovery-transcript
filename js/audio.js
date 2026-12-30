@@ -1027,11 +1027,11 @@ export function meetingInfo(p) {
   const date = d && !isNaN(d) ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}（${WEEK[d.getDay()]}）` : '（從逐字稿判斷）';
   return { date, title: `${date.startsWith('（') ? '' : date}${m.name || p.name || '事奉交通'}紀要`, time: m.time, place: m.place, chair: m.chair, recorder: m.recorder, attend: m.attend, absent: m.absent, agenda: (m.agenda || '').trim() };
 }
-export async function makeMinutes(p, { onProvider, examples, apply = true } = {}) {
+export async function makeMinutes(p, { onProvider, onText, examples, apply = true } = {}) {
   await loadOpenCC();   // 這裏面會做簡繁轉換
   const src = fullText(p).trim();
   if (!src) throw new Error('還沒有可以整理的逐字稿');
-  const { text } = await generate([{ text: src }], { system: withManualNotes(P.minutes(meetingInfo(p), templateFor(p), examples), p.meeting && p.meeting.manualNotes), model: settings.get().models.analyze, thinking: 'medium', onProvider });
+  const { text } = await generate([{ text: src }], { system: withManualNotes(P.minutes(meetingInfo(p), templateFor(p), examples), p.meeting && p.meeting.manualNotes), model: settings.get().models.analyze, thinking: 'medium', onProvider, onText, stream: true, maxTokens: 32000 });
   const out = normalizeChinese((text || '').trim(), { wording: settings.get().wording }).trim();
   if (!out) throw new Error('AI 沒有回傳歸納總結，請再試一次');
   // apply=false：只回傳結果，由呼叫端決定要不要蓋掉（0.34.1：整理期間使用者改過記錄時先問）

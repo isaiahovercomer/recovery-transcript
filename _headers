@@ -3,7 +3,7 @@
 /*
   X-Frame-Options: SAMEORIGIN
   Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'
-  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https://recovery-transcript-api.isaiah-overcomer.workers.dev; connect-src 'self' https://recovery-transcript-api.isaiah-overcomer.workers.dev; worker-src 'self' blob:; font-src 'self' data:
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https://recovery-transcript-api.isaiah-overcomer.workers.dev; connect-src 'self' https://hymn-translation.pages.dev https://cdn.jsdelivr.net https://recovery-transcript-api.isaiah-overcomer.workers.dev; worker-src 'self' blob:; font-src 'self' data:
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: microphone=(self), geolocation=(), payment=()

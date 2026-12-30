@@ -2,7 +2,8 @@
 // 重點：網址列的 #/p/<本機代號> 只在這台瀏覽器有資料，不能傳給別人；要傳的一律是
 //   · 發佈網頁：page.html?id=<後端代號>（免登入，任何人打得開）
 //   · 公開協作：#/c/<後端代號>（對方要登入並經管理者核准）
-// 私密（只給自己）或還沒同步到後端：沒有可以分享的連結，說明原因。
+//   · 只給自己：同樣是 #/c/<後端代號>，只有本人（與管理者）登入後打得開，給自己的另一台裝置用
+// 還沒同步到後端：沒有可以分享的連結，說明原因。
 
 const enc = encodeURIComponent;
 
@@ -25,7 +26,11 @@ export function shareLinkInfo(p, base) {
   if (p && p.webIntent && !p.webPublished) {
     return { mode: 'web-pending', state: '已選擇發佈，尚未發佈', ok: false, canCopy: false, url: '', note: '內容整理好後按「發佈為網頁」，就會產生免登入的分享連結。' };
   }
-  return { mode: 'private', state: '只給自己（私密）', ok: false, canCopy: false, url: '', note: '只有你看得到。要給別人看，按「分享」選公開協作或發佈為網頁。' };
+  if (p && sid && p.serverMine !== false && !p.webIntent) {
+    const u = new URL(root); u.search = ''; u.hash = '#/c/' + enc(sid);
+    return { mode: 'private', state: '只給自己（私密）', ok: false, canCopy: true, own: true, url: u.href, note: '只有你看得到。自己的另一台裝置：按「分享 ▾」複製連結，用同一個帳號登入就能開。' };
+  }
+  return { mode: 'private', own: true, state: '只給自己（私密）', ok: false, canCopy: false, url: '', note: '只有你看得到。要給別人看，按「分享」選公開協作或發佈為網頁。' };
 }
 
 /** 網址列可能是 #/p/…（本機代號）：這種網址不可以傳給別人。 */

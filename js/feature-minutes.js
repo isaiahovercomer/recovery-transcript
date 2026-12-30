@@ -118,7 +118,7 @@ function tabMinutes(body) {
         const before = ta.value;
         ta.readOnly = true;
         let out;
-        try { out = await makeMinutes(p, { examples, apply: false, onProvider: w => { who = w || who; ctl.label(`正在用 ${who} 整理…`); } }); }
+        try { out = await makeMinutes(p, { examples, apply: false, onProvider: w => { who = w || who; ctl.label(`正在用 ${who} 整理…`); }, onText: t => ctl.label(`${who} 已寫 ${t.length} 字…`) }); }
         finally { ta.readOnly = false; }
         pr.stopEta();
         const edited = (p.minutes || '') !== before || ta.value !== before;

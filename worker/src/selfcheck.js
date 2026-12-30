@@ -60,7 +60,7 @@ export async function runSelfCheck(env, deps, nowMs = Date.now()) {
 
   // 1. 語料（js/text.js 的 CORPUS_BASES，前後端查經文、詩歌都照這個順序一個一個試）
   //    主要來源壞了＝要通知（即使備援還在）；每個都壞＝經文、詩歌整個查不到。
-  //    主要來源正常、只有備援不能用＝不影響使用，只標「要留意」不通知（2026-11 起舊的 github.io 來源就是這樣）。
+  //    主要來源正常、只有備援不能用＝不影響使用，只標「要留意」不通知。
   const corpus = await Promise.all(CORPUS_BASES.map(b => twice(() => probeCorpus(b, fetchFn), wait).then(() => '', e => short(e))));
   const allDown = corpus.every(Boolean);
   corpus.forEach((e, i) => {

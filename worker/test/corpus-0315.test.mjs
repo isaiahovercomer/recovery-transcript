@@ -10,7 +10,7 @@ import { coreCorrect } from '../../js/stages-core.js';
 import { handlePipelines, runPipeline, textParallel, notifyLink, TEXT_PARALLEL } from '../src/pipeline.js';
 
 const NEW = 'https://hymn-translation.pages.dev/data/';
-const OLD = 'https://isaiahovercomer.github.io/hymn-translation/data/';
+const OLD = 'https://cdn.jsdelivr.net/gh/isaiahovercomer/hymn-translation@main/data/';
 const john = { b: 'John', c: { 3: [[16, 'For God so loved the world', '神愛世人，甚至將祂的獨生子賜給他們，叫一切信入祂的，不至滅亡，反得永遠的生命。']] } };
 const jsonRes = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
 const htmlRes = (status = 404) => new Response('<!doctype html><title>網站已搬到新網址</title>', { status, headers: { 'content-type': 'text/html' } });
@@ -22,7 +22,7 @@ async function withFetch(handler, fn) {
   try { return await fn(seen); } finally { globalThis.fetch = orig; }
 }
 
-test('語料來源：第一個是 Cloudflare Pages，舊的 GitHub Pages 留作備援', () => {
+test('語料來源：第一個是 Cloudflare Pages，jsDelivr（直接讀同一個 GitHub 庫）留作備援', () => {
   assert.equal(CORPUS_BASES[0], NEW);
   assert.ok(CORPUS_BASES.includes(OLD));
 });

@@ -3,7 +3,7 @@ import { BOOKS, BY_OSIS, BY_ABBR, BY_ZH } from './books.js';
 
 // 語料來源（恢復本中英經文、詩歌）。GitHub Pages 原址在 2026-11 搬家後整站回 404（只剩轉址頁），
 // 所以改以 Cloudflare Pages 為主、原址備援；哪一個通就記住用哪一個。只改來源網址，沒有動任何用字規則。
-export const CORPUS_BASES = ['https://hymn-translation.pages.dev/data/', 'https://isaiahovercomer.github.io/hymn-translation/data/'];
+export const CORPUS_BASES = ['https://hymn-translation.pages.dev/data/', 'https://cdn.jsdelivr.net/gh/isaiahovercomer/hymn-translation@main/data/'];
 let _corpusAt = 0;          // 上次成功的來源
 let _corpusFail = 0;        // 連續「每個來源都拿不到」的次數（給畫面與後端判斷語料是不是連不上）
 let _corpusFailTotal = 0;   // 累計失敗次數（只增不減；呼叫端比對前後就知道「這次查詢期間」有沒有失敗）

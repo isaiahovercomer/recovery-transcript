@@ -827,14 +827,14 @@ export async function localForServerMeeting(id) {
 
 /** 打開公開協作的聚會：連到這台裝置上已有的場次（第一次才新建），並載入伺服器上的錄音與照片。 */
 export async function viewCollab(id, el) {
-  el.replaceChildren(loadingEl('正在載入公開協作的聚會…'));
+  el.replaceChildren(loadingEl('正在載入聚會…'));
   let m;
   try { m = await api('/meetings/' + encodeURIComponent(id)); }
   catch (e) {
     // 0.30.36：別人分享的協作連結，沒登入時給「前往登入」，登入完成後回到這個連結（以前只寫「請先登入。」就卡住）
     const back = location.hash || ('#/c/' + encodeURIComponent(id));
     el.replaceChildren(h('a.back', { href: '#/' }, '‹ 我的聚會'), e.status === 401
-      ? h('div.notice.warn', null, h('p.m0', null, '這是公開協作的聚會，要先用 Google 或 LINE 登入才能打開。登入完成後會自動回到這裏（第一次登入要等管理者核准）。'),
+      ? h('div.notice.warn', null, h('p.m0', null, '這場聚會要先用 Google 或 LINE 登入才能打開（只給自己的聚會，請用同一個帳號）。登入完成後會自動回到這裏（第一次登入要等管理者核准）。'),
         h('div.row.wrap', null, h('a.btn.primary', { href: '#/settings', onclick: () => rememberLoginReturn(back) }, '前往登入')))
       : h('div.notice.warn', null, e.message));
     return;
@@ -927,6 +927,17 @@ export function accessMenuItem(p) {
   if (!p || p.sample) return null;
   if (p.collab) return isOwnerOrAdmin(p, currentUser()) ? h('button.sb-access', { type: 'button', onclick: e => makePrivateFromUi(p, e.currentTarget) }, '改回只給自己') : null;
   return h('button.sb-access', { type: 'button', onclick: () => makePublicFromUi(p).then(ok => { if (ok) window.dispatchEvent(new HashChangeEvent('hashchange')); }) }, '開放公開協作…');
+}
+
+/** 0.56.1：只給自己的聚會也要有能在另一台裝置打開的連結：先在雲端建一份（仍是私密）並存上文字。回傳 true＝有了 */
+export async function ensureOwnLink(p, btn) {
+  const u = currentUser();
+  if (!u || u.status !== 'approved') { toast(u ? '帳號核准後才能存到雲端，請先等管理者核准。' : '請先登入，才能把這場存到雲端、在另一台裝置打開。', 'err'); return false; }
+  await withBusy(btn, '正在存到雲端…', async () => {
+    await ensureMeeting(p, { public: false });
+    await pushProjectWork(p, { api, saveProject: x => projects.save(x), mode: 'auto' });
+  }, { rethrow: true });
+  return !!p.serverId;
 }
 
 /** 私密聚會：這台裝置和後端各有一份不同的修改時，讓使用者選要留哪一份（公開協作走 runCloudSyncFromUi） */

@@ -125,7 +125,7 @@ export function backoffMs(attempt, { base = 2000, cap = 60000, rand = 0 } = {}) 
 }
 export const MAX_WAIT_MS = 10 * 60 * 1000;   // 單次等待最長 10 分鐘（有給重置時間就等，但不無限等）
 
-const RE_BILLING = /insufficient_quota|exceeded your current quota|billing|credit balance|insufficient balance|balance is too low|out of credits|spend limit|usage limit|額度不足|額度已用完/i;
+const RE_BILLING = /insufficient_quota|exceeded your current quota|billing|credit balance|insufficient balance|balance is too low|out of credits|spend(?:ing)? (?:limit|cap)|usage limit|額度不足|額度已用完/i;
 const RE_TOO_LARGE = /request too large|context length|maximum context|prompt is too long|too many tokens|reduce the length|input is too long|超過模型單次上限/i;
 const RE_RATE = /rate.?limit|too many requests|tokens per minute|requests per minute|\bTPM\b|\bRPM\b|retry in \d|try again in|per[ _]?minute|PerMinute|頻率限制/i;
 const RE_TIMEOUT = /逾時|timeout|timed out|HTTP 52[2-4]|HTTP 50[48]|HTTP 408/i;

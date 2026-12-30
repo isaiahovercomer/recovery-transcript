@@ -2,7 +2,7 @@
 import { main, loginButtons, accountNotice, route, current, stepCtx, moreMenu, save, syncPickLock, activeEditor, set_activeEditor, set_current } from './app.js';
 import { currentUser, api } from './auth.js';
 import { h, toast, withBusy, confirmBox, modal, promptBox, isBtnBusy } from './ui.js';
-import { pullMeta, hydrateLinkedProject, projectCloudBar, accessMenuItem, maybePromptCloudSync, projectCollabCard, uploadMeetingFile, pushMeta, deleteBackend } from './collab.js';
+import { pullMeta, hydrateLinkedProject, projectCloudBar, accessMenuItem, ensureOwnLink, maybePromptCloudSync, projectCollabCard, uploadMeetingFile, pushMeta, deleteBackend } from './collab.js';
 import { canSyncWork, isBlankNeverSynced, applyWorkToProject, ensureTextOnlyAudio, syncWorkOnOpen, pushProjectWork, scheduleWorkPush } from './collab-work.js';
 import { projects, blobs } from './store.js';
 import { repairTranslationRepeats, repairTranslationWording, mergeSourceText, hasTranslation, resolvedMergeSource, translationDirLabel, setMergeSource, mergeSourceLabel } from './merge-source.js';
@@ -232,7 +232,7 @@ async function viewProject(tab) {
   if (!p.sample) {
     const slot = el.querySelector('#share-slot');
     const canPub = ['transcript', 'merge', 'analyze', 'minutes'].includes(tab);
-    if (slot) slot.replaceChildren(shareBar(p, { publish: canPub ? () => (sharePublisher ? sharePublisher() : toast('這一步還沒有內容可以發佈', 'err')) : null, openSettings: jumpToCollabSettings, access: accessMenuItem(p) }));
+    if (slot) slot.replaceChildren(shareBar(p, { publish: canPub ? () => (sharePublisher ? sharePublisher() : toast('這一步還沒有內容可以發佈', 'err')) : null, openSettings: jumpToCollabSettings, access: accessMenuItem(p), ensureOwn: b => ensureOwnLink(p, b) }));
   }
   if (!p.sample && p.collab && p.serverId) {
     setTimeout(() => { maybePromptCloudSync(p).catch(e => console.warn('同步提醒失敗', e)); }, 0);

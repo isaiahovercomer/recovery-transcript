@@ -41,6 +41,7 @@ export function friendlyErrorMessage(e) {
   const raw = rawErrorText(e).trim();
   const status = e && typeof e === 'object' ? e.status : undefined;
   if (e && typeof e === 'object' && (e.cancelled || e.stopped) || RE_CANCEL.test(raw)) return '已取消。';
+  if (/^AI 都沒有成功：/.test(raw)) return raw;   // 0.56.1：已經把每一家的原因說清楚了
   if (isStorageQuotaError(e) || /儲存空間不夠|QuotaExceeded|quota exceeded|NS_ERROR_DOM_QUOTA_REACHED/i.test(raw)) {
     return STORAGE_SHORT;
   }
